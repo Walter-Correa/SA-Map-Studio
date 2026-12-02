@@ -171,6 +171,8 @@ export function renderInspector() {
   const items = ed.selectedItems();
   if (ed.worldSelection?.length > 1) { el.innerHTML = worldMultiInspector(ed.worldSelection); bindWorldMulti(); return; }
   if (ed.worldSel) { el.innerHTML = worldInspector(ed.worldSel); bindWorld(); return; }
+  if (ed.vegSelection?.length > 1) { el.innerHTML = vegMultiInspector(ed.vegSelection); bindVegMulti(); return; }
+  if (ed.vegSel) { el.innerHTML = vegInspector(ed.vegSel); bindVeg(); return; }
   if (!items.length) {
     if (creatingLabelDraft) {
       el.innerHTML = labelCreateInspector(creatingLabelDraft);
@@ -259,6 +261,7 @@ function emptyInspector() {
     ${sp ? '' : `<div class="stat-line"><span>GangZones</span><b>${p.gangZones?.length || 0}</b></div>
     <div class="stat-line"><span>TextDraws</span><b>${p.textDraws?.length || 0}</b></div>`}
     <div class="stat-line"><span>Objetos removidos</span><b>${p.removed?.length || 0}</b></div>
+    ${p.vegRemoved?.length ? `<div class="stat-line"><span>Vegetação removida</span><b>${p.vegRemoved.length}</b></div>` : ''}
     ${sp ? '' : `<div class="stat-line"><span>Câmeras</span><b>${c.shots.length + c.paths.length}</b></div>`}
     ${sp ? '' : `<div class="pair" style="margin-top:10px;"><label title="Os NPCs controláveis exigem open.mp">Servidor do projeto<select id="selProjectServer"><option value="omp" ${p.server !== 'samp' ? 'selected' : ''}>open.mp</option><option value="samp" ${p.server === 'samp' ? 'selected' : ''}>SA-MP</option></select></label></div>`}
     ${total > 0 ? `<button type="button" class="btn primary block" id="btnSelectAll" style="margin: 12px 0 16px;"><svg><use href="#i-move"/></svg>Mover todo o projeto (${total} itens)</button>` : ''}
@@ -801,6 +804,88 @@ function worldMultiInspector(insts) {
     <button type="button" class="btn block" data-act="wconvert"><svg><use href="#i-edit"/></svg>Tornar editáveis (${insts.length})</button>
     <button type="button" class="btn block" data-act="wcopy"><svg><use href="#i-copy"/></svg>Copiar código de todos</button>
     <div class="insp-note">Segure Shift ou Ctrl e clique no mapa para selecionar múltiplos objetos. Aperte Delete para remover todos juntos.</div>`;
+}
+
+function vegInspector(v) {
+  const isProc = v.kind === 'procobj' && v.modelId;
+  const header = isProc
+    ? titleBlock(v.modelId, `ID ${v.modelId} <span class="tag world">Vegetação procedural</span>`)
+    : `<div class="insp-title">
+        <div class="thumb" style="display:grid; place-items:center; background:rgba(76,175,80,0.16); border:1px solid #4caf50; border-radius:var(--radius-s); color:#66bb6a;">
+          <svg style="width:26px;height:26px;"><use href="#i-map"/></svg>
+        </div>
+        <div>
+          <div class="insp-name">Grama procedural</div>
+          <div class="insp-sub">${esc(v.surfName)} <span class="tag world">Vegetação procedural</span></div>
+        </div>
+      </div>`;
+  const lastRadius = store.get('vegClearRadius', 15);
+  const terrainCount = app.vegetation?.countGroupTris({ modelName: v.modelName }) || 0;
+  const colCount = v.colFile ? (app.vegetation?.countGroupTris({ colFile: v.colFile }) || 0) : 0;
+  const procBtns = isProc
+    ? `<button type="button" class="btn primary block" data-act="vegadd" title="Cria uma cópia em cima do original, já com o gizmo de mover"><svg><use href="#i-plus"/></svg>Posicionar cópia</button>
+       <button type="button" class="btn block" data-act="vegconvert"><svg><use href="#i-edit"/></svg>Tornar editável</button>`
+    : '';
+  return `${header}
+    <button type="button" class="btn danger block" data-act="vegremove" style="margin: 8px 0 10px;"><svg><use href="#i-demolish"/></svg>Remover do mapa</button>
+    <div class="insp-section">
+      <div class="stat-line"><span>Posição</span><b>${fmt(v.x, 3)}, ${fmt(v.y, 3)}, ${fmt(v.z, 3)}</b></div>
+      ${isProc ? `<div class="stat-line"><span>Rotação</span><b>${fmt(v.rx, 2)}, ${fmt(v.ry, 2)}, ${fmt(v.rz, 2)}</b></div>` : ''}
+      <div class="stat-line"><span>Superfície</span><b>${esc(v.surfName)}</b></div>
+      <div class="stat-line"><span>Terreno</span><b>${esc(v.modelName)}</b></div>
+      <div class="stat-line"><span>Arquivo COL</span><b>${esc(v.colFile || '')}</b></div>
+    </div>
+    ${(terrainCount > 1 || colCount > terrainCount) ? `<div class="insp-section">
+      <div class="insp-label">Selecionar por grupo</div>
+      ${terrainCount > 1 ? `<button type="button" class="btn block" data-act="veggrp-terrain" style="margin-bottom:6px;"><svg><use href="#i-map"/></svg>Selecionar todo o terreno (${terrainCount})</button>` : ''}
+      ${colCount > terrainCount ? `<button type="button" class="btn block" data-act="veggrp-col"><svg><use href="#i-map"/></svg>Selecionar todo o arquivo COL (${colCount})</button>` : ''}
+    </div>` : ''}
+    <div class="insp-section">
+      <div class="insp-label">Limpar vegetação na área</div>
+      <div class="pair" style="align-items:end;">
+        <label>Raio (m)<input type="number" id="vegRadiusInput" min="1" max="200" step="1" value="${lastRadius}"></label>
+        <button type="button" class="btn danger" data-act="vegradius"><svg><use href="#i-demolish"/></svg>Limpar raio</button>
+      </div>
+    </div>
+    ${procBtns}
+    <div class="insp-note">A vegetação procedural pertence ao triângulo de colisão do terreno. No Singleplayer, o arquivo COL é ajustado automaticamente ao exportar.</div>`;
+}
+
+function vegMultiInspector(list) {
+  const tris = new Set(list.map(v => v.triKey));
+  const procs = list.filter(v => v.kind === 'procobj' && v.modelId);
+  const terrains = [...new Set(list.map(v => v.modelName).filter(Boolean))];
+  const colFiles = [...new Set(list.map(v => v.colFile).filter(Boolean))];
+  const surfs = [...new Set(list.map(v => v.surfName))];
+  const first = list[0];
+  const terrainCount = terrains.length === 1 ? (app.vegetation?.countGroupTris({ modelName: terrains[0] }) || 0) : 0;
+  const colCount = colFiles.length === 1 ? (app.vegetation?.countGroupTris({ colFile: colFiles[0] }) || 0) : 0;
+  const showTerrainBtn = terrains.length === 1 && terrainCount > tris.size;
+  const showColBtn = colFiles.length === 1 && colCount > tris.size;
+  return `<div class="insp-title">
+      <div class="thumb" style="display:grid; place-items:center; background:rgba(239,68,68,0.15); border:1px solid #ef4444; border-radius:var(--radius-s); color:#ef4444;">
+        <svg style="width:28px;height:28px;"><use href="#i-demolish"/></svg>
+      </div>
+      <div>
+        <div class="insp-name">${tris.size} Trechos de vegetação</div>
+        <div class="insp-sub">${surfs.slice(0, 3).join(', ')}${surfs.length > 3 ? ` +${surfs.length - 3}` : ''}</div>
+      </div>
+    </div>
+    <button type="button" class="btn danger block" data-act="vegremove" style="margin: 8px 0 10px;"><svg><use href="#i-demolish"/></svg>Remover vegetação (${tris.size})</button>
+    <div class="insp-section">
+      <div class="stat-line"><span>Trechos selecionados</span><b>${tris.size}</b></div>
+      <div class="stat-line"><span>Terreno</span><b>${esc(terrains.slice(0, 3).join(', '))}${terrains.length > 3 ? ` +${terrains.length - 3}` : ''}</b></div>
+      <div class="stat-line"><span>Arquivo COL</span><b>${esc(colFiles.slice(0, 2).join(', '))}${colFiles.length > 2 ? ` +${colFiles.length - 2}` : ''}</b></div>
+      <div class="stat-line"><span>Superfície</span><b>${esc(surfs.slice(0, 4).join(', '))}</b></div>
+    </div>
+    ${(showTerrainBtn || showColBtn) ? `<div class="insp-section">
+      <div class="insp-label">Selecionar por grupo</div>
+      ${showTerrainBtn ? `<button type="button" class="btn block" data-act="veggrp-terrain" data-model="${esc(first.modelName)}" style="margin-bottom:6px;"><svg><use href="#i-map"/></svg>Selecionar todo o terreno (${terrainCount})</button>` : ''}
+      ${showColBtn ? `<button type="button" class="btn block" data-act="veggrp-col" data-col="${esc(first.colFile)}"><svg><use href="#i-map"/></svg>Selecionar todo o arquivo COL (${colCount})</button>` : ''}
+    </div>` : ''}
+    ${procs.length ? `<button type="button" class="btn primary block" data-act="vegadd" title="Cria cópias em cima dos originais, já com o gizmo de mover"><svg><use href="#i-plus"/></svg>Duplicar (${procs.length})</button>
+    <button type="button" class="btn block" data-act="vegconvert"><svg><use href="#i-edit"/></svg>Tornar editáveis (${procs.length})</button>` : ''}
+    <div class="insp-note">A vegetação procedural pertence ao triângulo de colisão do terreno. No Singleplayer, o arquivo COL é ajustado automaticamente ao exportar.</div>`;
 }
 
 function bindCommon() {
@@ -1849,6 +1934,58 @@ function bindWorldMulti() {
       toast(`${insts.length} linhas copiadas`);
     } else if (a === 'wadd') {
       ed.copyWorldSelection();
+    }
+  });
+}
+
+function bindVeg() {
+  const v = app.editor.vegSel;
+  if (!v) return;
+  if (v.kind === 'procobj' && v.modelId) titleThumb(v.modelId);
+  $$('#inspector [data-act]').forEach(b => b.onclick = () => {
+    const a = b.dataset.act, ed = app.editor;
+    if (a === 'vegremove') {
+      ed.removeVegSelection();
+      toast('Vegetação removida. Para desfazer, use Ctrl+Z.');
+    } else if (a === 'veggrp-terrain') {
+      const n = ed.selectVegGroup({ modelName: v.modelName });
+      if (n > 0) toast(`${n} trechos de vegetação selecionados`);
+    } else if (a === 'veggrp-col') {
+      const n = ed.selectVegGroup({ colFile: v.colFile });
+      if (n > 0) toast(`${n} trechos de vegetação selecionados`);
+    } else if (a === 'vegradius') {
+      const inp = $('#vegRadiusInput');
+      const r = Math.max(1, Math.min(200, parseFloat(inp?.value || '15') || 15));
+      store.set('vegClearRadius', r);
+      const count = ed.removeVegInRadius(v.x, v.y, v.z, r);
+      if (count > 0) toast(`${count} trechos de vegetação removidos. Para desfazer, use Ctrl+Z.`);
+      else toast('Nenhum trecho de vegetação encontrado neste raio', 'warn');
+    } else if (a === 'vegadd') {
+      ed.copyVegSelection();
+    } else if (a === 'vegconvert') {
+      ed.convertVegSelection();
+      toast('Agora a vegetação é um objeto do projeto');
+    }
+  });
+}
+
+function bindVegMulti() {
+  $$('#inspector [data-act]').forEach(b => b.onclick = () => {
+    const a = b.dataset.act, ed = app.editor;
+    if (a === 'vegremove') {
+      const count = ed.removeVegSelection();
+      if (count > 0) toast(`${count} trechos de vegetação removidos. Para desfazer, use Ctrl+Z.`);
+    } else if (a === 'veggrp-terrain') {
+      const n = ed.selectVegGroup({ modelName: b.dataset.model });
+      if (n > 0) toast(`${n} trechos de vegetação selecionados`);
+    } else if (a === 'veggrp-col') {
+      const n = ed.selectVegGroup({ colFile: b.dataset.col });
+      if (n > 0) toast(`${n} trechos de vegetação selecionados`);
+    } else if (a === 'vegadd') {
+      ed.copyVegSelection();
+    } else if (a === 'vegconvert') {
+      const created = ed.convertVegSelection();
+      if (created.length) toast(`${created.length} vegetações convertidas em objetos editáveis`);
     }
   });
 }

@@ -57,7 +57,7 @@ export function clampTransformSpeed(v) {
 }
 
 export class Editor extends EventTarget {
-  constructor({ viewport, streamer, models, gamedata, project }) {
+  constructor({ viewport, streamer, models, gamedata, project, vegetation = null }) {
     super();
     this.vp = viewport;
     // Alt held: the automatic snap of tracks, ramps and roads is let go of while it is held (to put a piece close without it joining)
@@ -66,6 +66,7 @@ export class Editor extends EventTarget {
     window.addEventListener('keyup', (e) => { this.altDown = e.altKey; });
     window.addEventListener('blur', () => { this.altDown = false; });
     this.streamer = streamer;
+    this.vegetation = vegetation;
     this.models = models;
     this.gd = gamedata;
     this.project = null;
@@ -75,6 +76,11 @@ export class Editor extends EventTarget {
     this.nodes = new Map();          // uid -> Object3D
     this.selection = [];             // project uids
     this.worldSelection = [];        // selected map instances
+    this.vegSelection = [];          // selected procedural vegetation items (procobj / grass patches)
+    this.vegOverlayLineMat = new THREE.LineBasicMaterial({ color: 0xff5555, depthTest: false });
+    if (this.vegetation) {
+      this.vegetation.onRebuild = () => { if (this.vegSelection.length) this.refreshSelectionBoxes(); };
+    }
     this.mode = 'translate';
     this.space = 'local';
     this.snap = { enabled: true, move: 0.1, rotate: 0.1, magnetic: true, magDist: 0.1, roads: true, roadDist: 8 };
@@ -338,6 +344,7 @@ export class Editor extends EventTarget {
 
   get worldSel() { return this.worldSelection.length ? this.worldSelection[0] : null; }
   set worldSel(val) { this.worldSelection = val ? (Array.isArray(val) ? [...val] : [val]) : []; }
+  get vegSel() { return this.vegSelection.length ? this.vegSelection[0] : null; }
 
   // ------------------------------------------------------------------ projeto
   setProject(project) {
@@ -353,6 +360,7 @@ export class Editor extends EventTarget {
     this.nodes.clear();
     this.selection = [];
     this.worldSelection = [];
+    this.vegSelection = [];
     this.unsub = project.on((ch) => this.onProjectChange(ch));
     this.syncAll();
     this.emit('selection');
@@ -891,13 +899,21 @@ export class Editor extends EventTarget {
     if (this.selection.includes(uid)) this.refreshSelectionBoxes();
   }
 
-  // Hides from the map the buildings removed in the project
+  // Hides from the map the buildings and procedural vegetation removed in the project
   updateHiddenWorld() {
     const hidden = new Set();
     for (const r of this.project.removed) {
       for (const inst of this.streamer.instancesNear(r.x, r.y, r.z, Math.max(r.radius, 0.01), r.model)) hidden.add(inst.index);
     }
     this.streamer.setHidden(hidden);
+    if (this.vegetation) {
+      this.vegetation.setCleared(this.project.vegRemoved || []);
+      if (this.vegSelection.length) {
+        const prev = this.vegSelection.length;
+        this.vegSelection = this.vegSelection.filter(v => !this.vegetation.clearedKeys.has(v.triKey));
+        if (this.vegSelection.length !== prev) this.emit('selection');
+      }
+    }
   }
 
   // ------------------------------------------------------------------ selection
@@ -906,6 +922,7 @@ export class Editor extends EventTarget {
 
   select(uids, additive = false) {
     this.worldSelection = [];
+    this.vegSelection = [];
     uids = uids.filter(u => {
       const p = this.findProjectOf(u);
       return p && p.find(u) && !this.isProjectReadonly(p);
@@ -923,6 +940,7 @@ export class Editor extends EventTarget {
 
   selectWorld(insts, additive = false) {
     this.selection = [];
+    this.vegSelection = [];
     insts = Array.isArray(insts) ? insts : [insts];
     if (additive) {
       const cur = [...this.worldSelection];
@@ -940,9 +958,31 @@ export class Editor extends EventTarget {
     this.emit('selection');
   }
 
+  selectVeg(items, additive = false) {
+    this.selection = [];
+    this.worldSelection = [];
+    items = Array.isArray(items) ? items : [items];
+    if (additive) {
+      const cur = [...this.vegSelection];
+      for (const item of items) {
+        const idx = cur.findIndex(v => v.selId === item.selId);
+        if (idx >= 0) cur.splice(idx, 1);
+        else cur.push(item);
+      }
+      this.vegSelection = cur;
+    } else {
+      this.vegSelection = [...items];
+    }
+    this.fixMatSel();
+    this.attachGizmo();
+    this.refreshSelectionBoxes();
+    this.emit('selection');
+  }
+
   clearSelection() {
     this.selection = [];
     this.worldSelection = [];
+    this.vegSelection = [];
     this.fixMatSel();
     this.attachGizmo();
     this.refreshSelectionBoxes();
@@ -1526,6 +1566,9 @@ export class Editor extends EventTarget {
   }
 
   refreshSelectionBoxes() {
+    for (const c of this.selBoxes.children) {
+      if (c.userData?.ownsGeo) c.geometry?.dispose?.();
+    }
     this.selBoxes.clear();
     for (const ov of this.selOverlays || []) {
       ov.parent?.remove(ov);
@@ -1582,6 +1625,46 @@ export class Editor extends EventTarget {
     for (const inst of this.worldSelection) {
       const obj = this.streamer.shown.get(inst.index);
       if (obj) add(obj, 0xff5555);
+    }
+    if (this.vegSelection.length) {
+      const drawnTris = new Set();
+      const triPos = [];
+      const linePos = [];
+      for (const v of this.vegSelection) {
+        if (v.kind === 'procobj' && this.vegetation) {
+          const obj = this.vegetation.findLiveProcNode(v.selId);
+          if (obj) add(obj, 0xff5555);
+        }
+        if (v.triVerts && !drawnTris.has(v.triKey)) {
+          drawnTris.add(v.triKey);
+          const tv = v.triVerts;
+          const ax = tv[0], ay = tv[1], az = tv[2] + 0.05;
+          const bx = tv[3], by = tv[4], bz = tv[5] + 0.05;
+          const cx = tv[6], cy = tv[7], cz = tv[8] + 0.05;
+          triPos.push(ax, ay, az, bx, by, bz, cx, cy, cz);
+          linePos.push(ax, ay, az, bx, by, bz, bx, by, bz, cx, cy, cz, cx, cy, cz, ax, ay, az);
+        }
+      }
+      if (triPos.length) {
+        // Batch all selected terrain triangles into 1 mesh + 1 LineSegments for 60fps even on full COL files
+        const triGeo = new THREE.BufferGeometry();
+        triGeo.setAttribute('position', new THREE.Float32BufferAttribute(triPos, 3));
+        const triMesh = new THREE.Mesh(triGeo, this.selOverlayMat);
+        triMesh.userData.noPick = true;
+        triMesh.userData.ownsGeo = true;
+        triMesh.raycast = () => {};
+        triMesh.renderOrder = 999;
+        this.selBoxes.add(triMesh);
+
+        const lineGeo = new THREE.BufferGeometry();
+        lineGeo.setAttribute('position', new THREE.Float32BufferAttribute(linePos, 3));
+        const segs = new THREE.LineSegments(lineGeo, this.vegOverlayLineMat);
+        segs.userData.noPick = true;
+        segs.userData.ownsGeo = true;
+        segs.raycast = () => {};
+        segs.renderOrder = 1001;
+        this.selBoxes.add(segs);
+      }
     }
   }
 
@@ -1774,6 +1857,10 @@ export class Editor extends EventTarget {
   }
 
   pickTargets() { return [this.root, ...this.streamer.pickables()]; }
+  pickTargetsWithVeg() {
+    const veg = this.vegetation?.pickables();
+    return veg && veg.length ? [this.root, ...this.streamer.pickables(), ...veg] : this.pickTargets();
+  }
 
   // Is the mouse over a part of the manipulator (arrows, planes or center) that can be used?
   gizmoUnderPointer(e) {
@@ -1789,12 +1876,13 @@ export class Editor extends EventTarget {
   }
 
   pick(e) {
-    const hit = this.vp.raycast(this.vp.ndc(e), this.pickTargets());
+    const targets = this.mode === 'texture' ? this.pickTargets() : this.pickTargetsWithVeg();
+    const hit = this.vp.raycast(this.vp.ndc(e), targets);
     if (this.mode === 'texture') { this.pickSlot(hit, e); return; }
     // The points of the open camera movement (drawn over everything) come first
     const camHit = this.camPickables.length ? this.vp.raycast(this.vp.ndc(e), this.camPickables) : null;
     if (camHit?.object.userData.camPoint && camHit.object.parent?.visible) { this.setClickMark(null); this.emit('camera-point', camHit.object.userData.camPoint); return; }
-    this.setClickMark(hit && !hit.object.userData.uid ? hit : null);
+    this.setClickMark(hit && !hit.object.userData.uid && !hit.object.userData.isVeg ? hit : null);
     if (!hit) { if (!e.shiftKey && !e.ctrlKey) this.clearSelection(); return; }
     const uid = hit.object.userData.uid;
     if (uid) {
@@ -1805,6 +1893,13 @@ export class Editor extends EventTarget {
       }
       this.select([uid], e.shiftKey || e.ctrlKey);
       return;
+    }
+    if (hit.object.userData.isVeg) {
+      const vegItem = hit.object.userData.vegItem || (hit.instanceId !== undefined ? hit.object.userData.vegMeta?.[hit.instanceId] : null);
+      if (vegItem) {
+        this.selectVeg([vegItem], e.shiftKey || e.ctrlKey);
+        return;
+      }
     }
     const inst = hit.object.userData.instance;
     if (inst) this.selectWorld([inst], e.shiftKey || e.ctrlKey);
@@ -2092,6 +2187,10 @@ export class Editor extends EventTarget {
       this.removeWorldSelection();
       return;
     }
+    if (this.vegSelection.length) {
+      this.removeVegSelection();
+      return;
+    }
     if (!this.selection.length) return;
     const byProject = new Map();
     for (const u of this.selection) {
@@ -2199,6 +2298,16 @@ export class Editor extends EventTarget {
         if (o) box.expandByObject(o);
         else box.expandByPoint(new THREE.Vector3(inst.x, inst.y, inst.z));
       }
+    } else if (this.vegSelection.length) {
+      for (const v of this.vegSelection) {
+        if (v.triVerts) {
+          box.expandByPoint(new THREE.Vector3(v.triVerts[0], v.triVerts[1], v.triVerts[2]));
+          box.expandByPoint(new THREE.Vector3(v.triVerts[3], v.triVerts[4], v.triVerts[5]));
+          box.expandByPoint(new THREE.Vector3(v.triVerts[6], v.triVerts[7], v.triVerts[8]));
+        } else {
+          box.expandByPoint(new THREE.Vector3(v.x, v.y, v.z));
+        }
+      }
     }
     if (box.isEmpty()) return;
     this.focusBox(box);
@@ -2284,6 +2393,122 @@ export class Editor extends EventTarget {
   }
 
   restoreRemoved(uids) { this.project.deleteItems('Restaurar prédio', uids); }
+
+  restoreVegRemoved(uids) { this.project.deleteItems('Restaurar vegetação', uids); }
+
+  // Selects all un-cleared procedural vegetation triangles belonging to a terrain model or COL file
+  selectVegGroup({ modelName = null, colFile = null } = {}) {
+    if (!this.vegetation) return 0;
+    const items = this.vegetation.findTrisByGroup({ modelName, colFile });
+    if (!items.length) return 0;
+    this.selectVeg(items, false);
+    return items.length;
+  }
+
+  // Clears procedural vegetation on the selected COL triangles (undoable, exported as COL patches in Singleplayer)
+  removeVegSelection() {
+    const list = this.vegSelection;
+    if (!list.length) return 0;
+    const seen = new Set((this.project.vegRemoved || []).map(r => `${r.modelName}:${r.faceIndex}`));
+    const items = [];
+    for (const v of list) {
+      const k = `${v.modelName}:${v.faceIndex}`;
+      if (seen.has(k)) continue;
+      seen.add(k);
+      items.push({
+        kind: 'vegRemoved',
+        colFile: v.colFile,
+        modelName: v.modelName,
+        faceIndex: v.faceIndex,
+        surfId: v.surfId,
+        surfName: v.surfName,
+        x: v.x, y: v.y, z: v.z,
+      });
+    }
+    if (items.length) {
+      const label = items.length > 1 ? `Remover vegetação (${items.length})` : 'Remover vegetação';
+      this.project.addItems(label, items);
+    }
+    this.vegSelection = [];
+    this.refreshSelectionBoxes();
+    this.emit('selection');
+    return items.length;
+  }
+
+  // Clears all procedural COL triangles within `radius` meters of (x, y, z) in one undo step
+  removeVegInRadius(x, y, z, radius) {
+    if (!this.vegetation) return 0;
+    const tris = this.vegetation.findTrisInRadius(x, y, z, radius);
+    if (!tris.length) return 0;
+    const seen = new Set((this.project.vegRemoved || []).map(r => `${r.modelName}:${r.faceIndex}`));
+    const items = [];
+    for (const t of tris) {
+      const k = `${t.modelName}:${t.faceIndex}`;
+      if (seen.has(k)) continue;
+      seen.add(k);
+      items.push({ kind: 'vegRemoved', ...t });
+    }
+    if (!items.length) return 0;
+    this.project.addItems(`Limpar vegetação (${items.length})`, items);
+    this.vegSelection = [];
+    this.refreshSelectionBoxes();
+    this.emit('selection');
+    return items.length;
+  }
+
+  // Places editable project copies of the selected procedural 3D plants (procobj.dat)
+  copyVegSelection() {
+    const list = this.vegSelection.filter(v => v.kind === 'procobj' && v.modelId);
+    if (!list.length) return [];
+    const items = list.map(v => ({
+      kind: 'objects', model: v.modelId,
+      x: round(v.x), y: round(v.y), z: round(v.z),
+      rx: normDeg(v.rx || 0), ry: normDeg(v.ry || 0), rz: normDeg(v.rz || 0),
+      interior: -1,
+    }));
+    const label = items.length > 1 ? `Posicionar ${items.length} objetos iguais` : 'Posicionar outro igual';
+    const uids = this.project.addItems(label, items);
+    this.mode = 'translate';
+    this.select(uids);
+    this.emit('mode');
+    this.emit('notice', { text: items.length > 1 ? `${items.length} cópias criadas em cima dos originais. Arraste as setas para mover.` : 'Cópia criada em cima do original. Arraste as setas para mover.' });
+    return uids;
+  }
+
+  // Converts selected procedural 3D plants into editable project objects and clears their terrain triangles
+  convertVegSelection() {
+    const list = this.vegSelection.filter(v => v.kind === 'procobj' && v.modelId);
+    if (!list.length) return [];
+    const seen = new Set((this.project.vegRemoved || []).map(r => `${r.modelName}:${r.faceIndex}`));
+    const items = [];
+    for (const v of list) {
+      const k = `${v.modelName}:${v.faceIndex}`;
+      if (!seen.has(k)) {
+        seen.add(k);
+        items.push({
+          kind: 'vegRemoved',
+          colFile: v.colFile, modelName: v.modelName, faceIndex: v.faceIndex,
+          surfId: v.surfId, surfName: v.surfName, x: v.x, y: v.y, z: v.z,
+        });
+      }
+      items.push({
+        kind: 'objects', model: v.modelId,
+        x: round(v.x), y: round(v.y), z: round(v.z),
+        rx: normDeg(v.rx || 0), ry: normDeg(v.ry || 0), rz: normDeg(v.rz || 0),
+        interior: -1,
+      });
+    }
+    const label = list.length > 1 ? `Tornar ${list.length} vegetações editáveis` : 'Tornar vegetação editável';
+    const uids = this.project.addItems(label, items);
+    this.vegSelection = [];
+    const created = uids.filter(u => this.project.kindOf(u) === 'objects');
+    if (created.length) {
+      this.mode = 'translate';
+      this.select(created);
+      this.emit('mode');
+    }
+    return created;
+  }
 
   // ------------------------------------------------------------------ materiais (SetObjectMaterial)
   // Model material indices and the original texture of each one

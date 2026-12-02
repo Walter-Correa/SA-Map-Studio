@@ -20,6 +20,7 @@ import { actionName, gameText } from './spInspector.js';
 import { usesMenuOrAction, vehiclesScript, pickupsScript, actorsScript, moversScript, checkpointsScript, blipsScript, taskGuardScript, worldScript, chunkByVars, ACTORS_BUDGET, npcVars, npcTravels, npcHealth, npcSkinOk, npcAnimOk, modSlots, tagSlots, giveVehicleOk } from '../formats/cleo.js';
 import { gatesScript, GATE_VARS } from '../formats/cleoGates.js';
 import { isGate, gateOpenRot } from '../editor/gates.js';
+import { cleanSurfaceFor, patchColArchive } from '../world/vegetation.js';
 
 const BURIED_Z = -5000;
 const NOT_OBJECTS = new Set(['cars', 'peds', 'weap', 'hier']);
@@ -130,7 +131,7 @@ export const usesCleoPlus = (project) => project.pickups?.length > 0 || project.
 const MOD_FORMAT = 2;
 // A short fingerprint of what goes into the mod: the installed mod remembers it, to tell whether it is up to date
 export function projectHash(project) {
-  let text = 'v' + MOD_FORMAT + JSON.stringify([project.objects, project.vehicles, project.removed, project.doors || [], project.actors, project.pickups, project.mapIcons, project.checkpoints, project.world, project.customModels, project.retex, project.handling, project.drawDist, project.weapons, project.spawns]);
+  let text = 'v' + MOD_FORMAT + JSON.stringify([project.objects, project.vehicles, project.removed, project.vegRemoved || [], project.doors || [], project.actors, project.pickups, project.mapIcons, project.checkpoints, project.world, project.customModels, project.retex, project.handling, project.drawDist, project.weapons, project.spawns]);
   const items = [...(project.pickups || []), ...(project.checkpoints || [])];
   const menus = items.some(i => i.menu?.on);
   // the texts of the menus and the "not enough money" message are in the language of the editor
@@ -716,9 +717,39 @@ async function modModels(project) {
   };
 }
 
+// Patches COL archives from gta3.img to replace procedural surface materials on cleared terrain triangles
+async function patchVegetationCols(project, files, info) {
+  const list = project.vegRemoved || [];
+  if (!list.length) return;
+  const byCol = new Map(); // colFile -> Map(modelName -> Map(faceIndex -> cleanMatId))
+  for (const r of list) {
+    if (!r.colFile || !r.modelName) continue;
+    let models = byCol.get(r.colFile);
+    if (!models) byCol.set(r.colFile, (models = new Map()));
+    let faces = models.get(r.modelName);
+    if (!faces) models.set(r.modelName, (faces = new Map()));
+    faces.set(r.faceIndex | 0, cleanSurfaceFor(r.surfName));
+  }
+  for (const [colFile, models] of byCol) {
+    try {
+      const buf = await app.gd.readEntry(colFile);
+      if (!buf) { info.failed++; continue; }
+      const res = patchColArchive(buf, models);
+      if (res.patchedFaces > 0) {
+        files.set(fileBase(colFile), res.bytes);
+        info.vegCols = (info.vegCols || 0) + 1;
+        info.vegFaces = (info.vegFaces || 0) + res.patchedFaces;
+      }
+    } catch (err) {
+      info.failed++;
+      console.warn(colFile, err);
+    }
+  }
+}
+
 export async function buildFiles(project, say = () => {}) {
   const files = new Map(); // path inside the mod -> Uint8Array
-  const info = { objects: 0, vehicles: 0, skipped: 0, buried: 0, patched: 0, failed: 0, moved: 0, dataLines: [], ideObjs: [], ideParents: [], custom: 0, cloned: 0, retexed: 0, handling: 0, weapons: 0, noCol: 0, texMissing: 0 };
+  const info = { objects: 0, vehicles: 0, skipped: 0, buried: 0, patched: 0, failed: 0, moved: 0, dataLines: [], ideObjs: [], ideParents: [], custom: 0, cloned: 0, retexed: 0, handling: 0, weapons: 0, noCol: 0, texMissing: 0, vegCols: 0, vegFaces: 0 };
   const mod = await modModels(project);
   const customCols = await addCustomModels(project, files, info, mod);
   await addSampModels(project, files, info, say);
@@ -730,6 +761,7 @@ export async function buildFiles(project, say = () => {}) {
     if (mod.custom.has(o.model)) clones.set(o.uid, mod.custom.get(o.model)); else lost.add(o);
   }
   await addGameData(project, files, info);
+  await patchVegetationCols(project, files, info);
   writeIde(project, files, info);
   const { byFile, moved, movedObjects } = removedTargets(project);
   info.moved = moved;
@@ -990,7 +1022,8 @@ function setupSingleplayer() {
       + (p.actors?.length ? stat('NPCs fixos', p.actors.length) : '') + (p.pickups?.length ? stat('Pickups', p.pickups.length) : '')
       + (p.mapIcons?.length ? stat('Ícones no radar', p.mapIcons.length) : '') + (p.checkpoints?.length ? stat('Checkpoints', p.checkpoints.length) : '')
       + (p.retex?.length ? stat('Texturas trocadas no mapa', p.retex.length) : '') + (Object.keys(p.handling || {}).length ? stat('Handlings alterados', Object.keys(p.handling).length) : '') + (Object.keys(p.drawDist || {}).length ? stat('Distâncias de visão', Object.keys(p.drawDist).length) : '') + (Object.keys(p.weapons || {}).length ? stat('Armas alteradas', Object.keys(p.weapons).length) : '')
-      + (p.objects.filter(isMover).length ? stat('Objetos em movimento', p.objects.filter(isMover).length) : '') + stat('Modelos com textura nova', texturedGroups(p).size) + stat('Objetos originais movidos', moved) + stat('Objetos originais removidos', total) + stat('Arquivos IPL alterados', byFile.size);
+      + (p.objects.filter(isMover).length ? stat('Objetos em movimento', p.objects.filter(isMover).length) : '') + stat('Modelos com textura nova', texturedGroups(p).size) + stat('Objetos originais movidos', moved) + stat('Objetos originais removidos', total) + stat('Arquivos IPL alterados', byFile.size)
+      + (p.vegRemoved?.length ? stat('Vegetação removida', p.vegRemoved.length) + stat('Arquivos COL alterados', new Set(p.vegRemoved.map(r => r.colFile).filter(Boolean)).size) : '');
     let st;
     try { st = await postJSON('/api/sp/status', { name: name(), was: app.project.installedAs || '', id: app.project.modId }); } catch { st = null; }
     $('#spOpen').disabled = !st?.built;

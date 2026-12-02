@@ -220,6 +220,18 @@ export function makeRemoved(data) {
   };
 }
 
+export function makeVegRemoved(data) {
+  return {
+    uid: data.uid || newUid(),
+    colFile: String(data.colFile || '').toLowerCase(),
+    modelName: String(data.modelName || '').toLowerCase(),
+    faceIndex: data.faceIndex | 0,
+    surfId: data.surfId | 0,
+    surfName: String(data.surfName || ''),
+    x: +data.x || 0, y: +data.y || 0, z: +data.z || 0,
+  };
+}
+
 export function makeLabel(data) {
   return {
     uid: data.uid || newUid(),
@@ -855,12 +867,13 @@ const EXTRA_LABELS = {
   doors: 'Alterar entradas e saídas', world: 'Alterar o mundo', retex: 'Alterar texturas trocadas', handling: 'Alterar o handling',
   weapons: 'Alterar armas', drawDist: 'Alterar distância de visão', customModels: 'Alterar modelos próprios',
 };
-const KINDS = ['objects', 'vehicles', 'actors', 'removed', 'labels', 'pickups', 'gangZones', 'textDraws', 'checkpoints', 'mapIcons', 'spawns'];
+const KINDS = ['objects', 'vehicles', 'actors', 'removed', 'vegRemoved', 'labels', 'pickups', 'gangZones', 'textDraws', 'checkpoints', 'mapIcons', 'spawns'];
 const MAKERS = {
   objects: makeObject,
   vehicles: makeVehicle,
   actors: makeActor,
   removed: makeRemoved,
+  vegRemoved: makeVegRemoved,
   labels: makeLabel,
   pickups: makePickup,
   gangZones: makeGangZone,
@@ -882,6 +895,7 @@ export class Project {
     this.vehicles = [];
     this.actors = [];
     this.removed = [];
+    this.vegRemoved = [];
     this.labels = [];
     this.pickups = [];
     this.gangZones = [];
@@ -949,7 +963,7 @@ export class Project {
       app: 'SA Map Studio', format: 1, name: this.name, mode: this.mode, server: this.server, recordings: this.recordings, savedAt: new Date().toISOString(),
       pwnHeader: this.pwnHeader || '', rawPawn: this.rawPawn || '',
       camera: this.camera, lastSelection: this.lastSelection || [], cameras: this.cameras,
-      objects: this.objects, vehicles: this.vehicles, actors: this.actors, removed: this.removed,
+      objects: this.objects, vehicles: this.vehicles, actors: this.actors, removed: this.removed, vegRemoved: this.vegRemoved,
       labels: this.labels, pickups: this.pickups, gangZones: this.gangZones, textDraws: this.textDraws,
       checkpoints: this.checkpoints, mapIcons: this.mapIcons, spawns: this.spawns, doors: this.doors, world: this.world, customModels: this.customModels,
       retex: this.retex, handling: this.handling, drawDist: this.drawDist, weapons: this.weapons, installedAs: this.installedAs, modId: this.modId
