@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 // Project: created objects, vehicles and removed buildings, with undo/redo.
+import { modelsOfItems, modelRef, linkModels, followModels, followRetex, retexModel } from './ownModels.js';
 import { isVehicleModel } from './pwn.js';
 import { normalizeMaterial, encodePawnString } from './materials.js';
 import { updateRaceCheckpointsChain } from '../world/checkpoints.js';
@@ -7,10 +8,25 @@ import { t as tr } from '../ui/i18n.js';
 import { makeFx, tdfxPawn } from './tdfx.js';
 import { normalizeGate } from './gates.js';
 import { normalizeNpc } from './ompNpc.js';
+import { idMemory } from './idChange.js';
 
 let uidCounter = 1;
 let _globalOpSeq = 0;
 const newUid = () => 'o' + (Date.now().toString(36)) + (uidCounter++).toString(36);
+export const newGroupId = () => 'g' + (Date.now().toString(36)) + (uidCounter++).toString(36);
+
+// The group an object belongs to: a name, and for a repetition made by the editor (editor/builder.js) its kind and settings,
+// which piece of the base it copies (src) and which copy it is (n; 0 = the base piece itself)
+export function normalizeGroup(g) {
+  if (!g || typeof g.id !== 'string' || !/^[\w-]{1,40}$/.test(g.id)) return null;
+  const out = { id: g.id, name: String(g.name || '').slice(0, 60) };
+  if (g.gen && typeof g.gen.type === 'string') {
+    out.gen = { type: g.gen.type.slice(0, 20), params: g.gen.params && typeof g.gen.params === 'object' ? JSON.parse(JSON.stringify(g.gen.params)) : {} };
+    out.src = Math.max(0, g.src | 0);
+    out.n = Math.max(0, g.n | 0);
+  }
+  return out;
+}
 
 // Attachments in old projects that point to a parent that no longer exists (uid changed in an earlier
 // import): the parent is found again by position, since the attached object is stored where the offset
@@ -46,11 +62,22 @@ export function repairAttachments(objects, vehicles) {
 // pointed to the copy of the parent that came along, so merging the same project does not join everything under one parent.
 export function prepareImportItems(items) {
   repairAttachments(items.filter(i => i.kind === 'objects'), items.filter(i => i.kind === 'vehicles'));
-  const map = new Map();
+  return relinkItems(items);
+}
+
+// Each item gets a new uid and the links among them follow (what is attached, the vehicles of an open.mp NPC); links to
+// items that are not among them stay as they are
+export function relinkItems(items) {
+  const map = new Map(), groups = new Map();
   for (const it of items) {
     const fresh = newUid();
     if (it.uid) map.set(it.uid, fresh);
     it.uid = fresh;
+    // the groups that come along form groups of their own (merging the same project twice must not join both copies in one group)
+    if (it.group?.id) {
+      if (!groups.has(it.group.id)) groups.set(it.group.id, newGroupId());
+      it.group = { ...it.group, id: groups.get(it.group.id) };
+    }
   }
   for (const it of items) {
     if (it.attach?.to && map.has(it.attach.to)) it.attach = { ...it.attach, to: map.get(it.attach.to) };
@@ -69,6 +96,8 @@ export function makeObject(data) {
   return {
     uid: data.uid || newUid(),
     model: data.model | 0,
+    // what an item keeps when its id is changed: the id and the look from before, and what the present id cannot take (see idChange.js)
+    ...idMemory('objects', data),
     x: +data.x || 0, y: +data.y || 0, z: +data.z || 0,
     rx: +data.rx || 0, ry: +data.ry || 0, rz: +data.rz || 0,
     world: data.world ?? -1, interior: data.interior ?? -1,
@@ -93,6 +122,7 @@ export function makeObject(data) {
       targetRz: data.move.targetRz !== undefined ? +data.move.targetRz : -1000,
     } : null,
     gate: data.gate ? normalizeGate(data.gate, data) : null,
+    group: normalizeGroup(data.group),
     attach: data.attach ? {
       to: data.attach.to || '',
       type: data.attach.type || 'object',
@@ -117,6 +147,7 @@ export function makeVehicle(data) {
     projectId: data.projectId || '',
     raw: data.raw ? { ...data.raw } : null,
     components: Array.isArray(data.components) ? [...data.components] : [],
+    ...idMemory('vehicles', data),
     // Singleplayer (they need the CLEO in the game): cannot be destroyed / only the player can get in
     indestructible: !!data.indestructible, npcLock: !!data.npcLock,
     spRespawn: Math.max(1, Math.min(3600, +data.spRespawn || 30)), // seconds to come back at its place after being destroyed
@@ -133,6 +164,7 @@ export function makeActor(data) {
   return {
     uid: data.uid || newUid(),
     skin: data.skin !== undefined ? (data.skin | 0) : (data.model | 0 || 0),
+    ...idMemory('actors', data),
     x: +data.x || 0, y: +data.y || 0, z: +data.z || 0, rz: +data.rz || 0,
     world: data.world ?? -1,
     invulnerable: data.invulnerable ?? true,
@@ -197,13 +229,45 @@ export function makeWorld(data) {
   return { spawn: null, weather: Math.max(-1, Math.min(45, n(d.weather, -1) | 0)), hour: Math.max(-1, Math.min(23, n(d.hour, -1) | 0)), minute: Math.max(0, Math.min(59, n(d.minute, 0) | 0)) };
 }
 
-// A model imported from files (Singleplayer): its id in the game's range, the folder of its files on the server and their names
+// The name of a Multiplayer model's files on the server (letters, digits and _, with its AddSimpleModel id)
+export const mpFileName = (m) => `${String(m.label || 'model').toLowerCase().replace(/[^a-z0-9_]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 16) || 'model'}_${Math.abs(m.mpId)}`;
+// The base model of a new Multiplayer model: a SA-MP plane made for writing, see-through for whoever does not load the model
+export const DEFAULT_BASE_ID = 19477;
+// (on the server each model has a folder with its name)
+export const addSimpleModelLine = (m) => { const n = mpFileName(m); return `AddSimpleModel(${m.world ?? -1}, ${m.baseId || DEFAULT_BASE_ID}, ${m.mpId}, "${n}/${n}.dff", "${n}/${n}.txd");`; };
+// The own models the editor knows: the catalog (projects/models) and, one for each code, every model of the open projects, of the
+// catalog and of the prefabs. ui/customModels.js keeps the lists as the folders are and says which ids nothing else uses.
+export const modelLibrary = {
+  models: [], catalog: [],
+  freeId: (taken) => { let id = 18630; while (taken.has(id)) id--; return id; },
+  freeMpId: (taken) => { let id = -1000; while (taken.has(id)) id--; return id; },
+};
+// The id an own model has in the game: a removed one has no files to send, so its base model takes its place
+export const mpModelId = (m) => (m.missing ? m.baseId : m.mpId);
+// The own models that an object, a pickup, a texture or a TextDraw ("mdl-<id>:<texture>") of a Multiplayer project uses
+export function mpModelsInUse(project) {
+  const used = new Set(), sprites = new Set();
+  for (const o of project.objects || []) { used.add(o.model); for (const mt of o.materials || []) used.add(mt.model); }
+  for (const o of project.pickups || []) used.add(o.model);
+  for (const td of project.textDraws || []) { const s = /^mdl-(\d+):/i.exec(String(td.text || '')); if (s) sprites.add(-s[1]); }
+  return (project.customModels || []).filter(m => m.mpId && !m.missing && (used.has(m.id) || sprites.has(m.mpId)));
+}
+
+// An own model as the editor uses it: its id in the game's range, its code (asset) and the files it has, named by what is in
+// them (so a changed file is read again). place: where this one is ("p" the project, "c" the catalog, "f" the prefabs); family: the
+// model it is a version of; missing: the project uses it and it is nowhere anymore
 export function makeCustomModel(data) {
   return {
     uid: data.uid || newUid(),
     id: data.id | 0, asset: String(data.asset || ''), label: String(data.label || 'Modelo'),
     dff: String(data.dff || ''), txd: String(data.txd || ''), col: String(data.col || ''),
     drawDist: Math.max(20, +data.drawDist || 300),
+    // Multiplayer (AddSimpleModel): its id (-1000 down), the model shown to whoever does not load it, the virtual world
+    mpId: Math.min(0, data.mpId | 0), baseId: Math.max(0, data.baseId | 0) || DEFAULT_BASE_ID, world: Number.isFinite(+data.world) ? Math.max(-1, data.world | 0) : -1,
+    kind: data.kind === 'picture' ? 'picture' : 'model',
+    textures: Array.isArray(data.textures) ? data.textures.map(s => String(s).slice(0, 31)).slice(0, 64) : [],
+    family: String(data.family || data.asset || ''), place: data.place || '',
+    ...(data.missing ? { missing: true } : {}),
   };
 }
 
@@ -303,6 +367,7 @@ export function makePickup(data) {
   return {
     uid: data.uid || newUid(),
     model: data.model !== undefined ? (data.model | 0) : 1240,
+    ...idMemory('pickups', data),
     type: data.type !== undefined ? (data.type | 0) : 1,
     x: +data.x || 0, y: +data.y || 0, z: +data.z || 0,
     world: data.world !== undefined ? (data.world | 0) : 0,
@@ -793,6 +858,12 @@ export function makeCheckpoint(data) {
   };
 }
 
+// Singleplayer has no race checkpoint: one that comes from Multiplayer (a prefab, an import, a copy) becomes a normal one there
+function spCheckpoint(p, o) {
+  if (p.mode === 'sp' && o?.isRace) { o.cpKind = 'normal'; o.isRace = false; }
+  return o;
+}
+
 // Map icon slots (SetPlayerMapIcon takes 0 to 99 per player, and an icon in a used slot replaces the other one): each icon
 // gets its own. keep: the icons whose slot stays as it is (those already in the project); without it, the first icon of each
 // slot keeps it. The others keep theirs when it is free, or take the first free one. Past 100 icons the slots repeat
@@ -850,10 +921,10 @@ export function makeMapIcon(data) {
   };
 }
 
-const EXTRAS = ['doors', 'world', 'retex', 'handling', 'weapons', 'drawDist', 'customModels'];
+const EXTRAS = ['doors', 'world', 'retex', 'handling', 'weapons', 'drawDist'];
 const EXTRA_LABELS = {
   doors: 'Alterar entradas e saídas', world: 'Alterar o mundo', retex: 'Alterar texturas trocadas', handling: 'Alterar o handling',
-  weapons: 'Alterar armas', drawDist: 'Alterar distância de visão', customModels: 'Alterar modelos próprios',
+  weapons: 'Alterar armas', drawDist: 'Alterar distância de visão',
 };
 const KINDS = ['objects', 'vehicles', 'actors', 'removed', 'labels', 'pickups', 'gangZones', 'textDraws', 'checkpoints', 'mapIcons', 'spawns'];
 const MAKERS = {
@@ -891,7 +962,8 @@ export class Project {
     this.spawns = [];
     this.doors = [];
     this.world = makeWorld(null);
-    this.customModels = [];
+    this.ownModels = [];  // the project's copies of the own models its map uses (projects/<mode>/<project>/models)
+    this.lostModels = []; // own models the project uses that are nowhere anymore
     this.retex = [];     // textures replaced in the whole map (Singleplayer)
     this.handling = {};  // vehicle name -> its changed handling values
     this.drawDist = {};  // model id -> view distance
@@ -903,6 +975,8 @@ export class Project {
     this.camera = null;
     this.lastSelection = [];   // items selected at the last save (to resume where it left off)
     this.cameras = emptyCameras();
+    this.fileRev = '';    // the version of its file the editor knows, and what went into it (ui/projects.js)
+    this.savedText = '';
     this.undoStack = [];
     this.redoStack = [];
     this.listeners = new Set();
@@ -910,25 +984,27 @@ export class Project {
     this._extras = this.snapshotExtras();
   }
 
-  static fromJSON(data) {
+  static fromJSON(data, ownModels = []) {
     const p = new Project(data.name || 'Meu mapa');
+    p.ownModels = ownModels;
     p.mode = data.mode === 'sp' ? 'sp' : 'mp';
     p.server = data.server === 'samp' ? 'samp' : 'omp';
     p.recordings = {};
     for (const [k, v] of Object.entries(data.recordings || {})) if (/^[\w\-.]{1,31}$/.test(k) && typeof v === 'string') p.recordings[k] = v;
     p.doors = (data.doors || []).map(makeDoor);
     p.world = makeWorld(data.world);
-    p.customModels = (data.customModels || []).map(makeCustomModel);
     p.retex = (data.retex || []).filter(r => r && r.txd && r.name && r.srcTxd && r.srcName).map(r => ({ txd: String(r.txd), name: String(r.name), srcTxd: String(r.srcTxd), srcName: String(r.srcName) }));
     p.handling = {};
     for (const [k, v] of Object.entries(data.handling || {})) if (Array.isArray(v) && v.length === 35) p.handling[k] = v.map(String);
     p.installedAs = String(data.installedAs || '');
+    p.example = String(data.example || '');     // the id of the example project of its mode (see update_examples in serve.py)
     p.modId = MOD_ID_RE.test(data.modId || '') ? data.modId : ''; // old projects get one at the next install
     p.weapons = {};
     for (const [k, v] of Object.entries(data.weapons || {})) if (Array.isArray(v) && v.length >= 8) p.weapons[k] = v.map(String);
     p.drawDist = {};
     for (const [k, v] of Object.entries(data.drawDist || {})) if (Number.isFinite(+v) && +v >= 20) p.drawDist[k] = +v;
     for (const k of KINDS) p[k] = (data[k] || []).map(MAKERS[k]);
+    for (const cp of p.checkpoints) spCheckpoint(p, cp);
     repairAttachments(p.objects, p.vehicles);
     fixMapIconSlots(p.mapIcons); // old projects: every icon was in slot 0
     // The spawn point used to be a setting of the world
@@ -940,8 +1016,54 @@ export class Project {
     p.cameras = normalizeCameras(data.cameras);
     p.pwnHeader = data.pwnHeader || '';
     p.rawPawn = data.rawPawn || '';
-    p._extras = p.snapshotExtras();
+    p.linkModels(data.customModels);
     return p;
+  }
+
+  // The own models there are for this project: its copies come before the same model in other places
+  get knownModels() {
+    if (!this.ownModels.length) return modelLibrary.models;
+    const own = new Set(this.ownModels.map(m => m.asset));
+    return [...this.ownModels, ...modelLibrary.models.filter(m => !own.has(m.asset))];
+  }
+  // ...and the ones it uses that are nowhere anymore
+  get customModels() { return this.lostModels.length ? [...this.knownModels, ...this.lostModels] : this.knownModels; }
+
+  // The own models the project uses (what is saved of them with it)
+  usedModels() {
+    return modelsOfItems(this.customModels, [...this.objects, ...this.pickups, ...this.textDraws, ...this.retex.map(r => ({ model: retexModel(r) })), ...Object.keys(this.drawDist).map(k => ({ model: +k }))]);
+  }
+
+  // The own models got other ids (a copy that is changed is another model): the items, the undo history and what is kept by the id
+  // of a model follow them. This is not a step of the history
+  remapModels(ids, mps = new Map()) {
+    const res = { ids, mps }, kinds = ['objects', 'pickups', 'textDraws'];
+    const dist = (d) => Object.fromEntries(Object.entries(d || {}).map(([k, v]) => [ids.get(+k) ?? k, v]));
+    followModels(kinds.flatMap(k => this[k]), res);
+    followRetex(this.retex, res);
+    this.drawDist = dist(this.drawDist);
+    for (const op of [...this.undoStack, ...this.redoStack]) {
+      followModels([...op.before, ...op.after].filter(s => s.data && kinds.includes(s.kind)).map(s => s.data), res);
+      for (const k of op.extras ? ['before', 'after'] : []) {
+        const d = JSON.parse(op.extras[k]);
+        followRetex(d.retex, res);
+        op.extras[k] = JSON.stringify({ ...d, drawDist: dist(d.drawDist) });
+      }
+    }
+    this._extras = this.snapshotExtras();
+    this.emit({ type: 'models', uids: [] });
+  }
+
+  // Looks for the models the project names; its items take the ids they have here
+  linkModels(refs) {
+    const here = this.knownModels, res = linkModels(refs, this.lostModels, here);
+    this.lostModels = res.lost.filter(m => !here.some(x => x.asset === m.asset));
+    if ([...res.ids, ...res.mps].some(([a, b]) => a !== b)) {
+      followModels([...this.objects, ...this.pickups, ...this.textDraws], res);
+      followRetex(this.retex, res);
+      this.drawDist = Object.fromEntries(Object.entries(this.drawDist).map(([k, v]) => [res.ids.get(+k) ?? k, v]));
+    }
+    this._extras = this.snapshotExtras();
   }
 
   toJSON() {
@@ -951,8 +1073,8 @@ export class Project {
       camera: this.camera, lastSelection: this.lastSelection || [], cameras: this.cameras,
       objects: this.objects, vehicles: this.vehicles, actors: this.actors, removed: this.removed,
       labels: this.labels, pickups: this.pickups, gangZones: this.gangZones, textDraws: this.textDraws,
-      checkpoints: this.checkpoints, mapIcons: this.mapIcons, spawns: this.spawns, doors: this.doors, world: this.world, customModels: this.customModels,
-      retex: this.retex, handling: this.handling, drawDist: this.drawDist, weapons: this.weapons, installedAs: this.installedAs, modId: this.modId
+      checkpoints: this.checkpoints, mapIcons: this.mapIcons, spawns: this.spawns, doors: this.doors, world: this.world, customModels: this.usedModels().map(modelRef),
+      retex: this.retex, handling: this.handling, drawDist: this.drawDist, weapons: this.weapons, installedAs: this.installedAs, modId: this.modId, ...(this.example ? { example: this.example } : {})
     };
   }
 
@@ -984,7 +1106,6 @@ export class Project {
     const d = JSON.parse(json);
     this.doors = (d.doors || []).map(makeDoor);
     this.world = makeWorld(d.world);
-    this.customModels = (d.customModels || []).map(makeCustomModel);
     this.retex = d.retex || [];
     this.handling = d.handling || {};
     this.drawDist = d.drawDist || {};
@@ -1093,7 +1214,7 @@ export class Project {
       const icons = new Set(this.mapIcons);
       for (const it of items) {
         const k = MAKERS[it.kind] ? it.kind : 'objects';
-        const obj = MAKERS[k](it);
+        const obj = spCheckpoint(this, MAKERS[k](it));
         this[k].push(obj);
         uids.push(obj.uid);
       }
@@ -1164,7 +1285,7 @@ export class Project {
     if (!this.fitNpcs([data || {}], [], kind).length) return null;
     this.transact(label, [], () => {
       const maker = MAKERS[kind] || makeObject;
-      created = maker(data || {});
+      created = spCheckpoint(this, maker(data || {}));
       if (!this[kind]) this[kind] = [];
       const icons = new Set(this.mapIcons);
       this[kind].push(created);
@@ -1199,7 +1320,7 @@ export class Project {
         if (!it) continue;
         const k = it.kind || kind;
         if (k && MAKERS[k]) {
-          const obj = MAKERS[k](it);
+          const obj = spCheckpoint(this, MAKERS[k](it));
           if (!this[k]) this[k] = [];
           this[k].push(obj);
           uids.push(obj.uid);

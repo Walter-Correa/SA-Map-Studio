@@ -203,9 +203,11 @@ function bindPointDrag() {
     dom.setPointerCapture?.(e.pointerId);
     rebuild();
   }, true);
+  let dotHand = false;      // only touch the cursor when it goes on or off a dot, so other tools can show their own
   dom.addEventListener('pointermove', (e) => {
     if (!drag) {
-      dom.style.cursor = dots.length && pickDot(e) ? 'grab' : '';
+      const over = !!(dots.length && pickDot(e));
+      if (over !== dotHand) { dotHand = over; dom.style.cursor = over ? 'grab' : ''; }
       return;
     }
     stop(e);
@@ -221,7 +223,7 @@ function bindPointDrag() {
     stop(e);
     const { uid, i, pos } = drag;
     drag = null;
-    dom.style.cursor = '';
+    dom.style.cursor = ''; dotHand = false;
     if (pos) {
       app.project.updateItems('Mover ponto do NPC', [uid], (o) => { const q = o.npc?.points[i]; if (q) Object.assign(q, pos); });
     }

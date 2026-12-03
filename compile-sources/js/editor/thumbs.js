@@ -5,6 +5,10 @@
 //   and saved to disk, so it is only generated once.
 // - "Preparar todas" generates the missing ones in the background, little by little.
 import * as THREE from 'three';
+import { particleKind } from '../world/particlePreview.js';
+import { writingGhost, freeModelParts } from '../world/models.js';
+import { isWritingObject } from '../world/categories.js';
+import { effectFiles, stillEffects } from '../world/objectEffects.js';
 
 const SIZE = 192;                    // drawn big and anti-aliased: shown at 72 px they stay sharp
 const COLS = 4, ROWS = 4;            // batch of up to 16 thumbnails per read
@@ -35,18 +39,65 @@ export class Thumbnails extends EventTarget {
     this.batches = 0;
   }
 
-  // Thumbnails of the project's own models are kept in memory only (their ids are not the game's, so they must not be saved)
+  // Thumbnails of the own models are kept in memory only (their ids are not the game's, so they must not be saved)
   custom = new Map();
   isCustom = () => false;
+  drawing = new Set();        // ids of the batch being drawn
+  again = new Set();          // of these, the ones whose model changed meanwhile: drawn once more
+  keep = new Set();           // ids whose model stays in memory after its thumbnail (the panel is about to show them)
+  canRelease(id) { return !this.keep.has(id) && (this.releasable ? this.releasable(id) : true); }
+
+  // The files of an own model changed: what was drawn of it is dropped
+  forget(id) {
+    const u = this.custom.get(id);
+    if (u) URL.revokeObjectURL(u);
+    this.custom.delete(id);
+    this.failed.delete(id);
+    if (this.drawing.has(id)) this.again.add(id);
+  }
 
   async loadIndex() {
     try {
       const data = await (await fetch('/api/thumbs/index')).json();
       for (const id of data.obj || []) this.have.add(id);
       for (const id of data.stale || []) this.stale.add(id);
+      // Effects drawn before with a marker (or with their name) are drawn again once, as old thumbnails
+      const fixed = this.fxFixed();
+      for (const id of [...this.have]) if (!fixed.has(id) && (this.isFx(id) || isWritingObject(id))) { this.have.delete(id); this.stale.add(id); }
       return data;
     } catch { return { obj: [], tex: [] }; }
   }
+
+  isFx(id) { const d = this.models?.gd?.models?.get(id); return !!d && !['cars', 'peds', 'weap'].includes(d.type) && !!particleKind(d.model); }
+  fxFixed() { try { return new Set(JSON.parse(localStorage.getItem('samap.fxThumbs3') || '[]')); } catch { return new Set(); } }
+  markFx(id) {
+    if (!this.isFx(id) && !isWritingObject(id)) return;
+    const s = this.fxFixed(); s.add(id);
+    try { localStorage.setItem('samap.fxThumbs3', JSON.stringify([...s])); } catch { /* no storage */ }
+  }
+  // Parts made only for the 3D map (an effect's box and name) stay out of the pictures; parts made only for the
+  // pictures (the still cloud of an effect) are shown
+  static hideMapOnly(obj) { obj.traverse(o => { if (o.userData.mapOnly) o.visible = false; else if (o.userData.thumbOnly) o.visible = true; }); }
+  // An emitter of particles is drawn with its effect as the game makes it, when the files of the game are known: its still
+  // cloud gives way. The particles face the camera, so they are measured with it already turned the way of the picture
+  stillEffect(id, obj, files) {
+    if (!files) return null;
+    const cloud = [];
+    obj.traverse(o => { if (o.userData.thumbOnly) cloud.push(o); });
+    if (!cloud.length) return null;
+    const fx = stillEffects(files, this.models.effects.get(id));
+    if (!fx) return null;
+    this.camera.position.set(0.75, -1.0, 0.65).normalize().multiplyScalar(30);
+    this.camera.up.set(0, 0, 1);
+    this.camera.lookAt(0, 0, 0);
+    this.camera.updateMatrixWorld();
+    const box = fx.draw(this.camera).clone();
+    if (box.isEmpty()) return null;
+    for (const o of cloud) o.visible = false;
+    return { fx, box };
+  }
+  // the particles, turned to the camera once it is in its place
+  showStill(still) { this.camera.updateMatrixWorld(); still.fx.draw(this.camera); this.scene.add(still.fx.mesh); }
 
   url(id) {
     if ((id === 0 || id === '0') && this.have.has(0)) return '/thumbs/obj/0.webp?v=4';
@@ -101,17 +152,21 @@ export class Thumbnails extends EventTarget {
         // Loads the batch models in parallel (in the worker group)
         const loaded = new Set(batch.filter(id => this.models.ready.has(id)));
         const timeout = () => new Promise(r => setTimeout(() => r(null), 20000));
+        this.drawing = new Set(batch);
         const templates = await Promise.all(batch.map(id => Promise.race([this.models.getModel(id).catch(() => null), timeout()])));
-        const results = await this.renderBatch(batch, templates);
+        // a batch that fails leaves its ids without a thumbnail; the ones after it are still drawn
+        const results = await this.renderBatch(batch, templates).catch((err) => { console.warn('Miniaturas', err); return []; });
         for (let i = 0; i < batch.length; i++) {
           const id = batch[i];
-          const blob = results[i] ? await results[i] : null;
+          const blob = results[i] ? await results[i].catch(() => null) : null;
+          this.drawing.delete(id);
+          if (this.again.delete(id)) { if (this.waiting.has(id)) this.queue.push(id); continue; }
           if (blob && this.isCustom(id)) {
             this.custom.set(id, URL.createObjectURL(blob));
           } else if (blob) {
             try {
               const res = await fetch(`/api/thumbs/obj/${id}`, { method: 'POST', body: blob });
-              if (res.ok) { this.have.add(id); this.stale.delete(id); }
+              if (res.ok) { this.have.add(id); this.stale.delete(id); this.markFx(id); }
             } catch (_) {}
           }
           if (!this.have.has(id) && !this.custom.has(id)) this.failed.add(id);
@@ -119,8 +174,7 @@ export class Thumbnails extends EventTarget {
           if (this.background.ids?.delete(id)) { this.background.done++; this.dispatchEvent(new Event('progress')); }
           this.finish(id, diskUrl);
           // Models loaded only for the thumbnail leave memory immediately
-          const canRelease = this.releasable ? this.releasable(id) : true;
-          if (!loaded.has(id) && canRelease) this.releaseModel(id);
+          if (!loaded.has(id) && this.canRelease(id)) this.releaseModel(id);
         }
         // Immediately frees textures to keep RAM/VRAM usage minimal
         this.models.releaseTxds?.();
@@ -129,6 +183,7 @@ export class Thumbnails extends EventTarget {
       }
     } finally {
       this.busy = false;
+      this.drawing.clear();
     }
     if (this.background.running && !this.background.ids.size) this.stopBackground(true);
   }
@@ -140,20 +195,19 @@ export class Thumbnails extends EventTarget {
     if (this.busy) return null;
     this.busy = true;
     const wasReady = this.models.ready.has(id);
-    let tg = null, obj = null;
+    let tg = null, obj = null, still = null;
+    const r = this.renderer, prev = r.getRenderTarget(), prevClear = r.getClearColor(new THREE.Color()), prevAlpha = r.getClearAlpha();
     try {
       const timeout = new Promise(r => setTimeout(() => r(null), 8000));
       const t = await Promise.race([this.models.getModel(id).catch(() => null), timeout]);
       if (!t) return null;
-      const r = this.renderer;
-      const prev = r.getRenderTarget();
-      const prevClear = new THREE.Color();
-      r.getClearColor(prevClear);
-      const prevAlpha = r.getClearAlpha();
       tg = new THREE.WebGLRenderTarget(size, size, { samples: 4, depthBuffer: true });
-      obj = this.models.instantiate(id);
+      obj = this.models.instantiate(id, true);
+      Thumbnails.hideMapOnly(obj);
+      if (isWritingObject(id)) writingGhost(obj, true);
       this.scene.add(obj);
-      const box = obj.userData.box || new THREE.Box3().setFromObject(obj);
+      still = this.stillEffect(id, obj, await effectFiles(this.models));
+      const box = still?.box || obj.userData.thumbBox || obj.userData.box || new THREE.Box3().setFromObject(obj);
       const center = box.getCenter(new THREE.Vector3());
       const radius = Math.max(0.3, box.getBoundingSphere(new THREE.Sphere()).radius);
       const dist = radius / Math.sin((this.camera.fov / 2) * Math.PI / 180) * 1.05;
@@ -168,10 +222,8 @@ export class Thumbnails extends EventTarget {
       r.setRenderTarget(tg);
       r.setClearColor(0x000000, 0);
       r.clear();
+      if (still) this.showStill(still);
       r.render(this.scene, this.camera);
-      this.scene.remove(obj);
-      r.setRenderTarget(prev);
-      r.setClearColor(prevClear, prevAlpha);
       const px = new Uint8Array(size * size * 4);
       r.readRenderTargetPixels(tg, 0, 0, size, size, px);
       const canvas = Object.assign(document.createElement('canvas'), { width: size, height: size });
@@ -188,9 +240,12 @@ export class Thumbnails extends EventTarget {
       return blob ? URL.createObjectURL(blob) : null;
     } catch { return null; }
     finally {
-      if (obj) obj.traverse(o => { if (o.isMesh) { o.geometry = null; o.material = null; } });
+      r.setRenderTarget(prev);                                // whatever happens, the map goes on being drawn on the screen
+      r.setClearColor(prevClear, prevAlpha);
+      if (still) this.scene.remove(still.fx.mesh);
+      if (obj) { this.scene.remove(obj); obj.traverse(o => { if (o.isMesh) { o.geometry = null; o.material = null; } }); }
       if (tg) tg.dispose();
-      if (!wasReady && (this.releasable ? this.releasable(id) : true)) this.releaseModel(id);
+      if (!wasReady && this.canRelease(id)) this.releaseModel(id);
       this.busy = false;
       if (this.queue.length) this.pump();
     }
@@ -203,16 +258,14 @@ export class Thumbnails extends EventTarget {
   }
 
   releaseModel(id) {
-    const t = this.models.ready.get(id);
-    if (t) {
-      t.traverse(o => { if (o.isMesh && o.geometry) o.geometry.dispose(); });
-    }
+    freeModelParts(this.models.ready.get(id));                     // (with the markers of the effects, made for the model alone)
     this.models.ready.delete(id);
     this.models.models.delete(id);
   }
 
   // Draws up to 16 models on a single texture and reads the pixels once (without freezing the screen)
   async renderBatch(ids, templates) {
+    const files = await effectFiles(this.models);
     const r = this.renderer;
     const prev = r.getRenderTarget();
     const tg = this.target;
@@ -221,18 +274,21 @@ export class Thumbnails extends EventTarget {
     const prevClear = new THREE.Color();
     r.getClearColor(prevClear);
     const prevAlpha = r.getClearAlpha();
-    ids.forEach((id, i) => {
-      const t = templates[i];
+    const draw = (id, i) => {
       const col = i % COLS, row = Math.floor(i / COLS);
       // On a render target three.js uses the target's own viewport/scissor
       tg.viewport.set(col * SIZE, row * SIZE, SIZE, SIZE);
       tg.scissor.set(col * SIZE, row * SIZE, SIZE, SIZE);
       r.setRenderTarget(tg);
       r.setClearColor(0x000000, 0);
-      if (!t) { r.clear(); drawn.push(false); return; }
-      const obj = this.models.instantiate(id);
+      // a model may have left memory since it was asked for (the files of an own model changed)
+      const obj = templates[i] ? this.models.instantiate(id, true) : null;
+      if (!obj) { r.clear(); return false; }
+      Thumbnails.hideMapOnly(obj);
+      if (isWritingObject(id)) writingGhost(obj, true);
       this.scene.add(obj);
-      const box = obj.userData.box || new THREE.Box3().setFromObject(obj);
+      const still = this.stillEffect(id, obj, files);
+      const box = still?.box || obj.userData.thumbBox || obj.userData.box || new THREE.Box3().setFromObject(obj);
       const center = box.getCenter(new THREE.Vector3());
       const radius = Math.max(0.3, box.getBoundingSphere(new THREE.Sphere()).radius);
       const dist = radius / Math.sin((this.camera.fov / 2) * Math.PI / 180) * 1.05;
@@ -246,7 +302,9 @@ export class Thumbnails extends EventTarget {
       this.camera.up.set(0, 0, 1);
       this.camera.lookAt(center);
       this.camera.updateProjectionMatrix();
+      if (still) this.showStill(still);
       r.render(this.scene, this.camera);
+      if (still) this.scene.remove(still.fx.mesh);
       this.scene.remove(obj);
       obj.traverse(o => {
         if (o.isMesh) {
@@ -254,10 +312,19 @@ export class Thumbnails extends EventTarget {
           o.material = null;
         }
       });
-      drawn.push(true);
-    });
-    r.setRenderTarget(prev);
-    r.setClearColor(prevClear, prevAlpha);
+      return true;
+    };
+    // whatever happens, the map goes on being drawn on the screen: an error here left the renderer on this target, and the
+    // map stood still until the editor was opened again
+    try {
+      ids.forEach((id, i) => {
+        try { drawn.push(draw(id, i)); } catch (err) { console.warn('Miniatura', id, err); drawn.push(false); }
+      });
+    } finally {
+      for (const o of [...this.scene.children]) if (!o.isLight) this.scene.remove(o);
+      r.setRenderTarget(prev);
+      r.setClearColor(prevClear, prevAlpha);
+    }
     try { await r.readRenderTargetPixelsAsync(tg, 0, 0, SIZE * COLS, SIZE * ROWS, this.pixels); }
     catch { r.readRenderTargetPixels(tg, 0, 0, SIZE * COLS, SIZE * ROWS, this.pixels); }
     const W = SIZE * COLS;

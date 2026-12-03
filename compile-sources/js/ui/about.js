@@ -2,12 +2,34 @@
 // "Novidades e documentação": version history, all the editor's features,
 // date and time of the last build and the license.
 import { app, $, esc } from './common.js';
-import { getUpdate, updateDownloadUrl } from './updateCheck.js';
+import { getUpdate, updateDownloadUrl, openUpdateDialog } from './updateCheck.js';
 
 export const AUTHORS = 'Walter_Correa and Rafael_Hurley';
 
 // Update History: everything in this dialog is English and never translated (no keys in the language files)
 const CHANGELOG = [
+  {
+    version: '4.4.0', date: '04/12/2026', items: [
+      'Editing tools: a free-hand selection loop, a tape measure (M) with the length, slope and heading of each part, a turning point for the selection (P), a button that turns an item to face the other way, negative angles in the rotation fields and a way to pull apart objects whose faces share a plane.',
+      'Build panel: pieces laid on a route clicked on the map (curve, straight lines, roads or sidewalks) with an automatic fit, and copies of the selection as a line, grid, ring, stairs or spiral with a live preview. Each result is a group that can be changed later.',
+      'Groups and prefabs: objects can be grouped, and prefabs keep any set of items (with their attachments, NPC vehicles and own models) for every project and both modes. They are placed with the mouse, can be made from Pawn code and are edited item by item.',
+      'Textures tab: a live preview on the selected parts, a brush (Alt + click takes a texture), the txd:name search, My pictures and, in Multiplayer, a texture for every object of the same model.',
+      'Catalog: the txd:name and tex:name searches, a size filter, three thumbnail sizes, the Objects for writing category (19475 to 19483) and a Similar in the catalog button.',
+      'Own models in Multiplayer: game .dff/.txd files, 3D models (.obj, .gltf, .glb, binary .fbx) and pictures become AddSimpleModel models on a chosen base model, with the DFF, TXD and collision made by the editor. Pictures become signs or textures (also in TextDraws), and the export and the test server carry the files. Singleplayer projects take them too.',
+      'Own model library: one catalog for every project (projects/models) and a copy in each project, so a change never reaches another map. Folders changed by hand show in the editor, removed models go to the Recycle Bin and the Models window has its own undo and redo.',
+      'Projects: an open project changed, renamed or deleted outside the editor is noticed and never overwritten without asking, a failed save goes to Logs and Diagnostics, files are saved indented, and each version adds its own example project (Example Project v4.4.0).',
+      'Update now: the editor downloads a new release, checks its SHA-256 and installs it by itself.',
+      'Interface: the Update History opens once after an update, the top bar can be arranged (View, Arrange the top bar), the inspector shows the model size, arrows or a typed ID change the ID of an item keeping its changes (and go back to the original), one card shows the project name and its save state, and RGBA colors are read as ARGB.',
+      'Test window: the SA-MP client is chosen in one list, with six samp.dll versions built in (0.3.7-R1 to 0.3.DL-R1), without changing the GTA folder or asking for administrator, and with a warning when the client cannot show own models or many TextDraws.',
+      'Objects move as in the game (View, Show the animations of the objects): animated parts, sliding textures and the lights of the models at their hours, traffic lights included.',
+      'Particle effects are drawn from the game effects file, in their real place, size and colour, in the map, the catalog pictures and the preview.',
+      'Attached objects: a line to what they are attached to (View, Show the links of the attached objects), rotation with the gizmo and smooth movement with a vehicle.',
+      'Gates and doors: one key per trigger (on foot, in a vehicle or both), typed or read with Press a key and exported as the SA-MP constant. The horn is no longer a trigger of its own.',
+      'open.mp NPCs: a chase limit, the way back by sidewalks and roads at their own pace, standing NPCs that fight back and turn back to their place, and getting in and out of vehicles with the animation of the game, without plugins.',
+      'The executable is about 10% smaller (LZMA), even with the built-in SA-MP clients.',
+      'Fixes: pointer hidden with Shift, inspector jumping on ID changes, empty map after deleting a project, rotation arrows, grid snapping start, pickup names (1318, 19902), a final line break in object texts, god mode turning vehicles in loops, the CLEO+ link, Singleplayer colours and checkpoints, the vehicle panel Pawn line, the Go to search and untranslated texts.',
+    ],
+  },
   {
     version: '4.3.0', date: '17/11/2026', items: [
       'open.mp NPCs: in a Multiplayer project for open.mp, any actor can become a NPC controlled by the server with the official NPC component (NPC_* natives, no plugins). It has every property (name, skin, health, armour, invulnerable, interior, world, fighting style, special action, animation, weapon with ammunition, clip, accuracy, shoot and reload times and skill, respawn, damage taken and the reaction to damage: nothing, fight back or flee), how it fights hand to hand and with a gun, colour, radar icon and chat bubble. SA-MP projects show the option locked.',
@@ -613,9 +635,28 @@ export function setupAbout() {
     render();
     dlg.showModal();
   };
+  dlg.addEventListener('click', (e) => { if (e.target.closest('[data-act="self-update"]')) { dlg.close(); openUpdateDialog(); } });
 }
 
-function render() {
+const verNum = (v) => String(v || '0').split('.').map(n => parseInt(n, 10) || 0);
+const newerThan = (a, b) => { const x = verNum(a), y = verNum(b); for (let i = 0; i < Math.max(x.length, y.length); i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); } return false; };
+
+// After the editor was updated, the history opens by itself once, with the versions since the one used before
+export async function showNewsAfterUpdate() {
+  let cfg;
+  try { cfg = await (await fetch('/api/config', { cache: 'no-store' })).json(); } catch { return; }
+  app.cfg = { ...app.cfg, ...cfg };
+  // '?': this computer used a version that did not write which one it was (4.3.0 or older)
+  const unknown = cfg.seenVersion === '?', seen = unknown ? '4.3.0' : cfg.seenVersion, cur = cfg.version;
+  const mark = () => fetch('/api/seen_version', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }).catch(() => {});
+  if (!cur || seen === cur) return;
+  if (!seen || !newerThan(cur, seen) || document.querySelector('dialog[open]')) { mark(); return; }
+  render(seen, unknown);
+  $('#dlgAbout').showModal();
+  mark();
+}
+
+function render(since = '', unknown = false) {
   const cfg = app.cfg || {};
   const build = cfg.build || {};
   const compileTime = build.builtAt || '14/10/2026 09:30:00';   // (only the line under the title: each version keeps its own release date)
@@ -628,8 +669,9 @@ function render() {
         <div class="about-sub">${when}</div></div>
     </div>
     ${updateBanner(cfg.version || CHANGELOG[0].version)}
+    ${since ? `<div class="news-banner"><b>${unknown ? `Updated to ${esc(cfg.version || CHANGELOG[0].version)}` : `Updated from ${esc(since)} to ${esc(cfg.version || CHANGELOG[0].version)}`}</b><span>What changed is marked below.</span></div>` : ''}
     <section><h3>Version history</h3>
-      ${CHANGELOG.map(v => `<div class="cl-version"><div class="cl-head"><b>${esc(v.version)}</b><span>${esc(v.date)}</span></div>
+      ${CHANGELOG.map(v => `<div class="cl-version${since && newerThan(v.version, since) ? ' cl-new' : ''}"><div class="cl-head"><b>${esc(v.version)}</b><span>${esc(v.date)}</span></div>
         <ul>${v.items.map(i => `<li>${esc(i)}</li>`).join('')}</ul></div>`).join('')}
     </section>`;
   $('#aboutFoot').textContent = `© ${year} ${AUTHORS} · Mozilla Public License 2.0`;
@@ -643,6 +685,7 @@ function updateBanner(current) {
   return `<div class="update-banner">
       <div class="ub-icon" aria-hidden="true">!</div>
       <div class="ub-text"><b>New version ${esc(u.version)} available</b><span>You are using ${esc(current)}${when}</span></div>
-      <a class="btn primary" href="${esc(updateDownloadUrl(u))}" target="_blank" rel="noopener">Download</a>
+      ${u.selfUpdate ? '<button type="button" class="btn primary" data-act="self-update">Update now</button>' : ''}
+      <a class="btn${u.selfUpdate ? '' : ' primary'}" href="${esc(updateDownloadUrl(u))}" target="_blank" rel="noopener">Download</a>
     </div>`;
 }

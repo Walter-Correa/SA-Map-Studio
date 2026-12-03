@@ -7,6 +7,8 @@ THREE.ColorManagement.enabled = false;
 
 const MOVE_KEYS = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'Space', 'KeyC',
   'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'ShiftLeft', 'ShiftRight', 'AltLeft']);
+// Shift (faster) and Alt (slower) only change the speed: held alone (Shift + click, Alt + click) they do not move the camera nor hide the pointer
+const SPEED_KEYS = new Set(['ShiftLeft', 'ShiftRight', 'AltLeft']);
 const SKY_TOP = new THREE.Color(0x6f9fd0);
 const SKY_HORIZON = new THREE.Color(0xd8c9a8);
 
@@ -25,8 +27,9 @@ export class FlyCamera {
     this._movingState = false;
     this._stopTimer = null;
 
+    const driving = () => [...this.keys].some(k => !SPEED_KEYS.has(k));      // a key that moves the camera is held
     this.updateCursorVisibility = () => {
-      const shouldHide = this.looking || this.panning || (this.keys.size > 0 && this._movingState);
+      const shouldHide = this.looking || this.panning || (driving() && this._movingState);
       if (shouldHide) {
         document.body.classList.add('cursor-hidden');
         if (this.dom) this.dom.style.cursor = 'none';
@@ -45,11 +48,11 @@ export class FlyCamera {
         }
         this.updateCursorVisibility();
       } else {
-        if (this.looking || this.panning || this.keys.size > 0) return;
+        if (this.looking || this.panning || driving()) return;
         if (this._stopTimer) clearTimeout(this._stopTimer);
         this._stopTimer = setTimeout(() => {
           this._stopTimer = null;
-          if (!this.looking && !this.panning && this.keys.size === 0) {
+          if (!this.looking && !this.panning && !driving()) {
             this._movingState = false;
             this.onActivity?.(false);
             this.updateCursorVisibility();
@@ -66,7 +69,7 @@ export class FlyCamera {
       const k = e.code;
       if (MOVE_KEYS.has(k)) {
         this.keys.add(k);
-        setMoving(true);
+        if (driving()) setMoving(true);
         this.updateCursorVisibility();
         if (k === 'Space' || k.startsWith('Arrow') || k === 'AltLeft') e.preventDefault();
       }
@@ -397,7 +400,7 @@ export class Viewport {
       const isHidden = document.hidden;
       const isModalOpen = Boolean(document.querySelector('dialog.open, dialog[open]'));
       const isCameraActive = this.fly?._movingState || this.fly?.looking || this.fly?.panning || (this.fly?.keys?.size > 0);
-      const isInteracting = isCameraActive || this.renderRequested;
+      const isInteracting = isCameraActive || this.renderRequested || this.isBusy?.();   // isBusy: an item is being dragged
 
       let targetFps = 60; // Default limit of 60 FPS (fluid and smooth, eliminating the waste of 144Hz/240Hz)
       if (isHidden) {
@@ -410,7 +413,7 @@ export class Viewport {
 
       const minInterval = 1000 / targetFps;
       const elapsed = timestamp - lastRenderTime;
-      if (elapsed < minInterval) return;
+      if (elapsed < minInterval - 1) return;                  // (the clock of the screen shakes a little: without the slack a frame was lost now and then)
 
       lastRenderTime = timestamp - (elapsed % minInterval);
 
@@ -418,6 +421,7 @@ export class Viewport {
       const dt = Math.min(0.1, this.timer.getDelta());
       for (const cb of this.frameCallbacks) cb(dt);
       this.fly.update(dt);
+      this.renderer.setRenderTarget(null);                   // the map is always drawn on the screen
       this.renderer.render(this.scene, this.camera);
       this._fpsT += dt; this._fpsN++;
       if (this._fpsT >= 0.5) { this.fps = Math.round(this._fpsN / this._fpsT); this._fpsT = 0; this._fpsN = 0; }

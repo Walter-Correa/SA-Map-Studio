@@ -3,7 +3,10 @@
 // File reading runs in a worker group (loader.worker.js); here only
 // mesh assembly and sending textures to the graphics card remain.
 import * as THREE from 'three';
+import { particleEffect, particleExtras, particleKind, particleMarker, particleThumbBox } from './particlePreview.js';
 import { prepDff, prepTxd } from './prep.js';
+import { birthCenter, effectFiles } from './objectEffects.js';
+import { ObjectClip, parseIfp, slidingTexture } from './objectAnim.js';
 import { normalizeMaterial, isText, keepsTexture, isNoneTexture, parseColor, argbParts, SIZE_PIXELS, colorSegments, cssColor } from '../editor/materials.js';
 
 const FLAG_ALPHA1 = 4, FLAG_ALPHA2 = 8, FLAG_NO_ZWRITE = 64, FLAG_NO_CULL = 2097152;
@@ -69,8 +72,14 @@ export class ModelCache {
     this.txds = new Map();      // txd name -> Promise<Map(textureName -> info)>
     this.models = new Map();    // id -> Promise<template|null>
     this.ready = new Map();     // id -> template (already loaded)
+    this.sizes = new Map();     // id -> [x, y, z] in meters or null, kept after the model leaves memory (see sizeOf)
     this.materials = new Map();
     this.overrides = new Map();
+    this.sliding = new Map();   // key of a material whose picture slides -> { texture, anim } (see objectAnim.js)
+    this.clips = new Map();     // id -> ObjectClip of the models with parts that move
+    this.lights = new Map();    // id -> lights of the model, in its own coordinates (see objectLights.js)
+    this.effects = new Map();   // id -> particle effects of the model ({ name, at }), in its own coordinates (see objectEffects.js)
+    this.ifps = new Map();      // animation file -> Promise<Map(animation -> parts)>
     this.genericTxd = null;
     this.ambient = 56;
     this.uploads = [];          // textures waiting to be sent to the graphics card
@@ -151,8 +160,21 @@ export class ModelCache {
     }
   }
 
+  // The copy of a picture that slides with an animation (one for each picture and animation)
+  slidingOf(texInfo, anim, animKey) {
+    const key = texInfo.texture.uuid + '|' + animKey;
+    let s = this.sliding.get(key);
+    if (!s) {
+      s = { texture: slidingTexture(texInfo.texture, anim), anim };
+      this.sliding.set(key, s);
+      (texInfo.sliding ||= []).push(key);
+    }
+    return s.texture;
+  }
+
   // ---------- Materiais ----------
-  material(texInfo, color, flags, prelit, isVehicle, flat) {
+  // anim, animKey: how its picture slides, when it does
+  material(texInfo, color, flags, prelit, isVehicle, flat, anim = null, animKey = '') {
     let c = color;
     let carColor = 0;
     if (isVehicle) {
@@ -161,12 +183,12 @@ export class ModelCache {
       const pc = PAINT_COLORS[c[0] + ',' + c[1] + ',' + c[2]];
       if (pc) c = [...pc, c[3]];
     }
-    const key = (texInfo ? texInfo.texture.uuid : '-') + '|' + c.join(',') + '|' + flags + '|' + (prelit ? 1 : 0) + '|' + (flat ? 1 : 0) + '|' + carColor;
+    const key = (texInfo ? texInfo.texture.uuid : '-') + '|' + c.join(',') + '|' + flags + '|' + (prelit ? 1 : 0) + '|' + (flat ? 1 : 0) + '|' + carColor + (anim ? '|' + animKey : '');
     let m = this.materials.get(key);
     if (m) return m;
     const params = {
       color: new THREE.Color(c[0] / 255, c[1] / 255, c[2] / 255),
-      map: texInfo ? texInfo.texture : null,
+      map: !texInfo ? null : anim ? this.slidingOf(texInfo, anim, animKey) : texInfo.texture,
       side: (flags & FLAG_NO_CULL) ? THREE.DoubleSide : THREE.FrontSide,
     };
     const transparentMat = c[3] < 255 || (flags & (FLAG_ALPHA1 | FLAG_ALPHA2));
@@ -184,6 +206,7 @@ export class ModelCache {
     }
     m.userData.shared = true;
     m.userData.carColor = carColor;
+    if (anim) m.userData.sliding = { anim, animKey };      // (a texture put in its place slides too)
     this.materials.set(key, m);
     return m;
   }
@@ -192,7 +215,7 @@ export class ModelCache {
   getModel(id) {
     let p = this.models.get(id);
     if (!p) {
-      p = this.buildModel(id).then(t => { this.ready.set(id, t); return t; })
+      p = this.buildModel(id).then(t => { this.ready.set(id, t); if (t) this.sizes.set(id, this.measure(id, t)); return t; })
         .catch(err => { console.warn('Modelo', id, err); this.ready.set(id, null); return null; });
       this.models.set(id, p);
     }
@@ -300,6 +323,15 @@ export class ModelCache {
     return group;
   }
 
+  // The animation that the game plays by itself on a model of the "anim" section (the one with the model's own name)
+  async objectClip(def, frames) {
+    if (def.type !== 'anim' || !def.anim) return null;
+    if (!this.ifps.has(def.anim)) this.ifps.set(def.anim, this.gd.readEntry(def.anim + '.ifp').then(parseIfp).catch(() => new Map()));
+    const parts = (await this.ifps.get(def.anim)).get(String(def.model).toLowerCase());
+    const clip = parts ? new ObjectClip(parts, frames) : null;
+    return clip?.tracks.size ? clip : null;
+  }
+
   async buildModel(id) {
     const def = this.gd.models.get(id);
     if (!def) return null;
@@ -316,9 +348,12 @@ export class ModelCache {
     };
     const group = new THREE.Group();
     group.name = def.model;
+    const clip = await this.objectClip(def, dff.frames);
+    const lights = [], effects = [];
     const world = dff.frames.map(() => null);
     const frameMatrix = (i) => {
       if (world[i]) return world[i];
+      if (clip) return (world[i] = clip.matrix(i, 0).clone());          // a model with an animation stands at its start
       const f = dff.frames[i];
       const m = new THREE.Matrix4().set(
         f.rot[0], f.rot[3], f.rot[6], f.pos[0],
@@ -347,7 +382,13 @@ export class ModelCache {
         const t = mt.texture ? findTex(mt.texture) : null;
         slotInfo[i] = { texture: mt.texture || '', txd: t ? t.txd : '', color: mt.color };
       });
-      const mesh = this.buildMesh(g, def, findTex, isVehicle || isCarMod);
+      const alone = !isVehicle && !isCarMod && def.type !== 'peds' && !g.skin && atomics.length === 1 && !clip;
+      if (!isVehicle) {
+        const placed = (l) => ({ ...l, at: alone || !dff.frames[a.frame] ? l.at : new THREE.Vector3(...l.at).applyMatrix4(frameMatrix(a.frame)).toArray() });
+        lights.push(...(g.lights || []).map(placed));
+        effects.push(...(g.particles || []).map(placed));
+      }
+      const mesh = this.buildMesh(g, def, findTex, isVehicle || isCarMod, dff.uvAnims);
       if (!mesh) continue;
       mesh.name = fName;
       if (g.skin) { mesh.userData.skin = g.skin; group.userData.frames = dff.frames; }
@@ -355,15 +396,18 @@ export class ModelCache {
       if (isVehicle && /wheel/.test(fName)) mesh.userData.isStockWheel = true;
       // The game builds an object (a model that is not a vehicle) from its atomic alone and gives it a new frame, so the position that the frame has in the file
       // (some trees, as 738, have the trunk 4 m under their frame) is not applied: the model has its own origin at the object's coordinates
-      if (!isVehicle && !isCarMod && def.type !== 'peds' && !g.skin && atomics.length === 1 && dff.frames[a.frame]) {
+      if (alone && dff.frames[a.frame]) {
         mesh.userData.frameMatrix = new THREE.Matrix4();
       } else if (dff.frames[a.frame]) {
         const fm = frameMatrix(a.frame);
         mesh.userData.frameMatrix = fm.clone();
         mesh.applyMatrix4(fm);
+        if (clip?.moves && !g.skin && clip.animated(a.frame)) mesh.userData.moves = a.frame;
       }
       group.add(mesh);
     }
+    if (clip?.moves) this.clips.set(id, clip); else this.clips.delete(id);
+    if (lights.length) this.lights.set(id, lights); else this.lights.delete(id);
     if (isVehicle) {
       this.addWheels(dff, group, def, findTex, frameMatrix);
       const dummies = {};
@@ -394,20 +438,35 @@ export class ModelCache {
 
     const isInvisible = !hasVisibleMesh || isDegenerate;
     if (isInvisible) {
-      group.add(createInvisibleMarkerMesh(id, def));
-      box = new THREE.Box3().setFromObject(group);
+      // Effects: the point where the game starts the effect, from the model's 2D effects (a second small read of the DFF)
+      let fx = null;
+      try { fx = particleEffect(await this.gd.readEntry(def.model + '.dff')); } catch { /* unknown: the origin */ }
+      // its box, name and line stand over the middle of where the particles are born (not always on the point itself); the
+      // bottom of the box stays at the height of the point, so what is put on the ground keeps the effect on the ground
+      const born = fx?.name ? birthCenter(await effectFiles(this), fx.name) : null;
+      const shown = born ? { ...fx, x: fx.x + born.x, y: fx.y + born.y } : fx;
+      const marker = createInvisibleMarkerMesh(id, def, shown);
+      group.add(marker);
+      // An effect's box is its marker alone (the empty mesh of the file sits at the origin, under the effect's point)
+      box = new THREE.Box3().setFromObject(marker.userData.isParticle ? marker : group);
+      if (fx?.name && !effects.length) effects.push({ name: fx.name, at: [fx.x, fx.y, fx.z] });
+      group.add(particleExtras(def, shown));                   // effects: the model name and a moving cloud (outside the box)
+      const kind = particleKind(fx?.name) || particleKind(def.model) || (fx ? 'generic' : null);
+      if (kind) group.userData.thumbBox = particleThumbBox(shown, kind);
       if (!slotInfo.length) slotInfo[0] = { texture: '', txd: '', color: [255, 100, 0, 255] };
+      group.userData.noSize = true;                         // only a marker: the model has no size of its own
     }
     group.userData.box = box;
     group.userData.radius = box.getBoundingSphere(new THREE.Sphere()).radius || 1;
     group.userData.def = def;
     group.userData.txds = this.chainNames(def.txd);
+    if (effects.length) this.effects.set(id, effects); else this.effects.delete(id);
     group.userData.slotInfo = Array.from({ length: slotInfo.length }, (_, i) => slotInfo[i] || { texture: '', txd: '' });
     group.userData.lastUsed = performance.now();
     return group;
   }
 
-  buildMesh(g, def, findTex, isVehicle) {
+  buildMesh(g, def, findTex, isVehicle, uvAnims = null) {
     if (!g.groups.length) return null;
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(g.positions, 3));
@@ -428,7 +487,8 @@ export class ModelCache {
       geo.addGroup(gr.start, gr.count, mats.length);
       slots.push(gr.material);
       const color = modulate ? mat.color : [255, 255, 255, mat.color[3]];
-      mats.push(this.material(tex, color, def.flags, prelit, isVehicle, samp));
+      const anim = (tex && mat.uvAnim && uvAnims?.find(u => u.name === mat.uvAnim)) || null;
+      mats.push(this.material(tex, color, def.flags, prelit, isVehicle, samp, anim, anim ? def.model + '/' + anim.name : ''));
     }
     // Without precomputed light the material uses lighting, which needs normals
     if (!g.normals && !prelit && !samp) geo.computeVertexNormals();
@@ -467,7 +527,7 @@ export class ModelCache {
       for (const [id, t] of loaded) {
         if (loaded.length - removed <= budget * 0.85) break;
         if (keep.has(id)) continue;
-        t.traverse(o => { if (o.isMesh && o.geometry) o.geometry.dispose(); });
+        freeModelParts(t);
         this.ready.delete(id);
         this.models.delete(id);
         removed++;
@@ -489,7 +549,11 @@ export class ModelCache {
       freed++;
       p.then(map => {
         const dead = new Set();
-        for (const info of map.values()) { info.texture.dispose(); dead.add(info.texture.uuid); }
+        for (const info of map.values()) {
+          info.texture.dispose();
+          dead.add(info.texture.uuid);
+          for (const key of info.sliding || []) { const t = this.sliding.get(key)?.texture; this.sliding.delete(key); if (t) { t.dispose(); dead.add(t.uuid); } }
+        }
         for (const [key, m] of this.materials) {
           if (m.map && dead.has(m.map.uuid)) {
             m.dispose();
@@ -519,13 +583,34 @@ export class ModelCache {
     return g;
   }
 
-  // Light copy of the model (shares geometry and materials)
-  instantiate(id) {
+  // The size of a loaded model in meters, [width (X), length (Y), height (Z)], from the box of its drawn parts (people
+  // standing as in the map); null when it is not loaded yet or has nothing drawn (effects and other markers)
+  sizeOf(id) {
+    const t = this.ready.get(id);
+    if (t && !this.sizes.has(id)) this.sizes.set(id, this.measure(id, t));
+    return this.sizes.get(id) || null;
+  }
+  measure(id, t) {
+    const box = t.userData.box;
+    if (!box || box.isEmpty() || t.userData.noSize) return null;
+    const s = box.getSize(new THREE.Vector3());
+    let [x, y, z] = [s.x, s.y, s.z];
+    if (this.gd.models.get(id)?.type === 'peds') {
+      if (x > y && x > z) [x, z] = [z, x];
+      else if (y > x && y > z) [y, z] = [z, y];
+    }
+    return [x, y, z].every(Number.isFinite) ? [x, y, z] : null;
+  }
+
+  // Light copy of the model (shares geometry and materials); still: without the animation of its parts
+  instantiate(id, still = false) {
     const t = this.ready.get(id);
     if (!t) return null;
     t.userData.lastUsed = performance.now();
     const o = t.clone(true);
     o.userData = { ...t.userData };
+    const clip = still ? null : this.clips.get(id);
+    if (clip) for (const m of o.children) if (m.userData.moves !== undefined) clip.follow(m, m.userData.moves);
     const def = this.gd.models.get(id);
     if (def?.type === 'peds') {
       const rawBox = t.userData.box;
@@ -586,7 +671,7 @@ export class ModelCache {
           if (def) for (const map of await this.txdChain(def.txd)) { info = map.get(name); if (info) break; }
         }
         if (info) {
-          m.map = info.texture;
+          m.map = orig.userData.sliding ? this.slidingOf(info, orig.userData.sliding.anim, orig.userData.sliding.animKey) : info.texture;
           m.color.setRGB(1, 1, 1);
           m.alphaTest = info.alpha ? 0.5 : 0;
         } else {
@@ -686,7 +771,9 @@ export function drawMaterialText(ctx, t, w, h, onReady) {
   ctx.font = `${t.bold ? 'bold ' : ''}${fm.ppem}px "${fm.face}", "${t.font}", Arial, sans-serif`;
   ctx.textBaseline = 'alphabetic';
   const adv = (ch) => fm.widths?.[ch] ?? ctx.measureText(ch).width;
-  const lines = String(t.text).split('\n');
+  // A line break at the very end does not count as one more line (DrawText of the game, with or without a color code after it)
+  const lines = String(t.text).replace(/\r\n/g, '\n').split('\n');
+  if (lines.length > 1 && !lines[lines.length - 1].replace(/\{[0-9a-fA-F]{6}\}/g, '')) lines.pop();
   const top = t.align === 1 ? Math.floor((h - lines.length * fm.height) / 2) : 0;
   lines.forEach((line, li) => {
     const segs = colorSegments(line, fontColor);
@@ -720,12 +807,33 @@ export function materialTextTexture(ov) {
   return tex;
 }
 
+// The SA-MP planes made for writing (19475-19483) have a fully see-through picture, so they cannot be seen in the map or
+// in the thumbnails. While nothing is written or painted on them they are drawn as a light blue see-through shape, the
+// one of the pieces shown while a build is being set up. Only the meshes of the item itself change (not the ones of
+// items attached to it); off gives each mesh its own material back.
+const WRITING_GHOST = new THREE.MeshBasicMaterial({ color: 0x5fb3ff, transparent: true, opacity: 0.35, depthWrite: false, side: THREE.DoubleSide });
+WRITING_GHOST.userData.shared = true;
+const ghostOf = new WeakMap();
+export function writingGhost(obj, on) {
+  const uid = obj?.userData?.uid;
+  obj?.traverse(m => {
+    if (!m.isMesh || m.userData.selOverlay || m.userData.slotOverlay || m.userData.noPick) return;
+    if (uid !== undefined && m.userData.uid !== undefined && m.userData.uid !== uid) return;
+    if (on) {
+      if (!ghostOf.has(m)) ghostOf.set(m, m.material);
+      m.material = Array.isArray(m.material) ? m.material.map(() => WRITING_GHOST) : WRITING_GHOST;
+    } else if (ghostOf.has(m)) { m.material = ghostOf.get(m); ghostOf.delete(m); }
+  });
+}
+
 // ---------------------------------------------------------------------------
 // Invisible objects, dummies and particle emitters:
 // Creates a visible 3D geometric marker to allow display, click,
 // gizmo and the standard red highlight when selected.
 // ---------------------------------------------------------------------------
-export function createInvisibleMarkerMesh(id, def) {
+export function createInvisibleMarkerMesh(id, def, fx = null) {
+  // Particle emitters: a small box on the point where the effect starts, out of the way of the effect
+  if (fx || particleKind(def?.model)) { const pm = particleMarker(fx); pm.userData.isInvisibleMarker = true; pm.userData.isParticle = true; return pm; }
   const g = new THREE.Group();
   g.userData.isInvisibleMarker = true;
 
@@ -760,7 +868,23 @@ export function createInvisibleMarkerMesh(id, def) {
   core.userData.noPick = true;
   g.add(core);
 
+  for (const part of [mesh, wire, core]) part.userData.modelGpu = true;   // made for this model alone (see freeModelParts)
   return g;
+}
+
+// A model leaves memory: its geometry goes and, of the parts made for it alone (userData.modelGpu: the markers of the
+// effects and of the invisible models), also their materials and pictures. The materials of the cache, shared with other
+// models, and the pictures marked shared stay
+export function freeModelParts(t) {
+  t?.traverse(o => {
+    if (o.isMesh && o.geometry) o.geometry.dispose();
+    if (!o.userData.modelGpu) return;
+    if (!o.isSprite) o.geometry?.dispose();                         // (every THREE.Sprite shares one geometry)
+    for (const m of [].concat(o.material || [])) {
+      if (m.map && !m.map.userData?.shared) m.map.dispose();
+      m.dispose();                                                   // (a name tag leaves the list of particlePreview.js)
+    }
+  });
 }
 
 // IPL quaternion (SA stores the conjugate) -> THREE.Quaternion

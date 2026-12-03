@@ -923,7 +923,10 @@ def run_with_progress(subtitle, exe_dir, work):
 
 def launch(target_exe, exe_dir):
     try:
-        proc = subprocess.Popen([target_exe] + sys.argv[1:], cwd=exe_dir)
+        env = dict(os.environ)
+        if getattr(sys, "frozen", False):
+            env["SAMAP_LAUNCHER"] = os.path.abspath(sys.executable)  # the editor can then update itself (serve.py)
+        proc = subprocess.Popen([target_exe] + sys.argv[1:], cwd=exe_dir, env=env)
         try:
             proc.wait()
         except KeyboardInterrupt:
@@ -957,6 +960,8 @@ def main():
             pass
 
     exe_dir, res_dir, target_dir, target_exe = get_base_paths()
+    after_update = "--after-update" in sys.argv
+    sys.argv = [a for a in sys.argv if a != "--after-update"]          # never passed on to the editor
 
     # The editor writes everything to its own folder. In a protected folder (like GTA's in Program
     # Files) it reopens asking for administrator; in any other folder, it asks for nothing.
@@ -989,10 +994,28 @@ def main():
         _dialog("error", tr("t_error"), tr("no_bundle"))
         sys.exit(1)
 
-    # One launcher at a time: another one open means the editor is open (or installing)
-    if not acquire_mutex(LAUNCHER_MUTEX):
+    # One launcher at a time: another one open means the editor is open (or installing). Started by the editor
+    # after it downloaded this version (--after-update), it waits for that editor and its launcher to close.
+    if after_update:
+        deadline = time.time() + 120
+        while not acquire_mutex(LAUNCHER_MUTEX):
+            if time.time() > deadline:
+                sys.exit(0)
+            time.sleep(0.5)
+        while editor_running(target_dir) and time.time() < deadline:
+            time.sleep(0.5)
+    elif not acquire_mutex(LAUNCHER_MUTEX):
         show_already_open()
         sys.exit(0)
+    # The launcher replaced by an update from inside the editor
+    old_copy = os.path.abspath(sys.executable) + ".old"
+    for _ in range(20 if after_update else 1):           # its process may take a moment to end after it lets the lock go
+        try:
+            if getattr(sys, "frozen", False) and os.path.isfile(old_copy):
+                os.remove(old_copy)
+            break
+        except OSError:
+            time.sleep(0.25 if after_update else 0)
 
     try:
         recover(exe_dir)

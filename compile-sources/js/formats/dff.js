@@ -2,12 +2,14 @@
 // GTA SA DFF (RenderWare Clump) reader.
 // Extracts frames (hierarchy + names), geometries (vertices, normals, UVs,
 // pre-lit colors, triangles per material) and atomics; for pedestrians, the bones (HAnim) and the skin.
+// Also what the game moves or lights up by itself: the sliding textures (UV animations) and the lights (2D effects).
 import { BinaryReader } from './binary.js';
 
 const RW = {
   STRUCT: 0x01, STRING: 0x02, EXTENSION: 0x03, TEXTURE: 0x06, MATERIAL: 0x07,
   MATLIST: 0x08, FRAMELIST: 0x0e, GEOMETRY: 0x0f, CLUMP: 0x10, ATOMIC: 0x14,
   GEOMLIST: 0x1a, SKIN: 0x116, HANIM: 0x11e, BINMESH: 0x50e, FRAME_NAME: 0x253f2fe, NIGHT_COLORS: 0x253f2f9,
+  EFFECTS: 0x253f2f8, ANIM_DICT: 0x2b, ANIM: 0x1b, UV_ANIM: 0x135,
 };
 
 const GEO_TRISTRIP = 0x01, GEO_PRELIT = 0x08, GEO_NORMALS = 0x10,
@@ -78,9 +80,57 @@ function parseMaterial(r, end) {
       });
       mat.texture = names[0] || null;
       mat.mask = names[1] || null;
+    } else if (h.type === RW.EXTENSION) {
+      // The sliding of the texture: the name of one of the animations at the start of the file (the first bit is the one of the picture)
+      eachChild(r2, stop, (eh, r3, estop) => {
+        if (eh.type === RW.UV_ANIM) eachChild(r3, estop, (sh, r4, sstop) => { if (sh.type === RW.STRUCT && sstop - r4.pos >= 36 && (r4.u32() & 1)) mat.uvAnim = r4.str(32); });
+      });
     }
   });
   return mat;
+}
+
+// Sliding textures: each animation has keys of time, turn, size, slant and place of the picture
+function parseUvAnims(r, end) {
+  const out = [];
+  eachChild(r, end, (h, r2, stop) => {
+    if (h.type !== RW.ANIM || stop - r2.pos < 88) return;
+    const start = r2.pos;
+    r2.u32();
+    const kind = r2.u32(), count = r2.u32();
+    r2.u32();
+    const duration = r2.f32();
+    r2.u32();
+    const name = r2.str(32);
+    if ((kind !== 0x1c1 && kind !== 0x1c0) || !(duration > 0)) return;
+    r2.pos = start + 88;
+    const keys = [];
+    for (let i = 0; i < count && r2.pos + 32 <= stop; i++) { keys.push([...r2.f32array(7)]); r2.u32(); }
+    if (keys.length > 1) out.push({ name, duration, linear: kind === 0x1c0, keys });
+  });
+  return out;
+}
+
+// The 2D effects: the lights (place, color, how far they are seen, size of the glow, how they blink and when they are on) and the particles (place and name)
+function parseEffects(r, end) {
+  const n = r.u32(), out = [], particles = [];
+  for (let i = 0; i < n && r.pos + 20 <= end; i++) {
+    const at = r.f32array(3), type = r.u32(), size = r.u32(), start = r.pos;
+    if (start + size > end) break;
+    if (type === 0 && size >= 76) {
+      const color = [r.u8(), r.u8(), r.u8(), r.u8()], far = r.f32();
+      r.f32();
+      const glow = r.f32();
+      r.f32();
+      const flash = r.u8();
+      r.skip(3);
+      const flags = r.u8();
+      out.push({ at: [...at], color, far, size: glow, flash, flags, i });   // i: its place among all the effects of the model
+    }
+    if (type === 1 && size >= 24) particles.push({ name: r.str(24), at: [...at] });
+    r.pos = start + size;
+  }
+  return { lights: out, particles };
 }
 
 function parseMaterialList(r, end) {
@@ -166,6 +216,10 @@ function parseGeometry(r, end) {
             inverse.set(r3.f32array(16), i * 16);
           }
           if (r3.pos <= estop) g.skin = { numBones, indices, weights, inverse };
+        } else if (eh.type === RW.EFFECTS && estop - r3.pos >= 4) {
+          const fx = parseEffects(r3, estop);
+          g.lights = fx.lights;
+          g.particles = fx.particles;
         } else if (eh.type === RW.NIGHT_COLORS) {
           const has = r3.u32();
           if (has && g.numVerts && r3.pos + g.numVerts * 4 <= estop) g.nightColors = r3.slice(g.numVerts * 4).slice();
@@ -178,11 +232,12 @@ function parseGeometry(r, end) {
 
 export function parseDff(buffer) {
   const r = new BinaryReader(buffer);
-  const result = { frames: [], geometries: [], atomics: [] };
-  // Some files have extra chunks before the clump: we look for the first CLUMP
+  const result = { frames: [], geometries: [], atomics: [], uvAnims: [] };
+  // Some files have extra chunks before the clump (the sliding textures are there): we look for the first CLUMP
   while (r.pos + 12 <= r.length) {
     const h = header(r);
     const end = Math.min(r.pos + h.size, r.length);
+    if (h.type === RW.ANIM_DICT) { try { result.uvAnims = parseUvAnims(r, end); } catch { /* only the movement is lost */ } }
     if (h.type !== RW.CLUMP) { r.pos = end; continue; }
     eachChild(r, end, (ch, r2, stop) => {
       if (ch.type === RW.FRAMELIST) result.frames = parseFrameList(r2, stop);

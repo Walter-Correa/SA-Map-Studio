@@ -30,7 +30,7 @@ function save() {
   const s = spawnItem();
   if (s) {
     const v = (id, d) => (Number.isFinite(parseFloat($(id).value)) ? parseFloat($(id).value) : d);
-    const next = { x: v('#wsX', s.x), y: v('#wsY', s.y), z: v('#wsZ', s.z), rz: ((v('#wsRot', s.rz) % 360) + 360) % 360 };
+    const next = { x: v('#wsX', s.x), y: v('#wsY', s.y), z: v('#wsZ', s.z), rz: v('#wsRot', s.rz) % 360 };   // keeps the sign: -30 stays -30
     if (Object.keys(next).some(k => next[k] !== s[k])) { app.project.updateItems('Editar o local de spawn', [s.uid], (o) => Object.assign(o, next)); app.editor.syncAll(); }
   }
   w.weather = $('#wsWeatherOn').checked ? Math.max(0, Math.min(45, parseInt($('#wsWeather').value, 10) || 0)) : -1;

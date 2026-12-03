@@ -7,7 +7,7 @@ import { TDFX_EFFECTS, TDFX_BY_ID, TDFX_INCLUDE, tdfxActive, tdfxAllowed, tdfxPa
 import { TD_SCREEN, TD_WIDTH, TD_HEIGHT, loadGtaFonts, drawTextDraw, textDrawRect, textDrawTextWidth, drawProgressBar } from '../editor/tdrender.js';
 import { toast, arrowStep, themeVar, esc } from './common.js';
 import { modelPreviewImage } from '../editor/modelPreview.js';
-import { t, onLanguageChange } from './i18n.js';
+import { t, tGame, onLanguageChange } from './i18n.js';
 
 const RIGHT_BOX_HINT = 'No jogo, a caixa alinhada à direita vai da borda esquerda da tela até o texto';
 import { openSpritePicker } from './spritePicker.js';
@@ -175,6 +175,9 @@ function getSpriteImage(lib, name) {
   if (spriteImageCache.has(key)) return spriteImageCache.get(key);
 
   const found = TEXTDRAW_SPRITES.find(s => s.value.toLowerCase() === key);
+  // the pictures of the own models ("mdl-<id>:<texture>") come at full size, with their transparency, a moment
+  // after the project opens: nothing is kept until then (the placeholder is drawn meanwhile)
+  if (libLower.startsWith('mdl-') && !found?.thumb) return null;
   const primaryUrl = found?.thumb || `/cache/sprites/${libLower}/${nameLower}.png`;
 
   const img = new Image();
@@ -236,6 +239,11 @@ export function initTextDrawEditor(app) {
   appRef = app;
   dialogEl = document.getElementById('dlgTextDraw');
   if (!dialogEl) return;
+  // the pictures of the own models changed (a picture added or removed): drawn again
+  window.addEventListener('samsp-custom-sprites', () => {
+    for (const k of [...spriteImageCache.keys()]) if (k.startsWith('mdl-')) spriteImageCache.delete(k);
+    if (dialogEl.classList.contains('open')) redrawCanvas();
+  });
   // Texts drawn on the canvas do not go through the page translation: redraws when the language changes
   onLanguageChange(() => { if (dialogEl.open) redrawCanvas(); });
 
@@ -1874,6 +1882,7 @@ function renderSpriteTextDraw(td, bounds) {
   const [lib, name] = sprite.includes(':') ? sprite.split(':') : ['hud', sprite];
 
   ctx.save();
+  ctx.imageSmoothingQuality = 'high';
   const img = getSpriteImage(lib, name);
 
   if (img && img.complete && img.naturalWidth > 0) {
@@ -2168,7 +2177,7 @@ function updateSidebarFields() {
   }
 }
 
-function createNewTextDraw(defaultText = 'NOVO TEXTO') {
+function createNewTextDraw(defaultText = tGame('NOVO TEXTO', true)) {
   tdPushUndo();
   if (!appRef.project.textDraws) appRef.project.textDraws = [];
   const td = makeTextDraw({

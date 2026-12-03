@@ -109,7 +109,7 @@ export const NPC_DEFAULTS = {
   accuracy: -1, reloadTime: -1, shootTime: -1, clipSize: -1, fightStyle: 4, special: 0,
   mode: 'idle', moveType: 'auto', speed: 0, loop: 'loop', look: false, range: 20, chase: true, followDist: 2,
   onDamage: 'none', respawn: 10,
-  giveUp: 0, fleeDist: 25, fleeAlert: 0, shootDist: 8, followRange: 150, chaseMove: 'jog', returnMove: 'walk', dmgMult: 1,
+  giveUp: 0, leash: 0, fleeDist: 25, fleeAlert: 0, shootDist: 8, followRange: 150, chaseMove: 'jog', returnMove: 'walk', dmgMult: 1,
   fleeMove: 'sprint', wanderRadius: 0, lane: 2.5, color: 0xFFFFFFFF, marker: false, bubble: '', bubbleColor: 0xFFFFFFFF, bubbleDist: 20,
   wanderLimit: 'free', startWhen: 'seen', aimMove: 'stop', noAmmo: 'melee', meleeKind: 'mix', meleeTime: -1, meleeReach: 1.3,
   chaseUpdate: 500, shootDelay: -1, aimAt: 'body', smooth: 0,
@@ -164,6 +164,8 @@ export function normalizeNpc(n) {
     // Fights: when it gives up the chase (m, 0 = automatic: 1.5 x the range of a guard, 60 m for the others), how far it flees,
     // from how far it shoots, how far it looks for the player to follow, and how it moves when it chases and when it goes back
     giveUp: clamp(fin(n.giveUp, d.giveUp), 0, 1000),
+    // How far it goes after the target, from where it was when the fight started (m, 0 = no limit)
+    leash: clamp(fin(n.leash, d.leash), 0, 1000),
     fleeDist: clamp(fin(n.fleeDist, d.fleeDist), 3, 300),
     // After fleeing: on the alert for this long (s; the attacker coming closer makes it flee again), then it waits this long (s)
     // before going back to what it did (a follower waits 10 s by default, the others go back at once)
@@ -247,9 +249,36 @@ const DMG_CODE = { none: 0, fight: 1, flee: 2 };
 const DQ = '"';
 const qs = (s) => DQ + String(s).replace(/["\\]/g, '') + DQ;
 
+// Where a person stands to get in each vehicle: how far out of the seat and behind it (front seats, then rear ones), from the get-in
+// animation of the game. Kinds: 1 by its doors, 2 a bike (from either side), 3 a van (the rear seats from behind). The ones that are not
+// here (boats, planes, trains, buses, the tank) are left to open.mp
+const DOOR_KINDS = [
+  [1, 1.15, 0.49, 1.15, 0.49, '404 405 409 418 420 426 434 438 442 445 483 494 500 502 503 507 516 517 545 551 580 585 596 597 598 480 533 401 402 410 412 421 422 423 436 457 458 466 467 474 475 477 478 479 491 492 496 527 529 530 531 540 542 543 546 547 550 558 560 561 566 587 589 600 602 603 604 605 429 451 534 541 555 559 562 565'],
+  [1, 1.25, 0.49, 1.25, 0.49, '400 439 470 518 526 536 549 567 575 576 599 417 447 469 487 488 497 504 548'],
+  [1, 1.35, 0.49, 1.35, 0.49, '411 415 419 424 456 495 506 535 571 572 583'],
+  [1, 1.42, 0.49, 1.42, 0.49, '408 414 489 490 499 505 508 524 554 579'],
+  [1, 1.65, 0.49, 1.65, 0.49, '563'],
+  [1, 1.5, -0.17, 1.5, -0.17, '407 544 514 573'],
+  [1, 1.7, -0.17, 1.7, -0.17, '406 443 444 556 557 578'],
+  [1, 1.88, -0.17, 1.88, -0.17, '403 433 455 515'],
+  [3, 1.2, 0.49, -0.15, 1.65, '413 427 428 440 459 482 498 525 528 552 582 588 601 609'],
+  [3, 1.53, 0.49, 0.17, 1.65, '416'],
+  [2, 0.9, -0.38, 0.9, -0.38, '461 521 522 523 581 586'],
+  [2, 1.13, -0.35, 1.13, -0.38, '471'],
+  [2, 0.65, -0.12, 0.65, -0.12, '448 462'],
+  [2, 0.7, 0.02, 0.7, 0.02, '463'],
+  [2, 0.87, -0.27, 0.87, -0.27, '468 510'],
+  [2, 0.86, 0.11, 0.86, 0.11, '481 509'],
+  [1, 1.56, 0.49, 1.56, 0.49, '568'],
+  // Their only seat is on the other side of the middle
+  [1, 0.91, 0.49, 0.91, 0.49, '485'],
+  [1, 0.79, 0.49, 0.79, 0.49, '574'],
+];
+const DOORS = new Map(DOOR_KINDS.flatMap(([kind, fx, fy, rx, ry, ids]) => ids.split(' ').map(id => [+id, [kind, fx, fy, rx, ry]])));
+
 // npcs: the actors with npc settings, in export order; vehIdx / objIdx: uid -> index in Npc_<id>_Veh / Npc_<id>_Obj;
 // fmt: number formatting; center: subtracted from the positions; tr: translation of the comments
-export function npcPawn(npcs, { id, fmt, center = { x: 0, y: 0, z: 0 }, vehIdx = new Map(), objIdx = new Map(), tr = (s) => s }) {
+export function npcPawn(npcs, { id, fmt, center = { x: 0, y: 0, z: 0 }, vehIdx = new Map(), vehModel = new Map(), objIdx = new Map(), tr = (s) => s }) {
   if (!npcs.length) return { decl: '', code: '', usage: [], load: '' };
   const P = npcIdent(id), N = npcs.length;
   // Player names must differ (copies of a NPC keep its name): the repeated ones get a number
@@ -312,7 +341,8 @@ export function npcPawn(npcs, { id, fmt, center = { x: 0, y: 0, z: 0 }, vehIdx =
     if (['guard', 'follow'].includes(n.mode) || looks || n.onDamage !== 'none') anyThink = true;
     if (n.mode === 'follow') anyFollow = true; // reaches the player by the streets
     if ((n.onDamage === 'flee' && n.mode !== 'guard') || (n.weapon > 15 && n.noAmmo === 'flee' && (n.onDamage === 'fight' || n.mode === 'guard'))) anyFlee = true; // flees by the streets
-    if (n.vehicle?.uid && vehIdx.has(n.vehicle.uid) && (n.onDamage === 'fight' || n.mode === 'guard')) anyCar = true; // gets out to fight
+    // Gets out of its vehicle to fight (a passenger also to flee) and back in after
+    if (n.vehicle?.uid && vehIdx.has(n.vehicle.uid) && (n.onDamage === 'fight' || n.mode === 'guard' || (n.onDamage === 'flee' && n.vehicle.seat !== 0))) anyCar = true;
     if (n.dmgMult !== 1) anyMult = true;
     if (n.mode === 'playback' && n.rec) { anyPlayback = true; if (n.recPreload) anyPreload = true; }
     const recS = n.mode === 'playback' && n.rec ? strIdx(n.rec) : -1;
@@ -327,11 +357,13 @@ export function npcPawn(npcs, { id, fmt, center = { x: 0, y: 0, z: 0 }, vehIdx =
       n.startWhen === 'seen' ? 1 : 0, n.aimMove === 'walk' ? 1 : 0, { stay: 0, melee: 1, flee: 2 }[n.noAmmo], { normal: 0, special: 1, mix: 2 }[n.meleeKind], n.meleeTime,
       g0, gc, n.chaseUpdate, n.shootDelay]);
     aiF.push([n.speed > 0 ? F(n.speed / 10) : '-1.0', F(n.mode === 'follow' ? n.followDist : n.range), F(n.giveUp), F(n.fleeDist), F(n.shootDist), F(n.followRange), F(n.dmgMult), F(n.wanderLimit === 'radius' ? n.wanderRadius : 0), F(n.bubbleDist),
-      F(n.smooth), F(AIM_Z[n.aimAt]), F(n.meleeReach), F(n.lane), F(n.fleeAlert), F(n.fleeWait)]);
+      F(n.smooth), F(AIM_Z[n.aimAt]), F(n.meleeReach), F(n.lane), F(n.fleeAlert), F(n.fleeWait), F(n.leash)]);
     look.push([(n.color & 0xFFFFFF00) | (n.marker ? 0xFF : 0) >>> 0, n.bubbleColor >>> 0]);
     if (n.mode === 'wander' && n.wanderLimit === 'radius' && n.wanderRadius > 0 && !st) anyRadius = true;
     if (n.bubble) anyBubble = true;
   });
+  const anyRide = anyCar || usedActs.has('enterVeh') || usedActs.has('exitVeh'); // gets in or out of a vehicle
+  const anyBack = anyThink || anyRadius; // goes back to its place, its path or its area by the streets
   const anyCorner = anyGraph || npcs.some(a => a.npc.mode === 'path' && a.npc.smooth > 0);
   const nV = Math.max(1, vehIdx.size), nO = Math.max(1, objIdx.size);
   const rows = (list, width, fill) => (list.length ? list : [Array(width).fill(fill)]);
@@ -385,8 +417,8 @@ export function npcPawn(npcs, { id, fmt, center = { x: 0, y: 0, z: 0 }, vehIdx =
   L.push('// Speed (-1.0 = of the move type), range (guard, look) or distance (follow), gives up the chase at (0.0 = automatic),');
   L.push('// flees how far, shoots from, looks for the player to follow up to, damage taken x, streets radius (0.0 = free), bubble distance,');
   L.push('// rounded corners (m), aim height (Z offset), reach of the strikes (m), lane of a driver on the streets (m, read back by the editor),');
-  L.push('// after fleeing: on the alert for (s), waits before going back (s)');
-  L.push(...table(`stock const Float:${P}_AiF[${N}][15]`, aiF, 1));
+  L.push('// after fleeing: on the alert for (s), waits before going back (s), goes after the target up to (m from where the fight started, 0.0 = no limit)');
+  L.push(...table(`stock const Float:${P}_AiF[${N}][16]`, aiF, 1));
   L.push('// Seen by the players: colour (0xRRGGBBAA, alpha FF = marker on the radar), chat bubble colour');
   const hx = (v) => '0x' + (v >>> 0).toString(16).toUpperCase().padStart(8, '0');
   L.push(...table(`stock const ${P}_Look[${N}][2]`, look.map(r => [hx(r[0]), hx(r[1])]), 6));
@@ -413,16 +445,30 @@ export function npcPawn(npcs, { id, fmt, center = { x: 0, y: 0, z: 0 }, vehIdx =
   L.push(...flat(`stock ${P}_Id[${N}]`, Array(N).fill('INVALID_NPC_ID')));
   L.push(...flat(`stock ${P}_Veh[${nV}]`, Array(nV).fill('INVALID_VEHICLE_ID'), ' // vehicles of the map the NPCs use'));
   if (anyCar) L.push(...flat(`stock ${P}_Car[${N}][2]`, Array(N).fill('{INVALID_VEHICLE_ID, 0}'), ' // its vehicle and seat: it gets out to fight and back in after'));
+  if (anyRide) {
+    L.push('// Where a person stands to get in each vehicle: kind (0 = as open.mp does it, 1 = by its doors, 2 = a bike, 3 = a van, the rear seats', '// from behind), then how far out of the seat and behind it, for the front seats and for the rear ones');
+    const doors = Array.from({ length: nV }, () => [0, 0, 0, 0, 0]);
+    for (const [uid, i] of vehIdx) if (DOORS.has(vehModel.get(uid))) doors[i] = DOORS.get(vehModel.get(uid));
+    L.push(...table(`stock const Float:${P}_Door[${nV}][5]`, doors.map(r => r.map(F)), 6));
+    L.push(`stock ${P}_Ride[${N}][9]; // getting in or out: 1 walking to the door, 2 at the door, 3 getting in, 4 getting out; vehicle, seat, steps or ms, timer, point, points, since, how it goes`);
+    L.push(`stock Float:${P}_RideP[${N}][6], Float:${P}_RideW[${N}][6]; // where it is, where the vehicle was and the height at the door; its way`);
+    L.push(`stock ${P}_RideN, ${P}_RideNow = INVALID_NPC_ID; // how many are doing it, and whose packet the script is sending`);
+  }
   L.push(...flat(`stock ${P}_Obj[${nO}]`, Array(nO).fill('INVALID_OBJECT_ID'), ' // objects the NPCs surf on'));
   L.push(...flat(`stock ${P}_Path[${Math.max(1, legs.length)}]`, Array(Math.max(1, legs.length)).fill('INVALID_PATH_ID')));
   L.push(...flat(`stock ${P}_Rec[${N}]`, Array(N).fill('INVALID_RECORD_ID')));
   if (anyGraph) L.push(...flat(`stock ${P}_WPath[${N}]`, Array(N).fill('INVALID_PATH_ID'), ' // path of the next streets of each NPC'));
-  L.push(`stock Float:${P}_HomeP[${N}][3]; // where each NPC was placed (its vehicle, for a driver)`);
-  L.push(`// leg, direction, action, target, timer, busy (1 fighting, 2 fleeing, 3 going back, 4 going to the street, 5 waiting to be seen, 6 back to its vehicle,`);
-  L.push(`// 7 on the alert after fleeing, 8 waiting before going back, 9 back to where its recording stopped),`);
+  L.push(`stock Float:${P}_HomeP[${N}][4]; // where each NPC was placed (its vehicle, for a driver); -1.0 = not placed yet`);
+  if (anyBack) {
+    L.push(`stock Float:${P}_At[${N}][3]; // where each one was when a fight or a flee started`);
+    L.push(`stock ${P}_Left[${N}][2]; // path: the point it was going to, and the first point of the rest of the leg it walks (-1 = the whole leg)`);
+    L.push(...flat(`stock ${P}_RPath[${N}]`, Array(N).fill('INVALID_PATH_ID'), ' // way back of each one by the streets'));
+  }
+  L.push(`// leg, direction, path finished, target, timer, busy (1 fighting, 2 fleeing, 3 going back, 4 going to the street, 5 waiting to be seen, 6 back to its vehicle,`);
+  L.push(`// 7 on the alert after fleeing, 8 waiting before going back, 9 back to where its recording stopped, 10 back to its path or its area),`);
   L.push(`// street point (or area of the map), previous street point (or point of the area), chase step (0 none, 1 walking and aiming, 2 running, 3 hand to hand, 4 getting out of its vehicle), strike kind, strike count,`);
-  L.push(`// stunned by blows (steps of 200 ms without shooting)`);
-  L.push(`stock ${P}_St[${N}][12];`);
+  L.push(`// stunned by a blow (steps of 200 ms without shooting), steps until a blow can stun it again, turned to a player (1) or the way it was placed (0)`);
+  L.push(`stock ${P}_St[${N}][14];`);
   L.push(`stock bool:${P}_Node[NPC_MAX_NODES], ${P}_Timer, ${P}_BubbleTimer;`);
   L.push(`forward Float:${P}_CarZ(model); // used before it is written`);
   if (anyPlayback) L.push(`stock Float:${P}_PbAt[${N}][3]; // where each recording was stopped by a fight or a flee`);
@@ -461,7 +507,7 @@ export function npcPawn(npcs, { id, fmt, center = { x: 0, y: 0, z: 0 }, vehIdx =
     C.push('    }');
   }
   C.push(`    for (new k = 0; k < ${N}; k++)`, '    {');
-  C.push(`        ${P}_St[k][3] = INVALID_PLAYER_ID;`);
+  C.push(`        ${P}_St[k][3] = INVALID_PLAYER_ID; ${P}_HomeP[k][3] = -1.0;`);
   if (anyGraph) C.push(`        if (${P}_Ai[k][22] > 0) ${P}_WPath[k] = NPC_CreatePath();`);
   C.push(`        ${P}_Id[k] = ${P}_Create(k);`);
   C.push(`        if (${P}_Id[k] != INVALID_NPC_ID) NPC_Spawn(${P}_Id[k]);`);
@@ -496,7 +542,7 @@ export function npcPawn(npcs, { id, fmt, center = { x: 0, y: 0, z: 0 }, vehIdx =
   C.push('    }');
   C.push(`    printf("NPC %s was not created: the server is full (max_bots of config.json) or the name is taken.", ${P}_Name[k]);`);
   C.push('    return INVALID_NPC_ID;', '}', '');
-  if (anyWander || anyFlee || anyFollow) {
+  if (anyWander || anyFlee || anyFollow || anyBack) {
     C.push('// Streets of an area of the map: an area serves the NPCs of every script; the server counts the scripts that use it and the last');
     C.push('// one to leave closes it (only when one of them opened it)');
     C.push(`stock ${P}_Hold(a)`, '{');
@@ -519,6 +565,7 @@ export function npcPawn(npcs, { id, fmt, center = { x: 0, y: 0, z: 0 }, vehIdx =
   C.push(`    for (new k = 0; k < ${N}; k++)`, '    {');
   C.push(`        if (${P}_St[k][4]) KillTimer(${P}_St[k][4]);`);
   C.push(`        ${P}_St[k][4] = 0;`);
+  if (anyRide) C.push(`        ${P}_RideEnd(k);`);
   C.push(`        if (NPC_IsValid(${P}_Id[k]))`, '        {');
   C.push(`            if (NPC_IsPlayingNode(${P}_Id[k])) NPC_StopPlayingNode(${P}_Id[k]);`);
   C.push(`            if (NPC_IsPlayingPlayback(${P}_Id[k])) NPC_StopPlayback(${P}_Id[k]);`);
@@ -529,13 +576,14 @@ export function npcPawn(npcs, { id, fmt, center = { x: 0, y: 0, z: 0 }, vehIdx =
   C.push(`        ${P}_Rec[k] = INVALID_RECORD_ID;`);
   if (anyGraph) C.push(`        if (${P}_WPath[k] != INVALID_PATH_ID && NPC_IsValidPath(${P}_WPath[k])) NPC_DestroyPath(${P}_WPath[k]);`, `        ${P}_WPath[k] = INVALID_PATH_ID;`);
   if (anyFlee) C.push(`        if (${P}_FPath[k] != INVALID_PATH_ID && NPC_IsValidPath(${P}_FPath[k])) NPC_DestroyPath(${P}_FPath[k]);`, `        ${P}_FPath[k] = INVALID_PATH_ID;`);
+  if (anyBack) C.push(`        if (${P}_RPath[k] != INVALID_PATH_ID && NPC_IsValidPath(${P}_RPath[k])) NPC_DestroyPath(${P}_RPath[k]);`, `        ${P}_RPath[k] = INVALID_PATH_ID;`);
   if (anyFollow) C.push(`        if (${P}_LPath[k] != INVALID_PATH_ID && NPC_IsValidPath(${P}_LPath[k])) NPC_DestroyPath(${P}_LPath[k]);`, `        ${P}_LPath[k] = INVALID_PATH_ID;`);
   C.push('    }');
   C.push(`    for (new l = 0; l < sizeof(${P}_Path); l++)`, '    {');
   C.push(`        if (${P}_Path[l] != INVALID_PATH_ID && NPC_IsValidPath(${P}_Path[l])) NPC_DestroyPath(${P}_Path[l]);`);
   C.push(`        ${P}_Path[l] = INVALID_PATH_ID;`);
   C.push('    }');
-  if (anyWander || anyFlee || anyFollow) {
+  if (anyWander || anyFlee || anyFollow || anyBack) {
     C.push('    // The areas of streets: closed by the last script that uses them');
     C.push('    new key[16];');
     C.push('    for (new a = 0; a < NPC_MAX_NODES; a++)', '    {');
@@ -622,11 +670,19 @@ export function npcPawn(npcs, { id, fmt, center = { x: 0, y: 0, z: 0 }, vehIdx =
     C.push('    }');
   };
   switchFn('Setup', setup);
-  C.push('    // Its place (in its vehicle, the place of the vehicle): it goes back there');
-  C.push(`    NPC_GetPos(npcid, ${P}_HomeP[k][0], ${P}_HomeP[k][1], ${P}_HomeP[k][2]);`);
+  C.push('    // Its place (in its vehicle, the place of the vehicle): the first one counts, as after it dies its vehicle may be somewhere else');
+  C.push(`    if (${P}_HomeP[k][3] < 0.0)`, '    {');
+  C.push(`        NPC_GetPos(npcid, ${P}_HomeP[k][0], ${P}_HomeP[k][1], ${P}_HomeP[k][2]);`);
+  if (anyBack) {
+    C.push('        // The streets around it, opened now: opening an area of the map takes some tenths of a second');
+    C.push(`        for (new c = 0; c < 4; c++) ${P}_Hold(${P}_Area(${P}_HomeP[k][0] + (c % 2 ? 100.0 : -100.0), ${P}_HomeP[k][1] + (c > 1 ? 100.0 : -100.0)));`);
+  }
+  C.push(`        ${P}_HomeP[k][3] = 0.0;`);
+  C.push('    }');
   C.push('    // It starts when a player sees it (so it is seen leaving its place), or at once');
   C.push(`    if (${P}_Ai[k][16] && !NPC_IsAnyStreamedIn(npcid)) { ${P}_St[k][5] = 5; return 1; }`);
-  C.push(`    ${P}_Start(k);`, '    return 1;', '}', '');
+  C.push(`    ${P}_Start(k);`);
+  C.push('    return 1;', '}', '');
   switchFn('Pose', pose);
   C.push('    return 1;', '}', '');
   C.push('// Back at its place: its pose a moment after it stops (given at once, the game mixes it with the legs still walking)');
@@ -645,6 +701,7 @@ export function npcPawn(npcs, { id, fmt, center = { x: 0, y: 0, z: 0 }, vehIdx =
   C.push('    return -z + (sz > 3.0 ? 0.5 : 0.35);', '}', '');
   C.push(`stock ${P}_Start(k)`, '{');
   C.push(`    if (${P}_St[k][4]) KillTimer(${P}_St[k][4]);`);
+  if (anyRide) C.push(`    ${P}_RideEnd(k);`);
   C.push(`    new npcid = ${P}_Id[k];`);
   C.push('    // Stops what it was doing (it may be starting again after respawning or going back to its place)');
   C.push('    if (NPC_IsPlayingNode(npcid)) NPC_StopPlayingNode(npcid);');
@@ -654,7 +711,8 @@ export function npcPawn(npcs, { id, fmt, center = { x: 0, y: 0, z: 0 }, vehIdx =
   C.push('    if (NPC_IsAiming(npcid)) NPC_StopAim(npcid);');
   C.push(`    if (${P}_Ai[k][0] != 0 && ${P}_Ai[k][0] != 3) NPC_ClearAnimations(npcid); // it is going to move`);
   C.push(`    ${P}_St[k][0] = 0; ${P}_St[k][1] = 1; ${P}_St[k][2] = 0; ${P}_St[k][3] = INVALID_PLAYER_ID; ${P}_St[k][4] = 0; ${P}_St[k][5] = 0;`);
-  C.push(`    ${P}_St[k][6] = -1; ${P}_St[k][7] = -1; ${P}_St[k][8] = 0; ${P}_St[k][9] = 0; ${P}_St[k][10] = 0; ${P}_St[k][11] = 0;`);
+  C.push(`    ${P}_St[k][6] = -1; ${P}_St[k][7] = -1; ${P}_St[k][8] = 0; ${P}_St[k][9] = 0; ${P}_St[k][10] = 0; ${P}_St[k][11] = 0; ${P}_St[k][12] = 0; ${P}_St[k][13] = 0;`);
+  if (anyBack) C.push(`    NPC_GetPos(npcid, ${P}_At[k][0], ${P}_At[k][1], ${P}_At[k][2]);`);
   if (anyPath || anyWander || anyPlayback || anyGraph) C.push(`    switch (${P}_Ai[k][0])`, '    {');
   if (anyPath) C.push(`        case 1: ${P}_RunLeg(k);`);
   if (anyWander && anyGraph) C.push(`        case 2: { if (${P}_Ai[k][22] > 0) ${P}_GWalk(k); else ${P}_Wander(k); }`);
@@ -690,6 +748,7 @@ export function npcPawn(npcs, { id, fmt, center = { x: 0, y: 0, z: 0 }, vehIdx =
   if (anyPath) {
     C.push(`stock ${P}_RunLeg(k)`, '{');
     C.push(`    if (${P}_Ai[k][4] <= 0) return 0;`);
+    if (anyBack) C.push(`    ${P}_Left[k][1] = -1;`);
     C.push(`    NPC_MoveByPath(${P}_Id[k], ${P}_Path[${P}_Ai[k][3] + ${P}_St[k][0]], ${P}_Mt(${P}_Id[k], NPC_MOVE_TYPE:${P}_Ai[k][1]), ${P}_AiF[k][0], ${P}_St[k][1] < 0);`);
     C.push('    return 1;', '}', '');
     C.push('// After the actions of a point: the next leg, by the kind of loop');
@@ -699,7 +758,7 @@ export function npcPawn(npcs, { id, fmt, center = { x: 0, y: 0, z: 0 }, vehIdx =
     C.push(`        if (${P}_St[k][0] < last) ${P}_St[k][0]++;`);
     C.push(`        else if (${P}_Ai[k][2] == 1) ${P}_St[k][0] = first;`);
     C.push(`        else if (${P}_Ai[k][2] == 2) ${P}_St[k][1] = -1;`);
-    C.push('        else return 0;');
+    C.push(`        else { ${P}_St[k][2] = 1; return 0; } // finished`);
     C.push('    }');
     C.push('    else', '    {');
     C.push(`        if (${P}_St[k][0] > first) ${P}_St[k][0]--;`);
@@ -753,6 +812,282 @@ export function npcPawn(npcs, { id, fmt, center = { x: 0, y: 0, z: 0 }, vehIdx =
     C.push('    return 1;', '}', '');
   }
 
+  if (anyGraph && anyBack) {
+    C.push('// The street point of its radius or area nearest it, and how far it is');
+    C.push(`stock ${P}_GNear(k)`);
+    C.push('{');
+    C.push('    new Float:x, Float:y, Float:z, Float:bd = 1.0e12, best = -1;');
+    C.push(`    NPC_GetPos(${P}_Id[k], x, y, z);`);
+    C.push(`    for (new i = ${P}_Ai[k][21]; i < ${P}_Ai[k][21] + ${P}_Ai[k][22]; i++)`);
+    C.push('    {');
+    C.push(`        new Float:d = VectorSize(${P}_Gn[i][0] - x, ${P}_Gn[i][1] - y, (${P}_Gn[i][2] - z) * 2.0);`);
+    C.push('        if (d < bd) { bd = d; best = i; }');
+    C.push('    }');
+    C.push('    return best;');
+    C.push('}');
+    C.push('');
+    C.push(`stock Float:${P}_GFar(k, i)`);
+    C.push('{');
+    C.push('    new Float:x, Float:y, Float:z;');
+    C.push(`    NPC_GetPos(${P}_Id[k], x, y, z);`);
+    C.push(`    return VectorSize(${P}_Gn[i][0] - x, ${P}_Gn[i][1] - y, 0.0);`);
+    C.push('}');
+  }
+
+  if (anyRide) {
+    C.push('// Getting in and out of a vehicle with the animation of the game. The clients move a NPC by the speed in its packets, and open.mp');
+    C.push('// sends one 20 times smaller than the one of a person, and none when it stops: the NPC would be seen 1 m behind, frozen away from the');
+    C.push('// door, and then already sitting (the game wants it within 0.5 m of the door). So the script walks it to the door and makes its');
+    C.push('// packets, turns it to the side of the vehicle and only then puts it in. Its other packets are held (see OnPlayerUpdate) until the');
+    C.push('// animation ends.');
+    C.push(`stock ${P}_VehI(v)`);
+    C.push('{');
+    C.push(`    for (new i = 0; i < sizeof(${P}_Veh); i++) if (v != INVALID_VEHICLE_ID && ${P}_Veh[i] == v) return i;`);
+    C.push('    return -1;');
+    C.push('}');
+    C.push('');
+    C.push('// From the vehicle to the map (x to its right, y to its front) and back');
+    C.push(`stock ${P}_FromV(v, Float:dx, Float:dy, &Float:x, &Float:y)`);
+    C.push('{');
+    C.push('    new Float:z, Float:a;');
+    C.push('    GetVehiclePos(v, x, y, z);');
+    C.push('    GetVehicleZAngle(v, a);');
+    C.push('    x += dx * floatcos(a, degrees) - dy * floatsin(a, degrees);');
+    C.push('    y += dx * floatsin(a, degrees) + dy * floatcos(a, degrees);');
+    C.push('    return 1;');
+    C.push('}');
+    C.push('');
+    C.push(`stock ${P}_ToV(v, Float:x, Float:y, &Float:dx, &Float:dy)`);
+    C.push('{');
+    C.push('    new Float:vx, Float:vy, Float:vz, Float:a;');
+    C.push('    GetVehiclePos(v, vx, vy, vz);');
+    C.push('    GetVehicleZAngle(v, a);');
+    C.push('    dx = (x - vx) * floatcos(a, degrees) + (y - vy) * floatsin(a, degrees);');
+    C.push('    dy = (y - vy) * floatcos(a, degrees) - (x - vx) * floatsin(a, degrees);');
+    C.push('    return 1;');
+    C.push('}');
+    C.push('');
+    C.push('// Where it stands to get in (from the vehicle), and the kind of vehicle; 0 = one that is left to open.mp');
+    C.push(`stock ${P}_DoorAt(k, v, seat, &Float:dx, &Float:dy)`);
+    C.push('{');
+    C.push(`    new i = ${P}_VehI(v), Float:x, Float:y, Float:z;`);
+    C.push('    if (i < 0) return 0;');
+    C.push(`    new kind = floatround(${P}_Door[i][0]), bool:rear = kind == 2 ? seat > 0 : (seat == 2 || seat == 3);`);
+    C.push('    if (kind == 0) return 0;');
+    C.push('    GetVehicleModelInfo(GetVehicleModel(v), rear ? VEHICLE_MODEL_INFO_REARSEAT : VEHICLE_MODEL_INFO_FRONTSEAT, x, y, z);');
+    C.push(`    dx = floatabs(x) + ${P}_Door[i][rear ? 3 : 1];`);
+    C.push(`    dy = y - ${P}_Door[i][rear ? 4 : 2];`);
+    C.push('    if (kind == 2)');
+    C.push('    {');
+    C.push('        // A bike: the side it comes from');
+    C.push('        new Float:sx, Float:sy;');
+    C.push(`        NPC_GetPos(${P}_Id[k], x, y, z);`);
+    C.push(`        ${P}_ToV(v, x, y, sx, sy);`);
+    C.push('        if (sx < 0.0) dx = -dx;');
+    C.push('    }');
+    C.push('    else if (seat == 0 || seat == 2) dx = -dx;');
+    C.push('    return kind;');
+    C.push('}');
+    C.push('');
+    C.push(`stock bool:${P}_SeatTaken(v, seat, npcid)`);
+    C.push('{');
+    C.push('    for (new i = 0; i < MAX_PLAYERS; i++)');
+    C.push('        if (i != npcid && IsPlayerConnected(i) && GetPlayerVehicleID(i) == v && GetPlayerVehicleSeat(i) == seat) return true;');
+    C.push('    return false;');
+    C.push('}');
+    C.push('');
+    C.push('// Does this stretch go through the vehicle (w x l: half its width and length)?');
+    C.push(`stock bool:${P}_Cross(Float:ax, Float:ay, Float:bx, Float:by, Float:w, Float:l)`);
+    C.push('{');
+    C.push('    for (new i = 1; i < 60; i++)');
+    C.push('    {');
+    C.push('        new Float:t = float(i) / 60.0;');
+    C.push('        if (floatabs(ax + (bx - ax) * t) < w && floatabs(ay + (by - ay) * t) < l) return true;');
+    C.push('    }');
+    C.push('    return false;');
+    C.push('}');
+    C.push('');
+    C.push('// Its way to the door, around the vehicle (by one or two of its corners)');
+    C.push(`stock ${P}_Route(k)`);
+    C.push('{');
+    C.push(`    new v = ${P}_Ride[k][1], Float:w, Float:l, Float:z, Float:dx, Float:dy, Float:sx, Float:sy, Float:a;`);
+    C.push(`    if (!${P}_DoorAt(k, v, ${P}_Ride[k][2], dx, dy)) return 0;`);
+    C.push('    GetVehicleModelInfo(GetVehicleModel(v), VEHICLE_MODEL_INFO_SIZE, w, l, z);');
+    C.push('    w = w / 2.0 + 0.3; l = l / 2.0 + 0.3;');
+    C.push('    if (floatabs(dy) < l && w > floatabs(dx) - 0.05) w = floatabs(dx) - 0.05;');
+    C.push(`    ${P}_ToV(v, ${P}_RideP[k][0], ${P}_RideP[k][1], sx, sy);`);
+    C.push('    new Float:cx[4], Float:cy[4], Float:best = 1.0e9, c1 = -1, c2 = -1;');
+    C.push('    for (new i = 0; i < 4; i++) { cx[i] = (i == 0 || i == 3) ? -w - 0.3 : w + 0.3; cy[i] = i < 2 ? -l - 0.3 : l + 0.3; } // one after the other around it');
+    C.push(`    if (!(floatabs(sx) < w && floatabs(sy) < l) && ${P}_Cross(sx, sy, dx, dy, w, l))`);
+    C.push('    {');
+    C.push('        for (new i = 0; i < 4; i++)');
+    C.push('        {');
+    C.push(`            if (${P}_Cross(sx, sy, cx[i], cy[i], w, l)) continue;`);
+    C.push('            new Float:d = VectorSize(cx[i] - sx, cy[i] - sy, 0.0);');
+    C.push(`            if (!${P}_Cross(cx[i], cy[i], dx, dy, w, l))`);
+    C.push('            {');
+    C.push('                a = d + VectorSize(dx - cx[i], dy - cy[i], 0.0);');
+    C.push('                if (a < best) { best = a; c1 = i; c2 = -1; }');
+    C.push('            }');
+    C.push('            for (new s = 1; s < 4; s += 2)');
+    C.push('            {');
+    C.push('                new j = (i + s) % 4;');
+    C.push(`                if (${P}_Cross(cx[j], cy[j], dx, dy, w, l)) continue;`);
+    C.push('                a = d + VectorSize(cx[j] - cx[i], cy[j] - cy[i], 0.0) + VectorSize(dx - cx[j], dy - cy[j], 0.0);');
+    C.push('                if (a < best) { best = a; c1 = i; c2 = j; }');
+    C.push('            }');
+    C.push('        }');
+    C.push('    }');
+    C.push('    new n = 0;');
+    C.push(`    if (c1 >= 0) { ${P}_FromV(v, cx[c1], cy[c1], ${P}_RideW[k][0], ${P}_RideW[k][1]); n++; }`);
+    C.push(`    if (c2 >= 0) { ${P}_FromV(v, cx[c2], cy[c2], ${P}_RideW[k][2], ${P}_RideW[k][3]); n++; }`);
+    C.push(`    ${P}_FromV(v, dx, dy, ${P}_RideW[k][n * 2], ${P}_RideW[k][n * 2 + 1]);`);
+    C.push(`    ${P}_Ride[k][5] = 0; ${P}_Ride[k][6] = n + 1;`);
+    C.push('    // Where the vehicle was for this way, and how far the NPC goes up or down on it');
+    C.push(`    GetVehiclePos(v, ${P}_RideP[k][3], ${P}_RideP[k][4], z);`);
+    C.push(`    ${P}_RideP[k][5] = z - ${P}_CarZ(GetVehicleModel(v)) + 1.0;`);
+    C.push('    return 1;');
+    C.push('}');
+    C.push('');
+    C.push('// Goes to the vehicle (up to 30 m away) and gets in. Boats, planes and so on, or somebody in that seat: as open.mp does it');
+    C.push(`stock ${P}_Board(k, v, seat, NPC_MOVE_TYPE:type)`);
+    C.push('{');
+    C.push(`    new npcid = ${P}_Id[k], Float:x, Float:y, Float:z;`);
+    C.push(`    if (${P}_Ride[k][0] || GetVehicleModel(v) == 0 || NPC_GetVehicle(npcid) != INVALID_VEHICLE_ID) return 0;`);
+    C.push('    GetVehiclePos(v, x, y, z);');
+    C.push(`    NPC_GetPos(npcid, ${P}_RideP[k][0], ${P}_RideP[k][1], ${P}_RideP[k][2]);`);
+    C.push(`    if (VectorSize(x - ${P}_RideP[k][0], y - ${P}_RideP[k][1], z - ${P}_RideP[k][2]) > 30.0) return 0;`);
+    C.push(`    if (!${P}_DoorAt(k, v, seat, x, y) || ${P}_SeatTaken(v, seat, npcid)) { NPC_EnterVehicle(npcid, v, seat, type); return 1; }`);
+    C.push('    NPC_StopMove(npcid); // always (see Pause)');
+    C.push('    NPC_ClearAnimations(npcid);');
+    C.push(`    ${P}_Ride[k][0] = 1; ${P}_Ride[k][1] = v; ${P}_Ride[k][2] = seat; ${P}_Ride[k][3] = 0; ${P}_Ride[k][7] = GetTickCount(); ${P}_Ride[k][8] = _:type;`);
+    C.push(`    ${P}_Route(k);`);
+    C.push(`    ${P}_RideN++;`);
+    C.push(`    ${P}_Ride[k][4] = SetTimerEx("${P}_RideStep", 50, true, "i", k);`);
+    C.push('    return 1;');
+    C.push('}');
+    C.push('');
+    C.push('// Gets out. quick: out of one that is left to open.mp at once, without waiting');
+    C.push(`stock ${P}_Out(k, bool:quick = false)`);
+    C.push('{');
+    C.push(`    new npcid = ${P}_Id[k], v = NPC_GetVehicle(npcid), Float:x, Float:y;`);
+    C.push(`    if (${P}_Ride[k][0] || v == INVALID_VEHICLE_ID) return 0;`);
+    C.push(`    new kind = ${P}_DoorAt(k, v, NPC_GetVehicleSeat(npcid), x, y);`);
+    C.push('    if (!kind) { if (quick) NPC_RemoveFromVehicle(npcid); else NPC_ExitVehicle(npcid); return 1; }');
+    C.push(`    ${P}_Ride[k][0] = 4; ${P}_Ride[k][1] = v; ${P}_Ride[k][2] = NPC_GetVehicleSeat(npcid); ${P}_Ride[k][3] = kind == 2 ? 1200 : 2000; ${P}_Ride[k][7] = GetTickCount();`);
+    C.push(`    ${P}_RideN++;`);
+    C.push('    NPC_ExitVehicle(npcid);');
+    C.push(`    ${P}_Ride[k][4] = SetTimerEx("${P}_RideStep", 50, true, "i", k);`);
+    C.push('    return 1;');
+    C.push('}');
+    C.push('');
+    C.push(`stock ${P}_RideEnd(k)`);
+    C.push('{');
+    C.push(`    if (!${P}_Ride[k][0]) return 0;`);
+    C.push(`    KillTimer(${P}_Ride[k][4]);`);
+    C.push(`    ${P}_Ride[k][0] = 0; ${P}_Ride[k][4] = 0;`);
+    C.push(`    ${P}_RideN--;`);
+    C.push(`    if (NPC_IsValid(${P}_Id[k])) NPC_SetKeys(${P}_Id[k], 0, 0, 0);`);
+    C.push('    return 1;');
+    C.push('}');
+    C.push('');
+    C.push('// One packet of the NPC made by the script: its place, with the speed of a person (meters per 1/50 s; never 0, or the clients freeze it)');
+    C.push(`stock ${P}_Packet(k, Float:vx, Float:vy, ud, keys)`);
+    C.push('{');
+    C.push(`    new npcid = ${P}_Id[k];`);
+    C.push('    NPC_SetKeys(npcid, ud, 0, keys);');
+    C.push('    NPC_SetVelocity(npcid, vx, vy, 0.0);');
+    C.push(`    ${P}_RideNow = npcid;`);
+    C.push(`    NPC_SetPos(npcid, ${P}_RideP[k][0], ${P}_RideP[k][1], ${P}_RideP[k][2]);`);
+    C.push(`    ${P}_RideNow = INVALID_NPC_ID;`);
+    C.push('    return 1;');
+    C.push('}');
+    C.push('');
+    C.push(`forward ${P}_RideStep(k);`);
+    C.push(`public ${P}_RideStep(k)`);
+    C.push('{');
+    C.push(`    new npcid = ${P}_Id[k], v = ${P}_Ride[k][1], now = GetTickCount(), ms = now - ${P}_Ride[k][7], Float:x, Float:y, Float:z;`);
+    C.push(`    if (!NPC_IsValid(npcid) || NPC_IsDead(npcid) || GetVehicleModel(v) == 0) return ${P}_RideEnd(k);`);
+    C.push(`    if (${P}_Ride[k][0] == 1)`);
+    C.push('    {');
+    C.push('        // Walking to the door. The vehicle moved: another way; it went away, or 20 s in vain: gives up');
+    C.push(`        ${P}_Ride[k][7] = now;`);
+    C.push('        GetVehiclePos(v, x, y, z);');
+    C.push(`        if (VectorSize(x - ${P}_RideP[k][0], y - ${P}_RideP[k][1], 0.0) > 35.0 || ++${P}_Ride[k][3] > 400) return ${P}_RideEnd(k);`);
+    C.push(`        if (VectorSize(x - ${P}_RideP[k][3], y - ${P}_RideP[k][4], 0.0) > 0.2) ${P}_Route(k);`);
+    C.push(`        new NPC_MOVE_TYPE:type = NPC_MOVE_TYPE:${P}_Ride[k][8], Float:speed = 5.64, keys = 0;`);
+    C.push('        if (type == NPC_MOVE_TYPE_WALK) { speed = 1.55; keys = _:KEY_WALK; }');
+    C.push('        else if (type == NPC_MOVE_TYPE_SPRINT) { speed = 9.27; keys = _:KEY_SPRINT; }');
+    C.push(`        new Float:go = speed * float(ms > 200 ? 200 : ms) / 1000.0, Float:ox = ${P}_RideP[k][0], Float:oy = ${P}_RideP[k][1], Float:left = 0.0;`);
+    C.push(`        for (new i = ${P}_Ride[k][5]; i < ${P}_Ride[k][6]; i++)`);
+    C.push('        {');
+    C.push(`            left += VectorSize(${P}_RideW[k][i * 2] - ox, ${P}_RideW[k][i * 2 + 1] - oy, 0.0);`);
+    C.push(`            ox = ${P}_RideW[k][i * 2]; oy = ${P}_RideW[k][i * 2 + 1];`);
+    C.push('        }');
+    C.push(`        ${P}_RideP[k][2] += (${P}_RideP[k][5] - ${P}_RideP[k][2]) * (left > go ? go / left : 1.0);`);
+    C.push(`        ox = ${P}_RideP[k][0]; oy = ${P}_RideP[k][1];`);
+    C.push(`        while (go > 0.0 && ${P}_Ride[k][5] < ${P}_Ride[k][6])`);
+    C.push('        {');
+    C.push(`            new i = ${P}_Ride[k][5] * 2, Float:d = VectorSize(${P}_RideW[k][i] - ${P}_RideP[k][0], ${P}_RideW[k][i + 1] - ${P}_RideP[k][1], 0.0);`);
+    C.push(`            if (d <= go) { ${P}_RideP[k][0] = ${P}_RideW[k][i]; ${P}_RideP[k][1] = ${P}_RideW[k][i + 1]; go -= d; ${P}_Ride[k][5]++; continue; }`);
+    C.push(`            ${P}_RideP[k][0] += (${P}_RideW[k][i] - ${P}_RideP[k][0]) / d * go;`);
+    C.push(`            ${P}_RideP[k][1] += (${P}_RideW[k][i + 1] - ${P}_RideP[k][1]) / d * go;`);
+    C.push('            go = 0.0;');
+    C.push('        }');
+    C.push(`        if (${P}_Ride[k][5] >= ${P}_Ride[k][6]) { ${P}_Ride[k][0] = 2; ${P}_Ride[k][3] = 0; return ${P}_Packet(k, 0.0001, 0.0, 0, 0); }`);
+    C.push(`        new p = ${P}_Ride[k][5] * 2, Float:dx = ${P}_RideW[k][p] - ${P}_RideP[k][0], Float:dy = ${P}_RideW[k][p + 1] - ${P}_RideP[k][1], Float:dd = VectorSize(dx, dy, 0.0);`);
+    C.push(`        NPC_SetPos(npcid, ${P}_RideP[k][0], ${P}_RideP[k][1], ${P}_RideP[k][2]);`);
+    C.push(`        NPC_SetAngleToPos(npcid, ${P}_RideW[k][p], ${P}_RideW[k][p + 1], ${P}_RideP[k][2]);`);
+    C.push(`        return ${P}_Packet(k, dx / dd * speed / 50.0, dy / dd * speed / 50.0, _:KEY_UP, keys);`);
+    C.push('    }');
+    C.push(`    if (${P}_Ride[k][0] == 2)`);
+    C.push('    {');
+    C.push('        // At the door: 0.4 s for the clients to bring it there, while it turns to the side of the vehicle');
+    C.push(`        new Float:a, Float:b, step = ++${P}_Ride[k][3];`);
+    C.push('        NPC_GetFacingAngle(npcid, a);');
+    C.push('        GetVehicleZAngle(v, b);');
+    C.push('        b -= a;');
+    C.push('        while (b > 180.0) b -= 360.0;');
+    C.push('        while (b < -180.0) b += 360.0;');
+    C.push('        if (step < 8) b /= float(9 - step);');
+    C.push('        NPC_SetFacingAngle(npcid, a + b + (step % 2 ? 0.1 : -0.1));');
+    C.push(`        ${P}_Packet(k, 0.0001, 0.0, 0, 0);`);
+    C.push('        if (step < 8) return 1;');
+    C.push('        // The vehicle moved, or somebody took the seat');
+    C.push('        GetVehiclePos(v, x, y, z);');
+    C.push(`        if (VectorSize(x - ${P}_RideP[k][3], y - ${P}_RideP[k][4], 0.0) > 0.2) { ${P}_Ride[k][0] = 1; ${P}_Ride[k][3] = 0; return ${P}_Route(k); }`);
+    C.push(`        if (${P}_SeatTaken(v, ${P}_Ride[k][2], npcid)) { ${P}_RideEnd(k); return NPC_EnterVehicle(npcid, v, ${P}_Ride[k][2], NPC_MOVE_TYPE:${P}_Ride[k][8]); }`);
+    C.push('        // open.mp tells the clients that it gets in: they play the animation');
+    C.push(`        ${P}_Ride[k][0] = 3; ${P}_Ride[k][7] = now;`);
+    C.push(`        ${P}_Ride[k][3] = floatround(${P}_Door[${P}_VehI(v)][0]) == 2 ? 1500 : 2800;`);
+    C.push(`        NPC_PutInVehicle(npcid, v, ${P}_Ride[k][2]);`);
+    C.push('        return 1;');
+    C.push('    }');
+    C.push(`    if (ms < ${P}_Ride[k][3]) return 1;`);
+    C.push(`    if (${P}_Ride[k][0] == 3)`);
+    C.push('    {');
+    C.push('        // Sitting: its packets go on (one at once)');
+    C.push(`        ${P}_RideEnd(k);`);
+    C.push('        GetVehiclePos(v, x, y, z);');
+    C.push('        NPC_SetVehiclePos(npcid, x, y, z + 0.01);');
+    C.push('    }');
+    C.push('    else');
+    C.push('    {');
+    C.push('        // Out: it stands by its door (off a bike, on its left), and not where open.mp puts it');
+    C.push(`        new Float:dx, Float:dy, kind = ${P}_DoorAt(k, v, ${P}_Ride[k][2], dx, dy);`);
+    C.push('        if (NPC_GetVehicle(npcid) != INVALID_VEHICLE_ID) NPC_RemoveFromVehicle(npcid);');
+    C.push('        if (kind == 2) dx = -floatabs(dx);');
+    C.push(`        ${P}_FromV(v, dx, dy, x, y);`);
+    C.push('        GetVehiclePos(v, dx, dy, z);');
+    C.push(`        ${P}_RideEnd(k);`);
+    C.push(`        NPC_SetPos(npcid, x, y, z - ${P}_CarZ(GetVehicleModel(v)) + 1.0);`);
+    C.push('    }');
+    if (anyThink) C.push(`    if (${P}_St[k][5] == 2) ${P}_Flee(k, ${P}_St[k][3]); // it was told to flee meanwhile`);
+    C.push('    return 1;');
+    C.push('}');
+    C.push('');
+  }
+
   // Actions
   if (acts.length) {
     C.push(`forward ${P}_Step(k, a, end);`);
@@ -760,10 +1095,12 @@ export function npcPawn(npcs, { id, fmt, center = { x: 0, y: 0, z: 0 }, vehIdx =
     C.push(`    ${P}_St[k][4] = 0;`);
     C.push(`    if (${P}_St[k][5] != 0 || !NPC_IsValid(${P}_Id[k])) return 0;`);
     C.push('    while (a < end)', '    {');
+    if (anyRide) C.push(`        if (${P}_Ride[k][0] && floatround(${P}_Act[a][0]) != ${ACTION.get('wait').code}) break; // getting in or out of a vehicle: the rest waits`);
     C.push(`        new wait = ${P}_Do(k, a++);`);
     C.push('        if (wait < 0) return 1;');
     C.push(`        if (wait > 0) { ${P}_St[k][4] = SetTimerEx("${P}_Step", wait, false, "iii", k, a, end); return 1; }`);
     C.push('    }');
+    if (anyRide) C.push(`    if (${P}_Ride[k][0]) { ${P}_St[k][4] = SetTimerEx("${P}_Step", 100, false, "iii", k, a, end); return 1; }`);
     C.push(anyPath ? `    ${P}_Next(k);` : '');
     C.push('    return 1;', '}', '');
     C.push('// Runs one action; returns how long to wait before the next one (ms), or -1 when the path stops here');
@@ -790,8 +1127,8 @@ export function npcPawn(npcs, { id, fmt, center = { x: 0, y: 0, z: 0 }, vehIdx =
       shoot: 'NPC_Shoot(npcid, NPC_GetWeapon(npcid), INVALID_PLAYER_ID, _:BULLET_HIT_TYPE_NONE, V(1), V(2), V(3), 0.0, 0.0, 0.0, B(4), B(4) ? NPC_ENTITY_CHECK_ALL : NPC_ENTITY_CHECK_NONE);',
       melee: 'NPC_MeleeAttack(npcid, I(1), B(2));',
       stopMelee: 'NPC_StopMeleeAttack(npcid);',
-      enterVeh: `NPC_EnterVehicle(npcid, VEH(1), I(2), NPC_MOVE_TYPE:I(3));`,
-      exitVeh: 'NPC_ExitVehicle(npcid);',
+      enterVeh: `${P}_Board(k, VEH(1), I(2), NPC_MOVE_TYPE:I(3));`,
+      exitVeh: `${P}_Out(k);`,
       putInVeh: 'NPC_PutInVehicle(npcid, VEH(1), I(2));',
       removeVeh: 'NPC_RemoveFromVehicle(npcid);',
       siren: 'NPC_UseVehicleSiren(npcid, B(1));',
@@ -815,7 +1152,7 @@ export function npcPawn(npcs, { id, fmt, center = { x: 0, y: 0, z: 0 }, vehIdx =
       stopSurf: 'NPC_ResetSurfingData(npcid);',
       kill: 'NPC_Kill(npcid); return -1;',
       say: `SetPlayerChatBubble(npcid, S(1), ${P}_Look[k][1], V(2), I(3));`,
-      stop: 'return -1;',
+      stop: `${P}_St[k][2] = 1; return -1;`,
     };
     for (const [t] of NPC_ACTIONS) {
       if (!usedActs.has(t)) continue;
@@ -880,6 +1217,190 @@ export function npcPawn(npcs, { id, fmt, center = { x: 0, y: 0, z: 0 }, vehIdx =
     C.push('}', '');
   }
 
+  if (anyBack) {
+    C.push('// The area of the map of a place: 8 x 8 squares of 750 m (a place out of the map takes the square at that edge)');
+    C.push(`stock ${P}_Area(Float:x, Float:y)`, '{');
+    C.push('    new col = floatround((x + 3000.0) / 750.0, floatround_floor), row = floatround((y + 3000.0) / 750.0, floatround_floor);');
+    C.push('    if (col < 0) col = 0; else if (col > 7) col = 7;');
+    C.push('    if (row < 0) row = 0; else if (row > 7) row = 7;');
+    C.push('    return row * 8 + col;', '}', '');
+    C.push('// Does it drive something that uses the roads (not an aircraft, a boat, a train or a toy)?');
+    C.push(`stock bool:${P}_Road(npcid)`);
+    C.push('{');
+    C.push('    switch (GetVehicleModel(NPC_GetVehicle(npcid)))');
+    C.push('    {');
+    C.push('        case 417, 425, 430, 441, 446, 447, 449, 452, 453, 454, 460, 464, 465, 469, 472, 473, 476, 484, 487, 488, 493, 497, 501, 511, 512, 513, 519, 520,');
+    C.push('            537, 538, 548, 553, 563, 564, 569, 570, 577, 590, 592, 593, 594, 595: return false;');
+    C.push('    }');
+    C.push('    return true;');
+    C.push('}');
+    C.push('');
+    C.push('// The shortest way by the streets (sidewalks, or roads) from the street point nearest x, y to the one nearest the target, put in its');
+    C.push('// path. open.mp gives the points but not their links: a near point counts as linked, and a long step costs more, so the way keeps to');
+    C.push('// the sidewalk or road instead of crossing it. Returns the points of the way, 0 = no street near, -1 = going straight is shorter');
+    C.push(`#define ${P}_BACK_PTS 400`);
+    C.push(`stock ${P}_Streets(k, bool:car, bool:road, Float:x, Float:y, Float:z, Float:tx, Float:ty, Float:tz, Float:stop)`);
+    C.push('{');
+    C.push(`    static Float:qx[${P}_BACK_PTS], Float:qy[${P}_BACK_PTS], Float:qz[${P}_BACK_PTS], Float:cost[${P}_BACK_PTS], Float:total[${P}_BACK_PTS], from[${P}_BACK_PTS], mark[${P}_BACK_PTS];`);
+    C.push(`    new npcid = ${P}_Id[k], n = 0, done[4], areas = 0, Float:px, Float:py, Float:pz, Float:straight = VectorSize(tx - x, ty - y, 0.0);`);
+    C.push('    new Float:wide = straight * 1.5 + (road ? 120.0 : 60.0), Float:step = road ? 55.0 : 25.0, Float:soft = road ? 80.0 : 20.0;');
+    C.push('    // The points between it and the target (and around them), in the areas of the map where they are');
+    C.push('    for (new c = 0; c < 4; c++)');
+    C.push('    {');
+    C.push(`        new node = ${P}_Area(c % 2 == 0 ? x : tx, c == 0 || c == 3 ? y : ty), bool:seen = false;`);
+    C.push('        for (new i = 0; i < areas; i++) if (done[i] == node) seen = true;');
+    C.push(`        if (seen || !${P}_Hold(node)) continue;`);
+    C.push('        done[areas++] = node;');
+    C.push('        new veh, ped, navi;');
+    C.push('        NPC_GetNodeInfo(node, veh, ped, navi);');
+    C.push('        #pragma unused navi');
+    C.push('        new to = road ? veh : veh + ped;');
+    C.push('        if (to > NPC_GetNodePointCount(node)) to = NPC_GetNodePointCount(node);');
+    C.push(`        for (new p = road ? 0 : veh; p < to && n < ${P}_BACK_PTS; p++)`);
+    C.push('        {');
+    C.push('            NPC_SetNodePoint(node, p);');
+    C.push('            NPC_GetNodePointPosition(node, px, py, pz);');
+    C.push('            if (VectorSize(px - x, py - y, 0.0) + VectorSize(px - tx, py - ty, 0.0) > wide) continue;');
+    C.push('            qx[n] = px; qy[n] = py; qz[n] = pz; mark[n] = 0; n++;');
+    C.push('        }');
+    C.push('    }');
+    C.push('    if (n == 0) return 0;');
+    C.push('    new first = -1, goal = -1, Float:fd = road ? 80.0 : 60.0, Float:gd = fd;');
+    C.push('    for (new i = 0; i < n; i++)');
+    C.push('    {');
+    C.push('        new Float:d = VectorSize(qx[i] - x, qy[i] - y, (qz[i] - z) * 2.0);');
+    C.push('        if (d < fd) { fd = d; first = i; }');
+    C.push('        d = VectorSize(qx[i] - tx, qy[i] - ty, (qz[i] - tz) * 2.0);');
+    C.push('        if (d < gd) { gd = d; goal = i; }');
+    C.push('    }');
+    C.push('    if (first < 0 || goal < 0) return 0;');
+    C.push('    if (!car && fd + gd >= straight) return -1;');
+    C.push('    // From point to point, always on from the one with the shortest whole way');
+    C.push('    new best = first, Float:bh = VectorSize(qx[goal] - qx[first], qy[goal] - qy[first], 0.0);');
+    C.push('    cost[first] = 0.0; total[first] = bh; from[first] = -1; mark[first] = 1;');
+    C.push('    for (new s = 0; s < n; s++)');
+    C.push('    {');
+    C.push('        new cur = -1;');
+    C.push('        for (new i = 0; i < n; i++) if (mark[i] == 1 && (cur < 0 || total[i] < total[cur])) cur = i;');
+    C.push('        if (cur < 0) break;');
+    C.push('        mark[cur] = 2;');
+    C.push('        new Float:left = VectorSize(qx[goal] - qx[cur], qy[goal] - qy[cur], 0.0);');
+    C.push('        if (left < bh) { bh = left; best = cur; }');
+    C.push('        if (cur == goal) break;');
+    C.push('        for (new i = 0; i < n; i++)');
+    C.push('        {');
+    C.push('            if (mark[i] == 2) continue;');
+    C.push('            new Float:dx = qx[i] - qx[cur], Float:dy = qy[i] - qy[cur];');
+    C.push('            if (dx > step || dx < -step || dy > step || dy < -step) continue;');
+    C.push('            new Float:d = VectorSize(dx, dy, 0.0);');
+    C.push('            if (d > step || floatabs(qz[i] - qz[cur]) > 3.0 + d * 0.4) continue;');
+    C.push('            new Float:c = cost[cur] + d + d * d / soft;');
+    C.push('            if (mark[i] == 1 && c >= cost[i]) continue;');
+    C.push('            cost[i] = c; from[i] = cur; mark[i] = 1;');
+    C.push('            total[i] = c + VectorSize(qx[goal] - qx[i], qy[goal] - qy[i], 0.0);');
+    C.push('        }');
+    C.push('    }');
+    C.push('    if (best != goal && bh > straight * 0.5) return 0; // the streets do not go there');
+    C.push('    // The points from the last one back, then without the first and the last when they would make it go back on its steps');
+    C.push('    new way[160], c = 0;');
+    C.push('    for (new i = best; i >= 0 && c < sizeof(way); i = from[i]) way[c++] = i;');
+    C.push('    if (c == sizeof(way)) return 0;');
+    C.push('    new a = c - 1, b = 0;');
+    C.push('    while (a > b && VectorSize(qx[way[a - 1]] - x, qy[way[a - 1]] - y, 0.0) <= VectorSize(qx[way[a - 1]] - qx[way[a]], qy[way[a - 1]] - qy[way[a]], 0.0) + 1.0) a--;');
+    C.push('    while (b < a && VectorSize(qx[way[b + 1]] - tx, qy[way[b + 1]] - ty, 0.0) <= VectorSize(qx[way[b + 1]] - qx[way[b]], qy[way[b + 1]] - qy[way[b]], 0.0) + 1.0) b++;');
+    C.push(`    if (${P}_RPath[k] == INVALID_PATH_ID || !NPC_IsValidPath(${P}_RPath[k])) ${P}_RPath[k] = NPC_CreatePath();`);
+    C.push(`    else NPC_ClearPath(${P}_RPath[k]);`);
+    C.push('    // Driving: on the right lane (the street points run along the middle of the road) and at the height of its vehicle. On foot by a');
+    C.push('    // road with no sidewalk: along its edge');
+    C.push(`    new Float:lane = car ? ${P}_AiF[k][12] : (road ? 4.0 : 0.0), Float:dz = car ? ${P}_CarZ(GetVehicleModel(NPC_GetVehicle(npcid))) - 1.2 : 0.0, Float:ox = x, Float:oy = y;`);
+    C.push('    for (new i = a; i >= b; i--)');
+    C.push('    {');
+    C.push('        new q = way[i], Float:nx = i > b ? qx[way[i - 1]] : tx, Float:ny = i > b ? qy[way[i - 1]] : ty;');
+    C.push('        new Float:dx = nx - ox, Float:dy = ny - oy, Float:dl = VectorSize(dx, dy, 0.0);');
+    C.push('        if (dl < 0.1) { dx = 0.0; dy = 0.0; } else { dx /= dl; dy /= dl; }');
+    C.push(`        NPC_AddPointToPath(${P}_RPath[k], qx[q] + dy * lane, qy[q] - dx * lane, qz[q] + dz, car ? 2.0 : 0.5);`);
+    C.push('        ox = qx[q]; oy = qy[q];');
+    C.push('    }');
+    C.push(`    NPC_AddPointToPath(${P}_RPath[k], tx, ty, tz, stop);`);
+    C.push('    return a - b + 1;');
+    C.push('}');
+    C.push('');
+    C.push('// Back to a place, at the pace it goes back with: on foot by the sidewalks, with none near by the road, with no road straight there;');
+    C.push('// driving by the roads. what: the busy code while it goes (3 its place, 6 its vehicle, 9 its recording, 10 its path or its area)');
+    C.push(`stock ${P}_GoBack(k, Float:tx, Float:ty, Float:tz, what, Float:stop = 0.3)`);
+    C.push('{');
+    C.push(`    new npcid = ${P}_Id[k], Float:x, Float:y, Float:z, bool:car = NPC_GetVehicle(npcid) != INVALID_VEHICLE_ID, bool:own = what == 3 && ${P}_St[k][5] == 3;${anyRadius ? ' // (own: it only walked past its radius, at its own pace)' : ''}`);
+    C.push(`    if (car && NPC_GetVehicleSeat(npcid) != 0) { ${P}_St[k][5] = 0; return 1; } // a passenger stays in the vehicle`);
+    C.push(`    new NPC_MOVE_TYPE:mt = ${P}_Mt(npcid, NPC_MOVE_TYPE:${P}_Ai[k][own ? 1 : 13]), Float:speed = car || own ? ${P}_AiF[k][0] : NPC_MOVE_SPEED_AUTO;`);
+    C.push(`    ${P}_St[k][5] = what; ${P}_St[k][10] = 0;`);
+    C.push('    NPC_GetPos(npcid, x, y, z);');
+    C.push('    if (car && stop < 1.0) stop = 1.0;');
+    C.push(`    if (VectorSize(tx - x, ty - y, 0.0) > (car ? 15.0 : 12.0) && (!car || ${P}_Road(npcid)))`);
+    C.push('    {');
+    C.push(`        new r = ${P}_Streets(k, car, car, x, y, z, tx, ty, tz, stop);`);
+    C.push(`        if (r == 0 && !car) r = ${P}_Streets(k, false, true, x, y, z, tx, ty, tz, stop);`);
+    C.push(`        if (r > 0 && NPC_MoveByPath(npcid, ${P}_RPath[k], mt, speed)) return 1;`);
+    C.push('    }');
+    C.push('    return NPC_Move(npcid, tx, ty, tz, mt, speed, stop) ? 1 : 0;');
+    C.push('}');
+    C.push('');
+    if (anyRadius) {
+      C.push('// Farther from its place than its radius');
+      C.push(`stock bool:${P}_Strayed(k)`, '{');
+      C.push('    new Float:x, Float:y, Float:z;');
+      C.push(`    NPC_GetPos(${P}_Id[k], x, y, z);`);
+      C.push(`    return ${P}_AiF[k][7] > 0.0 && VectorSize(x - ${P}_Home(k, 0), y - ${P}_Home(k, 1), 0.0) > ${P}_AiF[k][7];`);
+      C.push('}', '');
+    }
+    C.push('// It is back: goes on with what it was doing');
+    C.push(`stock ${P}_Arrived(k)`);
+    C.push('{');
+    C.push(`    new npcid = ${P}_Id[k], what = ${P}_St[k][5];`);
+    C.push(`    ${P}_St[k][5] = 0; ${P}_St[k][10] = 0;`);
+    C.push('    switch (what)');
+    C.push('    {');
+    C.push('        case 3:');
+    C.push('        {');
+    C.push(`            ${P}_Start(k);`);
+    C.push('            NPC_ClearAnimations(npcid);');
+    C.push(`            SetTimerEx("${P}_PoseLater", 400, false, "i", k);`);
+    C.push('        }');
+    if (anyPlayback) {
+    C.push('        case 9: NPC_PausePlayback(npcid, false);');
+    }
+    if (anyPath || anyGraph) {
+    C.push('        case 10:');
+    C.push('        {');
+    if (anyGraph) {
+    C.push(`            if (${P}_Ai[k][0] == 2) { ${P}_St[k][6] = -1; return ${P}_GWalk(k); }`);
+    }
+    if (anyPath) {
+    C.push(`            return ${P}_GoOn(k);`);
+    }
+    C.push('        }');
+    }
+    C.push('    }');
+    C.push('    return 1;');
+    C.push('}');
+    if (anyPath) {
+      C.push('// The rest of the leg of its path, from the point it was going to when the fight or the flee started');
+      C.push(`stock ${P}_GoOn(k)`);
+      C.push('{');
+      C.push(`    if (${P}_St[k][2] || ${P}_Ai[k][4] <= 0) return 0; // its path had ended`);
+      C.push(`    new npcid = ${P}_Id[k], src = ${P}_Path[${P}_Ai[k][3] + ${P}_St[k][0]], cnt = NPC_GetPathPointCount(src), dir = ${P}_St[k][1] > 0 ? 1 : -1, Float:x, Float:y, Float:z, Float:stop;`);
+      C.push(`    if (${P}_RPath[k] == INVALID_PATH_ID || !NPC_IsValidPath(${P}_RPath[k])) ${P}_RPath[k] = NPC_CreatePath();`);
+      C.push(`    else NPC_ClearPath(${P}_RPath[k]);`);
+      C.push(`    for (new i = ${P}_Left[k][0]; i >= 0 && i < cnt; i += dir)`);
+      C.push('    {');
+      C.push('        NPC_GetPathPoint(src, i, x, y, z, stop);');
+      C.push(`        NPC_AddPointToPath(${P}_RPath[k], x, y, z, stop);`);
+      C.push('    }');
+      C.push(`    ${P}_Left[k][1] = ${P}_Left[k][0];`);
+      C.push(`    return NPC_MoveByPath(npcid, ${P}_RPath[k], ${P}_Mt(npcid, NPC_MOVE_TYPE:${P}_Ai[k][1]), ${P}_AiF[k][0]) ? 1 : 0;`);
+      C.push('}');
+    }
+  }
+
   // Fights: guard, fight back, flee, follow
   if (anyThink || anyMult) {
     C.push('// Damage taken (x its multiplier), the armour first; open.mp gives a NPC no damage when a vehicle hits it');
@@ -920,6 +1441,26 @@ export function npcPawn(npcs, { id, fmt, center = { x: 0, y: 0, z: 0 }, vehIdx =
     C.push('// Stops what it was doing (path, streets, recording, actions) to fight or flee');
     C.push(`stock ${P}_Pause(k)`, '{');
     C.push(`    new npcid = ${P}_Id[k];`);
+    C.push(`    if (${P}_St[k][5] == 0 || ${P}_St[k][5] == 4)`);
+    C.push('    {');
+    C.push('        // Where it was: it goes back there after, and the chase is measured from there');
+    C.push(`        NPC_GetPos(npcid, ${P}_At[k][0], ${P}_At[k][1], ${P}_At[k][2]);`);
+    if (anyPath) {
+    C.push(`        if (${P}_Ai[k][0] == 1 && ${P}_Ai[k][4] > 0)`);
+    C.push('        {');
+    C.push('            // The point of its path it was going to (at the end of a leg, doing its actions: that point)');
+    C.push(`            new cnt = NPC_GetPathPointCount(${P}_Path[${P}_Ai[k][3] + ${P}_St[k][0]]), dir = ${P}_St[k][1] > 0 ? 1 : -1, i = dir > 0 ? cnt - 1 : 0;`);
+    C.push('            if (NPC_IsMoving(npcid))');
+    C.push('            {');
+    C.push('                i = NPC_GetCurrentPathPointIndex(npcid);');
+    C.push(`                if (${P}_Left[k][1] >= 0) i = ${P}_Left[k][1] + dir * i; // on the rest of a leg`);
+    C.push('                if (i >= cnt) i = cnt - 1;');
+    C.push('                if (i < 0) i = 0;');
+    C.push('            }');
+    C.push(`            ${P}_Left[k][0] = i;`);
+    C.push('        }');
+    }
+    C.push('    }');
     C.push(`    if (${P}_St[k][4]) { KillTimer(${P}_St[k][4]); ${P}_St[k][4] = 0; }`);
     C.push('    if (NPC_IsPlayingNode(npcid)) NPC_PausePlayingNode(npcid);');
     if (anyPlayback) C.push(`    if (NPC_IsPlayingPlayback(npcid) && !NPC_IsPlaybackPaused(npcid)) { NPC_GetPos(npcid, ${P}_PbAt[k][0], ${P}_PbAt[k][1], ${P}_PbAt[k][2]); NPC_PausePlayback(npcid, true); }`);
@@ -928,13 +1469,28 @@ export function npcPawn(npcs, { id, fmt, center = { x: 0, y: 0, z: 0 }, vehIdx =
     C.push('    // would turn the next move (fleeing, fighting) back towards that player');
     C.push('    NPC_StopMove(npcid);');
     C.push('    return 1;', '}', '');
+    C.push('// Is it farther from where the fight started than it may go after the target (part: of that distance)?');
+    C.push(`stock bool:${P}_Far(k, Float:part = 1.0)`);
+    C.push('{');
+    C.push(`    if (${P}_AiF[k][15] <= 0.0) return false;`);
+    C.push('    new Float:x, Float:y, Float:z;');
+    C.push(`    NPC_GetPos(${P}_Id[k], x, y, z);`);
+    C.push(`    return VectorSize(x - ${P}_At[k][0], y - ${P}_At[k][1], z - ${P}_At[k][2]) > ${P}_AiF[k][15] * part;`);
+    C.push('}');
+    C.push('');
+    C.push('// From how far it reaches the target with what it holds');
+    C.push(`stock Float:${P}_Reach(k)`);
+    C.push('{');
+    C.push(`    return _:NPC_GetWeapon(${P}_Id[k]) > 15 ? ${P}_AiF[k][4] : ${P}_AiF[k][11] + 0.3;`);
+    C.push('}');
     C.push('// One step of the fight (every 200 ms). A move order is given only when it changes: giving it again and again would start');
     C.push('// and stop the walk (jerks).');
     C.push(`stock ${P}_Chase(k)`, '{');
     C.push(`    new npcid = ${P}_Id[k], t = ${P}_St[k][3], WEAPON:w = NPC_GetWeapon(npcid);`);
+    if (anyRide) C.push(`    if (${P}_Ride[k][0]) return 1; // still getting in or out`);
     C.push('    // In a vehicle it gets out to fight: told once (told again, open.mp starts the 1.5 s of getting out over), then it waits');
     C.push('    if (NPC_GetVehicle(npcid) != INVALID_VEHICLE_ID)', '    {');
-    C.push(`        if (${P}_St[k][8] != 4) { ${P}_St[k][8] = 4; if (NPC_IsMoving(npcid)) NPC_StopMove(npcid); NPC_ExitVehicle(npcid); }`);
+    C.push(`        if (${P}_St[k][8] != 4) { ${P}_St[k][8] = 4; if (NPC_IsMoving(npcid)) NPC_StopMove(npcid); ${anyRide ? `${P}_Out(k)` : 'NPC_ExitVehicle(npcid)'}; }`);
     C.push('        return 1;');
     C.push('    }');
     C.push('    // Out of bullets: puts the gun away and fights with the fists, flees, or stays');
@@ -942,12 +1498,18 @@ export function npcPawn(npcs, { id, fmt, center = { x: 0, y: 0, z: 0 }, vehIdx =
     C.push(`        if (${P}_Ai[k][18] == 1) { NPC_StopAim(npcid); NPC_SetWeapon(npcid, WEAPON_FIST); w = WEAPON_FIST; ${P}_St[k][8] = 0; }`);
     C.push(`        else if (${P}_Ai[k][18] == 2) { NPC_StopAim(npcid); ${P}_Flee(k, t); return 1; }`);
     C.push('    }');
+    C.push('    // It goes after the target when it chases, up to its limit; otherwise it stays, turned to the target');
+    C.push(`    new bool:go = ${P}_Ai[k][10] && !${P}_Far(k);`);
     C.push('    if (_:w <= 15)', '    {');
     C.push('        // Hand to hand: it always keeps going after the target until it is right next to it (the move order stops 0.6 m from');
     C.push('        // the target and starts again when the target steps away), and strikes only within reach, so it never strikes the air');
     C.push('        if (NPC_IsAiming(npcid)) NPC_StopAim(npcid);');
     C.push('        new bool:hit = NPC_IsMeleeAttacking(npcid);');
-    C.push(`        if (${P}_Ai[k][10] && (${P}_St[k][8] != 3 || NPC_GetPlayerMovingTo(npcid) != t)) { ${P}_St[k][8] = 3; NPC_MoveToPlayer(npcid, t, ${P}_Mt(npcid, NPC_MOVE_TYPE:${P}_Ai[k][12]), NPC_MOVE_SPEED_AUTO, 0.6, ${P}_Ai[k][23], true); }`);
+    C.push(`        if (go && (${P}_St[k][8] != 3 || NPC_GetPlayerMovingTo(npcid) != t)) { ${P}_St[k][8] = 3; NPC_MoveToPlayer(npcid, t, ${P}_Mt(npcid, NPC_MOVE_TYPE:${P}_Ai[k][12]), NPC_MOVE_SPEED_AUTO, 0.6, ${P}_Ai[k][23], true); }`);
+    C.push('        else if (!go)', '        {');
+    C.push(`            if (${P}_St[k][8] == 3) { ${P}_St[k][8] = 0; NPC_StopMove(npcid); }`);
+    C.push('            NPC_SetAngleToPlayer(npcid, t);');
+    C.push('        }');
     C.push(`        if (${P}_Near(npcid, t, hit ? ${P}_AiF[k][11] + 0.3 : ${P}_AiF[k][11]))`, '        {');
     C.push('            NPC_SetAngleToPlayer(npcid, t);');
     C.push('            // Both kinds of strikes: the other one every 1.2 s (the special one is the move of its fighting style: aim + secondary attack)');
@@ -958,33 +1520,46 @@ export function npcPawn(npcs, { id, fmt, center = { x: 0, y: 0, z: 0 }, vehIdx =
     C.push('        return 1;');
     C.push('    }');
     C.push('    // Hit by blows (punched, knocked down): no shooting for a moment');
-    C.push(`    if (${P}_St[k][11] > 0) { ${P}_St[k][11]--; if (NPC_IsAiming(npcid)) NPC_StopAim(npcid); return 1; }`);
+    C.push(`    if (${P}_St[k][11] > 0) { ${P}_St[k][11]--; if (NPC_IsAiming(npcid)) NPC_StopAim(npcid); NPC_SetAngleToPlayer(npcid, t); return 1; }`);
     C.push('    // A gun: in range it shoots (stopped, or walking towards the target); out of range it stops aiming and runs after it');
     C.push('    new bool:aiming = NPC_IsAimingAtPlayer(npcid, t);');
     C.push(`    if (${P}_Near(npcid, t, aiming ? ${P}_AiF[k][4] + 2.0 : ${P}_AiF[k][4]))`, '    {');
-    C.push(`        if (${P}_Ai[k][17] && ${P}_Ai[k][10]) { if (${P}_St[k][8] != 1) { ${P}_St[k][8] = 1; NPC_MoveToPlayer(npcid, t, NPC_MOVE_TYPE_WALK, NPC_MOVE_SPEED_AUTO, 3.0, ${P}_Ai[k][23], true); } }`);
+    C.push(`        if (${P}_Ai[k][17] && go) { if (${P}_St[k][8] != 1) { ${P}_St[k][8] = 1; NPC_MoveToPlayer(npcid, t, NPC_MOVE_TYPE_WALK, NPC_MOVE_SPEED_AUTO, 3.0, ${P}_Ai[k][23], true); } }`);
     C.push(`        else if (${P}_St[k][8] != 0 || NPC_IsMoving(npcid)) { ${P}_St[k][8] = 0; NPC_StopMove(npcid); }`);
     C.push(`        if (!aiming) NPC_AimAtPlayer(npcid, t, true, ${P}_Ai[k][24], true, 0.0, 0.0, ${P}_AiF[k][10], 0.0, 0.0, 0.0, NPC_ENTITY_CHECK_ALL);`);
     C.push('    }');
     C.push('    else', '    {');
     C.push('        if (aiming) NPC_StopAim(npcid);');
-    C.push(`        if (${P}_Ai[k][10] && ${P}_St[k][8] != 2) { ${P}_St[k][8] = 2; NPC_MoveToPlayer(npcid, t, ${P}_Mt(npcid, NPC_MOVE_TYPE:${P}_Ai[k][12]), NPC_MOVE_SPEED_AUTO, ${P}_AiF[k][4] * 0.7, ${P}_Ai[k][23], true); }`);
+    C.push(`        if (!go)`, '        {');
+    C.push(`            if (${P}_St[k][8] != 0) { ${P}_St[k][8] = 0; NPC_StopMove(npcid); }`);
+    C.push('            NPC_SetAngleToPlayer(npcid, t);');
+    C.push('        }');
+    C.push(`        else if (${P}_St[k][8] != 2) { ${P}_St[k][8] = 2; NPC_MoveToPlayer(npcid, t, ${P}_Mt(npcid, NPC_MOVE_TYPE:${P}_Ai[k][12]), NPC_MOVE_SPEED_AUTO, ${P}_AiF[k][4] * 0.7, ${P}_Ai[k][23], true); }`);
     C.push('    }');
     C.push('    return 1;', '}', '');
+    const rideOff = `    if (${P}_Ride[k][0] == 1 || ${P}_Ride[k][0] == 2) ${P}_RideEnd(k); // on its way to a vehicle: not anymore`;
+    // (in a vehicle, it would spoil the way it gets in or out)
+    const clearAnim = anyRide ? `    if (!${P}_Ride[k][0] && NPC_GetVehicle(npcid) == INVALID_VEHICLE_ID) NPC_ClearAnimations(npcid);` : '    NPC_ClearAnimations(npcid);';
     C.push(`stock ${P}_Fight(k, playerid)`, '{');
     C.push(`    new npcid = ${P}_Id[k];`);
+    if (anyRide) C.push(rideOff);
     C.push(`    if (${P}_St[k][5] != 1 && ${P}_St[k][5] != 2) ${P}_Pause(k);`);
     C.push('    if (NPC_IsMeleeAttacking(npcid)) NPC_StopMeleeAttack(npcid);');
-    C.push('    NPC_ClearAnimations(npcid);');
+    C.push(clearAnim);
     C.push(`    ${P}_St[k][5] = 1; ${P}_St[k][3] = playerid; ${P}_St[k][8] = 0; ${P}_St[k][9] = 0; ${P}_St[k][10] = 0;`);
     C.push(`    return ${P}_Chase(k);`, '}', '');
     C.push(`stock ${P}_Flee(k, playerid)`, '{');
     C.push(`    new npcid = ${P}_Id[k], Float:x, Float:y, Float:z, Float:px, Float:py, Float:pz;`);
+    if (anyRide) C.push(rideOff);
     C.push(`    if (${P}_St[k][5] != 1 && ${P}_St[k][5] != 2) ${P}_Pause(k);`);
     C.push('    if (NPC_IsMeleeAttacking(npcid)) NPC_StopMeleeAttack(npcid);');
     C.push('    if (NPC_IsAiming(npcid)) NPC_StopAim(npcid);');
-    C.push('    NPC_ClearAnimations(npcid);');
-    C.push(`    ${P}_St[k][5] = 2; ${P}_St[k][3] = playerid; ${P}_St[k][8] = 0;`);
+    C.push(clearAnim);
+    C.push(`    ${P}_St[k][5] = 2; ${P}_St[k][3] = playerid; ${P}_St[k][8] = 0; ${P}_St[k][10] = 0;`);
+    if (anyRide) {
+      C.push(`    if (NPC_GetVehicle(npcid) != INVALID_VEHICLE_ID && NPC_GetVehicleSeat(npcid) != 0) ${P}_Out(k, true); // a passenger flees on foot`);
+      C.push(`    if (${P}_Ride[k][0]) return 1; // it flees when it is out (or in)`);
+    } else C.push('    if (NPC_GetVehicle(npcid) != INVALID_VEHICLE_ID && NPC_GetVehicleSeat(npcid) != 0) NPC_RemoveFromVehicle(npcid); // a passenger flees on foot');
     C.push('    NPC_GetPos(npcid, x, y, z);');
     C.push('    GetPlayerPos(playerid, px, py, pz);');
     if (anyFlee) C.push(`    if (${P}_FleeRoute(k, x, y, z, px, py)) return 1;`, '    // No sidewalk (on foot) or road (driving) near: straight away from the attacker');
@@ -1001,6 +1576,7 @@ export function npcPawn(npcs, { id, fmt, center = { x: 0, y: 0, z: 0 }, vehIdx =
       C.push(`stock ${P}_FleeRoute(k, Float:x, Float:y, Float:z, Float:ax, Float:ay)`, '{');
       C.push(`    static Float:qx[${P}_FLEE_PTS], Float:qy[${P}_FLEE_PTS], Float:qz[${P}_FLEE_PTS], bool:used[${P}_FLEE_PTS], pick[61];`);
       C.push(`    new npcid = ${P}_Id[k], bool:car = NPC_GetVehicle(npcid) != INVALID_VEHICLE_ID, Float:step = car ? 40.0 : 15.0;`);
+      C.push(`    if (car && !${P}_Road(npcid)) return 0;`);
       C.push('    new col = floatround((x + 3000.0) / 750.0, floatround_floor), row = floatround((y + 3000.0) / 750.0, floatround_floor);');
       C.push('    if (col < 0) col = 0; else if (col > 7) col = 7;');
       C.push('    if (row < 0) row = 0; else if (row > 7) row = 7;');
@@ -1076,6 +1652,7 @@ export function npcPawn(npcs, { id, fmt, center = { x: 0, y: 0, z: 0 }, vehIdx =
       C.push(`stock ${P}_FollowRoute(k, playerid)`, '{');
       C.push(`    static Float:qx[${P}_FOLLOW_PTS], Float:qy[${P}_FOLLOW_PTS], Float:qz[${P}_FOLLOW_PTS], bool:used[${P}_FOLLOW_PTS], pick[61];`);
       C.push(`    new npcid = ${P}_Id[k], bool:car = NPC_GetVehicle(npcid) != INVALID_VEHICLE_ID, Float:step = car ? 40.0 : 15.0;`);
+      C.push(`    if (car && !${P}_Road(npcid)) return 0;`);
       C.push('    new Float:x, Float:y, Float:z, Float:tx, Float:ty, Float:tz;');
       C.push('    NPC_GetPos(npcid, x, y, z);');
       C.push('    GetPlayerPos(playerid, tx, ty, tz);');
@@ -1187,68 +1764,64 @@ export function npcPawn(npcs, { id, fmt, center = { x: 0, y: 0, z: 0 }, vehIdx =
     C.push(`    if (${P}_AiF[k][14] > 0.0) { ${P}_St[k][5] = 8; ${P}_St[k][10] = floatround(${P}_AiF[k][14] * 5.0); return 1; }`);
     C.push(`    return ${P}_Resume(k);`, '}', '');
 
-    C.push('// The fight is over: back to what it was doing, from where it is (the guard and the NPC that stands walk back to their place)');
+    C.push('// The fight is over: back to its place, or to where it left its path, its area or its recording');
     C.push(`stock ${P}_Resume(k)`, '{');
     C.push(`    new npcid = ${P}_Id[k];`);
     C.push('    NPC_StopAim(npcid);');
     C.push('    if (NPC_IsMeleeAttacking(npcid)) NPC_StopMeleeAttack(npcid);');
-    C.push('    if (NPC_IsMoving(npcid)) NPC_StopMove(npcid);');
+    C.push('    NPC_StopMove(npcid); // always: next to the player it chased it does not move, but open.mp still keeps it following');
+    if (anyRide) C.push(rideOff);
     if (anyCar) {
       C.push('    // It got out of its vehicle to fight (or is still getting out): it goes back to it, gets in and goes on from there');
-      C.push(`    new bool:out = ${P}_St[k][8] == 4 || NPC_GetVehicle(npcid) == INVALID_VEHICLE_ID;`);
+      C.push(`    new bool:out = ${P}_St[k][8] == 4 || ${P}_Ride[k][0] >= 3 || NPC_GetVehicle(npcid) == INVALID_VEHICLE_ID;`);
     }
     C.push(`    ${P}_St[k][3] = INVALID_PLAYER_ID; ${P}_St[k][8] = 0;`);
     if (anyCar) {
       C.push(`    if (out && ${P}_Car[k][0] != INVALID_VEHICLE_ID && GetVehicleModel(${P}_Car[k][0]) != 0)`, '    {');
       C.push(`        ${P}_St[k][5] = 6;`);
-      C.push(`        ${P}_St[k][9] = NPC_GetVehicle(npcid) == INVALID_VEHICLE_ID; // 0 still getting out, 1 on foot`);
+      C.push(`        ${P}_St[k][9] = ${P}_Ride[k][0] == 3 || NPC_GetVehicle(npcid) == INVALID_VEHICLE_ID; // 0 still getting out, 1 on foot (or already getting in)`);
       C.push(`        ${P}_St[k][10] = 0;`);
-      C.push(`        if (${P}_St[k][9]) ${P}_ToCar(k);`);
+      C.push(`        if (${P}_St[k][9] && !${P}_Ride[k][0]) ${P}_ToCar(k);`);
       C.push('        return 1;');
       C.push('    }');
     }
-    C.push(`    switch (${P}_Ai[k][0])`, '    {');
-    if (anyPath) C.push(`        case 1: { ${P}_St[k][5] = 0; ${P}_RunLeg(k); }`);
-    const wanderResume = `if (NPC_IsPlayingNode(npcid)) NPC_StopPlayingNode(npcid); ${P}_Wander(k);`;
-    if (anyWander && anyGraph) C.push(`        case 2: { ${P}_St[k][5] = 0; if (${P}_Ai[k][22] > 0) { ${P}_St[k][6] = -1; ${P}_GWalk(k); } else { ${wanderResume} } }`);
-    else if (anyWander) C.push(`        case 2: { ${P}_St[k][5] = 0; ${wanderResume} }`);
-    else if (anyGraph) C.push(`        case 2: { ${P}_St[k][5] = 0; ${P}_St[k][6] = -1; ${P}_GWalk(k); }`);
-    C.push(`        case 4: { ${P}_St[k][10] = 0; ${P}_St[k][5] = 0; }`);
     if (anyPlayback) {
-      C.push('        // A recording goes on from where it stopped: it walks or drives back there first (no jump)');
-      C.push('        case 5:', '        {');
-      C.push(`            ${P}_St[k][5] = 0;`);
-      C.push(`            if (!NPC_IsPlaybackPaused(npcid)) ${P}_Start(k);`);
-      C.push('            else', '            {');
-      C.push('                new Float:x, Float:y, Float:z;');
-      C.push('                NPC_GetPos(npcid, x, y, z);');
-      C.push(`                if (VectorSize(${P}_PbAt[k][0] - x, ${P}_PbAt[k][1] - y, 0.0) < 1.5) NPC_PausePlayback(npcid, false);`);
-      C.push(`                else { ${P}_St[k][5] = 9; NPC_Move(npcid, ${P}_PbAt[k][0], ${P}_PbAt[k][1], ${P}_PbAt[k][2], ${P}_Mt(npcid, NPC_MOVE_TYPE:${P}_Ai[k][13]), NPC_MOVE_SPEED_AUTO, 1.0); }`);
-      C.push('            }');
-      C.push('        }');
+      C.push('    // A recording (also one its path started) goes on from where it stopped: it walks or drives back there first (no jump)');
+      C.push(`    if (NPC_IsPlaybackPaused(npcid)) return ${P}_GoBack(k, ${P}_PbAt[k][0], ${P}_PbAt[k][1], ${P}_PbAt[k][2], 9, 1.0);`);
     }
-    C.push('        default:', '        {');
-    C.push(`            ${P}_St[k][5] = 3;`);
-    C.push(`            NPC_Move(npcid, ${P}_Home(k, 0), ${P}_Home(k, 1), ${P}_Home(k, 2), ${P}_Mt(npcid, NPC_MOVE_TYPE:${P}_Ai[k][13]), NPC_MOVE_SPEED_AUTO, 0.3);`);
-    C.push('        }');
+    if (anyWander) C.push(`    if (NPC_IsPlayingNode(npcid)) { NPC_StopPlayingNode(npcid); if (${P}_Ai[k][0] != 2) { ${P}_St[k][5] = 0; return ${P}_Wander(k); } } // on the streets, from the nearest point`);
+    C.push(`    switch (${P}_Ai[k][0])`, '    {');
+    if (anyPath) C.push(`        case 1: ${P}_GoBack(k, ${P}_At[k][0], ${P}_At[k][1], ${P}_At[k][2], 10);`);
+    // Its radius or area: to its nearest street point, by the streets when it is away from it
+    const graphResume = `${P}_St[k][6] = -1; new g = ${P}_GNear(k); if (g >= 0 && ${P}_GFar(k, g) > 30.0) ${P}_GoBack(k, ${P}_Gn[g][0], ${P}_Gn[g][1], ${P}_Gn[g][2], 10, 1.0); else ${P}_GWalk(k);`;
+    const wanderResume = `${P}_Wander(k);`;
+    if (anyRadius) C.push(`        case 2: { ${P}_St[k][5] = 0; if (${P}_Strayed(k)) ${P}_GoBack(k, ${P}_Home(k, 0), ${P}_Home(k, 1), ${P}_Home(k, 2), 3, 1.0); else ${anyGraph ? `if (${P}_Ai[k][22] > 0) { ${graphResume} } else ` : ''}${P}_Wander(k); }`);
+    else if (anyWander && anyGraph) C.push(`        case 2: { ${P}_St[k][5] = 0; if (${P}_Ai[k][22] > 0) { ${graphResume} } else { ${wanderResume} } }`);
+    else if (anyWander) C.push(`        case 2: { ${P}_St[k][5] = 0; ${wanderResume} }`);
+    else if (anyGraph) C.push(`        case 2: { ${P}_St[k][5] = 0; ${graphResume} }`);
+    C.push(`        case 4: { ${P}_St[k][10] = 0; ${P}_St[k][5] = 0; }`);
+    if (anyPlayback) C.push(`        case 5: { ${P}_St[k][5] = 0; ${P}_Start(k); }`);
+    C.push(`        default: ${P}_GoBack(k, ${P}_Home(k, 0), ${P}_Home(k, 1), ${P}_Home(k, 2), 3);`);
     C.push('    }');
     C.push('    return 1;', '}', '');
     if (anyCar) {
-      C.push('// Back to its vehicle: open.mp walks it to the door and puts it in when it is up to 30 m away; farther, it runs there first');
+      C.push('// Back to its vehicle: it walks to the door and gets in when it is near; farther, it runs there first');
       C.push(`stock ${P}_ToCar(k)`, '{');
       C.push(`    new npcid = ${P}_Id[k], v = ${P}_Car[k][0], Float:x, Float:y, Float:z, Float:nx, Float:ny, Float:nz;`);
       C.push(`    ${P}_St[k][10] = 1;`);
       C.push('    GetVehiclePos(v, x, y, z);');
       C.push('    NPC_GetPos(npcid, nx, ny, nz);');
-      C.push(`    if (VectorSize(x - nx, y - ny, z - nz) < 25.0) NPC_EnterVehicle(npcid, v, ${P}_Car[k][1], NPC_MOVE_TYPE:${P}_Ai[k][13]);`);
-      C.push(`    else NPC_Move(npcid, x, y, z, NPC_MOVE_TYPE:${P}_Ai[k][13], NPC_MOVE_SPEED_AUTO, 4.0);`);
+      C.push(`    if (VectorSize(x - nx, y - ny, z - nz) < 25.0) ${P}_Board(k, v, ${P}_Car[k][1], NPC_MOVE_TYPE:${P}_Ai[k][13]);`);
+      C.push(`    else ${P}_GoBack(k, x, y, z, 6, 4.0);`);
       C.push('    return 1;', '}', '');
     }
-    C.push('// Hit by a blow (fists or a melee weapon): it stops aiming and does not shoot for 1.6 s (renewed by every blow)');
-    C.push(`stock ${P}_Stun(k, WEAPON:weaponid)`, '{');
-    C.push(`    if (k < 0 || _:weaponid > 15) return 0;`);
+    C.push('// Hit by a blow (fists or a melee weapon): it stops aiming and does not shoot for 1 s; the next blow that stuns it is 4 s after this');
+    C.push('// one (stunned again by every blow, it would stand there without ever fighting back)');
+    C.push(`stock ${P}_Stun(k, WEAPON:weaponid)`);
+    C.push('{');
+    C.push(`    if (k < 0 || _:weaponid > 15 || ${P}_St[k][12] > 0) return 0;`);
     C.push(`    new npcid = ${P}_Id[k];`);
-    C.push(`    ${P}_St[k][11] = 8;`);
+    C.push(`    ${P}_St[k][11] = 5; ${P}_St[k][12] = 20;`);
     C.push('    if (NPC_IsAiming(npcid)) NPC_StopAim(npcid);');
     C.push(`    if (${P}_St[k][8] == 1) { ${P}_St[k][8] = 0; if (NPC_IsMoving(npcid)) NPC_StopMove(npcid); }`);
     C.push('    return 1;', '}', '');
@@ -1256,7 +1829,12 @@ export function npcPawn(npcs, { id, fmt, center = { x: 0, y: 0, z: 0 }, vehIdx =
     C.push('// bullet would make two NPCs fight to the death)');
     C.push(`stock ${P}_Hurt(k, issuerid)`, '{');
     C.push(`    if (k < 0 || issuerid == INVALID_PLAYER_ID || issuerid == ${P}_Id[k] || (${P}_St[k][3] == issuerid && (${P}_St[k][5] == 1 || ${P}_St[k][5] == 2)) || IsPlayerNPC(issuerid)) return 0;`);
-    C.push(`    if (${P}_Ai[k][5] == 1 || ${P}_Ai[k][0] == 3) ${P}_Fight(k, issuerid);`);
+    C.push(`    if (${P}_Ai[k][5] == 1 || ${P}_Ai[k][0] == 3)`);
+    C.push('    {');
+    C.push('        // Going back after it reached its limit: only when the attacker is within its reach');
+    C.push(`        if (${P}_St[k][5] != 0 && ${P}_Far(k) && !${P}_Near(${P}_Id[k], issuerid, ${P}_Reach(k))) return 0;`);
+    C.push(`        ${P}_Fight(k, issuerid);`);
+    C.push('    }');
     C.push(`    else if (${P}_Ai[k][5] == 2) ${P}_Flee(k, issuerid);`);
     C.push('    return 1;', '}', '');
     C.push(`forward ${P}_Think();`);
@@ -1267,6 +1845,14 @@ export function npcPawn(npcs, { id, fmt, center = { x: 0, y: 0, z: 0 }, vehIdx =
     C.push(`    for (new k = 0; k < ${N}; k++)`, '    {');
     C.push(`        new npcid = ${P}_Id[k];`);
     C.push('        if (npcid == INVALID_NPC_ID || !NPC_IsSpawned(npcid) || NPC_IsDead(npcid)) continue;');
+    C.push(`        if (${P}_St[k][12] > 0) ${P}_St[k][12]--;`);
+    if (anyRide) C.push(`        if (${P}_Ride[k][0]) continue; // getting in or out of a vehicle`);
+    C.push('        // Fleeing or going back and not moving (it was already there, or it could not go): goes on after 1 s');
+    C.push(`        if (${P}_St[k][5] == 2 || ${P}_St[k][5] == 3 || ${P}_St[k][5] == 9 || ${P}_St[k][5] == 10)`);
+    C.push('        {');
+    C.push(`            if (NPC_IsMoving(npcid)) ${P}_St[k][10] = 0;`);
+    C.push(`            else if (++${P}_St[k][10] > 5) { if (${P}_St[k][5] == 2) ${P}_FleeEnd(k); else ${P}_Arrived(k); continue; }`);
+    C.push('        }');
     C.push('        // After fleeing (also with no one near): on the alert, it flees again from the attacker coming closer than half the flee');
     C.push('        // distance; then it waits; then back to what it did');
     C.push(`        if (${P}_St[k][5] == 7)`, '        {');
@@ -1278,6 +1864,8 @@ export function npcPawn(npcs, { id, fmt, center = { x: 0, y: 0, z: 0 }, vehIdx =
     C.push('        if (!NPC_IsAnyStreamedIn(npcid)) continue;');
     C.push(`        new busy = ${P}_St[k][5], t = ${P}_St[k][3];`);
     C.push('        if (busy == 1)', '        {');
+    C.push('            // The target got away, or it went as far as it may and does not reach the target from there');
+    C.push(`            if (${P}_Far(k) && !${P}_Near(npcid, t, ${P}_Reach(k))) { ${P}_Resume(k); continue; }`);
     C.push(`            if (!${P}_Near(npcid, t, ${P}_AiF[k][2] > 0.0 ? ${P}_AiF[k][2] : (${P}_Ai[k][0] == 3 ? ${P}_AiF[k][1] * 1.5 : 60.0))) { ${P}_Resume(k); continue; }`);
     C.push(`            ${P}_Chase(k);`);
     C.push('            continue;');
@@ -1293,7 +1881,8 @@ export function npcPawn(npcs, { id, fmt, center = { x: 0, y: 0, z: 0 }, vehIdx =
       C.push('        }');
     }
     C.push(`        if (busy == 3 && ${P}_Ai[k][0] == 3)`, '        {');
-    C.push('            // A guard going back to its place still attacks whoever comes into its range');
+    C.push('            // A guard going back to its place still attacks whoever comes into its range (after it reached its limit, from half way)');
+    C.push(`            if (${P}_Far(k, 0.5)) continue;`);
     C.push(`            new p = ${P}_Closest(npcid, ${P}_AiF[k][1]);`);
     C.push(`            if (p != INVALID_PLAYER_ID) ${P}_Fight(k, p);`);
     C.push('            continue;');
@@ -1313,7 +1902,8 @@ export function npcPawn(npcs, { id, fmt, center = { x: 0, y: 0, z: 0 }, vehIdx =
     C.push('            default:', '            {');
     C.push(`                if (!${P}_Ai[k][9]) continue;`);
     C.push(`                new p = ${P}_Closest(npcid, ${P}_AiF[k][1]);`);
-    C.push('                if (p != INVALID_PLAYER_ID) NPC_SetAngleToPlayer(npcid, p);');
+    C.push(`                if (p != INVALID_PLAYER_ID) { ${P}_St[k][13] = 1; NPC_SetAngleToPlayer(npcid, p); }`);
+    C.push(`                else if (${P}_St[k][13]) { ${P}_St[k][13] = 0; ${P}_Pose(k); } // nobody to look at anymore: back to the way it was placed`);
     C.push('            }');
     C.push('        }');
     C.push('        #pragma unused t');
@@ -1326,11 +1916,12 @@ export function npcPawn(npcs, { id, fmt, center = { x: 0, y: 0, z: 0 }, vehIdx =
   const hook = (cb, args, body, argNames) => hooks.push({ cb, args, body, argNames });
   hook('OnNPCSpawn', 'npcid', [`new k = ${P}_Index(npcid);`, `if (k >= 0) ${P}_Setup(k);`], 'npcid');
   hook('OnNPCRespawn', 'npcid', [`new k = ${P}_Index(npcid);`, `if (k >= 0) ${P}_Setup(k);`], 'npcid');
-  hook('OnNPCDestroy', 'npcid', [`new k = ${P}_Index(npcid);`, `if (k >= 0) { if (${P}_St[k][4]) KillTimer(${P}_St[k][4]); ${P}_St[k][4] = 0; ${P}_Id[k] = INVALID_NPC_ID; }`], 'npcid');
+  hook('OnNPCDestroy', 'npcid', [`new k = ${P}_Index(npcid);`, anyRide ? `if (k >= 0) ${P}_RideEnd(k);` : '', `if (k >= 0) { if (${P}_St[k][4]) KillTimer(${P}_St[k][4]); ${P}_St[k][4] = 0; ${P}_Id[k] = INVALID_NPC_ID; }`], 'npcid');
   hook('OnNPCDeath', 'npcid, killerid, WEAPON:reason', [
     `new k = ${P}_Index(npcid);`,
     'if (k >= 0)', '{',
     `    if (${P}_St[k][4]) KillTimer(${P}_St[k][4]);`,
+    ...(anyRide ? [`    ${P}_RideEnd(k);`] : []),
     `    ${P}_St[k][4] = 0; ${P}_St[k][5] = 0; ${P}_St[k][3] = INVALID_PLAYER_ID;`,
     '    if (NPC_IsMeleeAttacking(npcid)) NPC_StopMeleeAttack(npcid);',
     '    NPC_StopAim(npcid);',
@@ -1339,7 +1930,7 @@ export function npcPawn(npcs, { id, fmt, center = { x: 0, y: 0, z: 0 }, vehIdx =
   if (anyPath || anyGraph) hook('OnNPCFinishMovePath', 'npcid, pathid', [
     `new k = ${P}_Index(npcid);`,
     anyGraph ? `if (k >= 0 && ${P}_St[k][5] == 0 && ${P}_Ai[k][22] > 0 && ${P}_WPath[k] == pathid) ${P}_GWalk(k);` : '',
-    anyPath ? `${anyGraph ? 'else ' : ''}if (k >= 0 && ${P}_St[k][5] == 0 && ${P}_Ai[k][4] > 0 && ${P}_Path[${P}_Ai[k][3] + ${P}_St[k][0]] == pathid)` : '',
+    anyPath ? `${anyGraph ? 'else ' : ''}if (k >= 0 && ${P}_St[k][5] == 0 && ${P}_Ai[k][4] > 0 && (${P}_Path[${P}_Ai[k][3] + ${P}_St[k][0]] == pathid${anyBack ? ` || ${P}_RPath[k] == pathid` : ''}))` : '',
     ...(anyPath ? ['{',
       `    new l = ${P}_Ai[k][3] + ${P}_St[k][0], p = ${P}_St[k][1] > 0 ? ${P}_Leg[l][1] : ${P}_Leg[l][0];`,
       acts.length ? `    if (${P}_PtA[p][1]) ${P}_Step(k, ${P}_PtA[p][0], ${P}_PtA[p][0] + ${P}_PtA[p][1]);` : '    #pragma unused p',
@@ -1349,9 +1940,8 @@ export function npcPawn(npcs, { id, fmt, center = { x: 0, y: 0, z: 0 }, vehIdx =
     hook('OnNPCFinishMove', 'npcid', [
       `new k = ${P}_Index(npcid);`,
       anyThink ? `if (k >= 0 && ${P}_St[k][5] == 2) ${P}_FleeEnd(k);` : '',
-      `${anyThink ? 'else ' : ''}if (k >= 0 && ${P}_St[k][5] == 3) { ${P}_St[k][5] = 0; ${P}_Start(k); NPC_ClearAnimations(npcid); SetTimerEx("${P}_PoseLater", 400, false, "i", k); }`,
-      anyWander ? `else if (k >= 0 && ${P}_St[k][5] == 4) { ${P}_St[k][5] = 0; ${P}_PlayNode(k); } // reached the street` : '',
-      anyPlayback ? `else if (k >= 0 && ${P}_St[k][5] == 9) { ${P}_St[k][5] = 0; NPC_PausePlayback(npcid, false); } // back where its recording stopped` : ''], 'npcid');
+      anyBack ? `${anyThink ? 'else ' : ''}if (k >= 0 && (${P}_St[k][5] == 3 || ${P}_St[k][5] == 9 || ${P}_St[k][5] == 10)) ${P}_Arrived(k);` : '',
+      anyWander ? `${anyBack ? 'else ' : ''}if (k >= 0 && ${P}_St[k][5] == 4) { ${P}_St[k][5] = 0; ${P}_PlayNode(k); } // reached the street` : ''], 'npcid');
   }
   if (anyThink) {
     // An invulnerable NPC never gets OnNPCTakeDamage (open.mp drops the damage first): the attack comes from the player's side
@@ -1369,6 +1959,12 @@ export function npcPawn(npcs, { id, fmt, center = { x: 0, y: 0, z: 0 }, vehIdx =
       '    else if (NPC_GetPlayerMovingTo(npcid) == playerid) NPC_StopMove(npcid);',
       '}'], 'playerid, reason');
   }
+  if (anyRide) hook('OnPlayerUpdate', 'playerid', [
+    '// A NPC getting in or out of a vehicle: the players only get the packets the script makes',
+    `if (${P}_RideN > 0 && playerid != ${P}_RideNow && IsPlayerNPC(playerid))`, '{',
+    `    new k = ${P}_Index(playerid);`,
+    `    if (k >= 0 && ${P}_Ride[k][0]) return 0;`,
+    '}'], 'playerid');
   hook('OnPlayerStreamIn', 'playerid, forplayerid', [
     '// A player sees the NPC: its radar marker and its fighting style; a NPC that waits to be',
     '// seen starts now',
@@ -1381,14 +1977,10 @@ export function npcPawn(npcs, { id, fmt, center = { x: 0, y: 0, z: 0 }, vehIdx =
   if (anyRadius) hook('OnNPCFinishNodePoint', 'npcid, nodeid, pointid', [
     '// Walking the streets farther than its radius: goes back towards its place and starts again from there',
     `new k = ${P}_Index(npcid);`,
-    `if (k >= 0 && ${P}_St[k][5] == 0 && ${P}_AiF[k][7] > 0.0)`, '{',
-    '    new Float:x, Float:y, Float:z;',
-    '    NPC_GetPos(npcid, x, y, z);',
-    `    if (VectorSize(x - ${P}_Home(k, 0), y - ${P}_Home(k, 1), 0.0) > ${P}_AiF[k][7])`, '    {',
-    '        // Right after this callback (inside it open.mp still goes on to the next street point)',
-    `        ${P}_St[k][5] = 3;`,
-    `        SetTimerEx("${P}_Back", 1, false, "i", k);`,
-    '    }',
+    `if (k >= 0 && ${P}_St[k][5] == 0 && ${P}_Strayed(k))`, '{',
+    '    // Right after this callback (inside it open.mp still goes on to the next street point)',
+    `    ${P}_St[k][5] = 3;`,
+    `    SetTimerEx("${P}_Back", 1, false, "i", k);`,
     '}'], 'npcid, nodeid, pointid');
   if (anyThink || anyMult) hook('OnNPCTakeDamage', 'npcid, issuerid, Float:amount, WEAPON:weaponid, bodypart', [
     `new k = ${P}_Index(npcid);`,
@@ -1424,7 +2016,7 @@ export function npcPawn(npcs, { id, fmt, center = { x: 0, y: 0, z: 0 }, vehIdx =
     C.push(`    new npcid = ${P}_Id[k];`);
     C.push(`    if (!NPC_IsValid(npcid) || ${P}_St[k][5] != 3) return 0;`);
     C.push('    if (NPC_IsPlayingNode(npcid)) NPC_StopPlayingNode(npcid);');
-    C.push(`    NPC_Move(npcid, ${P}_Home(k, 0), ${P}_Home(k, 1), ${P}_Home(k, 2), ${P}_Mt(npcid, NPC_MOVE_TYPE:${P}_Ai[k][1]), ${P}_AiF[k][0], 1.0);`);
+    C.push(`    ${P}_GoBack(k, ${P}_Home(k, 0), ${P}_Home(k, 1), ${P}_Home(k, 2), 3, 1.0);`);
     C.push('    return 1;', '}', '');
   }
   C.push(`forward ${P}_Revive(k);`);
@@ -1553,7 +2145,7 @@ export function importNpcs(masked, vehicles = [], vars = new Map()) {
         bubbleColor: Number.isFinite(lk[1]) ? lk[1] >>> 0 : undefined, lane: f[12],
         chaseMove: MOVE_BY[r[12]], returnMove: MOVE_BY[r[13]], giveUp: f[2], fleeDist: f[3], shootDist: f[4], followRange: f[5], dmgMult: f[6], wanderRadius: f[7], bubbleDist: f[8], fleeMove: MOVE_BY[r[14]], bubble: r[15] >= 0 ? strs[r[15]] || '' : '',
         startWhen: r[16] === 0 ? 'create' : 'seen', aimMove: r[17] === 1 ? 'walk' : 'stop', noAmmo: ['stay', 'melee', 'flee'][r[18]], meleeKind: ['normal', 'special', 'mix'][r[19]],
-        meleeTime: r[20], chaseUpdate: r[23], shootDelay: r[24], fleeAlert: f[13], fleeWait: f[14],
+        meleeTime: r[20], chaseUpdate: r[23], shootDelay: r[24], fleeAlert: f[13], fleeWait: f[14], leash: f[15],
         wanderLimit: f[7] > 0 ? 'radius' : r[22] > 0 ? 'area' : 'free', area: r[22] > 0 ? gnBox(r[21], r[22]) : null, smooth: f[9], meleeReach: f[11],
         aimAt: f[10] === undefined ? undefined : (f[10] > 0.3 ? 'head' : f[10] < -0.3 ? 'legs' : 'body'),
       };
@@ -1621,8 +2213,8 @@ export function importNpcs(masked, vehicles = [], vars = new Map()) {
 // ---------------------------------------------------------------------------  test server
 // The side script of the test server: the exported NPC code of all the projects together, with the vehicles and objects the
 // gamemode created (their ids come in server variables samsp_v<index> / samsp_o<index>)
-export function npcTestScript(npcs, { vehIdx, objIdx, testVeh, testObj }) {
-  const g = npcPawn(npcs, { id: 'Test', fmt: (v) => { const s = (+v).toFixed(5).replace(/0+$/, ''); return s.endsWith('.') ? s + '0' : s; }, vehIdx, objIdx });
+export function npcTestScript(npcs, { vehIdx, vehModel, objIdx, testVeh, testObj }) {
+  const g = npcPawn(npcs, { id: 'Test', fmt: (v) => { const s = (+v).toFixed(5).replace(/0+$/, ''); return s.endsWith('.') ? s + '0' : s; }, vehIdx, vehModel, objIdx });
   const L = ['#define FILTERSCRIPT', '#include <open.mp>', '', g.decl, '', g.code, ''];
   L.push('stock SAMSP_NpcIds()', '{');
   for (const [uid, k] of vehIdx) if (testVeh.has(uid)) L.push(`    Npc_Test_Veh[${k}] = GetSVarInt("samsp_v${testVeh.get(uid)}");`);

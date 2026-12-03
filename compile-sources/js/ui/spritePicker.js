@@ -11,6 +11,7 @@ let initialized = false;
 
 const POPULAR_LIBS = [
   { id: 'todas', label: '🌐 Todas' },
+  { id: 'mdl', label: '🧩 Modelos importados' },
   { id: 'hud', label: '🎯 HUD & Radar' },
   { id: 'fonts', label: '🔤 Fontes' },
   { id: 'samaps', label: '🗺️ Mapas' },
@@ -34,6 +35,8 @@ export function setupSpritePicker() {
   const searchInp = $('#spritePickerSearch');
   const catBox = $('#spritePickerCategories');
   const btnApply = $('#btnApplySelectedSprite');
+  // the pictures of the own models arrive a moment later (and change with them)
+  window.addEventListener('samsp-custom-sprites', () => { if (dlg.open) { renderSpriteGrid(); updateSpritePreview(selectedSprite); } });
 
   // Categorias / Bibliotecas
   if (catBox) {
@@ -107,7 +110,10 @@ function filterSprites() {
   return TEXTDRAW_SPRITES.filter(sp => {
     if (activeLib !== 'todas') {
       const l = sp.lib.toLowerCase();
-      if (activeLib === 'splash') {
+      // the pictures of the own models (sprites "mdl-<id>:<texture>", SA-MP 0.3.DL and open.mp)
+      if (activeLib === 'mdl') {
+        if (!sp.custom) return false;
+      } else if (activeLib === 'splash') {
         if (!l.startsWith('splash') && !l.startsWith('intro') && !l.startsWith('loadsc') && !l.startsWith('loadsuk') && !l.startsWith('load0uk')) return false;
       } else if (activeLib === 'LD_OTB') {
         if (l !== 'ld_otb' && l !== 'ld_otb2' && l !== 'ld_race' && !l.startsWith('ld_rce')) return false;
@@ -120,7 +126,7 @@ function filterSprites() {
       const v = sp.value.toLowerCase();
       const n = sp.name.toLowerCase();
       const l = sp.lib.toLowerCase();
-      return v.includes(currentSearch) || n.includes(currentSearch) || l.includes(currentSearch);
+      return v.includes(currentSearch) || n.includes(currentSearch) || l.includes(currentSearch) || String(sp.label || '').toLowerCase().includes(currentSearch);
     }
     return true;
   });
@@ -135,18 +141,21 @@ function renderSpriteGrid() {
   if (countEl) countEl.textContent = plural(list.length, 'sprite', 'sprites');
 
   if (!list.length) {
-    container.innerHTML = '<div style="grid-column: 1 / -1; padding: 40px 20px; text-align: center; color: var(--paper-dim);">Nenhuma sprite encontrada com os filtros atuais.</div>';
+    const empty = activeLib === 'mdl'
+      ? 'Nenhuma imagem de modelo importado neste projeto. Importe uma imagem em Modelos (Multiplayer).'
+      : 'Nenhuma sprite encontrada com os filtros atuais.';
+    container.innerHTML = `<div style="grid-column: 1 / -1; padding: 40px 20px; text-align: center; color: var(--paper-dim);">${empty}</div>`;
     return;
   }
 
   container.innerHTML = list.map(sp => {
     const isSel = sp.value.toLowerCase() === selectedSprite.toLowerCase();
     return `
-      <div class="sprite-card${isSel ? ' selected' : ''}" data-sprite="${esc(sp.value)}" title="${esc(sp.value)}">
+      <div class="sprite-card${isSel ? ' selected' : ''}" data-sprite="${esc(sp.value)}" title="${esc(sp.custom && sp.label ? `${sp.label} · ${sp.value}` : sp.value)}">
         <div class="sprite-card-thumb-wrap">
-          <img src="${sp.thumb}" alt="${esc(sp.name)}" loading="lazy">
+          ${sp.thumb ? `<img src="${esc(sp.thumb)}" alt="${esc(sp.name)}" loading="lazy">` : ''}
         </div>
-        <div class="sprite-card-lib">${esc(sp.lib)}</div>
+        <div class="sprite-card-lib">${esc(sp.custom && sp.label ? `${sp.lib} · ${sp.label}` : sp.lib)}</div>
         <div class="sprite-card-name">${esc(sp.name)}</div>
       </div>
     `;

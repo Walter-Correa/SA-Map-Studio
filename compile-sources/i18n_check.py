@@ -47,7 +47,8 @@ def same_keys():
 
 # Files that have no interface text (libraries, proper game names, binary data)
 SKIP_FILES = {"vendor", "lang", "sprites.js", "loader.worker.js", "textures.worker.js",
-              "prep.js", "streamer.js", "binary.js", "dff.js", "img.js", "iplbin.js", "txd.js", "text.js"}
+              "prep.js", "streamer.js", "binary.js", "dff.js", "img.js", "iplbin.js", "txd.js", "text.js",
+              "meshImport.js", "rwbuild.js"}
 TEXT_ATTRS = ("title", "placeholder", "aria-label", "alt", "data-tip", "data-title")
 # Catalogs with original game names and lines (in English): only the Portuguese texts belong to the interface
 CATALOG_FILES = {"sounds.js", "actors.js", "places.js"}
@@ -258,7 +259,7 @@ def is_ui_text(key):
     if " " not in letters.strip():
         w = letters.strip(" .:!?()[]{}-–—,;\"'")
         if accented:
-            return bool(re.fullmatch(r"[A-Za-zÀ-ÿ]+", w))
+            return bool(re.fullmatch(r"[A-Za-zÀ-ÿ]+(-[A-Za-zÀ-ÿ]+)*", w))
         # A single word: must be a common word with a capital initial (not an identifier)
         return bool(re.fullmatch(r"[A-ZÀ-Þ][a-zß-ÿ]{1,}", w))
     # Several words: cannot be a list of classes, selectors or code names

@@ -15,9 +15,9 @@ if /i "%MODE%"=="limpo" set "MODE=clean"
 
 echo ============================================================
 if /i "%MODE%"=="clean" (
-echo  Building SA Map Studio - CLEAN VERSION (SINGLE FILE)
+echo  Building SA Map Studio - CLEAN VERSION ^(SINGLE FILE^)
 echo  Result: compiled\SA Map Studio\SA Map Studio.exe
-echo  (The sa-map-studio folder is packed inside the executable)
+echo  ^(The sa-map-studio folder is packed inside the executable^)
 ) else (
 echo  Building SA Map Studio - NORMAL VERSION
 echo  Result: compiled\SA Map Studio\SA Map Studio.exe
@@ -59,13 +59,14 @@ echo Creating the build environment with: %PY%
 if errorlevel 1 goto fail
 :venv_ready
 
-rem Fixed versions, so every build packs the same tools (raise them here on purpose, after testing)
+rem Fixed versions of the tools and of every package they bring with them, so every build (here or in the workflows)
+rem packs the same files (raise them here on purpose, after testing)
 echo Installing pip, PyInstaller and pywebview...
 "%VPY%" -m pip install --quiet pip==26.3
 if errorlevel 1 goto fail
-"%VPY%" -m pip install --quiet pyinstaller==6.22.3 pyinstaller-hooks-contrib==2026.8
+"%VPY%" -m pip install --quiet pyinstaller==6.22.3 pyinstaller-hooks-contrib==2026.8 altgraph==0.17.5 packaging==26.3 pefile==2024.8.26 pywin32-ctypes==0.2.3 setuptools==84.0.0
 if errorlevel 1 goto fail
-"%VPY%" -m pip install --quiet pywebview==6.2.1
+"%VPY%" -m pip install --quiet pywebview==6.2.1 bottle==0.13.4 proxy_tools==0.1.0 pythonnet==3.2.1 clr_loader==0.3.1 cffi==2.1.1 pycparser==3.11 typing_extensions==4.16.0
 if errorlevel 1 echo Warning: pywebview did not install. The program will open in the browser.
 
 echo Closing SA Map Studio, if it is open...
@@ -94,6 +95,9 @@ if errorlevel 1 goto fail
 rem Checks that every interface text has a translation in every language; a failure stops the build
 "%VPY%" -X utf8 "%SRC%compile-sources\i18n_check.py"
 if errorlevel 1 goto fail
+rem Checks the links of README.md and docs\ and the interface paths of the docs; it only warns, the build goes on
+"%VPY%" -X utf8 "%SRC%compile-sources\docs_check.py"
+if errorlevel 1 goto fail
 
 rem ---------------- 1. Compiles the System Engine (sa-map-studio.exe)
 echo Building the system engine...
@@ -106,7 +110,9 @@ set "ARGS=%ARGS% --add-data "%SRC%compile-sources\css;css""
 set "ARGS=%ARGS% --add-data "%SRC%compile-sources\js;js""
 set "ARGS=%ARGS% --add-data "%SRC%compile-sources\fonts;fonts""
 set "ARGS=%ARGS% --add-data "%SRC%compile-sources\anim-list.json;.""
-set "ARGS=%ARGS% --add-data "%SRC%compile-sources\example-map.json;.""
+set "ARGS=%ARGS% --add-data "%SRC%compile-sources\examples;examples""
+rem The SA-MP client versions the in-game test can open (samp_clients_pack.py rebuilds them); lzma comes with zipfile
+set "ARGS=%ARGS% --add-data "%SRC%compile-sources\samp-clients.xz;." --add-data "%SRC%compile-sources\samp-clients.json;.""
 rem The loose CJ files are only a fallback (the game's own clothes build him): the folder may not exist or be empty
 if exist "%SRC%compile-sources\models\*.*" set "ARGS=%ARGS% --add-data "%SRC%compile-sources\models;models""
 set "ARGS=%ARGS% --add-data "%SRC%build-info.json;.""
@@ -167,8 +173,8 @@ del /q /s "%ST%\*.pdb" 2>nul
 del /q /s "%ST%\*.dmp" 2>nul
 
 if exist "omp-server-source\config.json" copy /y "omp-server-source\config.json" "%ST%\config.json" >nul
-if not exist "%ST%\scriptfiles\samapstudio\mapa.txt" (
-    echo S^|0.0^|0.0^|3.0^|0.0^|0^|0^|1> "%ST%\scriptfiles\samapstudio\mapa.txt"
+if not exist "%ST%\scriptfiles\samapstudio\map.txt" (
+    echo S^|0.0^|0.0^|3.0^|0.0^|0^|0^|1> "%ST%\scriptfiles\samapstudio\map.txt"
 )
 
 rem ---------------- 3. Sounds of the catalog
@@ -199,6 +205,8 @@ set "LAUNCHER_ARGS=%LAUNCHER_ARGS% --name "SA Map Studio" --icon "%ICONFILE%""
 if exist "%VERFILE%" set "LAUNCHER_ARGS=%LAUNCHER_ARGS% --version-file "%VERFILE%""
 set "LAUNCHER_ARGS=%LAUNCHER_ARGS% --distpath "%OUT%" --workpath "%SRC%build\tmp_launcher" --specpath "%SRC%build""
 set "LAUNCHER_ARGS=%LAUNCHER_ARGS% --add-data "%SRC%build\sa-map-studio.zip;.""
+rem The bundle is compressed with LZMA: the launcher must carry the lzma module (zipfile also imports it)
+set "LAUNCHER_ARGS=%LAUNCHER_ARGS% --hidden-import lzma"
 set "LAUNCHER_ARGS=%LAUNCHER_ARGS% --add-data "%ICONFILE%;.""
 if exist "%SRC%compile-sources\launcher_frames" set "LAUNCHER_ARGS=%LAUNCHER_ARGS% --add-data "%SRC%compile-sources\launcher_frames;launcher_frames""
 "%VPY%" -m PyInstaller %LAUNCHER_ARGS% "%SRC%compile-sources\launcher.py"
@@ -251,6 +259,12 @@ exit /b 1
 rem Looks for a Python that really works (the Microsoft Store shortcut does not count)
 :find_python
 set "PY="
+rem A Python given by whoever runs the build (the workflows pass the one of actions/setup-python, as "py -3" takes the newest one
+rem installed); when it does not work, the build stops instead of using another one
+if defined BUILD_PYTHON (
+    "%BUILD_PYTHON%" -c "import sys, venv" >nul 2>nul && set PY="%BUILD_PYTHON%"
+    exit /b 0
+)
 py -3 -c "import sys, venv" >nul 2>nul && set "PY=py -3"
 if defined PY exit /b 0
 python -c "import sys, venv" >nul 2>nul && set "PY=python"

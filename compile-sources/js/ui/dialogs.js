@@ -5,7 +5,8 @@ import { exportPwn, exportIpl, sanitizeIdent, projectCenter } from '../editor/pw
 import { quatOfItem } from '../editor/editor.js';
 import { importAny, sampMissing, sampInstalled } from '../editor/importers.js';
 import { t, tFallback, getLanguage } from './i18n.js';
-import { Project, clampPbSegmentScale, makeDoor, makeCustomModel, makeWorld, newDoorName, normalizeCameras, prepareImportItems, textDrawNative, fitPbBorder, clampPbBlinkInterval, clampPbBlinkDuration, pbMinOf, clampPbLerpMs, clampPbLabelText, PB_LABEL_DEFAULT, mapIconSlots } from '../editor/project.js';
+import { mpModelsInUse, mpModelId, mpFileName, addSimpleModelLine, Project, clampPbSegmentScale, makeDoor, makeWorld, newDoorName, normalizeCameras, prepareImportItems, textDrawNative, fitPbBorder, clampPbBlinkInterval, clampPbBlinkDuration, pbMinOf, clampPbLerpMs, clampPbLabelText, PB_LABEL_DEFAULT, mapIconSlots } from '../editor/project.js';
+import { adoptModels } from './customModels.js';
 import { tdfxMapLine } from '../editor/tdfx.js';
 import { isGate, gateTestLine } from '../editor/gates.js';
 import { projectNpcs, npcTestScript } from '../editor/ompNpc.js';
@@ -72,18 +73,18 @@ export function setupExport() {
     setTimeout(() => URL.revokeObjectURL(a.href), 2000);
   };
   $('#exSave').onclick = async () => {
-    const data = await postJSON('/api/export', { filename: fileName(), content: $('#exportText').value, ansi: $('#exAnsi').checked });
+    const data = await postJSON('/api/export', { filename: fileName(), content: $('#exportText').value, ansi: $('#exAnsi').checked, models: testModels(app.project) });
     if (data.ok) toast(`Salvo em ${data.path}`, 'ok', 6000); else toast(data.error || 'Erro ao salvar', 'error');
   };
 }
 
 // =====================================================================  importar
-// The Singleplayer settings of an imported project: doors, models of its own, textures replaced in the whole map, world and game data.
+// The Singleplayer settings of an imported project: doors, textures replaced in the whole map, world and game data (the models of
+// its own come apart, in both modes: adoptModels).
 // Into a new or replaced project they all come; merged into another one they are added, and what is already there stays
 function importSpExtras(p, parsed, merge, clone) {
   if (!merge) {
     p.doors = (parsed.doors || []).map(d => makeDoor(clone(d)));
-    p.customModels = (parsed.customModels || []).map(m => makeCustomModel(clone(m)));
     p.retex = clone(parsed.retex || []);
     p.handling = clone(parsed.handling || {});
     p.weapons = clone(parsed.weapons || {});
@@ -96,8 +97,6 @@ function importSpExtras(p, parsed, merge, clone) {
     door.name = newDoorName(p.doors, door.name);
     p.doors.push(door);
   }
-  const taken = new Set(p.customModels.map(m => m.id));
-  for (const m of parsed.customModels || []) if (!taken.has(m.id)) p.customModels.push(makeCustomModel(clone(m)));
   for (const r of parsed.retex || []) if (!p.retex.some(x => x.txd === r.txd && x.name === r.name)) p.retex.push(clone(r));
   for (const k of ['handling', 'weapons', 'drawDist']) for (const [key, v] of Object.entries(parsed[k] || {})) if (!(key in p[k])) p[k][key] = clone(v);
   const w = makeWorld(clone(parsed.world || {})), cur = p.world;
@@ -232,6 +231,8 @@ export function setupImport() {
     // A project has at most one spawn point: when merging into one that has it, the one that was there stays
     const kept = (k) => (k === 'spawns' && merge && project.spawns?.length ? [] : (parsed[k] || []));
     const items = prepareImportItems(KIND_LISTS.flatMap(k => kept(k).map(o => ({ ...clone(o), kind: k }))));
+    const spParts = { retex: clone(parsed.retex || []), drawDist: clone(parsed.drawDist || {}) };
+    adoptModels(parsed.customModels, items, spParts);
     const removeUids = replace ? KIND_LISTS.flatMap(k => (project[k] || []).map(o => o.uid)) : [];
     const header = parsed.pwnHeader || parsed.preservedHeader || '';
     const cams = parsed.cameras ? normalizeCameras(parsed.cameras) : null;
@@ -246,7 +247,7 @@ export function setupImport() {
       }
       if (replace) p.cameras = normalizeCameras(null);
       if (cams) { p.cameras.shots.push(...cams.shots); p.cameras.paths.push(...cams.paths); }
-      if (sp) importSpExtras(p, parsed, merge, clone);
+      if (sp) importSpExtras(p, { ...parsed, ...spParts }, merge, clone);
     });
     if (sp) for (const k of ['doors', 'world']) project.touch(k); // one undo step for the doors and settings that came
     // Replace keeps the current project's name (projects are saved by name, so renaming would make another one)
@@ -342,8 +343,14 @@ function gameText(s) {
 }
 
 function signed(v) { return parseColor(v) | 0; }
+// The own models the map uses as the test server needs them (files and AddSimpleModel line)
+export const testModels = (project) => (project.mode === 'sp' ? [] : mpModelsInUse(project)).map(m => ({ asset: m.asset, name: mpFileName(m), line: addSimpleModelLine(m), dff: m.dff, txd: m.txd }));
+
 export function mapLines(project, spawn, env, center, useStreamer = false) {
   const clean = (s) => String(s ?? '').replace(/[|\r\n]/g, ' ');
+  // own models (AddSimpleModel): the objects and textures take the negative id and the file name
+  const own = new Map(project.mode === 'sp' ? [] : (project.customModels || []).filter(m => m.mpId).map(m => [m.id, m]));
+  const mid = (id) => (own.has(id) ? mpModelId(own.get(id)) : id);
   const lines = [
     `X|${useStreamer ? 1 : 0}`,
     `S|${spawn.x.toFixed(4)}|${spawn.y.toFixed(4)}|${spawn.z.toFixed(4)}|${spawn.a.toFixed(2)}|${spawn.interior}|${spawn.world}|${spawn.jetpack ? 1 : 0}|${spawn.god ? 1 : 0}`
@@ -367,10 +374,11 @@ export function mapLines(project, spawn, env, center, useStreamer = false) {
   for (const p of allProjects) {
     for (const o of p.objects || []) {
       objUidToIdx.set(o.uid, objIdx);
-      lines.push(`O|${o.model}|${o.x.toFixed(5)}|${o.y.toFixed(5)}|${o.z.toFixed(5)}|${o.rx.toFixed(4)}|${o.ry.toFixed(4)}|${o.rz.toFixed(4)}|${(o.drawDist > 0 ? o.drawDist : 300).toFixed(1)}${surfObjs.has(o.uid) ? '|1' : ''}`);
+      lines.push(`O|${mid(o.model)}|${o.x.toFixed(5)}|${o.y.toFixed(5)}|${o.z.toFixed(5)}|${o.rx.toFixed(4)}|${o.ry.toFixed(4)}|${o.rz.toFixed(4)}|${(o.drawDist > 0 ? o.drawDist : 300).toFixed(1)}${surfObjs.has(o.uid) ? '|1' : ''}`);
       for (const m of o.materials || []) {
+        if (own.get(m.model)?.missing && !isText(m)) continue;
         if (isText(m)) lines.push(`T|${objIdx}|${m.index}|${m.size}|${m.fontSize}|${m.bold ? 1 : 0}|${signed(m.fontColor)}|${signed(m.backColor)}|${m.align}|${clean(m.font)}|${String(m.text).replace(/\r?\n/g, '\\n').replace(/\r/g, '')}`);
-        else lines.push(`M|${objIdx}|${m.index}|${keepsTexture(m) ? -1 : m.model}|${clean(keepsTexture(m) ? 'none' : m.txd)}|${clean(keepsTexture(m) ? 'none' : m.texture)}|${signed(m.color)}`);
+        else lines.push(`M|${objIdx}|${m.index}|${keepsTexture(m) ? -1 : mid(m.model)}|${clean(keepsTexture(m) ? 'none' : (own.has(m.model) ? mpFileName(own.get(m.model)) : m.txd))}|${clean(keepsTexture(m) ? 'none' : m.texture)}|${signed(m.color)}`);
       }
       if (isGate(o)) lines.push(gateTestLine(o, objIdx));
       objIdx++;
@@ -474,11 +482,11 @@ export function npcTestPayload(project) {
   const allProjects = [project, ...(app.editor?.extraProjects ? [...app.editor.extraProjects.values()].map(e => e.project) : [])];
   const npcs = allProjects.flatMap(p => projectNpcs(p));
   if (!npcs.length) return null;
-  const testVeh = new Map(), testObj = new Map();
+  const testVeh = new Map(), testObj = new Map(), vehModel = new Map();
   let oi = 0, vi = 0;
   for (const p of allProjects) {
     for (const o of p.objects || []) testObj.set(o.uid, oi++);
-    for (const v of p.vehicles || []) testVeh.set(v.uid, vi++);
+    for (const v of p.vehicles || []) { testVeh.set(v.uid, vi++); vehModel.set(v.uid, v.model); }
   }
   const vehIdx = new Map(), objIdx = new Map();
   const addV = (uid) => { if (uid && testVeh.has(uid) && !vehIdx.has(uid)) vehIdx.set(uid, vehIdx.size); };
@@ -491,7 +499,7 @@ export function npcTestPayload(project) {
   }
   const recordings = {};
   for (const p of allProjects) Object.assign(recordings, p.recordings || {});
-  return { script: npcTestScript(npcs, { vehIdx, objIdx, testVeh, testObj }), count: npcs.length, recordings };
+  return { script: npcTestScript(npcs, { vehIdx, vehModel, objIdx, testVeh, testObj }), count: npcs.length, recordings };
 }
 
 function spawnPoint(kind) {
@@ -541,10 +549,57 @@ export function setupTest() {
   if (saved.time && $('#testTime')) $('#testTime').value = saved.time;
   else if ($('#testTime')) $('#testTime').value = '10:00';
   let info = null, poll = null;
+  // Client of the test: the SA-MP of the GTA folder, the installed one or other GTA folders the user added. The SA-MP version can be
+  // another one than the folder's own: the game of the folder then opens with the samp.dll of that version, kept by the editor.
+  const clientLabel = (c) => {
+    const ver = c.version === '?' ? t('versão desconhecida') : (c.version || t('sem samp.dll'));
+    if (c.kind === 'game') return t('SA-MP da pasta do jogo ({0})', ver);
+    if (c.kind === 'installed') return t('SA-MP instalado ({0})', ver);
+    return t('Outra pasta: {0} ({1})', String(c.folder || '').split(/[\\/]/).pop(), ver);
+  };
+  const clientNotes = (i) => {
+    const c = (i.clients || []).find(x => x.id === i.clientId);
+    const w = (s) => `<span class="warn">${esc(s)}</span>`;
+    const notes = i.clientError ? [w(i.clientError)] : [];
+    if (!c) return notes;
+    const version = i.sampVersion || c.version || '';
+    const models = testModels(app.project).length;
+    const known = version && version !== '?';
+    const dl = /^0\.3\.DL/i.test(version);
+    if (models && i.serverKind === 'samp') notes.push(w(t('O servidor SA-MP 0.3.7 não carrega modelos próprios: no jogo aparece o modelo base de cada um. Use o servidor open.mp ou o SA-MP 0.3.DL.')));
+    if (dl && i.serverKind === 'samp') notes.push(w(t('O cliente 0.3.DL não entra no servidor SA-MP 0.3.7. Use o servidor open.mp ou o SA-MP 0.3.DL.')));
+    else if (models && known && !dl && i.serverKind !== 'samp') notes.push(w(t('O cliente {0} não baixa modelos próprios: no jogo aparece o modelo base de cada um ({1} no projeto). Para vê-los, use um cliente 0.3.DL.', version, models)));
+    if (version === '0.3.7-R1' && app.project.textDraws?.length) notes.push(w(t('O cliente 0.3.7-R1 pode deixar de mostrar parte das TextDraws e barras quando são muitas. As outras versões mostram todas.')));
+    return notes;
+  };
+  // Rebuilt only when the options change: the refresh every few seconds would close an open list
+  const fillSelect = (sel, html, value) => {
+    if (sel.dataset.html !== html) { sel.innerHTML = html; sel.dataset.html = html; }
+    if (document.activeElement !== sel) sel.value = value;
+  };
+  const showClients = (i) => {
+    const sel = $('#testClient');
+    if (!sel) return;
+    // One list: first the SA-MP of the game folder (or, without it, the installed one), then the other versions, which open
+    // the game of that first client with their samp.dll, then the other GTA folders the user added
+    const list = i.clients || [];
+    const base = list[0];
+    const own = base?.version && base.version !== '?' ? base.version : '';
+    const opt = (value, title, label) => `<option value="${esc(value)}" title="${esc(title)}">${esc(label)}</option>`;
+    const others = base ? (i.sampVersions || []).filter(v => v.version !== own) : [];
+    const folders = list.slice(1);
+    const html = (base ? opt(base.id, base.path, clientLabel(base)) : '')
+      + (others.length ? `<optgroup label="${esc(t('Outras versões do SA-MP'))}">${others.map(v => opt('v:' + v.version, v.path || t('Vem com o editor'), v.version)).join('')}</optgroup>` : '')
+      + (folders.length ? `<optgroup label="${esc(t('Outras pastas'))}">${folders.map(c => opt(c.id, c.path, clientLabel(c))).join('')}</optgroup>` : '');
+    fillSelect(sel, html || opt('', '', t('Nenhum cliente encontrado')), i.sampVersion ? 'v:' + i.sampVersion : (i.clientId || ''));
+    sel.disabled = !list.length;
+    $('#testSampAdd').disabled = !base;
+    $('#testClientInfo').innerHTML = clientNotes(i).join('<br>');
+  };
   const showInfo = (i) => {
     info = i;
+    showClients(i);
     $('#testServer').value = i.serverPath || '';
-    $('#testIntro').textContent = `Servidor de teste local (porta ${i.port}). Comandos no jogo:`;
     const notes = [];
     if (i.serverExe && i.builtin) notes.push(`Usando o servidor da pasta <b>test-server</b> do programa (<b>${esc(i.serverExe)}</b>).`);
     else if (i.serverExe) notes.push(`Servidor encontrado: <b>${esc(i.serverExe)}</b>. Ao testar, ele é copiado para a pasta <b>test-server</b> do programa (seu servidor não é alterado).`);
@@ -572,6 +627,13 @@ export function setupTest() {
   $('#btnTest').onclick = async () => { warn(); dlg.showModal(); await refresh(); };
   $('#testBrowse').onclick = async () => showInfo(await postJSON('/api/test/server', { browse: true }));
   $('#testServer').addEventListener('change', async () => showInfo(await postJSON('/api/test/server', { path: $('#testServer').value })));
+  $('#testClient')?.addEventListener('change', async (e) => {
+    const v = e.target.value;
+    const base = (info?.clients || [])[0];
+    showInfo(await postJSON('/api/test/client', v.startsWith('v:') ? { id: base?.id || '', version: v.slice(2) } : { id: v }));
+  });
+  if ($('#testClientAdd')) $('#testClientAdd').onclick = async () => showInfo(await postJSON('/api/test/client', { browse: true }));
+  if ($('#testSampAdd')) $('#testSampAdd').onclick = async () => showInfo(await postJSON('/api/test/client', { addVersion: true }));
   $('#testStop').onclick = async () => { showInfo(await postJSON('/api/test/stop', {})); toast('Servidor de teste parado'); };
   dlg.addEventListener('close', () => { clearInterval(poll); poll = null; });
   $('#testGo').onclick = async () => {
@@ -605,10 +667,18 @@ export function setupTest() {
       await refreshNpcStreets([app.project, ...(app.editor?.extraProjects ? [...app.editor.extraProjects.values()].map(e => e.project) : [])]);
       const npc = npcTestPayload(app.project);
       const res = await postJSON('/api/test/start', { map: mapLines(app.project, spawn, env, center, streamer), launch: $('#testLaunch').checked, streamer,
-        npcScript: npc?.script || '', npcCount: npc?.count || 0, recordings: npc?.recordings || {}, pedAnims });
+        npcScript: npc?.script || '', npcCount: npc?.count || 0, recordings: npc?.recordings || {}, pedAnims, models: testModels(app.project) });
       if (!res.ok) { $('#testStatus').textContent = ''; toast(res.error || 'Não consegui iniciar o teste', 'error', 7000); if (res.log) showInfo({ ...info, log: res.log }); return; }
-      $('#testStatus').textContent = res.launched ? `Abrindo o jogo em ${res.address}` : `Servidor pronto. Conecte o SA-MP em ${res.address}.`;
-      toast(res.launched ? 'Abrindo o GTA SA no seu mapa' : `Servidor de teste pronto em ${res.address}`, 'ok', 6000);
+      if (res.launchError) {
+        $('#testStatus').textContent = `Servidor pronto. Conecte o SA-MP em ${res.address}.`;
+        toast(res.launchError, 'error', 8000);
+      } else if (res.launched && res.version) {
+        $('#testStatus').textContent = t('Abrindo o jogo com o SA-MP {0} em {1}', res.version, res.address);
+        toast('Abrindo o GTA SA no seu mapa', 'ok', 6000);
+      } else {
+        $('#testStatus').textContent = res.launched ? `Abrindo o jogo em ${res.address}` : `Servidor pronto. Conecte o SA-MP em ${res.address}.`;
+        toast(res.launched ? 'Abrindo o GTA SA no seu mapa' : `Servidor de teste pronto em ${res.address}`, 'ok', 6000);
+      }
       await refresh();
       clearInterval(poll);
       poll = setInterval(refresh, 3000);

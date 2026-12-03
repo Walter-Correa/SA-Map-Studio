@@ -4,7 +4,7 @@ import { attachHoverPreview } from './hoverPreview.js';
 // Textures tab: all the game's textures by category, with thumbnails on disk.
 // Clicking a texture applies it (SetObjectMaterial) to the chosen indices of the selected objects.
 import { TEXTURE_CATEGORIES } from '../world/categories.js';
-import { isText } from '../editor/materials.js';
+import { isText, normalizeMaterial } from '../editor/materials.js';
 import { app, $, $$, esc, plural, store, toast, modelLabel, showPrompt } from './common.js';
 import { addRetex } from './dataDialog.js';
 
@@ -31,10 +31,11 @@ export function setupTexturesTab() {
     if (texlib.state === 'ready') {
       fillCategories();
       filterTextures();
-      if (texlib.progress.total) toast(`${plural(texlib.items.length, 'textura pronta', 'texturas prontas')} para usar`);
     }
   });
-  const chips = ['Todas', 'Favoritas', 'Recentes', 'No projeto', 'SA-MP'];
+  // only when the list was read from the game: 'state' also comes with each change of the project's own pictures
+  texlib.addEventListener('indexed', () => toast(`${plural(texlib.items.length, 'textura pronta', 'texturas prontas')} para usar`));
+  const chips = ['Todas', 'Favoritas', 'Recentes', 'No projeto', 'SA-MP', 'Minhas imagens'];
   const box = $('#texChips');
   box.innerHTML = chips.map(c => `<button type="button" class="chip${c === filter ? ' active' : ''}" data-f="${esc(c)}">${esc(c)}</button>`).join('');
   box.onclick = (e) => {
@@ -43,6 +44,12 @@ export function setupTexturesTab() {
     $$('.chip', box).forEach(x => x.classList.toggle('active', x === b));
     filterTextures();
   };
+  // The TXD filter shown above the list: a click takes it out of the search
+  $('#texMeta').addEventListener('click', (e) => {
+    if (!e.target.closest('.tex-txd-pill')) return;
+    $('#texSearch').value = $('#texSearch').value.replace(/\btxd:\s*\S*/gi, ' ').replace(/\s+/g, ' ').trim();
+    filterTextures();
+  });
   $('#texCategory').onchange = () => { category = $('#texCategory').value; store.set('texCategory', category); filterTextures(); };
   let t;
   $('#texSearch').addEventListener('input', () => { clearTimeout(t); t = setTimeout(filterTextures, 150); });
@@ -66,9 +73,24 @@ export function setupTexturesTab() {
       large: () => texlib.large(item.txd, item.name),
     };
   });
+  // Trying a texture: resting the mouse on a tile shows it on the chosen parts of the selected objects (nothing is saved)
+  let trialTimer = 0, trialKey = '';
+  list.addEventListener('pointerover', (e) => {
+    const tile = e.target.closest('.tile');
+    if (!tile || tile.dataset.key === trialKey) return;
+    clearTimeout(trialTimer);
+    trialTimer = setTimeout(() => { trialKey = tile.dataset.key; showTrial(texlib.byKey.get(tile.dataset.key)); }, 320);
+  });
+  list.addEventListener('pointerleave', () => { clearTimeout(trialTimer); trialKey = ''; endTrial(); });
+  $('#texTrial').checked = store.get('texTrial', true);
+  $('#texTrial').onchange = (e) => { store.set('texTrial', e.target.checked); if (!e.target.checked) endTrial(); };
+  $('#btnTexBrush').onclick = () => setBrush(brushOn ? false : true);
+  app.editor.slotHook = brushClick;
+  window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && brushOn && !document.querySelector('dialog[open]')) setBrush(false); });
   list.addEventListener('click', async (e) => {
     const tile = e.target.closest('.tile'); if (!tile) return;
     const item = texlib.byKey.get(tile.dataset.key); if (!item) return;
+    if (e.target.closest('[data-act="sametxd"]')) { showTxd(item.txd); return; }
     if (e.target.closest('[data-act="alias"]')) {
       const aliases = store.get('texFavAliases', {});
       const cur = aliases[item.key] || '';
@@ -93,6 +115,8 @@ export function setupTexturesTab() {
       return;
     }
     if (e.target.closest('.fav')) { toggleFav(item.key); return; }
+    endTrial();
+    if (brushOn) { setBrushTexture({ model: item.model, txd: item.txd, texture: item.name }); return; }
     applyLibraryTexture(item);
   });
   app.editor.addEventListener('selection', updateTarget);
@@ -147,12 +171,26 @@ function toggleFav(key) {
   if (filter === 'Favoritas') filterTextures(); else renderTexRows();
 }
 
+// Every texture of a TXD: the search becomes txd:name, on the Todas filter
+function showTxd(txd) {
+  $('#texSearch').value = `txd:${String(txd).toLowerCase()}`;
+  if (filter !== 'Todas') { filter = 'Todas'; $$('.chip', $('#texChips')).forEach(x => x.classList.toggle('active', x.dataset.f === filter)); }
+  filterTextures();
+}
+
 export function filterTextures() {
   const texlib = app.texlib;
   if (!texlib.items.length) return;
-  const q = $('#texSearch').value.trim().toLowerCase();
+  let q = $('#texSearch').value.trim().toLowerCase();
+  let txdWord = null;
+  // txd:name (also "txd: name"): that TXD, or the TXDs whose name has it; a TXD is looked for in every category
+  q = q.replace(/\btxd:\s*(\S*)/g, (_, v) => { if (v) txdWord = v; return ' '; }).trim();
   const aliases = store.get('texFavAliases', {});
   let list = texlib.items;
+  if (txdWord) {
+    const exact = list.filter(i => i.txd.toLowerCase() === txdWord);
+    list = exact.length ? exact : list.filter(i => i.txd.toLowerCase().includes(txdWord));
+  }
   if (filter === 'Favoritas') { const f = new Set(store.get('texFavs', [])); list = list.filter(i => f.has(i.key)); }
   else if (filter === 'Recentes') { const r = store.get('texRecent', []); const order = new Map(r.map((k, i) => [k, i])); list = list.filter(i => order.has(i.key)).sort((a, b) => order.get(a.key) - order.get(b.key)); }
   else if (filter === 'No projeto') {
@@ -160,7 +198,8 @@ export function filterTextures() {
     for (const o of app.project.objects) for (const m of o.materials || []) if (!isText(m) && m.texture) used.add(String(m.txd).toLowerCase() + '/' + String(m.texture).toLowerCase());
     list = list.filter(i => used.has(i.key));
   } else if (filter === 'SA-MP') list = list.filter(i => i.samp);
-  if (category) list = list.filter(i => i.category === category);
+  else if (filter === 'Minhas imagens') list = list.filter(i => i.custom);
+  if (category && !txdWord) list = list.filter(i => i.category === category);
   if (q) {
     const words = q.split(/\s+/);
     list = list.filter(i => {
@@ -171,7 +210,8 @@ export function filterTextures() {
     });
   }
   filtered = list;
-  $('#texMeta').textContent = plural(list.length, 'textura', 'texturas');
+  $('#texMeta').innerHTML = esc(plural(list.length, 'textura', 'texturas')) + (txdWord
+    ? ` <button type="button" class="tex-txd-pill" title="Tirar o filtro de TXD">TXD: ${esc(txdWord)}<svg><use href="#i-x"/></svg></button>` : '');
   $('#texList').scrollTop = 0;
   renderTexRows();
 }
@@ -234,8 +274,9 @@ export function renderTexRows(force = true) {
       const displaySub = alias ? `${item.name} (${item.txd})` : item.txd;
       tile.innerHTML = `${url ? `<img src="${url}" alt="" decoding="async">` : '<span class="tile-ph"></span>'}
         <div class="tile-name" title="${esc(item.name)}">${esc(displayName)}</div>
-        <div class="tile-sub">${esc(displaySub)}</div>
+        <div class="tile-sub" role="button" data-act="sametxd" title="Ver todas as texturas deste TXD">${esc(displaySub)}</div>
         <span class="tile-actions${isFav || alias ? ' show' : ''}">
+          <span class="btn-alias" role="button" data-act="sametxd" title="Ver todas as texturas deste TXD"><svg><use href="#i-search"/></svg></span>
           <span class="btn-alias${alias ? ' has-alias' : ''}" role="button" data-act="alias" title="${alias ? 'Apelido: ' + esc(alias) : 'Definir apelido'}"><svg><use href="#i-edit"/></svg></span>
           <span class="fav${isFav ? ' on' : ''}" role="button" aria-label="Favoritar textura"><svg><use href="#i-star"/></svg></span>
         </span>`;
@@ -257,6 +298,13 @@ export function renderTexRows(force = true) {
 export function updateTarget() {
   const el = $('#texTarget');
   if (!el) return;
+  if (brushOn) {
+    const b = brush && app.texlib.byKey.get(`${String(brush.txd).toLowerCase()}/${String(brush.texture).toLowerCase()}`);
+    el.className = 'tex-target ready brush';
+    el.textContent = brush ? t('Pincel com {0}: clique nas partes dos objetos do projeto para pintar.', b?.name || brush.texture) : 'Pincel ligado: escolha uma textura na lista ou use Alt + clique numa parte para pegar a textura dela.';
+    renderTexRows();
+    return;
+  }
   const objs = app.editor.selectedObjects();
   const idx = app.editor.matSel;
   if (objs.length && idx.length) {
@@ -297,11 +345,104 @@ export function applyLibraryTexture(item) {
     else { toast(`Esse objeto tem ${n} índices de material. Marque quais vão receber a textura no inspetor, ou use a ferramenta Textura (T) e clique na parte.`, 'warn', 6000); return; }
   }
   if (global) { applyGlobalTexture(item, objs, indices); return; }
-  const n = ed.applyTexture(objs.map(s => s.uid), indices, { model: item.model, txd: item.txd, texture: item.name });
+  let uids = objs.map(s => s.uid);
+  if (app.project?.mode !== 'sp' && $('#texSameModel')?.checked) {
+    // the same indices of every object of the project with the model of a selected one
+    const models = new Set(objs.map(s => s.item.model));
+    const proj = objs[0].project;
+    uids = [...new Set([...uids, ...proj.objects.filter(o => models.has(o.model)).map(o => o.uid)])];
+  }
+  const n = ed.applyTexture(uids, indices, { model: item.model, txd: item.txd, texture: item.name });
   const rec = store.get('texRecent', []).filter(k => k !== item.key);
   rec.unshift(item.key);
   store.set('texRecent', rec.slice(0, 80));
   const where = indices.join(', ');
   if (indices.length > 1) toast(n > 1 ? `${item.name} aplicada nos índices ${where} de ${plural(n, 'objeto', 'objetos')}` : `${item.name} aplicada nos índices ${where}`);
   else toast(n > 1 ? `${item.name} aplicada no índice ${where} de ${plural(n, 'objeto', 'objetos')}` : `${item.name} aplicada no índice ${where}`);
+}
+
+// ------------------------------------------------------------------------------------------------ trying, brush, eyedropper
+
+let trial = null;          // uids of the objects showing a texture that is only being tried
+let trialHighlight = false;
+
+function showTrial(item) {
+  const ed = app.editor;
+  if (!item || brushOn || !$('#texTrial')?.checked) return;
+  const objs = ed.selectedObjects();
+  const idx = ed.matSel;
+  if (!objs.length || !idx.length || ed.dragging) return;
+  endTrial();
+  for (const s of objs) {
+    const mats = (s.item.materials || []).filter(m => !idx.includes(m.index));
+    for (const i of idx) {
+      const prev = (s.item.materials || []).find(m => m.index === i);
+      mats.push(normalizeMaterial({ index: i, model: item.model, txd: item.txd, texture: item.name, color: prev && !isText(prev) ? prev.color : '0' }));
+    }
+    ed.syncOne(s.project, 'objects', { ...s.item, materials: mats.sort((a, b) => a.index - b.index) });
+  }
+  trial = objs.map(s => s.uid);
+  trialHighlight = !!ed.highlightOff;
+  ed.highlightOff = true;                                   // the orange mark of the parts would hide the texture
+  ed.updateSlotHighlight();
+}
+
+export function endTrial() {
+  if (!trial) return;
+  const ed = app.editor;
+  for (const uid of trial) {
+    const p = ed.findProjectOf(uid);
+    const o = p?.find(uid);
+    if (o) ed.syncOne(p, 'objects', o);
+  }
+  trial = null;
+  ed.highlightOff = trialHighlight;
+  ed.updateSlotHighlight();
+  ed.refreshSelectionBoxes();
+}
+
+let brushOn = false;
+let brush = null;          // { model, txd, texture } the brush paints with
+
+function setBrush(on) {
+  brushOn = !!on;
+  $('#btnTexBrush')?.setAttribute('aria-pressed', String(brushOn));
+  if (brushOn) { endTrial(); app.editor.setMode('texture'); toast('Pincel ligado: clique nas partes dos objetos para pintar. Esc desliga.', 'ok', 4000); }
+  updateTarget();
+}
+
+function setBrushTexture(b) {
+  brush = b;
+  const rec = store.get('texRecent', []);
+  const key = `${String(b.txd).toLowerCase()}/${String(b.texture).toLowerCase()}`;
+  store.set('texRecent', [key, ...rec.filter(k => k !== key)].slice(0, 80));
+  updateTarget();
+}
+
+// A click of the Texture tool while the brush is on: paints the part under the mouse, or (Alt) takes its texture
+function brushClick(hit, e) {
+  if (!brushOn) return false;
+  const ed = app.editor;
+  if (!hit) return true;
+  const k = hit.face ? hit.face.materialIndex : 0;
+  const slots = hit.object.userData.slots || [0];
+  const index = slots[k] ?? slots[0] ?? 0;
+  const uid = hit.object.userData.uid;
+  const p = uid ? ed.findProjectOf(uid) : null;
+  const item = p?.kindOf(uid) === 'objects' ? p.find(uid) : null;
+  if (e.altKey) {
+    // eyedropper: the swapped texture of that part, or the model's own one
+    const own = item?.materials?.find(m => m.index === index && !isText(m) && m.texture && m.texture !== 'none');
+    if (own) { setBrushTexture({ model: own.model, txd: own.txd, texture: own.texture }); toast(t('Pincel com {0}', own.texture)); return true; }
+    const model = item ? item.model : hit.object.userData.instance?.id;
+    const slot = model !== undefined ? ed.slotInfo(model)[index] : null;
+    if (slot?.texture && slot.txd) { setBrushTexture({ model, txd: slot.txd, texture: slot.texture }); toast(t('Pincel com {0}', slot.texture)); }
+    else toast('Essa parte não tem textura para pegar', 'warn');
+    return true;
+  }
+  if (!item) { toast('O pincel pinta só objetos do projeto', 'warn'); return true; }
+  if (ed.isProjectReadonly(p)) { toast('Esse projeto está como não editável', 'warn'); return true; }
+  if (!brush) { toast('Escolha uma textura na lista para o pincel', 'warn'); return true; }
+  ed.applyTexture([uid], [index], brush);
+  return true;
 }

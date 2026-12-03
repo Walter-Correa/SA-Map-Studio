@@ -1,25 +1,30 @@
 // SPDX-License-Identifier: MPL-2.0
-import { uiLocale, t } from './i18n.js';
+import { uiLocale, t, onLanguageChange } from './i18n.js';
 // Projects: autosave, open (saving and closing the current one), create, rename and delete.
 import * as THREE from 'three';
 import { Project, newModId } from '../editor/project.js';
 import { sampMissing } from '../editor/importers.js';
-import { app, $, esc, store, toast, showConfirm } from './common.js';
+import { app, $, esc, store, toast, showConfirm, fileJson } from './common.js';
+import { AppLogger } from './logger.js';
+import { adoptModels, readModels, syncModels, moveModels } from './customModels.js';
 
 let currentName = null;
 let unsub = null;
 const saveTimers = new Map();   // the projects with a save waiting (each one leaves the list when it is saved)
 
-function setSaveState(text, cls = '') {
+// Under the name of the project: "Salvo"; "Salvando", from the edit until the file is written (about a second after the last
+// edit); "Não salvo", only while a window that saves when it closes has changes; "Erro ao salvar" (tip: the reason)
+function setSaveState(text, cls = '', tip = text) {
   const el = $('#saveState');
   if (!el) return;
   el.textContent = text;
+  el.title = tip;                                          // an error may be longer than the room under the name
   el.className = 'save-state ' + cls;
 }
 export const isDirty = () => $('#saveState')?.classList.contains('dirty');
 
 export function scheduleSave(project = app.project) {
-  if (project === app.project) setSaveState('Não salvo', 'dirty');
+  if (project === app.project) setSaveState('Salvando', 'dirty');
   if (saveTimers.has(project)) clearTimeout(saveTimers.get(project));
   const t = setTimeout(() => saveProject(project), 1200);
   saveTimers.set(project, t);
@@ -27,13 +32,13 @@ export function scheduleSave(project = app.project) {
 
 let chain = Promise.resolve();
 
-export function saveProject(project) {
+export function saveProject(project, options = {}) {
   if (!project) return Promise.resolve();
   if (saveTimers.has(project)) {
     clearTimeout(saveTimers.get(project));
     saveTimers.delete(project);
   }
-  chain = chain.then(() => doSave(project));
+  chain = chain.then(() => doSave(project, options)).catch(() => false);
   return chain;
 }
 
@@ -64,9 +69,12 @@ export function autosaveOnClose(dialogEl, kind) {
   }).observe(dialogEl, { attributes: true, attributeFilter: ['open'] });
 }
 
-export function saveNow() {
-  const list = [app.project, ...(app.editor?.extraProjects ? [...app.editor.extraProjects.values()].map(e => e.project) : [])];
-  return Promise.all(list.map(p => saveProject(p)));
+const openOnes = () => [app.project, ...(app.editor?.extraProjects ? [...app.editor.extraProjects.values()].map(e => e.project) : [])];
+// Before the page is loaded again (another mode or GTA folder): false while a question about a file is open, so nothing is lost
+export const saveToLeave = async () => { await saveNow({ ask: true }); return !openOnes().some(p => p?.held && isChanged(p)); };
+// options: see doSave
+export function saveNow(options = {}) {
+  return Promise.all(openOnes().map(p => saveProject(p, options)));
 }
 
 // Selection that counts for resuming the project: only the project's own items. A world object, an item of a
@@ -79,26 +87,193 @@ function resumableSelection(project) {
   return [...sel];
 }
 
-async function doSave(project) {
-  if (!project) return;
+// A failed save is written in the logs with its reason: once, until a save of the project works or the reason changes
+const saveErrors = new Map();                              // project name -> the last reason written
+function logSaveError(name, reason) {
+  const text = t('Erro ao salvar o projeto "{0}": {1}', name, reason);
+  if (saveErrors.get(name) !== reason) AppLogger.record({ level: 'ERROR', message: text, source: 'projects' });
+  saveErrors.set(name, reason);
+  return text;
+}
+
+// What a project has that counts as a change (the camera and the selection do not). Some windows change it without telling, so it is
+// compared as a whole, and only when the file is not the one the editor knows
+const textOf = (p) => JSON.stringify({ ...p.toJSON(), savedAt: 0, camera: 0, lastSelection: 0 });
+const isChanged = (p) => textOf(p) !== p.savedText;
+
+// force: writes over a file changed outside the editor (which goes to the Recycle Bin), or makes again one that was deleted; closing:
+// the program is closing, so there is nobody to ask; ask: the user asked to save (a question already put aside comes back)
+async function doSave(project, { force = false, closing = false, ask = false } = {}) {
+  if (!project || project.placeholder) return;            // the empty map left by deleting the open project is saved only if the Projects window closes on it
+  if (project.held && !force) {
+    if (!isChanged(project)) return true;                             // nothing of the editor is waiting: the file stays as it is
+    if (!closing) { hold(project, project.held, ask); return false; }
+    force = true;
+  }
   if (app.project === project) setSaveState('Salvando', 'dirty');
   if (app.project === project) {
     const p = app.vp.camera.position;
     project.camera = { x: p.x, y: p.y, z: p.z, yaw: app.vp.fly.yaw, pitch: app.vp.fly.pitch };
     project.lastSelection = resumableSelection(project);
   }
+  saves++;
   try {
-    const res = await fetch(projUrl(project.name), { method: 'POST', body: JSON.stringify(project.toJSON()) });
-    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const text = textOf(project), body = fileJson(project.toJSON());
+    const res = await fetch(projUrl(project.name) + (project.fileRev ? `&rev=${project.fileRev}` : '') + (force ? '&force=1' : ''), { method: 'POST', body });
+    const j = await res.json().catch(() => null);
+    if (res.status === 409) {                              // the file is not the one the editor knows
+      if (j.state === 'moved') { await followFile(project, j.name); return doSave(project, { closing, ask }); }
+      if (!isChanged(project)) { if (app.project === project) setSaveState('Salvo'); return true; }
+      if (closing) return doSave(project, { force: true });
+      hold(project, j, ask);
+      return false;
+    }
+    if (!res.ok) throw new Error(j?.error || 'HTTP ' + res.status);
+    saveErrors.delete(project.name);
+    project.fileRev = j?.rev || '';
+    project.savedText = text;
+    delete project.held;
+    syncModels(project);
     if (app.project === project) { currentName = project.name; store.set(lastKey(), project.name); setSaveState('Salvo'); }
     setBackup(project.name, null);
     return true;
-  } catch {
-    if (app.project === project) setSaveState('Erro ao salvar', 'error');
+  } catch (err) {
+    const why = logSaveError(project.name, String(err?.message || err));
+    if (app.project === project) setSaveState('Erro ao salvar', 'error', why);
     // Kept in the browser: restored on the next start if the file is still older than it (see restoreBackup)
     setBackup(project.name, { v: 2, at: Date.now(), name: project.name, mode: Project.defaultMode, project: project.toJSON() });
     return false;
+  } finally { saves++; }
+}
+
+// ---- the file of an open project changed outside the editor
+
+// project.held: what happened to the file and waits for an answer of the user ({ state: 'changed' or 'gone', rev, asked }); until
+// then the project is not saved. The question comes once by itself, again when the file changes or when the user asks to save
+let saves = 0, asking = false;
+function hold(project, what, ask = false) {
+  if (project.held !== what && (project.held?.state !== what.state || project.held.rev !== what.rev)) project.held = what;
+  if (ask) project.held.asked = false;
+  if (project === app.project && isChanged(project)) {
+    setSaveState('Não salvo', 'dirty', t(what.state === 'gone' ? 'O arquivo do projeto foi apagado fora do editor. Use Ctrl+S para decidir o que fazer.' : 'O arquivo do projeto foi mudado fora do editor. Use Ctrl+S para decidir o que fazer.'));
   }
+  setTimeout(() => askAboutFile(project));
+}
+
+async function askAboutFile(project) {
+  const held = project.held;
+  if (asking || !held || held.asked || !openOnes().includes(project) || document.querySelector('dialog[open]:not(#dlgProjects)')) return;
+  asking = true;
+  const note = (...list) => list.filter(Boolean).map(x => `<br><small>${esc(x)}</small>`).join('');
+  try {
+    const changed = isChanged(project);
+    if (held.state === 'gone') {
+      const again = await showConfirm(esc(t('O arquivo do projeto "{0}" foi apagado fora do editor.', project.name)) + note(t('Salvar de novo cria o arquivo outra vez. Fechar o projeto manda os modelos próprios dele para a Lixeira.')),
+        { confirmText: 'Salvar de novo', cancelText: 'Fechar o projeto', html: true });
+      if (again) await saveProject(project, { force: true });
+      else if (again === null) held.asked = true;
+      else await closeDeleted(project);
+      return;
+    }
+    let wrong = '';
+    try {
+      const res = await fetch(projUrl(project.name));
+      if (!res.ok) return;                                 // it went away meanwhile: the next look tells
+      Project.fromJSON(await res.json());
+    } catch (err) { wrong = String(err?.message || err); }
+    const keepNote = t('Manter o do editor manda o arquivo mudado para a Lixeira.');
+    const answer = wrong
+      ? await showConfirm(esc(t('O arquivo do projeto "{0}" foi mudado fora do editor e não pode ser lido.', project.name)) + note(wrong, t('Corrija o arquivo e salve: o editor pergunta de novo.'), keepNote),
+        { confirmText: 'Vou corrigir', cancelText: 'Manter o do editor', html: true })
+      : await showConfirm(esc(t('O arquivo do projeto "{0}" foi mudado fora do editor.', project.name)) + note(t('Recarregar abre o que está no arquivo, e o desfazer começa de novo.'), changed && t('O que você mudou no editor e ainda não foi salvo vai para a Lixeira.'), keepNote),
+        { confirmText: 'Recarregar do arquivo', cancelText: 'Manter o do editor', html: true });
+    if (!openOnes().includes(project)) return;
+    if (answer === false) await saveProject(project, { force: true });
+    else if (answer === null || wrong) held.asked = true;
+    else await reloadFile(project, changed);
+  } catch (err) {
+    held.asked = true;
+    toast(t('Não deu certo: {0}', String(err?.message || err)), 'error', 6000);
+  } finally { asking = false; }
+}
+
+async function reloadFile(project, changed) {
+  if (changed) await fetch(projUrl(project.name) + '&bin=1', { method: 'POST', body: fileJson(project.toJSON()) });
+  const next = await fetchProject(project.name);
+  clearTimeout(saveTimers.get(project));
+  saveTimers.delete(project);
+  if (project === app.project) {
+    const p = app.vp.camera.position;
+    next.camera = { x: p.x, y: p.y, z: p.z, yaw: app.vp.fly.yaw, pitch: app.vp.fly.pitch };
+    useProject(next, { keepCamera: true });
+  } else {
+    const entry = app.editor.extraProjects.get(project.name);
+    app.editor.removeExtraProject(project.name);
+    app.editor.addExtraProject(next, { readonly: !!entry?.readonly });
+  }
+  toast(t('Projeto "{0}" recarregado do arquivo', next.name));
+}
+
+// The user deleted the file and does not want it back: as when the project is deleted in the editor
+async function closeDeleted(project) {
+  clearTimeout(saveTimers.get(project));
+  saveTimers.delete(project);
+  if (project !== app.project) app.editor.removeExtraProject(project.name);
+  await fetch(projUrl(project.name), { method: 'DELETE' });
+  if (project !== app.project) return;
+  const empty = new Project(await uniqueName('Meu mapa'));
+  empty.placeholder = true;
+  useProject(empty);
+  openProjectsDialog();
+}
+
+// The name in the bar. The title shows it whole when the card is too narrow (the field is translate="no", so a name
+// that is also an interface text, like "Meu mapa", is not translated there)
+function showName(name) {
+  const el = $('#projectName');
+  if (!el) return;
+  el.value = name;
+  el.title = name;
+}
+
+// The file has another name: so does the project
+async function followFile(project, name) {
+  const old = project.name, extra = app.editor?.extraProjects?.get(old);
+  project.name = name;
+  if (extra?.project === project) { app.editor.extraProjects.delete(old); app.editor.extraProjects.set(name, extra); }
+  if (project === app.project) { showName(name); currentName = name; store.set(lastKey(), name); }
+  setBackup(old, null);
+  await moveModels(project.mode, old, name);
+  app.emit('project-renamed', project);
+  syncModels(project);
+  toast(t('O arquivo do projeto "{0}" foi renomeado fora do editor. O projeto agora se chama "{1}".', old, name), 'ok', 8000);
+}
+
+// Every few seconds, while the editor is on the screen
+function watchFiles() {
+  const missing = new WeakMap();                           // a program may delete a file and write it again when it saves: gone is gone at the second look
+  const look = async () => {
+    const list = openOnes().filter(p => p?.fileRev && !p.placeholder), before = saves;
+    const sent = list.map(p => [p.mode === 'sp' ? 'sp' : 'mp', p.name, p.fileRev]);
+    if (!list.length) return;
+    const j = await (await fetch('/api/project_files', { method: 'POST', body: JSON.stringify({ open: sent }) })).json();
+    if (!j.ok || saves !== before) return;                 // a save went by meanwhile
+    for (const [i, p] of list.entries()) {
+      const f = j.files[i];
+      if (p.name !== sent[i][1] || p.fileRev !== sent[i][2] || !openOnes().includes(p)) continue;
+      if (f.state !== 'gone') missing.delete(p);
+      if (f.state === 'writing') continue;
+      if (f.state === 'moved') { delete p.held; await followFile(p, f.name); }
+      else if (f.state === 'same') { if (p.held) { delete p.held; if (isChanged(p)) scheduleSave(p); } }
+      else if (f.state === 'changed' || missing.get(p)) hold(p, f);
+      else missing.set(p, true);
+    }
+  };
+  const again = async () => {
+    if (!document.hidden && !sessionLost) await look().catch(() => { /* the server is busy or closing: tried again */ });
+    setTimeout(again, 3000);
+  };
+  setTimeout(again, 3000);
 }
 
 // Copies of the saves that failed, kept in the browser: one per project (name and mode), so a failed save of one project never
@@ -168,9 +343,14 @@ export async function uniqueName(base) {
 async function fetchProject(name) {
   const res = await fetch(projUrl(name));
   if (!res.ok) throw new Error('Projeto não encontrado');
-  const p = Project.fromJSON(await res.json());
+  const rev = res.headers.get('X-Rev') || '', data = await res.json();
+  // the models of the project are in its own folder (what its map does not use leaves it now, when there is nothing to undo)
+  const open = [app.project, ...[...(app.editor?.extraProjects?.values() || [])].map(e => e.project)].some(p => p && sameName(p.name, name));
+  const p = Project.fromJSON(data, await readModels([Project.defaultMode, safeName(name)], (data.customModels || []).map(m => String(m?.asset || '')), !open));
   // The name inside the file can be one the file name does not match (made before the cleaning, or a file renamed by hand): the file wins
   p.name = sameName(p.name, name) ? safeName(p.name) : safeName(name);
+  p.fileRev = rev;
+  p.savedText = textOf(p);
   return p;
 }
 
@@ -233,7 +413,7 @@ export function useProject(p, { keepCamera = false } = {}) {
   app.project = p;
   unsub = p.on((ch) => { scheduleSave(); app.emit('project-change', ch); });
   app.editor.setProject(p);
-  $('#projectName').value = p.name;
+  showName(p.name);
   const resume = (p.lastSelection || []).filter(u => p.kindOf(u));
   if (keepCamera && p.camera) app.vp.fly.setPose(new THREE.Vector3(p.camera.x, p.camera.y, p.camera.z), p.camera.yaw, p.camera.pitch);
   else if (resume.length && resume.length === p.lastSelection.length && resume.length <= 60) {
@@ -247,6 +427,7 @@ export function useProject(p, { keepCamera = false } = {}) {
   store.set(lastKey(), p.name);
   setSaveState('Salvo');
   app.emit('project', p);
+  syncModels(p);
   // Objects of SA-MP in a project, and SA-MP is not installed: they are not loaded
   const lost = sampMissing(p.objects, app.gd);
   if (lost) toast(t('Objetos do SA-MP não carregados porque o SA-MP não está instalado: {0}.', lost), 'warn', 12000);
@@ -255,12 +436,12 @@ export function useProject(p, { keepCamera = false } = {}) {
 // Opens another project: saves and closes the one that was open
 export async function switchTo(nameOrProject) {
   const old = app.project;
-  const saved = await saveNow();
+  const saved = await saveNow({ ask: true });
   if (old && saved[0] === false) throw new Error(t('Não consegui salvar "{0}". Ele continua aberto.', old.name));
   const next = typeof nameOrProject === 'string' ? await fetchProject(nameOrProject) : nameOrProject;
   useProject(next);
   if (typeof nameOrProject !== 'string') await saveNow();
-  if (old && !sameName(old.name, next.name)) toast(`"${old.name}" foi salvo e fechado. "${next.name}" está aberto.`, 'ok', 4000);
+  if (old && !old.placeholder && !sameName(old.name, next.name)) toast(`"${old.name}" foi salvo e fechado. "${next.name}" está aberto.`, 'ok', 4000);
   return next;
 }
 
@@ -268,18 +449,11 @@ export async function openInitialProject() {
   try { await restoreBackup(); } catch { /* the server is not answering: nothing to restore now */ }
   const last = store.get(lastKey(), null);
   if (last) { try { useProject(await fetchProject(last)); app.initialProjectLoaded = true; return; } catch { /* abre outro */ } }
-  const list = await listProjects();
-  for (const p of list.projects) { try { useProject(await fetchProject(p.name)); return; } catch { /* next */ } }
-  // First editor launch: starts with the example map, at the camera saved in it
-  if (Project.defaultMode !== 'sp') try {
-    const ex = await (await fetch('/api/example_project')).json();
-    if (ex.ok && ex.project) {
-      useProject(Project.fromJSON(ex.project), { keepCamera: true });
-      saveNow();
-      app.initialProjectLoaded = true;
-      return;
-    }
-  } catch { /* no example: empty project */ }
+  // Another project: the example of this version when the last one was the example it took the place of; otherwise the newest of the
+  // user's. With only the example (the first launch), it opens at the camera saved in it
+  const list = await listProjects(), replaced = !!last && (list.example?.was || []).some(n => sameName(n, last));
+  const order = [...list.projects].sort((a, b) => (replaced ? b.example - a.example : a.example - b.example));
+  for (const p of order) { try { useProject(await fetchProject(p.name), { keepCamera: !!p.example }); app.initialProjectLoaded = true; return; } catch { /* next */ } }
   useProject(new Project('Meu mapa'));
   saveNow();
   app.initialProjectLoaded = true;
@@ -288,17 +462,22 @@ export async function openInitialProject() {
 async function renameProject(newName) {
   const project = app.project;
   newName = newName.trim().replace(/[\\/:*?"<>|]+/g, '-').slice(0, 80);
-  if (!newName || safeName(newName) === project.name) { $('#projectName').value = project.name; return; }
+  if (!newName || safeName(newName) === project.name) { showName(project.name); return; }
   const oldName = project.name, old = currentName;
   // Only the case changes ("casa" -> "Casa"): the same file, which must not be deleted afterwards
   const sameFile = sameName(newName, oldName);
   newName = sameFile ? safeName(newName) : await uniqueName(newName);
   project.name = newName;
-  $('#projectName').value = newName;
+  showName(newName);
+  const rev = project.fileRev;
+  if (!sameFile) project.fileRev = '';                           // (a new file)
+  await moveModels(project.mode, oldName, newName);              // the folder of its own models takes the new name
   // The old file is only deleted once the new one was saved (it was deleted even when the save failed)
   if (!await saveProject(project)) {
     project.name = oldName;
-    $('#projectName').value = oldName;
+    project.fileRev = rev;
+    await moveModels(project.mode, newName, oldName);
+    showName(oldName);
     // (the copy kept in the browser goes back to the name of its file too)
     const backup = sameFile ? null : getBackups()[backupKey(newName)];
     if (backup?.project) {
@@ -429,6 +608,8 @@ async function openProjectsDialog() {
         if (!await showConfirm(`Deseja mesclar todos os objetos, veículos e elementos do projeto "${p.name}" no projeto ativo "${app.project.name}"?`, { confirmText: 'Mesclar' })) return;
         try {
           const other = await fetchProject(p.name);
+          // the models of its own come along (the project read here is only for this, so its items can change)
+          adoptModels(other.usedModels(), ['objects', 'pickups', 'textDraws'].flatMap(k => other[k] || []));
           const uids = app.project.mergeProject(other);
           toast(`${uids.length} itens mesclados de "${p.name}" para "${app.project.name}"!`, 'ok', 5000);
           dlg.close();
@@ -442,7 +623,8 @@ async function openProjectsDialog() {
       if (!await showConfirm(`Apagar o projeto "${p.name}"? Essa ação não pode ser desfeita.`, { danger: true, confirmText: 'Apagar' })) return;
       if (extraEntry) app.editor.removeExtraProject(extraKey);
       await fetch(projUrl(p.name), { method: 'DELETE' });
-      if (isCurrent) { useProject(new Project(await uniqueName('Meu mapa'))); saveNow(); }
+      // the open project was deleted: an empty map stands in, and it is kept only if the window closes without opening another project
+      if (isCurrent) { const empty = new Project(await uniqueName('Meu mapa')); empty.placeholder = true; useProject(empty); }
       openProjectsDialog();
     };
 
@@ -489,9 +671,19 @@ async function onSessionLost() {
 
 export function setupProjects() {
   const nameInput = $('#projectName');
+  // (the field is translate="no" because of its title, so its label is translated here)
+  const label = () => nameInput.setAttribute('aria-label', t('Nome do projeto'));
+  label();
+  onLanguageChange(label);
   nameInput.addEventListener('keydown', e => { if (e.key === 'Enter') nameInput.blur(); if (e.key === 'Escape') { nameInput.value = app.project.name; nameInput.blur(); } });
   nameInput.addEventListener('change', () => renameProject(nameInput.value));
   $('#btnProjects').onclick = openProjectsDialog;
+  // closing the window on the empty map that replaced a deleted project keeps that map
+  $('#dlgProjects').addEventListener('close', () => {
+    if (!app.project?.placeholder) return;
+    delete app.project.placeholder;
+    saveNow();
+  });
   // Enter in the name of the new project creates it (it closed the window before)
   $('#newProjectName').addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); $('#newProjectBtn').click(); }
@@ -535,8 +727,9 @@ export function setupProjects() {
     };
   }
   // Called by the program window (serve.py) before closing: saves everything and only then the window closes
-  window.__samapSaveAll = () => saveNow().then(() => true, () => false);
+  window.__samapSaveAll = () => saveNow({ closing: true }).then(() => true, () => false);
   watchSession();
+  watchFiles();
   window.addEventListener('beforeunload', (e) => {
     if (leaving) return;
     if (isDirty()) { saveNow(); e.preventDefault(); e.returnValue = ''; }

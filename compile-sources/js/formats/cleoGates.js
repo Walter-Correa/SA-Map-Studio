@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 // Singleplayer gates and doors (see editor/gates.js): a CLEO script made with the editor's assembler.
-// A closed gate opens when the player near it presses its key (CLEO 0AB0) or the horn of the car the player is in;
-// it waits its delay and closes. Position and rotation are interpolated every frame, so it can slide and turn at once.
+// A closed gate opens when the player near it presses its key (CLEO 0AB0); it waits its delay and closes. Position and rotation are interpolated every frame, so it can slide and turn at once.
 import { int, flt, lv, ref, nearScript, loadModel } from './cleo.js';
 
 const PLAYER = 31, T0 = 30, T1 = 29, T2 = 28, T3 = 27, T6 = 24; // the shared variables of nearScript's scripts
@@ -9,7 +8,7 @@ export const GATE_VARS = 4; // created, object, phase (0 closed, 1 opening, 2 op
 
 const SOUND_MOVE = 1153, SOUND_STOP = 1154;
 
-// items: { model, x, y, z, rx, ry, rz, ox, oy, oz, orx, ory, orz, time, closeDelay, horn, vk, range, sound }
+// items: { model, x, y, z, rx, ry, rz, ox, oy, oz, orx, ory, orz, time, closeDelay, trigger (key, foot or vehicle: anywhere, only on foot or only in a vehicle), vk (the key), range, sound }
 export function gatesScript(items) {
   const list = items.map(e => ({ ...e, vars: GATE_VARS }));
   // The sound goes with the object (097B: the game's audio event at an object)
@@ -52,11 +51,13 @@ export function gatesScript(items) {
       a.op(0x0006, lv(base), int(0));                                                              // gone: made again when the player is near
       a.jump(n);
       a.label('go' + i);
-      // Closed: only now the key or the horn opens it
+      // Closed: only now the key opens it
       a.op(0x00D6, int(0)).op(0x0039, ph, int(0)).op(0x004D, ref('p1' + i));
       a.op(0x00D6, int(0)).op(0x00FE, lv(PLAYER), flt(e.x), flt(e.y), flt(e.z), flt(e.range), flt(e.range), flt(e.range), int(0)).op(0x004D, ref(n));
-      if (e.horn) a.op(0x00D6, int(1)).op(0x00DF, lv(PLAYER)).op(0x00E1, int(0), int(18)).op(0x004D, ref(n)); // in a car and the horn (L3)
-      else a.op(0x00D6, int(0)).op(0x0AB0, int(e.vk)).op(0x004D, ref(n));
+      const inCar = e.trigger === 'vehicle' ? 0x00DF : e.trigger === 'foot' ? 0x80DF : 0;
+      a.op(0x00D6, int(inCar ? 1 : 0));
+      if (inCar) a.op(inCar, lv(PLAYER));
+      a.op(0x0AB0, int(e.vk)).op(0x004D, ref(n));
       a.op(0x0006, ph, int(1)).op(0x01BD, start);
       sound(a, e, base, SOUND_MOVE);
       a.jump(n);

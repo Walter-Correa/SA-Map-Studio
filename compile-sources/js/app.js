@@ -14,14 +14,14 @@ import { TextureLibrary } from './editor/textures.js';
 import { WORLD_PLACES, INTERIOR_PLACES, PLACES, regionOf } from './editor/places.js';
 import { isText } from './editor/materials.js';
 import { app, $, $$, esc, fmt, store, toast, copyText, modelLabel, parseCoords, postJSON, showConfirm, installLimitClamp } from './ui/common.js';
-import { setupProjects, openInitialProject, saveNow, autosaveOnClose } from './ui/projects.js';
+import { setupProjects, openInitialProject, saveNow, saveToLeave, autosaveOnClose } from './ui/projects.js';
 import { setupCatalog, renderCatalogRows } from './ui/catalog.js';
 import { setupTexturesTab, renderTexRows, updateTarget } from './ui/texturesTab.js';
 import { setupInspector, openCreate3DTextPanel, openCreateCheckpointPanel, renderInspector } from './ui/inspector.js';
 import { setupCameras, stopPreview } from './ui/cameras.js';
 import { setupExport, setupImport, setupTest } from './ui/dialogs.js';
 import { initNpcOverlay } from './editor/npcOverlay.js';
-import { setupAbout, AUTHORS } from './ui/about.js';
+import { setupAbout, AUTHORS, showNewsAfterUpdate } from './ui/about.js';
 import { initUpdateCheck } from './ui/updateCheck.js';
 import { setupLogsDialog } from './ui/logger.js';
 import { setupAnimPicker } from './ui/animPicker.js';
@@ -29,13 +29,22 @@ import { setupSkinPicker } from './ui/skinPicker.js';
 import { setupSpritePicker } from './ui/spritePicker.js';
 import { initGangZoneDialog, openGangZoneDialog } from './ui/gangzoneDialog.js';
 import { initAutoCreate } from './ui/autoCreate.js';
+import { setupEditTools } from './ui/editTools.js';
+import { setupBuilder } from './ui/builder.js';
+import { applyTopbarLayout, openTopbarLayout } from './ui/topbarLayout.js';
+import { tickParticles, showEffectNames } from './world/particlePreview.js';
+import { startAttachLines } from './editor/attachLines.js';
+import { objectAnims, tickObjectAnims } from './world/objectAnim.js';
+import { startObjectLights } from './world/objectLights.js';
+import { startObjectEffects } from './world/objectEffects.js';
 import { initTextDrawEditor, openTextDrawEditor } from './ui/textdrawEditor.js';
 import { initMapIconDialog, openMapIconDialog } from './ui/mapiconDialog.js';
 import { initSoundDialog, openSoundDialog } from './ui/soundDialog.js';
 import { initColorDialog, openColorDialog } from './ui/colorDialog.js';
 import { installColorPicker } from './ui/colorPicker.js';
 import { chooseMode, setupMode } from './ui/singleplayer.js';
-import { t, initI18n, setLanguage, getLanguage, getLanguages, onLanguageChange, uiLocale } from './ui/i18n.js';
+import { startLibrary } from './ui/customModels.js';
+import { t, translateText, initI18n, setLanguage, getLanguage, getLanguages, onLanguageChange, uiLocale } from './ui/i18n.js';
 
 // Theme (dark by default): applied before the interface appears
 document.documentElement.dataset.theme = store.get('theme', 'dark') === 'light' ? 'light' : 'dark';
@@ -46,8 +55,8 @@ let hintDismissed = false;
 // Top bar: shows every label that fits; when space runs out, first tightens the
 // spacing and then hides the least important labels, one at a time (the icons stay)
 const TOPBAR_HIDE_ORDER = [
-  '#saveState', '.brand', '.seg-btn[data-mode="texture"]', '.seg-btn[data-mode="rotate"]', '.seg-btn[data-mode="translate"]',
-  '#btnSpace', '#btnSnap', '#btnProjects', '#btnSounds', '#btnColors', '#btn3DText', '#btnGangZones', '#btnTextDraws',
+  '.brand', '.seg-btn[data-mode="texture"]', '.seg-btn[data-mode="rotate"]', '.seg-btn[data-mode="translate"]',
+  '#btnSpace', '#btnPivot', '#btnSnap', '#btnProjects', '#btnMeasure', '#btnBuilder', '#btnSounds', '#btnColors', '#btn3DText', '#btnGangZones', '#btnTextDraws',
   '#btnMapIcons', '#btnCheckpoints', '#btnImport', '#btnView', '#btnGoto', '#btnExport', '#btnTest',
 ];
 
@@ -76,7 +85,7 @@ function setupTopbarFit() {
   window.addEventListener('resize', schedule);
   document.fonts?.ready?.then(schedule);
   // Any label in the bar changes its text (World/Object, language switch): readjusts so the button spacing is kept
-  // (not the whole bar: the save state text changes often and would make the labels flicker)
+  // (not the whole bar: the project's card keeps its width whatever its save state says)
   const observer = new MutationObserver(schedule);
   document.querySelectorAll('.topbar .tools, .topbar .actions').forEach(el => observer.observe(el, { childList: true, subtree: true, characterData: true }));
   onLanguageChange(schedule);
@@ -290,9 +299,11 @@ async function start(cfg) {
   // The project summary on the right (and the selected item) shows what the edit windows changed, and the new name of a renamed project
   app.on('project-change', (ch) => { if (ch?.type === 'edit') renderInspector(); });
   app.on('project-renamed', () => renderInspector());
+  await startLibrary();                                  // the own models, before the objects that use them
+  app.on('own-models', () => renderInspector());
   await openInitialProject();
   $('#overlay').hidden = true;
-  initUpdateCheck();                                                                              // in the background, never delays the editor
+  showNewsAfterUpdate().finally(() => initUpdateCheck());                                         // in the background, never delays the editor
   for (const w of gd.warnings) toast(w, 'warn', 6000);
   setInterval(updateHud, 250);
 
@@ -317,6 +328,9 @@ function setupToolbar(cfg) {
   setupPopover('#btnSnap', '#popSnap');
   setupPopover('#btnGoto', '#popGoto', () => setTimeout(() => $('#gotoInput')?.focus({ preventScroll: true }), 0));
   setupPopover('#btnView', '#popView');
+  setupPopover('#btnPivot', '#popPivot');
+  applyTopbarLayout();
+  $('#btnTopbarLayout')?.addEventListener('click', () => { closePopovers(); openTopbarLayout(); });
   const snap = store.get('snap', { enabled: true, move: 0.1, rotate: 0.1, magnetic: true, magDist: 0.1, roads: true, roadDist: 8 });
   $('#snapOn').checked = snap.enabled ?? true; $('#snapMove').value = snap.move; $('#snapRot').value = snap.rotate;
   $('#snapMagnetic').checked = snap.magnetic ?? true; $('#snapMagDist').value = snap.magDist ?? 0.1;
@@ -349,12 +363,15 @@ function setupToolbar(cfg) {
   if ($('#btnColors')) $('#btnColors').onclick = () => openColorDialog();
   if ($('#btnGangZones')) $('#btnGangZones').onclick = () => openGangZoneDialog();
   initAutoCreate();
+  setupEditTools();
+  setupBuilder();
   installLimitClamp();
   if ($('#btnTextDraws')) $('#btnTextDraws').onclick = () => openTextDrawEditor();
   app.on('project-change', updateUndoButtons);
   app.on('project', updateUndoButtons);
   ed.on('extra-project-change', updateUndoButtons);
   ed.on('selection', updateUndoButtons);
+  onLanguageChange(updateUndoButtons);
 
   // View
   // The crosshair in the middle of the 3D view: only while editing in the world, never over a window, dialog or notice
@@ -366,6 +383,12 @@ function setupToolbar(cfg) {
     if (el.hidden === show) el.hidden = !show;
   };
   vp.onFrame(updateCrosshair);
+  vp.onFrame(() => tickParticles(performance.now() / 1000, vp.renderer.domElement.height));          // the clouds of the effect markers
+  const attachLines = startAttachLines(ed, vp);
+  vp.onFrame(() => tickObjectAnims(performance.now() / 1000, ed.models));                                 // what the game moves by itself
+  const objectLights = startObjectLights(vp, ed.models, streamer, ed);
+  const objectEffects = startObjectEffects(vp, ed.models, streamer, ed);
+  vp.isBusy = () => ed.dragging || ed.directDragging || !!ed.placing;                                    // an item in the mouse moves at the full frame rate
   const view = store.get(
 'view', { dist: 500, speed: 25, lod: true, water: true, interiors: false, showSelectionBox: false, removeLod: true, autoCollapseSidebars: false, weather: 10, time: '10:00' });
   if (view.dist === 600 && !store.get('viewDist500', false)) { view.dist = 500; store.set('viewDist500', true); }
@@ -380,6 +403,9 @@ function setupToolbar(cfg) {
       gizmoToCamera: $('#gizmoToCamera')?.checked ?? true,
       crosshair: $('#showCrosshair')?.checked ?? false,
       clickMark: $('#showClickMark')?.checked ?? true,
+      fxNames: $('#showFxNames')?.checked ?? true,
+      attachLines: $('#showAttachLines')?.checked ?? true,
+      objectAnims: $('#showObjectAnims')?.checked ?? true,
       removeLod: $('#removeLod').checked,
       autoCollapseSidebars: $('#autoCollapseSidebars')?.checked ?? false,
       weather: Math.max(0, Math.min(45, +($('#viewWeather')?.value ?? 10) || 10)),
@@ -398,6 +424,9 @@ function setupToolbar(cfg) {
     ed.removeLodToo = v.removeLod;
     ed.gizmoToCamera = v.gizmoToCamera;
     ed.showClickMark = v.clickMark;
+    showEffectNames(v.fxNames);
+    attachLines.on = v.attachLines;
+    objectAnims.on = objectLights.on = objectEffects.on = v.objectAnims;
     crosshairOn = v.crosshair;
     updateCrosshair();
 
@@ -410,6 +439,7 @@ function setupToolbar(cfg) {
     const hour = isNaN(timeParts[0]) ? 10 : Math.max(0, Math.min(23, timeParts[0]));
     const minute = isNaN(timeParts[1]) ? 0 : Math.max(0, Math.min(59, timeParts[1]));
     vp.setEnvironment(v.weather, hour, minute, v.interiors);
+    objectLights.hour = hour + minute / 60;
 
     // Syncs with the map test options
     const testSaved = store.get('test', {});
@@ -427,10 +457,13 @@ function setupToolbar(cfg) {
   if ($('#gizmoToCamera')) $('#gizmoToCamera').checked = view.gizmoToCamera !== false;
   if ($('#showCrosshair')) $('#showCrosshair').checked = view.crosshair === true;
   if ($('#showClickMark')) $('#showClickMark').checked = view.clickMark !== false;
+  if ($('#showFxNames')) $('#showFxNames').checked = view.fxNames !== false;
+  if ($('#showAttachLines')) $('#showAttachLines').checked = view.attachLines !== false;
+  if ($('#showObjectAnims')) $('#showObjectAnims').checked = view.objectAnims !== false;
   if ($('#autoCollapseSidebars')) $('#autoCollapseSidebars').checked = view.autoCollapseSidebars ?? false;
   if ($('#viewWeather')) $('#viewWeather').value = view.weather !== undefined ? view.weather : 10;
   if ($('#viewTime')) $('#viewTime').value = view.time || '10:00';
-  ['#viewDist', '#camSpeed', '#showLod', '#showWater', '#showInteriors', '#showSelectionBox', '#gizmoToCamera', '#showCrosshair', '#showClickMark', '#removeLod', '#autoCollapseSidebars', '#viewWeather', '#viewTime'].forEach(s => {
+  ['#viewDist', '#camSpeed', '#showLod', '#showWater', '#showInteriors', '#showSelectionBox', '#gizmoToCamera', '#showCrosshair', '#showClickMark', '#showFxNames', '#showAttachLines', '#showObjectAnims', '#removeLod', '#autoCollapseSidebars', '#viewWeather', '#viewTime'].forEach(s => {
     const el = $(s);
     if (el) el.addEventListener('input', applyView);
     if (el) el.addEventListener('change', applyView);
@@ -584,6 +617,8 @@ function setupToolbar(cfg) {
     catEl.innerHTML = cats.map(c => `<button type="button" class="goto-cat-btn ${c === activeGotoCat ? 'active' : ''}" data-cat="${esc(c)}">${esc(c)}</button>`).join('');
   };
 
+  // A name is found in Portuguese and as the list shows it, in the language of the interface
+  const bothNames = (s) => (s ? `${s} ${translateText(s)}` : '');
   const renderGotoList = () => {
     if (!placesEl) return;
     const list = getSourceList();
@@ -594,7 +629,7 @@ function setupToolbar(cfg) {
       const pCat = p.category || p.area || '';
       if (activeGotoCat !== 'Todos' && pCat !== activeGotoCat) continue;
       if (q) {
-        const text = `${p.name} ${p.area} ${pCat} ${p.interior !== undefined ? 'interior ' + p.interior : ''}`.toLowerCase();
+        const text = `${bothNames(p.name)} ${bothNames(p.area)} ${bothNames(pCat)} ${p.interior !== undefined ? 'interior ' + p.interior : ''}`.toLowerCase();
         if (!text.includes(q)) continue;
       }
       filtered.push({ p, i });
@@ -697,8 +732,7 @@ async function changeGtaFolder() {
   if (!r.ok) { toast(r.problem || 'Essa pasta não serve.', 'error', 7000); return; }
   const data = await postJSON('/api/config', { gtaPath: r.path });
   if (!data.ok) { toast(data.error, 'error', 7000); return; }
-  await saveNow();
-  location.reload();
+  if (await saveToLeave()) location.reload();
 }
 
 function openGoto() {
@@ -833,8 +867,9 @@ function updateUndoButtons() {
   $('#btnRedo').disabled = !r;
   const uSuffix = (uProj && uProj !== app.project) ? ` [${uProj.name}]` : '';
   const rSuffix = (rProj && rProj !== app.project) ? ` [${rProj.name}]` : '';
-  $('#btnUndo').title = u ? `Desfazer: ${u.label}${uSuffix} (Ctrl+Z)` : 'Nada para desfazer';
-  $('#btnRedo').title = r ? `Refazer: ${r.label}${rSuffix} (Ctrl+Y)` : 'Nada para refazer';
+  // The step's name is translated on its own: the page translation cannot tell where {0} ends and {1} starts
+  $('#btnUndo').title = u ? t('Desfazer: {0}{1} (Ctrl+Z)', translateText(u.label), uSuffix) : 'Nada para desfazer';
+  $('#btnRedo').title = r ? t('Refazer: {0}{1} (Ctrl+Y)', translateText(r.label), rSuffix) : 'Nada para refazer';
 }
 
 function doUndo() {
@@ -843,7 +878,7 @@ function doUndo() {
     const l = uProj.undo();
     if (l) {
       const suffix = uProj !== app.project ? ` [${uProj.name}]` : '';
-      toast(`Desfeito: ${l}${suffix}`);
+      toast(t('Desfeito: {0}{1}', translateText(l), suffix));
       updateUndoButtons();
     }
   }
@@ -855,7 +890,7 @@ function doRedo() {
     const l = rProj.redo();
     if (l) {
       const suffix = rProj !== app.project ? ` [${rProj.name}]` : '';
-      toast(`Refeito: ${l}${suffix}`);
+      toast(t('Refeito: {0}{1}', translateText(l), suffix));
       updateUndoButtons();
     }
   }
@@ -1162,7 +1197,7 @@ function setupKeys() {
     const ctrl = e.ctrlKey || e.metaKey;
     if (!e.key) return; // autofill and some inputs send key events without a key
     const k = e.key.toLowerCase();
-    if (ctrl && k === 's') { e.preventDefault(); saveNow(); toast('Projeto salvo'); return; }
+    if (ctrl && k === 's') { e.preventDefault(); saveNow({ ask: true }).then((r) => { if (r[0] !== false) toast('Projeto salvo'); }); return; }
     if (ctrl && k === 'g') { e.preventDefault(); openGoto(); return; }
     if (e.key === 'Escape') closePopovers();
     if (isTyping(e) || document.querySelector('dialog[open]')) return;

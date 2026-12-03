@@ -8,6 +8,11 @@ const KIT_RANGES = [[18762, 18767], [18980, 18981], [19353, 19417], [19426, 1946
   [19529, 19552], [19603, 19604], [19789, 19791]];
 export const isKitPiece = (id) => KIT_RANGES.some(([a, b]) => id >= a && id <= b);
 
+// SA-MP planes made to carry text and pictures: their own picture is fully see-through
+export const WRITING_CATEGORY = 'Objetos para escrita';
+export const WRITING_IDS = [19475, 19476, 19477, 19478, 19479, 19480, 19481, 19482, 19483];
+export const isWritingObject = (id) => id >= 19475 && id <= 19483;
+
 // Regions (secondary filter)
 export function regionOf(def) {
   const s = (def.source || '').toLowerCase();
@@ -52,7 +57,7 @@ export const OBJECT_CATEGORIES = [
   'Actors (Personagens)', 'Armas', 'Barreiras e cercas', 'Comida e bebida', 'Diversos',
   'Efeitos e partículas', 'Eletrônicos e escritório', 'Esportes e lazer', 'Iluminação',
   'Industrial', 'Interiores', 'Kit de construção', 'LOD (vistos de longe)', 'Lixo e sucata',
-  'Móveis', 'Pickups', 'Placas e sinalização', 'Portas e janelas', 'Praia', 'Prédios e casas',
+  'Móveis', 'Objetos para escrita', 'Pickups', 'Placas e sinalização', 'Portas e janelas', 'Praia', 'Prédios e casas',
   ROAD_CATEGORY, 'Ruas e estradas', 'Terreno', 'Vegetação', 'Veículos', 'Água e docas'
 ].sort((a, b) => a.localeCompare(b, 'pt-BR'));
 
@@ -62,6 +67,7 @@ export function objectCategory(def) {
   if (isPickupModel(def.id) && def.type !== 'weap') return 'Pickups';
   if (def.type === 'weap' || (def.id >= 321 && def.id <= 373)) return 'Armas';
   if (isRoadModel(def.id)) return ROAD_CATEGORY;
+  if (isWritingObject(def.id)) return WRITING_CATEGORY;
   if (isKitPiece(def.id)) return 'Kit de construção';
   const n = (def.model || '').toLowerCase();
   const s = (def.source || '').toLowerCase();

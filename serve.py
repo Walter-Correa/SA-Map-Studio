@@ -27,6 +27,7 @@ Folders (inside sa-map-studio):
 """
 import argparse
 import base64
+import hashlib
 import hmac
 import json
 import re
@@ -40,11 +41,12 @@ import tempfile
 import threading
 import time
 import webbrowser
+import zlib
 from http import HTTPStatus
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import quote, unquote, urlparse, parse_qs
 
-VERSION = "4.3.0"
+VERSION = "4.4.0"
 FROZEN = getattr(sys, "frozen", False)
 # Root folder where the .exe lives (or the repository root in development)
 if FROZEN:
@@ -109,6 +111,7 @@ PROJECT_FOLDERS = {"mp": "multiplayer", "sp": "singleplayer"}
 EXPORTS_DIR = os.path.join(BASE_DIR, "exported")
 SP_DIR = os.path.join(BASE_DIR, "singleplayer")
 DATA_DIR = os.path.join(BASE_DIR, "data")
+PREFABS_DIR = os.path.join(DATA_DIR, "prefabs")   # sets of items the user saved to place again in any project
 CONFIG_FILE = os.path.join(DATA_DIR, "config.json")
 CACHE_DIR = os.path.join(DATA_DIR, "cache")
 COMPILE_SOURCES_DIR = os.path.join(ROOT_DIR, "compile-sources")
@@ -577,6 +580,36 @@ def browse_folder(initial="", title="Escolha uma pasta"):
     return os.path.normpath(result["path"]) if result["path"] else ""
 
 
+def browse_file(initial="", title="Escolha um arquivo", kind=("DLL", "*.dll")):
+    """Opens the Windows dialog to choose one file."""
+    if State.window is not None:
+        try:
+            import webview
+            mode = getattr(getattr(webview, "FileDialog", None), "OPEN", None) or webview.OPEN_DIALOG
+            res = State.window.create_file_dialog(mode, directory=initial or "", file_types=("%s (%s)" % kind,))
+            res = res[0] if isinstance(res, (list, tuple)) and res else res
+            return os.path.normpath(res) if res else ""
+        except Exception:
+            pass
+    result = {"path": ""}
+
+    def run():
+        try:
+            import tkinter
+            from tkinter import filedialog
+            root = tkinter.Tk()
+            root.withdraw()
+            root.attributes("-topmost", True)
+            result["path"] = filedialog.askopenfilename(title=title, initialdir=initial or None, filetypes=[kind]) or ""
+            root.destroy()
+        except Exception:
+            result["path"] = ""
+    t = threading.Thread(target=run)
+    t.start()
+    t.join()
+    return os.path.normpath(result["path"]) if result["path"] else ""
+
+
 def projects_dir(mode):
     return os.path.join(PROJECTS_DIR, PROJECT_FOLDERS.get(mode, PROJECT_FOLDERS["mp"]))
 
@@ -622,7 +655,6 @@ def safe_name(name):
 # ---------------------------------------------------------------------------
 # Singleplayer: mods for the Modloader (a folder of loose files, the game's own files are never changed)
 # ---------------------------------------------------------------------------
-SP_ASSETS = os.path.join(SP_DIR, "assets")  # files a project imported (its own models): one folder per asset
 SP_MAX_ASSET = 64 * 1024 * 1024
 SP_MARK = ".samapstudio-mod"
 SP_MAX_BYTES = 300 * 1024 * 1024
@@ -640,6 +672,7 @@ OPEN_URLS = {
     "https://github.com/Walter-Correa/SA-Map-Studio",
 
     "https://github.com/cleolibrary/CLEO5/releases",
+    "https://github.com/JuniorDjjr/CLEOPlus/releases",
     "https://github.com/ThirteenAG/Ultimate-ASI-Loader/releases",
     "https://www.mixmods.com.br/2026/05/modloader/",
 }
@@ -933,28 +966,1083 @@ def sp_write_files(root, files, meta=None):
     return len(clean)
 
 
-def sp_asset_dir(asset):
-    asset = str(asset or "")
-    if not re.fullmatch(r"[0-9a-f]{8,32}", asset):
-        raise ValueError("Arquivo inválido")
-    return os.path.join(SP_ASSETS, asset)
+# ---------------------------------------------------------------------------
+# The file of a project may be changed outside the editor while it is open. Each version of it has a mark (of what is inside): the
+# editor tells the one it knows when it saves, and a file with another one is never written over without asking (ui/projects.js).
+# ---------------------------------------------------------------------------
+_PROJECT_REVS = {}  # path -> ((time, size), mark)
 
 
-def sp_asset_save(asset, filename, data):
-    if len(data) > SP_MAX_ASSET:
-        raise ValueError("Arquivos grandes demais")
-    folder = sp_asset_dir(asset)
-    os.makedirs(folder, exist_ok=True)
-    full = os.path.join(folder, safe_name(filename))
-    with open(full, "wb") as f:
-        f.write(data)
-    return full
+def file_sha(f):
+    """SHA-256 of an open file, read in parts (hashlib.file_digest needs Python 3.11)."""
+    h = hashlib.sha256()
+    for part in iter(lambda: f.read(1 << 20), b""):
+        h.update(part)
+    return h.hexdigest()
 
 
-def sp_asset_delete(asset):
-    folder = sp_asset_dir(asset)
-    if os.path.isdir(folder):
-        shutil.rmtree(folder)
+def project_rev(path):
+    st = os.stat(path)
+    if _PROJECT_REVS.get(path, (None,))[0] != (st.st_mtime_ns, st.st_size):
+        with open(path, "rb") as f:
+            _PROJECT_REVS[path] = ((st.st_mtime_ns, st.st_size), file_sha(f)[:20])
+    return _PROJECT_REVS[path][1]
+
+
+def project_file_state(mode, name, rev, others=(), saving=False):
+    """What happened to the file of an open project: "same", "changed" (with the mark it has now), "writing" (changed right now: the
+    next look tells), "moved" (with the new name) or "gone". others: the names of the other open projects; saving: not a look, so a
+    file still being written counts as changed."""
+    pdir = projects_dir(mode)
+    full = os.path.join(pdir, safe_name(name) + ".json")
+    if os.path.isfile(full):
+        now = project_rev(full)
+        if now == rev:
+            return {"state": "same"}
+        fresh = not saving and abs(time.time() - os.path.getmtime(full)) < 1.5
+        return {"state": "writing"} if fresh else {"state": "changed", "rev": now}
+    taken = {safe_name(str(n)).lower() for n in others}
+    for n in sorted(os.listdir(pdir)) if os.path.isdir(pdir) else []:
+        if n.lower().endswith(".json") and n[:-5].lower() not in taken and project_rev(os.path.join(pdir, n)) == rev:
+            clean = safe_name(n[:-5])  # a name with characters the editor does not use takes the one it would give
+            if clean != n[:-5] and not os.path.exists(os.path.join(pdir, clean + ".json")):
+                os.rename(os.path.join(pdir, n), os.path.join(pdir, clean + ".json"))
+            return {"state": "moved", "name": clean}
+    return {"state": "gone"}
+
+
+# ---------------------------------------------------------------------------
+# The example projects (compile-sources/examples/multiplayer.json and singleplayer.json, each one with its own models in
+# examples/<mode>/models). Every version of the editor puts its own among the projects of the user, as "Example Project v<version>", in
+# the place of the one of an older version: all of them have the same id in "example". One the user changed or renamed is not touched,
+# and one the user deleted only comes back with another version.
+# ---------------------------------------------------------------------------
+EXAMPLE_NAME = "Example Project v%s" % VERSION
+EXAMPLE_IDS = {"mp": "sa-map-studio-example-multiplayer", "sp": "sa-map-studio-example-singleplayer"}
+EXAMPLE_DATA = os.path.join(DATA_DIR, "examples")  # each one as it was put there, to know whether the user changed it
+EXAMPLE_SKIP = {"savedAt", "camera", "lastSelection", "modId", "installedAs"}  # what opening and closing a project changes
+
+
+def file_json(data):
+    """The text of a project file, as the editor writes it (fileJson in ui/common.js)."""
+    text = json.dumps(data, ensure_ascii=False, indent="\t")
+    return re.sub(r'(?m)^(\t*)("(?:[^"\\\n]|\\.)*"): ([{\[])$', r"\1\2:\n\1\3", text)
+
+
+def example_same(a, b):
+    """The same content (a: the example as it was given). An empty or a default value is the same as none, as a newer version writes
+    fields that an older one did not know."""
+    if isinstance(a, dict) and isinstance(b, dict):
+        return all(example_same(a.get(k), b.get(k)) for k in set(a) | set(b))
+    if isinstance(a, list) and isinstance(b, list):
+        return len(a) == len(b) and all(example_same(x, y) for x, y in zip(a, b))
+    if isinstance(a, (int, float)) and isinstance(b, (int, float)):
+        return abs(a - b) < 1e-6
+    return a == b or (not a and not b) or (a is None and b in (-1, "omp"))
+
+
+def example_index():
+    """mode -> {mark: the example already given, name: how it was called, was: the names of the ones it took the place of}."""
+    try:
+        with open(os.path.join(EXAMPLE_DATA, "index.json"), "r", encoding="utf-8") as f:
+            return {k: v for k, v in json.load(f).items() if isinstance(v, dict)}
+    except (OSError, ValueError, AttributeError):
+        return {}
+
+
+def update_examples():
+    """At the start, once for each version (and each content, when it is made again)."""
+    root = next((d for d in (os.path.join(APP_DIR, "examples"), os.path.join(COMPILE_SOURCES_DIR, "examples")) if os.path.isdir(d)), "")
+    read = lambda *p: json.loads(open(os.path.join(*p), "rb").read().decode("utf-8-sig"))
+    index = example_index()
+    for mode, folder in PROJECT_FOLDERS.items():
+        full = os.path.join(root, folder + ".json")
+        if not root or not os.path.isfile(full):
+            continue
+        try:
+            with open(full, "rb") as f:
+                mark = "%s:%s" % (VERSION, hashlib.sha256(f.read()).hexdigest()[:12])
+            last = index.get(mode, {})
+            if last.get("mark") == mark:
+                continue
+            migrate_projects()
+            pdir, was = projects_dir(mode), []
+            os.makedirs(pdir, exist_ok=True)
+            # the one before it: the copy kept here, or the one up to 4.3.0, which was called "Example Map" and had no id
+            old = [(last.get("name"), os.path.join(EXAMPLE_DATA, mode + ".json")), ("Example Map", os.path.join(root, "old", folder + ".json")),
+                   (EXAMPLE_NAME, full)]  # (the last one: the data folder was deleted)
+            for name, kept in old:
+                path = os.path.join(pdir, "%s.json" % name)
+                if not name or not os.path.isfile(kept) or not os.path.isfile(path):
+                    continue
+                try:
+                    a, b = read(kept), read(path)
+                except ValueError:
+                    continue
+                if isinstance(b, dict) and b.get("example", "") in ("", EXAMPLE_IDS[mode]) and example_same(*({k: v for k, v in d.items() if k not in EXAMPLE_SKIP | {"example", "name"}} for d in (a, b))):
+                    recycle(path)
+                    lib_forget(mode, name)
+                    was.append(name)
+            name, n = EXAMPLE_NAME, 2
+            while os.path.exists(os.path.join(pdir, name + ".json")):
+                name, n = "%s (%d)" % (EXAMPLE_NAME, n), n + 1
+            data = {**read(full), "name": name, "mode": mode, "example": EXAMPLE_IDS[mode], "modId": os.urandom(8).hex(), "installedAs": "",
+                    "savedAt": time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime())}
+            models = os.path.join(root, folder, "models")
+            if os.path.isdir(models):
+                shutil.copytree(models, lib_at([mode, name]).dir, dirs_exist_ok=True)
+            os.makedirs(EXAMPLE_DATA, exist_ok=True)
+            for path in (os.path.join(EXAMPLE_DATA, mode + ".json"), os.path.join(pdir, name + ".json")):
+                with open(path + ".tmp", "w", encoding="utf-8", newline="\n") as f:
+                    f.write(file_json(data))
+                replace_retry(path + ".tmp", path)
+            index[mode] = {"mark": mark, "name": name, "was": was}
+            _lib_write(os.path.join(EXAMPLE_DATA, "index.json"), index)
+        except Exception as err:  # it never keeps the editor from opening; tried again at the next start
+            print("Example project (%s): %r" % (mode, err))
+
+
+# ---------------------------------------------------------------------------
+# The own models of the user. They are made and kept in the catalog (projects/models). A project does not use the catalog: the ones its
+# map uses are copied to its own folder (projects/<mode>/<project>/models), so what is done to the catalog never reaches a
+# project, and what is done to a model in a project stays in it. The prefabs keep copies too (data/prefabs/models).
+# In each of these places a model is a folder with its name: <name>.dff, .txd and .col and a model.json with what the files do
+# not say. The code in it stands for what the model is: copies have the same code, and one that is changed while another place has
+# the same code gets a new one, with an AddSimpleModel id of its own (the maps of a server never dispute one).
+# The folders can be changed by hand: each look (ModelLib.scan, asked for by the editor every few seconds) follows what is there.
+# What is missing inside a model and can be made again is made by the editor, which knows the formats (ui/customModels.js).
+# ---------------------------------------------------------------------------
+LIB_DIR = os.path.join(PROJECTS_DIR, "models")
+LIB_INDEX = os.path.join(DATA_DIR, "models-index.json")  # place -> folder -> its model.json, to bring it back when it is deleted
+LIB_JSON = "model.json"
+LIB_KINDS = ("dff", "txd", "col")
+LIB_KEYS = ("code", "family", "id", "mpId", "kind", "baseId", "world", "drawDist", "textures", "sign", "collision", "ok")
+LIB_CODE = re.compile(r"[0-9a-f]{8,32}")
+LIB_QUIET = 3.0      # seconds without changes before a folder is read (a copy may be going on)
+LIB_EMPTY = 120.0    # an empty folder that never was a model is left alone this long (files may be on their way)
+LIB_MP_FIRST, LIB_MP_LAST = -1000, -30000
+_LIB_LOCK = threading.RLock()
+_LIB_ANSWERS = 0
+_LIBS = {}           # place -> ModelLib
+_LIB_READ = {}       # path of a model.json -> (time of its last change, what it says)
+_LIB_USES = {}       # path of a project or prefab -> (its time and size, the codes of the models it names)
+# The changes made to the models in the editor can be undone and done again (the window of the models has its own Ctrl+Z). Each
+# step keeps what the model was: before the change from the start, after it from the moment it is undone. The contents go to
+# data/models-history, one file per content, emptied at every start. What is done by hand in the folders is not a step.
+LIB_HIST = os.path.join(DATA_DIR, "models-history")
+LIB_STEPS, LIB_HIST_MAX = 50, 512 * 1024 * 1024
+_LIB_UNDO, _LIB_REDO = [], []
+
+
+def lib_name(name):
+    """The name of a model, which is also the name of its folder and of its files."""
+    name = safe_name(re.sub(r"\s+", " ", str(name or "")).strip())[:40].strip(" .")
+    return name if name and name != "sem_nome" else "model"
+
+
+def _lib_read_json(path):
+    try:
+        with open(path, "r", encoding="utf-8-sig") as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) and LIB_CODE.fullmatch(str(d.get("code") or "")) else None
+    except (OSError, ValueError):
+        return None
+
+
+def _lib_clean(d):
+    num = lambda k, lo, hi, v: max(lo, min(hi, int(d[k]))) if isinstance(d.get(k), (int, float)) and not isinstance(d.get(k), bool) else v
+    sign = d.get("sign") if isinstance(d.get("sign"), dict) else None
+    code, family = str(d.get("code") or ""), str(d.get("family") or "")
+    return {
+        "code": code, "family": family if LIB_CODE.fullmatch(family) else code,  # family: the model this one is a version of
+        "id": num("id", 0, 30000, 0), "mpId": num("mpId", LIB_MP_LAST, 0, 0),
+        "kind": "picture" if d.get("kind") == "picture" else "model", "baseId": num("baseId", 0, 30000, 19477),
+        "world": num("world", -1, 2 ** 31 - 1, -1), "drawDist": num("drawDist", 20, 3000, 300),
+        "textures": [str(t)[:31] for t in d["textures"]][:64] if isinstance(d.get("textures"), list) else [],
+        "sign": {"w": float(sign.get("w") or 0), "h": float(sign.get("h") or 0), "tex": str(sign.get("tex") or "")[:31]} if sign else None,
+        "collision": d.get("collision") if d.get("collision") in ("mesh", "box", "none") else "", "ok": str(d.get("ok") or "")[:200],
+    }
+
+
+def _lib_write(path, data):
+    with open(path + ".tmp", "w", encoding="utf-8", newline="\n") as f:
+        json.dump(data, f, ensure_ascii=False, indent="\t")
+        f.write("\n")
+    replace_retry(path + ".tmp", path)
+
+
+def _lib_index():
+    try:
+        with open(LIB_INDEX, "r", encoding="utf-8") as f:
+            return {k: {n: d for n, d in v.items() if isinstance(d, dict)} for k, v in json.load(f).items() if isinstance(v, dict)}
+    except (OSError, ValueError, AttributeError):
+        return {}
+
+
+def _lib_save_index(index):
+    try:
+        _lib_write(LIB_INDEX, {k: v for k, v in index.items() if v})
+    except OSError:
+        pass
+
+
+def _lib_own(name):
+    return name.lower() == LIB_JSON or name.lower().rsplit(".", 1)[-1] in LIB_KINDS
+
+
+def _lib_rev(path):
+    st = os.stat(path)
+    return "%x-%x" % (st.st_mtime_ns, st.st_size)
+
+
+def _lib_free(path):
+    """OSError when a file of the folder is in use (Windows does not rename it then)."""
+    os.rename(path, path + ".tmp")
+    replace_retry(path + ".tmp", path)
+
+
+def recycle(path):
+    """Sends a folder to the Recycle Bin. Where there is none (a network or removable drive) it goes to data/removed-models:
+    nothing is ever deleted for good. OSError when a file of it is in use (then nothing is moved)."""
+    _lib_free(path)
+    keep = os.environ.get("SAMAP_TRASH_DIR") or ""  # only for tests
+    if not keep and IS_WINDOWS:
+        try:
+            import ctypes
+            from ctypes import wintypes
+
+            class FileOp(ctypes.Structure):
+                _fields_ = [("hwnd", wintypes.HWND), ("func", wintypes.UINT), ("src", ctypes.c_void_p), ("dst", wintypes.LPCWSTR),
+                            ("flags", ctypes.c_uint16), ("aborted", wintypes.BOOL), ("maps", ctypes.c_void_p), ("title", wintypes.LPCWSTR)]
+            full = os.path.abspath(path)
+            if ctypes.windll.kernel32.GetDriveTypeW(os.path.splitdrive(full)[0] + "\\") == 3:  # a fixed disk
+                # delete, allowing undo, without windows; the list of paths ends with two zeros
+                src = ctypes.create_unicode_buffer(full + "\0")
+                op = FileOp(None, 3, ctypes.addressof(src), None, 0x0040 | 0x0010 | 0x0004 | 0x0400, False, None, None)
+                if ctypes.windll.shell32.SHFileOperationW(ctypes.byref(op)) == 0 and not os.path.exists(full):
+                    return
+        except Exception as err:
+            print("Recycle Bin: %r" % err)
+    keep = keep or os.path.join(DATA_DIR, "removed-models")
+    os.makedirs(keep, exist_ok=True)
+    dest = os.path.join(keep, "%s %s" % (os.path.basename(path), time.strftime("%Y-%m-%d %H%M%S")))
+    os.rename(path, next(d for d in [dest] + ["%s-%d" % (dest, n) for n in range(2, 1000)] if not os.path.exists(d)))
+
+
+def _lib_born(path, born):
+    """Gives back to a folder the date it was made, which is the place of the model in the list."""
+    if not IS_WINDOWS:
+        return
+    try:
+        import ctypes
+        from ctypes import wintypes
+        k = ctypes.WinDLL("kernel32")
+        k.CreateFileW.restype = wintypes.HANDLE
+        h = wintypes.HANDLE(k.CreateFileW(os.path.abspath(path), 0x0100, 7, None, 3, 0x02000000, None))  # only its attributes
+        when = ctypes.c_ulonglong(born // 100 + 116444736000000000)
+        k.SetFileTime(h, ctypes.byref(when), None, None)
+        k.CloseHandle(h)
+    except Exception as err:
+        print("Models: %r" % err)
+
+
+class ModelLib:
+    """A place with models, one folder per model: the catalog, a project or the prefabs (see lib_at)."""
+
+    def __init__(self, key, path):
+        self.key, self.dir = key, path
+        self.seen = {}      # folder -> (what it held at the last look, since when it is like that)
+        self.folders = {}   # code -> folder, at the last look
+        self.aside = {}     # code of a model the map does not use anymore -> the name it left to another version of it
+
+    def names(self):
+        try:
+            return sorted(e.name for e in os.scandir(self.dir) if e.is_dir() and not e.name.startswith("."))
+        except OSError:
+            return []
+
+    def codes(self):
+        """code -> (folder, AddSimpleModel id), as the disk says (a model.json is read again only when it changes)."""
+        out = {}
+        for n in self.names():
+            path = os.path.join(self.dir, n, LIB_JSON)
+            try:
+                when = os.stat(path).st_mtime_ns
+            except OSError:
+                continue
+            if _LIB_READ.get(path, (0,))[0] != when:
+                _LIB_READ[path] = (when, _lib_read_json(path))
+            d = _LIB_READ[path][1]
+            if d:
+                out.setdefault(d["code"], (n, _lib_clean(d)["mpId"]))
+        return out
+
+    def unique(self, name, skip=""):
+        taken = {n.lower() for n in os.listdir(self.dir)} if os.path.isdir(self.dir) else set()
+        taken.discard(skip.lower())
+        out, n = name, 2
+        while out.lower() in taken:
+            out = "%s %d" % (name[:36].rstrip(" ."), n)
+            n += 1
+        return out
+
+    def look(self, folder):
+        """What a folder holds: files of each kind, the name of its model.json, other things, a fingerprint and the time of the last
+        change."""
+        full = os.path.join(self.dir, folder)
+        files, info, other, mark, newest = {k: [] for k in LIB_KINDS}, "", [], [], os.stat(full).st_mtime
+        for e in os.scandir(full):
+            low = e.name.lower()
+            if low in ("desktop.ini", "thumbs.db"):
+                continue
+            st = e.stat()
+            newest = max(newest, st.st_mtime, st.st_ctime)
+            mark.append((e.name, st.st_size, st.st_mtime_ns))
+            if e.is_dir():
+                other.append(e.name)
+            elif low == LIB_JSON:
+                info = e.name
+            elif low.rsplit(".", 1)[-1] in LIB_KINDS:
+                files[low.rsplit(".", 1)[-1]].append(e.name)
+            elif not low.endswith(".tmp"):
+                other.append(e.name)
+        for k in LIB_KINDS:  # the one with the name of the folder is the model's; the others are left alone
+            files[k].sort(key=lambda n: (n.lower() != folder.lower() + "." + k, n.lower()))
+        return files, info, other, sorted(mark), newest
+
+    def mark(self, folder, mark=None):
+        """A fingerprint of a model (its name and its own files), None when it is gone."""
+        return [folder] + [m for m in (mark or self.look(folder)[3]) if _lib_own(m[0])] if folder else None
+
+    def touched(self, folder):
+        """The editor itself wrote in a folder: there is nothing to wait for."""
+        self.seen[folder] = (self.look(folder)[3], 0.0)
+
+    def settled(self, folder):
+        """The editor has put the model in order (or cannot do anything about it): it can be copied."""
+        full = os.path.join(self.dir, folder)
+        files, info, _, _, newest = self.look(folder)
+        ok = (_lib_read_json(os.path.join(full, info)) or {}).get("ok") if info else ""
+        return ok == "|".join(_lib_rev(os.path.join(full, files[k][0])) if files[k] else "" for k in LIB_KINDS) or time.time() - newest > 15
+
+    def moved(self, code, old, new):
+        """The editor itself put a model in order: that is not a change made by hand."""
+        for s in _LIB_UNDO + _LIB_REDO:
+            if s["lib"] == self.key and code in s["codes"]:
+                s["marks"] = [new if m == old else m for m in s["marks"]]
+
+    def scan(self):
+        """The models here now. Follows what was changed by hand: a folder renamed (its files and its model take the new name), copied
+        (the copy is another model), emptied or deleted (the model is gone; an empty folder is removed), a new one with a .dff (a new
+        model), a model.json deleted (made again). A model without its .dff is in the list too: the editor makes it again or gives it
+        up."""
+        with _LIB_LOCK:
+            return self._scan()
+
+    def _scan(self):
+        now, found, names = time.time(), [], self.names()
+        everything = _lib_index()
+        index = everything.get(self.key, {})
+        for folder in names:
+            full = os.path.join(self.dir, folder)
+            try:
+                files, info, other, mark, newest = self.look(folder)
+                seen = self.seen.get(folder)
+                since = seen[1] if seen and seen[0] == mark else (now if seen else min(now, newest))
+                self.seen[folder] = (mark, since)
+                quiet = now - since >= LIB_QUIET
+                meta = _lib_read_json(os.path.join(full, info)) if info else None
+                known = index.get(folder)
+                if not any(files.values()):
+                    # nothing of a model here: the folder goes when it is empty (or has only the model.json)
+                    if quiet and not other:
+                        if info:
+                            recycle(full)
+                        elif known or now - since >= LIB_EMPTY:
+                            os.rmdir(full)
+                        self.seen.pop(folder, None)
+                    continue
+                if meta is None and not files["dff"] and not known:
+                    continue  # loose files that never were a model
+                if meta is None and not quiet:
+                    continue
+                found.append({"folder": folder, "files": files, "quiet": quiet, "info": info, "born": os.stat(full).st_ctime,
+                              "mark": mark, "meta": _lib_clean(meta or known or {}), "disk": meta})
+            except OSError as err:
+                print("Models: %s: %s" % (folder, err))
+        # each code, editor id and AddSimpleModel id belongs to one model: in a folder copied by hand the copy gets new ones
+        home = {str(v.get("code")): k for k, v in index.items()}
+        found.sort(key=lambda m: (home.get(m["meta"]["code"]) != m["folder"], m["born"], m["folder"].lower()))
+        codes, ids, taken, others = set(), set(), set(), None
+        mps = {m["meta"]["mpId"] for m in found}
+        for m in found:
+            d = m["meta"]
+            if not LIB_CODE.fullmatch(d["code"]) or d["code"] in codes:
+                code = os.urandom(8).hex()
+                d.update(code=code, family=code, id=0, mpId=0)
+            codes.add(d["code"])
+            if d["id"] in ids:
+                d["id"] = 0
+            if d["id"]:
+                ids.add(d["id"])
+            if not LIB_MP_LAST <= d["mpId"] <= LIB_MP_FIRST or d["mpId"] in taken:
+                others = lib_mp_ids() if others is None else others
+                d["mpId"] = lib_free_mp(others | mps | taken)
+            taken.add(d["mpId"])
+        out, new_index = [], {}
+        self.folders.clear()
+        for m in found:
+            folder, d = m["folder"], m["meta"]
+            full = os.path.join(self.dir, folder)
+            entry = {"name": folder, "quiet": m["quiet"], "files": {}, "born": round(m["born"])}
+            try:
+                changed = False
+                if m["quiet"]:
+                    for k in LIB_KINDS:  # the files take the name of the folder
+                        if m["files"][k] and m["files"][k][0] != folder + "." + k:
+                            os.rename(os.path.join(full, m["files"][k][0]), os.path.join(full, folder + "." + k))
+                            m["files"][k][0] = folder + "." + k
+                            changed = True
+                    if _lib_clean(m["disk"] or {}) != d:
+                        _lib_write(os.path.join(full, m["info"] or LIB_JSON), d)
+                        changed = True
+                if changed:
+                    self.seen[folder] = (self.look(folder)[3], now - LIB_QUIET)  # our own change: nothing to wait for
+                    self.moved(d["code"], self.mark(folder, m["mark"]), self.mark(folder))
+                for k in LIB_KINDS:
+                    if m["files"][k]:
+                        path = os.path.join(full, m["files"][k][0])
+                        entry["files"][k] = {"size": os.path.getsize(path), "rev": _lib_rev(path)}
+            except OSError as err:
+                entry["quiet"] = False  # a file in use: looked at again in a moment
+                print("Models: %s: %s" % (folder, err))
+            entry.update(d)
+            out.append(entry)
+            new_index[folder] = d
+            self.folders[d["code"]] = folder
+        for folder in set(self.seen) - set(names):
+            self.seen.pop(folder, None)
+        for folder in names:  # a model whose files are all gone for the moment keeps its data until the folder is removed
+            if folder in index and folder not in new_index and os.path.isdir(os.path.join(self.dir, folder)):
+                new_index[folder] = index[folder]
+        if new_index != index:
+            everything[self.key] = new_index
+            _lib_save_index(everything)
+        out.sort(key=lambda e: (e["born"], e["name"].lower()))
+        return out
+
+    def rename(self, folder, name):
+        """Gives a model another name, or the closest free one. Returns the name."""
+        name = self.unique(name, skip=folder)
+        for n in range(20):
+            try:
+                os.rename(os.path.join(self.dir, folder), os.path.join(self.dir, name))
+                break
+            except PermissionError:
+                if n == 19:
+                    raise
+                time.sleep(0.05)
+        everything = _lib_index()
+        if folder in everything.get(self.key, {}):
+            everything[self.key][name] = everything[self.key].pop(folder)
+            _lib_save_index(everything)
+        self.seen.pop(folder, None)
+        return name
+
+    def save(self, req, blobs, step=None):
+        """Makes a model (no code in req) or changes one: its name (folder and files), its data and its files. blobs: kind -> bytes.
+        step: what the user did, to be undone later ({what, detail, items}); without it the editor is only putting the model in order.
+        Returns its code, another one when the model is changed and another place has a copy. LookupError when it is not there
+        anymore."""
+        with _LIB_LOCK:
+            os.makedirs(self.dir, exist_ok=True)
+            self._scan()
+            code = str(req.get("code") or "")
+            folder = self.folders.get(code) if code else None
+            if code and not folder and not req.get("create"):
+                raise LookupError("gone")
+            was, before, now = self.mark(folder), self.keep(folder) if folder and step else None, code
+            if folder is None:
+                folder = self.unique(lib_name(req.get("name")))
+                now = code = code or os.urandom(8).hex()
+                temp = os.path.join(self.dir, ".new-" + os.urandom(4).hex())
+                os.makedirs(temp)
+                for k, data in blobs.items():
+                    with open(os.path.join(temp, folder + "." + k), "wb") as f:
+                        f.write(data)
+                _lib_write(os.path.join(temp, LIB_JSON), _lib_clean({**req, "code": code}))
+                os.rename(temp, os.path.join(self.dir, folder))
+            else:
+                full = os.path.join(self.dir, folder)
+                files, info, _, _, _ = self.look(folder)
+                old = _lib_clean(_lib_read_json(os.path.join(full, info or LIB_JSON)) or {"code": code})
+                new = _lib_clean({**old, **{k: req[k] for k in LIB_KEYS if k in req}, "code": code, "family": old["family"]})
+                data = bool(blobs) or any(new[k] != old[k] for k in ("kind", "baseId", "world", "drawDist", "sign"))
+                # (a model that just came in is put in order once, and a file with another date may have the same inside)
+                if (data and (step or old["ok"])) or (old["ok"] and new["ok"] != old["ok"] and not lib_same_files(code, self, folder)):
+                    if self.key == "catalog":
+                        lib_spread(code)
+                    if lib_elsewhere(code, self):
+                        now = os.urandom(8).hex()
+                        new.update(code=now, id=0, mpId=lib_free_mp(lib_mp_ids()))
+                for k, data in blobs.items():
+                    path = os.path.join(full, files[k][0] if files[k] else folder + "." + k)
+                    with open(path + ".tmp", "wb") as f:
+                        f.write(data)
+                    replace_retry(path + ".tmp", path)
+                _lib_write(os.path.join(full, info or LIB_JSON), new)
+                name = lib_name(req["name"]) if req.get("name") else folder
+                if name == folder and not blobs and new == old:
+                    step = None  # nothing changed
+                if name != folder:
+                    folder = self.rename(folder, name)
+            self.touched(folder)
+            if step and (before or not was):
+                _hist_step(self, step, [code, now], before["name"] if before else folder, before, [was, self.mark(folder)])
+            else:
+                self.moved(code, was, self.mark(folder))
+            return now
+
+    def remove(self, code, step=None):
+        """Sends the folder of a model to the Recycle Bin. step: as in save."""
+        with _LIB_LOCK:
+            self._scan()
+            code = str(code or "")
+            folder = self.folders.get(code)
+            if folder:
+                if self.key == "catalog":
+                    lib_spread(code)
+                was, before = self.mark(folder), self.keep(folder, everything=True) if step else None
+                recycle(os.path.join(self.dir, folder))
+                if before:
+                    _hist_step(self, step, [code, code], folder, before, [was, None])
+                self._scan()
+            return bool(folder)
+
+    def adopt(self, codes, force=False):
+        """Copies here the models this place lacks, from wherever they are. False when one is still being put in order by the editor
+        (then it is asked for again; force: copied as it is)."""
+        with _LIB_LOCK:
+            have, done = self.codes(), True
+            for code in dict.fromkeys(str(c) for c in codes):
+                if code in have or not LIB_CODE.fullmatch(code):
+                    continue
+                lib, folder = next(((l, l.codes()[code][0]) for l in lib_all() if l is not self and code in l.codes()), (None, ""))
+                if not folder:
+                    continue
+                if not force and not lib.settled(folder):
+                    done = False
+                    continue
+                os.makedirs(self.dir, exist_ok=True)
+                temp, src = os.path.join(self.dir, ".new-" + os.urandom(4).hex()), os.path.join(lib.dir, folder)
+                os.makedirs(temp)
+                try:
+                    for n in os.listdir(src):
+                        if _lib_own(n):
+                            shutil.copy2(os.path.join(src, n), os.path.join(temp, n))
+                    self.make_room(folder, codes)
+                    name = self.unique(folder)
+                    os.rename(temp, os.path.join(self.dir, name))
+                except OSError as err:
+                    print("Models: %s: %s" % (folder, err))
+                    shutil.rmtree(temp, ignore_errors=True)
+                    done = False
+                    continue
+                self.touched(name)
+            for code in [c for c in codes if c in self.aside and c in self.codes()]:  # back by an undo of the map: so is its name
+                name, now = self.aside.pop(code), self.codes()[code][0]
+                self.make_room(name, codes)
+                if now != name and self.unique(name) == name:
+                    self.call_it(code, now, name)
+            return done
+
+    def make_room(self, name, codes):
+        """A version of a model that the map does not use anymore (kept for an undo of the map) leaves its name to the other one."""
+        old = next((c for c, (n, _) in self.codes().items() if n.lower() == name.lower()), None)
+        if old and old not in codes and self.key not in ("catalog", "prefabs"):
+            self.call_it(old, self.codes()[old][0], self.unique(name))
+            self.aside[old] = name
+
+    def call_it(self, code, folder, name):
+        """The editor itself gives a model another name: that is neither a step nor a change made by hand."""
+        was = self.mark(folder)
+        name = self.rename(folder, name)
+        self.touched(name)
+        self.moved(code, was, self.mark(name))
+
+    def tidy(self, codes):
+        """The models that are not used here anymore leave: one that another place has is just deleted."""
+        with _LIB_LOCK:
+            for code, (folder, _) in self.codes().items():
+                full = os.path.join(self.dir, folder)
+                if code in codes:
+                    continue
+                try:
+                    if lib_elsewhere(code, self) and not self.look(folder)[2]:
+                        _lib_free(full)
+                        shutil.rmtree(full)
+                    else:
+                        recycle(full)
+                except OSError as err:
+                    print("Models: %s: %s" % (folder, err))
+            for d in (self.dir, os.path.dirname(self.dir)) if self.key not in ("catalog", "prefabs") else ():
+                try:
+                    os.rmdir(d)  # only when nothing is left inside
+                except OSError:
+                    break
+
+    def keep(self, folder, everything=False):
+        """What a model is now: its name, when its folder was made and its files. everything: also what is not of the model, as when
+        the folder goes away. None when it is too big to keep."""
+        full = os.path.join(self.dir, folder)
+        paths = [os.path.join(base, n) for base, _, names in os.walk(full) for n in names
+                 if (everything or (base == full and _lib_own(n))) and n.lower() not in ("desktop.ini", "thumbs.db")]
+        if sum(os.path.getsize(p) for p in paths) > LIB_HIST_MAX:
+            return None
+        os.makedirs(LIB_HIST, exist_ok=True)
+        state = {"name": folder, "born": os.stat(full).st_ctime_ns, "files": {}}
+        for p in paths:
+            with open(p, "rb") as f:
+                sha = file_sha(f)
+            st, kept = os.stat(p), os.path.join(LIB_HIST, sha)
+            if not os.path.isfile(kept):
+                shutil.copyfile(p, kept + ".tmp")
+                replace_retry(kept + ".tmp", kept)
+            state["files"][os.path.relpath(p, full)] = (sha, st.st_mtime_ns, st.st_size)
+        return state
+
+    def put(self, folder, state):
+        """Leaves a model as it was kept (folder: where it is now, None when it is gone). Returns its folder."""
+        def write(dst, rel):
+            sha, when, _ = state["files"][rel]
+            path = os.path.join(dst, rel)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            shutil.copyfile(os.path.join(LIB_HIST, sha), path + ".tmp")
+            os.utime(path + ".tmp", ns=(when, when))
+            replace_retry(path + ".tmp", path)
+        if folder is None:
+            temp = os.path.join(self.dir, ".new-" + os.urandom(4).hex())
+            os.makedirs(temp)
+            for rel in state["files"]:
+                write(temp, rel)
+            folder = self.unique(state["name"])
+            os.rename(temp, os.path.join(self.dir, folder))
+            _lib_born(os.path.join(self.dir, folder), state["born"])
+        else:
+            full = os.path.join(self.dir, folder)
+            _lib_free(full)
+            keep = {rel.lower() for rel in state["files"]}
+            for n in os.listdir(full):
+                if _lib_own(n) and n.lower() not in keep:
+                    os.remove(os.path.join(full, n))
+            for rel in state["files"]:
+                if _lib_own(rel) and os.path.basename(rel) == rel:
+                    write(full, rel)
+            if state["name"] != folder:
+                folder = self.rename(folder, state["name"])
+        self.touched(folder)
+        return folder
+
+
+def lib_key(where):
+    return "%s/%s" % (PROJECT_FOLDERS["sp" if where[0] == "sp" else "mp"], safe_name(str(where[1])).lower())
+
+
+def lib_at(where=None):
+    """The models of a place: the catalog (nothing), "prefabs" or a project ([mode, name])."""
+    if not where:
+        key, path = "catalog", LIB_DIR
+    elif where == "prefabs":
+        key, path = "prefabs", os.path.join(PREFABS_DIR, "models")
+    else:
+        key, path = lib_key(where), os.path.join(projects_dir("sp" if where[0] == "sp" else "mp"), safe_name(str(where[1])), "models")
+    if key not in _LIBS:
+        _LIBS[key] = ModelLib(key, path)
+    return _LIBS[key]
+
+
+def lib_all():
+    """Every place with models on the disk, the catalog first."""
+    out = [lib_at(), lib_at("prefabs")]
+    for mode in PROJECT_FOLDERS:
+        pdir = projects_dir(mode)
+        out += [lib_at([mode, n]) for n in sorted(os.listdir(pdir)) if os.path.isdir(os.path.join(pdir, n, "models"))] if os.path.isdir(pdir) else []
+    return out
+
+
+def lib_elsewhere(code, here):
+    return any(code in lib.codes() for lib in lib_all() if lib is not here)
+
+
+def lib_same_files(code, here, folder):
+    """The files of a model are the same as the ones of its copies in other places."""
+    def files(lib, name):
+        out = {}
+        for k, names in lib.look(name)[0].items():
+            if names:
+                with open(os.path.join(lib.dir, name, names[0]), "rb") as f:
+                    out[k] = file_sha(f)
+        return out
+    others = [(lib, lib.codes()[code][0]) for lib in lib_all() if lib is not here and code in lib.codes()]
+    return all(files(lib, n) == files(here, folder) for lib, n in others)
+
+
+def lib_mp_ids():
+    return {mp for lib in lib_all() for _, mp in lib.codes().values()}
+
+
+def lib_free_mp(taken):
+    return next((i for i in range(LIB_MP_FIRST, LIB_MP_LAST - 1, -1) if i not in taken), LIB_MP_LAST)
+
+
+def lib_file(code, name):
+    """Path of a file of a model, by its code and the extension of `name` ("" when there is none). The name the editor asks for has
+    the mark of the file ("~<mark>.dff"), so the place with that very file answers."""
+    kind = str(name or "").lower().rsplit(".", 1)[-1]
+    code, rev, best = str(code or ""), re.match(r"~([0-9a-f]+-[0-9a-f]+)\.", str(name or "")), ""
+    if kind not in LIB_KINDS or not LIB_CODE.fullmatch(code):
+        return ""
+    with _LIB_LOCK:
+        for known in (True, False):  # the places already looked at, then all of them
+            for lib in list(_LIBS.values()) if known else lib_all():
+                folder = lib.folders.get(code) if known else lib.codes().get(code, ("",))[0]
+                if folder and os.path.isdir(os.path.join(lib.dir, folder)):
+                    files = lib.look(folder)[0][kind]
+                    path = os.path.join(lib.dir, folder, files[0]) if files else ""
+                    if path and (not rev or _lib_rev(path) == rev.group(1)):
+                        return path
+                    best = best or path
+            if best:
+                return best
+    return ""
+
+
+def lib_usage(code):
+    """The saved projects and prefabs that name a model: [[kind ("mp", "sp" or "prefab"), name]]."""
+    out = []
+    for kind, pdir in [(m, projects_dir(m)) for m in PROJECT_FOLDERS] + [("prefab", PREFABS_DIR)]:
+        for n in sorted(os.listdir(pdir)) if os.path.isdir(pdir) else []:
+            if n.lower().endswith(".json") and code in _lib_codes_in(os.path.join(pdir, n)):
+                out.append([kind, n[:-5]])
+    return out
+
+
+def _lib_codes_in(path):
+    """The codes of the models a project or prefab names (read again only when the file changes)."""
+    try:
+        st = os.stat(path)
+        if _LIB_USES.get(path, (None,))[0] != (st.st_mtime_ns, st.st_size):
+            with open(path, "r", encoding="utf-8", errors="replace") as f:
+                _LIB_USES[path] = ((st.st_mtime_ns, st.st_size), set(re.findall(r'"asset"\s*:\s*"([0-9a-f]{8,32})"', f.read())))
+        return _LIB_USES[path][1]
+    except OSError:
+        return set()
+
+
+def lib_spread(code):
+    """Before a model of the catalog changes or goes away: what names it and has no copy yet (a project that came from another
+    computer, or was made by an older version and never opened) gets one."""
+    for kind, name in lib_usage(code):
+        lib_at("prefabs" if kind == "prefab" else [kind, name]).adopt([code], force=True)
+
+
+def lib_prefabs():
+    """The prefabs have copies of the models they name, and no other."""
+    with _LIB_LOCK:
+        used = set()
+        for n in os.listdir(PREFABS_DIR) if os.path.isdir(PREFABS_DIR) else []:
+            if n.lower().endswith(".json"):
+                used |= _lib_codes_in(os.path.join(PREFABS_DIR, n))
+        lib = lib_at("prefabs")
+        lib.adopt(used)
+        lib.tidy(used)
+
+
+def lib_move(mode, old, new):
+    """A project got another name: its models go with it."""
+    with _LIB_LOCK:
+        src, dst = (os.path.join(projects_dir(mode), safe_name(str(n))) for n in (old, new))
+        if not os.path.isdir(os.path.join(src, "models")) or (os.path.exists(dst) and src.lower() != dst.lower()):
+            return False
+        os.rename(src, dst)
+        a, b = lib_key([mode, old]), lib_key([mode, new])
+        _LIBS.pop(a, None)
+        _LIBS.pop(b, None)
+        everything = _lib_index()
+        if a in everything:
+            everything[b] = everything.pop(a)
+            _lib_save_index(everything)
+        for s in _LIB_UNDO + _LIB_REDO:
+            if s["lib"] == a:
+                s["lib"], s["where"] = b, [mode, str(new)]
+        return True
+
+
+def lib_forget(mode, name):
+    """A project was deleted: its models go to the Recycle Bin."""
+    with _LIB_LOCK:
+        full = os.path.join(projects_dir(mode), name)
+        if os.path.isdir(os.path.join(full, "models")):
+            try:
+                recycle(full if os.listdir(full) == ["models"] else os.path.join(full, "models"))
+            except OSError as err:
+                print("Models: %s: %s" % (name, err))
+
+
+def lib_to_catalog(where, code, over=None, step=None):
+    """Puts a project's model in the catalog: as a new one, or in the place of the model `over` of it. Returns its code there."""
+    with _LIB_LOCK:
+        lib, cat = lib_at(where), lib_at()
+        lib.scan()
+        cat.scan()
+        src, dst = lib.folders.get(str(code)), cat.folders.get(str(over)) if over else None
+        if not src or str(code) in cat.folders:
+            raise LookupError("gone")
+        os.makedirs(cat.dir, exist_ok=True)
+        was, before = cat.mark(dst), cat.keep(dst) if dst else None
+        if dst:
+            lib_spread(str(over))
+            state = lib.keep(src)
+            if state is None:
+                raise ValueError("size")
+            # the files take the name they have there
+            state = {**state, "name": dst, "files": {(dst + k[len(src):] if k.lower().startswith(src.lower() + ".") else k): v for k, v in state["files"].items()}}
+            folder = cat.put(dst, state)
+        else:
+            cat.adopt([code], force=True)
+            folder = cat.codes().get(str(code), ("",))[0]
+            if not folder:
+                raise PermissionError("busy")
+        cat.scan()
+        _hist_step(cat, step or {"what": "tocat"}, [str(over or code), str(code)], before["name"] if before else folder, before, [was, cat.mark(folder)])
+        return str(code)
+
+
+def _hist_same(a, b):
+    flat = lambda s: s and (s["name"], {k.lower(): v[0] for k, v in s["files"].items() if _lib_own(k) and os.path.basename(k) == k})
+    return flat(a) == flat(b)
+
+
+def _hist_step(lib, step, codes, name, before, marks):
+    """A change made in the editor. codes: of the model before and after it. The base models tried one after the other are one step."""
+    last = _LIB_UNDO[-1] if _LIB_UNDO else None
+    what, now = str(step.get("what") or "")[:20], time.time()
+    if (last and not _LIB_REDO and what == last["what"] == "base" and lib.key == last["lib"] and codes[0] == last["codes"][1]
+            and now - last["at"] < 1.5 and last["marks"][1] == marks[0]):
+        last["marks"][1], last["codes"][1], last["at"] = marks[1], codes[1], now
+    else:
+        _LIB_REDO.clear()
+        _LIB_UNDO.append({"lib": lib.key, "what": what, "detail": str(step.get("detail", ""))[:40], "items": step.get("items"), "codes": codes,
+                          "name": name, "states": [before, None], "marks": marks, "at": now, "where": step.get("where")})
+    _hist_trim()
+
+
+def _hist_trim():
+    used = lambda: {f[0]: f[2] for s in _LIB_UNDO + _LIB_REDO for st in s["states"] if st for f in st["files"].values()}
+    while _LIB_UNDO + _LIB_REDO and (len(_LIB_UNDO) > LIB_STEPS or sum(used().values()) > LIB_HIST_MAX):
+        (_LIB_UNDO or _LIB_REDO).pop(0)
+    have = used()
+    for n in os.listdir(LIB_HIST) if os.path.isdir(LIB_HIST) else []:
+        if n not in have:
+            try:
+                os.remove(os.path.join(LIB_HIST, n))
+            except OSError:
+                pass
+
+
+def _hist_last(steps, where):
+    """The last step of the catalog or of the project that is open: the ones of other projects wait for them."""
+    keys = {"catalog", lib_key(where) if where else ""}
+    return next((s for s in reversed(steps) if s["lib"] in keys), None)
+
+
+def lib_history(where=None):
+    """What the next undo and the next redo are about."""
+    with _LIB_LOCK:
+        out = {}
+        for k, steps in (("undo", _LIB_UNDO), ("redo", _LIB_REDO)):
+            s = _hist_last(steps, where)
+            out[k] = {**{x: s[x] for x in ("what", "detail", "name")}, "catalog": s["lib"] == "catalog"} if s else None
+        return out
+
+
+def lib_undo(redo=False, force=False, where=None):
+    """Undoes the last change made in the editor to a model of the catalog or of the project `where`, or makes again the last one
+    undone. Returns the step. LookupError: "none" when there is nothing to undo, "changed" when the folder was changed by hand after
+    it (force goes on; that state is kept, so the opposite command brings it back)."""
+    with _LIB_LOCK:
+        src, dst, to = (_LIB_REDO, _LIB_UNDO, 1) if redo else (_LIB_UNDO, _LIB_REDO, 0)
+        while True:
+            s = _hist_last(src, where)
+            if not s:
+                raise LookupError("none")
+            lib = lib_at(None if s["lib"] == "catalog" else where)
+            lib.scan()
+            if s["states"][to] is not None or s["codes"][1 - to] in lib.folders:
+                break
+            src.remove(s)  # a model that was to go away and is gone already
+        goal, folder = s["states"][to], lib.folders.get(s["codes"][1 - to])
+        if goal and not all(os.path.isfile(os.path.join(LIB_HIST, f[0])) for f in goal["files"].values()):
+            _LIB_UNDO.clear()  # what was kept was deleted by hand
+            _LIB_REDO.clear()
+            raise LookupError("none")
+        os.makedirs(lib.dir, exist_ok=True)
+        now = lib.keep(folder, everything=goal is None) if folder else None
+        kept = now is not None or not folder  # when not, the opposite command has nothing to go back to
+        if not _hist_same(now, goal):
+            if not force and lib.mark(folder) != s["marks"][1 - to]:
+                raise LookupError("changed")
+            if lib.key == "catalog" and folder:
+                lib_spread(s["codes"][1 - to])
+            if goal is None:
+                recycle(os.path.join(lib.dir, folder))
+                folder = None
+            else:
+                folder = lib.put(folder, goal)
+        src.remove(s)
+        if kept:
+            dst.append(s)
+        s["states"][1 - to] = now
+        s["marks"][to] = lib.mark(folder)
+        lib.scan()
+        _hist_trim()
+        return s
+
+
+def lib_state(opened=None):
+    """What the editor knows of the models: the catalog, the prefabs, each open project and what can be undone (in the first one).
+    n: the order of the answers, as an older one may arrive later."""
+    global _LIB_ANSWERS
+    opened = [o for o in opened or [] if isinstance(o, list) and len(o) == 2]
+    with _LIB_LOCK:
+        _LIB_ANSWERS += 1
+        return {"n": _LIB_ANSWERS, "catalog": lib_at().scan(), "prefabs": lib_at("prefabs").scan(), "projects": [lib_at(o).scan() for o in opened], "history": lib_history(opened[0] if opened else None)}
+
+
+def lib_migrate():
+    """The models older versions kept inside each mode (singleplayer/assets in 4.3.0) go to the catalog, with the names the projects
+    gave them, and each project gets its copies. A folder that cannot be moved now is tried again at the next start."""
+    shutil.rmtree(LIB_HIST, ignore_errors=True)
+    for lib in lib_all():
+        for n in os.listdir(lib.dir) if os.path.isdir(lib.dir) else []:
+            if n.startswith(".new-"):  # a model that was being saved when the editor was closed
+                shutil.rmtree(os.path.join(lib.dir, n), ignore_errors=True)
+    roots = [os.path.join(projects_dir(m), "models") for m in PROJECT_FOLDERS] + [os.path.join(SP_DIR, "assets")]
+    places = {}
+    for root in roots:
+        for n in sorted(os.listdir(root)) if os.path.isdir(root) else []:
+            if LIB_CODE.fullmatch(n) and os.path.isdir(os.path.join(root, n)):
+                places.setdefault(n, []).append(os.path.join(root, n))
+    if places:
+        migrate_projects()
+        refs = {}
+        for pdir, key in [(projects_dir(m), "customModels") for m in PROJECT_FOLDERS] + [(PREFABS_DIR, "models")]:
+            for n in sorted(os.listdir(pdir)) if os.path.isdir(pdir) else []:
+                if n.lower().endswith(".json"):
+                    try:
+                        with open(os.path.join(pdir, n), "r", encoding="utf-8", errors="replace") as f:
+                            for r in json.load(f).get(key) or []:
+                                refs.setdefault(str(r.get("asset")), []).append(r)
+                    except (OSError, ValueError, AttributeError):
+                        continue
+        with _LIB_LOCK:
+            cat = lib_at()
+            cat.scan()
+            for code, dirs in places.items():
+                try:
+                    if code not in cat.folders:
+                        path = lambda n: next((os.path.join(d, n) for d in dirs if n and os.path.isfile(os.path.join(d, n))), "")
+                        ref = max((r for r in refs.get(code, []) if path(safe_name(str(r.get("dff") or "")))),
+                                  key=lambda r: os.path.getmtime(path(safe_name(str(r["dff"])))), default=None)
+                        if ref is None:  # no project has it anymore: its newest files
+                            all_files = sorted((os.path.join(d, n) for d in dirs for n in os.listdir(d)), key=os.path.getmtime)
+                            ref = {k: os.path.basename(f) for f in all_files for k in LIB_KINDS if f.lower().endswith("." + k)}
+                            ref["label"] = os.path.splitext(ref.get("dff", ""))[0]
+                        blobs = {}
+                        for k in LIB_KINDS:
+                            src = path(safe_name(str(ref.get(k) or ""))) if ref.get(k) else ""
+                            if src:
+                                with open(src, "rb") as f:
+                                    blobs[k] = f.read()
+                        if blobs.get("dff"):
+                            cat.save({**ref, "name": ref.get("label"), "code": code, "create": True}, blobs)
+                            cat.scan()
+                    for d in dirs:  # old versions of the files may be there too
+                        recycle(d)
+                except OSError as err:
+                    print("The model %s could not be moved to the catalog now: %s" % (code, err))
+    for folder in roots + [SP_DIR]:  # only when nothing else is inside
+        try:
+            os.rmdir(folder)
+        except OSError:
+            pass
+    lib_prefabs()
+
+
+def model_file_name(name):
+    """The name of a Multiplayer model's files in a models folder (letters, digits and _), as the export writes it."""
+    return re.sub(r"[^0-9a-z_]", "", str(name or "").lower())[:40]
+
+
+def model_files_in(folder, name):
+    return bool(name) and any(os.path.isfile(os.path.join(d, name + ext)) for d in (folder, os.path.join(folder, name)) for ext in (".dff", ".txd"))
+
+
+TEST_MODELS = os.path.join(DATA_DIR, "test-models.json")  # the models the editor put in the models folder of the test server
+
+
+def mirror_test_models(models):
+    """The models folder of the test server has the models of the open project, each one in a folder with its name. The ones of
+    the user's own are left alone. While the server runs it waits, as players may be loading them. True when there are models."""
+    if State.test_proc is not None and State.test_proc.poll() is None:
+        State.test_models = models
+        return bool(models)
+    State.test_models = None
+    folder = os.path.join(TEST_DIR, "models")
+    try:
+        with open(TEST_MODELS, "r", encoding="utf-8") as f:
+            old = [model_file_name(n) for n in json.load(f)]
+    except (OSError, ValueError, TypeError):
+        old = []
+    names = write_model_files(folder, models)
+    for n in old:
+        if n not in names:
+            remove_model_files(folder, n)
+    if names != old:
+        with open(TEST_MODELS, "w", encoding="utf-8") as f:
+            json.dump(names, f)
+    return bool(names)
+
+
+def remove_model_files(folder, name):
+    """Takes a model's files (name/name.dff and .txd, or without the folder, as older versions wrote them) and its AddSimpleModel line
+    (artconfig.txt) out of a models folder. True when something of it was there."""
+    if not name or not os.path.isdir(folder):
+        return False
+    found = False
+    for d in (os.path.join(folder, name), folder):
+        for ext in (".dff", ".txd"):
+            full = os.path.join(d, name + ext)
+            if os.path.isfile(full):
+                os.remove(full)
+                found = True
+    try:
+        os.rmdir(os.path.join(folder, name))  # only when nothing else is inside
+    except OSError:
+        pass
+    art = os.path.join(folder, "artconfig.txt")
+    if os.path.isfile(art):
+        with open(art, "r", encoding="utf-8", errors="replace") as f:
+            lines = [l.rstrip("\r\n") for l in f]
+        keep = [l for l in lines if '"%s.dff"' % name not in l and '/%s.dff"' % name not in l]
+        if len(keep) != len(lines):
+            found = True
+            if any(l.strip() for l in keep):
+                with open(art, "w", encoding="utf-8", newline="\r\n") as f:
+                    f.write("\n".join(l for l in keep if l.strip()) + "\n")
+            else:
+                os.remove(art)
+    return found
 
 
 def sp_zip(name):
@@ -1385,8 +2473,11 @@ class State:
     last_ping = 0.0   # last heartbeat from the page open in the browser
     stopping = False  # True when the program is closing on purpose
     test_proc = None  # test server running
+    test_models = None  # models of the open project waiting for the test server to stop (mirror_test_models)
     close_ready = False     # projects already saved: the window may close
     closing_started = False  # save before closing in progress
+    httpd = None             # the local server (closed by an update from inside the editor)
+    seen_before = ""         # "?" when this computer used a version that did not write which one it was (4.3.0 or older)
 
 
 def editor_gta_folder():
@@ -1424,6 +2515,64 @@ def watch_browser(httpd, grace=300, timeout=180):
     print("Page closed: shutting the server down.")
     State.stopping = True
     httpd.shutdown()
+
+
+def write_model_files(folder, models):
+    """The files of a project's own models (AddSimpleModel) in a models folder, each model in a folder with its name, with their
+    lines in its artconfig.txt (lines of other models already there are kept). Returns their names."""
+    done = []
+    for m in models[:500]:
+        name, line = model_file_name(m.get("name")), str(m.get("line") or "")
+        if not name or not re.fullmatch(r'AddSimpleModel\(-?\d+, \d+, -\d+, "%s/%s\.dff", "%s/%s\.txd"\);' % ((name,) * 4), line):
+            continue
+        files = [(kind, lib_file(m.get("asset"), str(m.get(kind) or "." + kind))) for kind in ("dff", "txd")]
+        os.makedirs(os.path.join(folder, name), exist_ok=True)
+        for kind, src in files:
+            dst = os.path.join(folder, name, name + "." + kind)
+            if src and not (os.path.isfile(dst) and _lib_rev(dst) == _lib_rev(src)):
+                shutil.copy2(src, dst)
+            if os.path.isfile(os.path.join(folder, name + "." + kind)):  # where older versions wrote it
+                os.remove(os.path.join(folder, name + "." + kind))
+        done.append((name, line))
+    if not done:
+        return []
+    art, keep, lines = os.path.join(folder, "artconfig.txt"), [], []
+    if os.path.isfile(art):
+        # a line of the same file, or of the same AddSimpleModel id (a model of another project tested or exported before would
+        # take the id twice and the server would refuse it)
+        names = {'%s%s.dff"' % (q, n) for n, _ in done for q in '"/'}
+        ids = {m.group(1) for _, line in done for m in [re.match(r"AddSimpleModel\(-?\d+, \d+, (-\d+),", line)] if m}
+        with open(art, "r", encoding="utf-8", errors="replace") as f:
+            lines = [l.rstrip("\r\n") for l in f]
+        for l in lines:
+            m = re.match(r"\s*AddSimpleModel\(\s*-?\d+\s*,\s*\d+\s*,\s*(-\d+)\s*,", l)
+            if l.strip() and not any(n in l for n in names) and not (m and m.group(1) in ids):
+                keep.append(l)
+    now = keep + [line for _, line in done]
+    if now != lines:
+        with open(art, "w", encoding="utf-8", newline="\r\n") as f:
+            f.write("\n".join(now) + "\n")
+    return [name for name, _ in done]
+
+
+def list_prefabs():
+    """Every saved prefab (name, items, date), sorted by name."""
+    out = []
+    try:
+        names = sorted(n for n in os.listdir(PREFABS_DIR) if n.lower().endswith(".json"))
+    except OSError:
+        return out
+    for n in names[:500]:
+        try:
+            with open(os.path.join(PREFABS_DIR, n), "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if isinstance(data, dict) and isinstance(data.get("items"), list):
+                out.append({"name": str(data.get("name") or n[:-5])[:80], "items": data["items"], "made": str(data.get("made") or "")[:10],
+                            "models": data["models"] if isinstance(data.get("models"), list) else []})
+        except (OSError, ValueError):
+            continue
+    out.sort(key=lambda d: d["name"].lower())
+    return out
 
 
 def build_info():
@@ -1610,14 +2759,6 @@ def detect_servers():
     return found
 
 
-def samp_client():
-    """The SA-MP client: first the one in the GTA folder the user chose; when it is not there, the one the computer has installed."""
-    exe = resolve_ci(State.gta_path, "samp.exe") if State.gta_path else None
-    if exe and os.path.isfile(exe):
-        return exe
-    return samp_installed_client()
-
-
 _SAMP_REG = {"timer": None, "old": None}  # the user's own gta_sa_exe while the editor's change is waiting to be undone
 _SAMP_REG_LOCK = threading.Lock()
 
@@ -1724,6 +2865,459 @@ def samp_installed_client():
     return None
 
 
+# samp.dll has no version resource: each release has its own entry point in the PE header. Checked against the samp.dll of each
+# release that the open.mp launcher keeps on the computer; 0xCBCD0 (the first R4) comes from the public tables of the releases.
+_SAMP_DLL_ENTRY = {
+    0x31DF13: "0.3.7-R1", 0x3195DD: "0.3.7-R2", 0xCC490: "0.3.7-R3", 0xCC4D0: "0.3.7-R3-1",
+    0xCBCD0: "0.3.7-R4", 0xCBCB0: "0.3.7-R4", 0xCBC90: "0.3.7-R5", 0xFDB60: "0.3.DL-R1",
+}
+_FILE_KIND_CACHE = {}  # (path, size, mtime) -> version of a samp.dll or kind of a server executable
+
+
+def _cached_by_file(path, compute):
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    key = (os.path.normcase(os.path.abspath(path)), st.st_size, st.st_mtime)
+    if key not in _FILE_KIND_CACHE:
+        _FILE_KIND_CACHE[key] = compute(path)
+    return _FILE_KIND_CACHE[key]
+
+
+def samp_dll_version(folder):
+    """Version of the SA-MP client of a folder ("0.3.7-R5", "0.3.DL-R1"...) read from its samp.dll: "?" for a release that is not known,
+    "" without samp.dll. The file is only read, never changed."""
+    dll = resolve_ci(folder, "samp.dll") if folder and os.path.isdir(folder) else None
+    if not dll or not os.path.isfile(dll):
+        return ""
+    return samp_dll_file_version(dll)
+
+
+def samp_dll_file_version(dll):
+    """Version of one samp.dll file (whatever its name), "?" when it is not a known release. A file identical to one that comes
+    with the editor takes its version (R4 and R4-2 share the entry point)."""
+    def read(path):
+        try:
+            import hashlib
+            with open(path, "rb") as f:
+                data = f.read()
+            pe = struct.unpack_from("<I", data, 0x3C)[0]
+            if data[:2] != b"MZ" or data[pe:pe + 4] != b"PE\0\0":
+                return "?"
+            ver = _SAMP_DLL_ENTRY.get(struct.unpack_from("<I", data, pe + 40)[0], "?")
+            if ver != "?":
+                md5 = hashlib.md5(data).hexdigest()
+                ver = next((c["version"] for c in embedded_samp_clients() if c["md5"] == md5), ver)
+            return ver
+        except (OSError, struct.error):
+            return "?"
+    return _cached_by_file(dll, read) or "?"
+
+
+_SAMP_EMBEDDED = {}  # the index of the SA-MP versions that come with the editor, read once
+_SAMP_EXTRACT_LOCK = threading.Lock()
+
+
+def _bundled_file(name):
+    for folder in (COMPILE_SOURCES_DIR, APP_DIR, BASE_DIR):
+        path = os.path.join(folder, name)
+        if os.path.isfile(path):
+            return path
+    return None
+
+
+def embedded_samp_clients():
+    """SA-MP client versions that come with the editor: their samp.dll are packed together in samp-clients.xz, and
+    samp-clients.json says where each one is (offset and size in the unpacked data) and its MD5. Rebuilt from the SA-MP
+    installers by compile-sources/samp_clients_pack.py."""
+    if "list" not in _SAMP_EMBEDDED:
+        clients = []
+        index, packed = _bundled_file("samp-clients.json"), _bundled_file("samp-clients.xz")
+        if index and packed:
+            try:
+                with open(index, "r", encoding="utf-8") as f:
+                    clients = [c for c in json.load(f).get("clients", [])
+                               if isinstance(c, dict) and c.get("version") and c.get("md5") and int(c.get("size", 0)) > 0]
+            except (OSError, ValueError, TypeError):
+                clients = []
+        _SAMP_EMBEDDED["list"] = clients
+    return _SAMP_EMBEDDED["list"]
+
+
+def extract_embedded_samp(version):
+    """Takes the samp.dll of a version that comes with the editor out of samp-clients.xz into the editor's versions folder
+    (data/samp-versions/<version>), with its MD5 checked; a copy already there with the right MD5 is used again. Returns its
+    path, or "" when it could not be done."""
+    import hashlib
+    import lzma
+    c = next((x for x in embedded_samp_clients() if x["version"] == version), None)
+    packed = _bundled_file("samp-clients.xz")
+    if not c or not packed:
+        return ""
+    dst = os.path.join(SAMP_VERSIONS_DIR, version, "samp.dll")
+    with _SAMP_EXTRACT_LOCK:
+        try:
+            with open(dst, "rb") as f:
+                if hashlib.md5(f.read()).hexdigest() == c["md5"]:
+                    return dst
+        except OSError:
+            pass
+        start, end = int(c["offset"]), int(c["offset"]) + int(c["size"])
+        out, dec = bytearray(), lzma.LZMADecompressor(format=lzma.FORMAT_XZ)
+        try:
+            with open(packed, "rb") as f:
+                while len(out) < end and not dec.eof:  # one solid stream: only what comes before the file is unpacked
+                    chunk = f.read(1 << 20)
+                    if not chunk:
+                        break
+                    out += dec.decompress(chunk)
+        except (OSError, lzma.LZMAError, EOFError) as err:
+            print("[SA Map Studio] Could not unpack %s: %s" % (packed, err))
+            return ""
+        data = bytes(out[start:end])
+        if len(data) != end - start or hashlib.md5(data).hexdigest() != c["md5"]:
+            print("[SA Map Studio] The samp.dll of %s in %s does not match its MD5." % (version, packed))
+            return ""
+        try:
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            with open(dst + ".tmp", "wb") as f:
+                f.write(data)
+            replace_retry(dst + ".tmp", dst)
+        except OSError:
+            return ""
+        return dst
+
+
+def server_kind(exe):
+    """"omp" for open.mp, "samp-dl" for the SA-MP 0.3.DL server, "samp" for the other SA-MP servers (0.3.7 and older)."""
+    if not exe:
+        return ""
+    if os.path.basename(exe).lower().startswith("omp"):
+        return "omp"
+
+    def read(path):
+        try:
+            with open(path, "rb") as f:
+                return "samp-dl" if b"0.3.DL" in f.read() else "samp"
+        except OSError:
+            return "samp"
+    return _cached_by_file(exe, read) or "samp"
+
+
+SAMP_VERSIONS_DIR = os.path.join(DATA_DIR, "samp-versions")  # SA-MP client versions the editor keeps: <version>/samp.dll
+_SAMP_VERSION_ORDER = ("0.3.7-R1", "0.3.7-R2", "0.3.7-R3", "0.3.7-R3-1", "0.3.7-R4", "0.3.7-R4-2", "0.3.7-R5", "0.3.DL-R1")
+# Files that a GTA folder with the SA-MP installed has (the same in every version): without them the chosen samp.dll cannot run there
+_SAMP_SHARED_FILES = ("samp.saa", "bass.dll", "SAMP/SAMP.ide")
+
+
+def samp_versions(clients=None):
+    """SA-MP client versions the test can open, each with the samp.dll it uses: the ones in the editor's versions folder (added
+    by the user, or already taken out of the editor), the ones that come with the editor ("path" empty until the first use)
+    and the samp.dll of each GTA folder of the test. They are only read: none is ever copied into a GTA folder."""
+    found = {}
+    try:
+        names = sorted(os.listdir(SAMP_VERSIONS_DIR))
+    except OSError:
+        names = []
+    for n in names:
+        dll = resolve_ci(os.path.join(SAMP_VERSIONS_DIR, n), "samp.dll")
+        ver = samp_dll_file_version(dll) if dll and os.path.isfile(dll) else ""
+        if ver and ver != "?" and ver not in found:
+            found[ver] = {"version": ver, "path": dll, "source": "editor"}
+    for c in embedded_samp_clients():
+        if c["version"] not in found:
+            found[c["version"]] = {"version": c["version"], "path": "", "source": "embedded"}
+    for c in (test_clients() if clients is None else clients):
+        ver = c.get("version")
+        if ver and ver != "?" and ver not in found:
+            found[ver] = {"version": ver, "path": resolve_ci(c["folder"], "samp.dll"), "source": c["id"]}
+    order = {v: i for i, v in enumerate(_SAMP_VERSION_ORDER)}
+    return sorted(found.values(), key=lambda v: (order.get(v["version"], 99), v["version"]))
+
+
+def chosen_samp_version(client, versions):
+    """The SA-MP version saved for the test, or "" for the one of the client's own folder (also when the saved one is gone)."""
+    want = str(load_config().get("test_samp_version") or "")
+    if not want or (client and want == client.get("version")):
+        return ""
+    return want if any(v["version"] == want for v in versions) else ""
+
+
+def samp_version_file(version, versions=None):
+    """samp.dll of a version for the test ("" when it cannot be had): the one already on the disk, or the one that comes with
+    the editor, taken out the first time."""
+    v = next((x for x in (samp_versions() if versions is None else versions) if x["version"] == version), None)
+    if not v:
+        return ""
+    if v["path"] and os.path.isfile(v["path"]):
+        return v["path"]
+    return extract_embedded_samp(version)
+
+
+def add_samp_version(path):
+    """Keeps a copy of a samp.dll the user chose among the editor's versions (data/samp-versions/<version>) and chooses it.
+    The chosen file is only read. Returns an error or ""."""
+    path = os.path.normpath(path)
+    if not os.path.isfile(path) or not path.lower().endswith(".dll"):
+        return "Escolha o arquivo samp.dll de uma versão do SA-MP."
+    ver = samp_dll_file_version(path)
+    if not ver or ver == "?":
+        return "Não reconheci a versão desse samp.dll."
+    dst = os.path.join(SAMP_VERSIONS_DIR, ver, "samp.dll")
+    try:
+        if os.path.normcase(os.path.abspath(path)) != os.path.normcase(os.path.abspath(dst)):
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            shutil.copyfile(path, dst + ".tmp")
+            replace_retry(dst + ".tmp", dst)
+    except OSError:
+        return "Não consegui guardar essa versão na pasta do editor."
+    update_config(test_samp_version=ver)
+    return ""
+
+
+def samp_player_name():
+    """Nickname saved by the SA-MP client (Software\\SAMP PlayerName); used when the test opens the game itself."""
+    name = ""
+    if IS_WINDOWS:
+        try:
+            import winreg
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\SAMP") as k:
+                name = str(winreg.QueryValueEx(k, "PlayerName")[0] or "")
+        except (OSError, ImportError):
+            name = ""
+    name = re.sub(r"[^0-9A-Za-z_\[\]\.@$=()]", "", name)[:20]
+    return name if len(name) >= 3 else "SAMapStudio"
+
+
+def _pe32_export(path, func):
+    """Address (RVA) of an exported function of a 32-bit DLL file, or the "DLL.Function" text when it is forwarded."""
+    with open(path, "rb") as f:
+        data = f.read()
+    pe = struct.unpack_from("<I", data, 0x3C)[0]
+    if data[pe:pe + 4] != b"PE\0\0" or struct.unpack_from("<H", data, pe + 4)[0] != 0x14C:
+        raise ValueError("not a 32-bit DLL: " + path)
+    nsect, opt_size = struct.unpack_from("<H", data, pe + 6)[0], struct.unpack_from("<H", data, pe + 20)[0]
+    opt = pe + 24
+    exp_rva, exp_size = struct.unpack_from("<II", data, opt + 96)  # first data directory of a PE32 optional header
+    sects = [struct.unpack_from("<IIII", data, opt + opt_size + 40 * i + 8) for i in range(nsect)]
+
+    def off(rva):
+        for vsize, va, rawsize, raw in sects:
+            if va <= rva < va + max(vsize, rawsize):
+                return rva - va + raw
+        raise ValueError("bad RVA")
+
+    def text(rva):
+        o = off(rva)
+        return data[o:data.index(b"\0", o)].decode("ascii", "replace")
+    d = off(exp_rva)
+    _, nnames, afuncs, anames, aords = struct.unpack_from("<IIIII", data, d + 20)
+    for i in range(nnames):
+        if text(struct.unpack_from("<I", data, off(anames) + 4 * i)[0]) == func:
+            ordinal = struct.unpack_from("<H", data, off(aords) + 2 * i)[0]
+            rva = struct.unpack_from("<I", data, off(afuncs) + 4 * ordinal)[0]
+            return text(rva) if exp_rva <= rva < exp_rva + exp_size else rva
+    raise ValueError("%s not exported by %s" % (func, path))
+
+
+def load_dll_into(pid, dll, wait_module="vorbis", timeout=15.0):
+    """Loads a DLL into a 32-bit process that has just started (LoadLibraryW run by a thread of the process itself): what the
+    SA-MP client and the open.mp launcher do with samp.dll. Like the launcher, it waits for the game to load its own DLLs
+    (vorbis) first. Returns "" or what went wrong (English, for the log)."""
+    import ctypes
+    from ctypes import wintypes
+    k = _win_kernel32()
+    k.VirtualAllocEx.restype = ctypes.c_void_p
+    k.VirtualAllocEx.argtypes = (wintypes.HANDLE, ctypes.c_void_p, ctypes.c_size_t, wintypes.DWORD, wintypes.DWORD)
+    k.VirtualFreeEx.argtypes = (wintypes.HANDLE, ctypes.c_void_p, ctypes.c_size_t, wintypes.DWORD)
+    k.WriteProcessMemory.argtypes = (wintypes.HANDLE, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_size_t, ctypes.c_void_p)
+    k.CreateRemoteThread.restype = wintypes.HANDLE
+    k.CreateRemoteThread.argtypes = (wintypes.HANDLE, ctypes.c_void_p, ctypes.c_size_t, ctypes.c_void_p, ctypes.c_void_p,
+                                     wintypes.DWORD, ctypes.c_void_p)
+    k.GetExitCodeThread.argtypes = (wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD))
+    psapi = ctypes.WinDLL("psapi", use_last_error=True)
+    psapi.EnumProcessModulesEx.argtypes = (wintypes.HANDLE, ctypes.POINTER(ctypes.c_void_p), wintypes.DWORD,
+                                           ctypes.POINTER(wintypes.DWORD), wintypes.DWORD)
+    psapi.GetModuleBaseNameW.argtypes = (wintypes.HANDLE, ctypes.c_void_p, wintypes.LPWSTR, wintypes.DWORD)
+    # create thread, VM operation/read/write, query information, synchronize
+    h = k.OpenProcess(0x0002 | 0x0008 | 0x0010 | 0x0020 | 0x0400 | 0x00100000, False, int(pid))
+    if not h:
+        return "cannot open the process (error %d)" % ctypes.get_last_error()
+    try:
+        def modules():
+            arr, need = (ctypes.c_void_p * 1024)(), wintypes.DWORD()
+            if not psapi.EnumProcessModulesEx(h, arr, ctypes.sizeof(arr), ctypes.byref(need), 0x01):  # LIST_MODULES_32BIT
+                return {}
+            out, buf = {}, ctypes.create_unicode_buffer(260)
+            for m in arr[:min(1024, need.value // ctypes.sizeof(ctypes.c_void_p))]:
+                if m and psapi.GetModuleBaseNameW(h, m, buf, 260):
+                    out[buf.value.lower()] = m
+            return out
+        mods, end = {}, time.time() + timeout
+        while time.time() < end:
+            if _handle_identity(k, h) is None:
+                return "the process closed"
+            mods = modules()
+            if "kernel32.dll" in mods and (not wait_module or any(wait_module in n for n in mods)):
+                break
+            time.sleep(0.01)
+        if "kernel32.dll" not in mods:
+            return "the process did not load kernel32"
+        root = os.environ.get("SystemRoot") or r"C:\Windows"
+
+        def address(module, func, hops=2):
+            base = mods.get(module)
+            files = [p for p in (os.path.join(root, "SysWOW64", module), os.path.join(root, "System32", module)) if os.path.isfile(p)]
+            if not base or not files:
+                return None
+            rva = _pe32_export(files[0], func)
+            if isinstance(rva, str):  # forwarded, like "KERNELBASE.LoadLibraryW"
+                target, _, name = rva.partition(".")
+                return address(target.lower() + ".dll", name, hops - 1) if hops else None
+            return base + rva
+        start = address("kernel32.dll", "LoadLibraryW")
+        if not start:
+            return "LoadLibraryW not found"
+        path = ctypes.create_unicode_buffer(os.path.abspath(dll))
+        mem = k.VirtualAllocEx(h, None, ctypes.sizeof(path), 0x3000, 0x04)  # commit + reserve, read/write
+        if not mem:
+            return "cannot allocate memory in the process (error %d)" % ctypes.get_last_error()
+        free = True
+        try:
+            if not k.WriteProcessMemory(h, mem, path, ctypes.sizeof(path), None):
+                return "cannot write to the process (error %d)" % ctypes.get_last_error()
+            th = k.CreateRemoteThread(h, None, 0, start, mem, 0, None)
+            if not th:
+                return "cannot start the thread (error %d)" % ctypes.get_last_error()
+            try:
+                if k.WaitForSingleObject(th, int(timeout * 1000)) != 0:
+                    free = False  # still loading: the path must stay where it is
+                    return "the DLL took too long to load"
+                code = wintypes.DWORD()
+                if not k.GetExitCodeThread(th, ctypes.byref(code)) or not code.value:
+                    return "LoadLibraryW failed (a file the DLL needs may be missing)"
+                return ""
+            finally:
+                k.CloseHandle(th)
+        finally:
+            if free:
+                k.VirtualFreeEx(h, mem, 0, 0x8000)  # MEM_RELEASE
+    except Exception as err:
+        return str(err)
+    finally:
+        k.CloseHandle(h)
+
+
+def _invoker_env(exe):
+    """The environment that opens an exe marked "run as administrator" in its compatibility settings without asking for
+    it (the SA-MP launcher marks the gta_sa.exe of its folder like that): the same compatibility layers of the exe, with
+    RunAsInvoker in place of RUNASADMIN. The game keeps its files in Documents, so it runs as the user."""
+    layers, seen = [], set()
+    try:
+        import winreg
+        full = os.path.normpath(os.path.abspath(exe))
+        for root in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+            try:
+                with winreg.OpenKey(root, r"Software\Microsoft\Windows NT\CurrentVersion\AppCompatFlags\Layers") as key:
+                    value = str(winreg.QueryValueEx(key, full)[0])
+            except OSError:
+                continue
+            for word in value.split():
+                if not word.strip("$~#!") or word.upper() in ("RUNASADMIN", "RUNASHIGHEST", "RUNASINVOKER"):
+                    continue
+                if word.lower() not in seen:
+                    seen.add(word.lower())
+                    layers.append(word)
+    except Exception:
+        pass
+    env = dict(os.environ)
+    env["__COMPAT_LAYER"] = " ".join(layers + ["RunAsInvoker"])
+    return env
+
+
+def open_game_with_samp(folder, dll, port):
+    """Opens the gta_sa.exe of a GTA folder connecting to the test server, with the samp.dll of the chosen SA-MP version loaded
+    from where it is kept (the editor's versions or another GTA folder). Nothing in the GTA folder is copied, replaced or deleted:
+    the folder must already have the SA-MP installed. Returns "" or the error to show."""
+    game = resolve_ci(folder, "gta_sa.exe") if folder else None
+    if not game or not os.path.isfile(game):
+        return "Não achei o gta_sa.exe na pasta do cliente."
+    if any(not resolve_ci(folder, n) for n in _SAMP_SHARED_FILES):
+        return "Essa pasta do GTA não tem os arquivos do SA-MP (samp.saa, bass.dll e a pasta SAMP). Instale o SA-MP nela."
+    if not dll or not os.path.isfile(dll):
+        return "Não achei o samp.dll dessa versão."
+    args = [game, "-c", "-n", samp_player_name(), "-h", "127.0.0.1", "-p", str(port)]
+    try:
+        proc = subprocess.Popen(args, cwd=os.path.dirname(game))
+    except OSError as err:
+        if getattr(err, "winerror", None) != 740:
+            return "Não consegui abrir o gta_sa.exe."
+        # error 740: the exe is marked to run as administrator (the SA-MP launcher does that in Program Files). It opens
+        # as the user, with its other compatibility settings, so the editor can load the samp.dll into it
+        try:
+            proc = subprocess.Popen(args, cwd=os.path.dirname(game), env=_invoker_env(game))
+        except OSError as err2:
+            if getattr(err2, "winerror", None) == 740:
+                return "O gta_sa.exe dessa pasta pede administrador: abra o editor como administrador para usar outra versão do SA-MP."
+            return "Não consegui abrir o gta_sa.exe."
+    error = load_dll_into(proc.pid, dll)
+    if error:
+        print("[SA Map Studio] Could not load %s into the game: %s" % (dll, error))
+        try:
+            proc.kill()  # without SA-MP the game would open in single player
+        except OSError:
+            pass
+        return "Não consegui carregar essa versão do SA-MP no jogo."
+    return ""
+
+
+def test_clients():
+    """Clients the test can open: the SA-MP of the GTA folder, the SA-MP installed on the computer and the other GTA folders the
+    user added. Each one runs from its own folder: no samp.dll is ever copied or replaced."""
+    out, seen = [], set()
+
+    def add(cid, kind, folder):
+        exe = resolve_ci(folder, "samp.exe") if folder and os.path.isdir(folder) else None
+        if not exe or not os.path.isfile(exe):
+            return
+        where = os.path.dirname(exe)
+        key = os.path.normcase(os.path.abspath(where))
+        if key in seen:
+            return
+        seen.add(key)
+        out.append({"id": cid, "kind": kind, "path": exe, "folder": where, "version": samp_dll_version(where)})
+    add("game", "game", State.gta_path)
+    installed = samp_installed_client()
+    if installed and not out:       # the installed SA-MP only when the GTA folder has none: one of the two, never both
+        add("installed", "installed", os.path.dirname(installed))
+    for folder in load_config().get("test_client_folders") or []:
+        add("dir:" + os.path.normpath(str(folder)), "folder", str(folder))
+    return out
+
+
+def chosen_test_client(clients=None):
+    """The client saved in the config, or the first one found when it is gone."""
+    clients = test_clients() if clients is None else clients
+    want = load_config().get("test_client") or "game"
+    return next((c for c in clients if c["id"] == want), None) or (clients[0] if clients else None)
+
+
+def add_test_client_folder(folder):
+    """Adds a GTA folder with its own SA-MP to the clients of the test and chooses it. Returns an error or ""."""
+    folder = os.path.normpath(folder)
+    exe = resolve_ci(folder, "samp.exe") if os.path.isdir(folder) else None
+    if not exe or not os.path.isfile(exe):
+        return "Não achei o samp.exe nessa pasta."
+    folders = [f for f in (load_config().get("test_client_folders") or []) if os.path.normcase(str(f)) != os.path.normcase(folder)]
+    update_config(test_client_folders=(folders + [folder])[-8:])
+    key = os.path.normcase(os.path.abspath(os.path.dirname(exe)))
+    cid = next((c["id"] for c in test_clients() if os.path.normcase(os.path.abspath(c["folder"])) == key), "")
+    if cid:
+        update_config(test_client=cid)
+    return ""
+
+
 def find_samapstudio_amx():
     """Locates the samapstudio.amx file in the build sources or the install."""
     for cand in (
@@ -1805,9 +3399,14 @@ def test_info():
     exe = server_exe_in(server)
     amx = find_samapstudio_amx()
     running = State.test_proc is not None and State.test_proc.poll() is None
+    clients = test_clients()
+    client = chosen_test_client(clients)
+    versions = samp_versions(clients)
     return {
-        "serverPath": server, "serverExe": os.path.basename(exe) if exe else "",
-        "client": samp_client() or "", "running": running, "port": TEST_PORT,
+        "serverPath": server, "serverExe": os.path.basename(exe) if exe else "", "serverKind": server_kind(exe),
+        "client": client["path"] if client else "", "clientId": client["id"] if client else "", "clients": clients,
+        "sampVersions": versions, "sampVersion": chosen_samp_version(client, versions),
+        "running": running, "port": TEST_PORT,
         "gamemode": bool(amx), "log": tail_log(),
         "builtin": os.path.normcase(os.path.abspath(server)) == os.path.normcase(os.path.abspath(TEST_DIR)) if server else False,
         "testDir": TEST_DIR,
@@ -1834,6 +3433,110 @@ def tail_log(lines=30):
     return ""
 
 
+_TEST_PROC_KEY = "test_server_process"  # config: the running test server and the editor that opened it
+
+
+def _win_kernel32():
+    """kernel32 of its own (the argument types set here do not change the shared ctypes.windll used elsewhere)."""
+    import ctypes
+    from ctypes import wintypes
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    k.OpenProcess.restype = wintypes.HANDLE
+    k.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+    k.CloseHandle.argtypes = (wintypes.HANDLE,)
+    k.QueryFullProcessImageNameW.argtypes = (wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD))
+    k.GetProcessTimes.argtypes = (wintypes.HANDLE,) + (ctypes.POINTER(wintypes.FILETIME),) * 4
+    k.GetExitCodeProcess.argtypes = (wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD))
+    k.TerminateProcess.argtypes = (wintypes.HANDLE, wintypes.UINT)
+    k.WaitForSingleObject.argtypes = (wintypes.HANDLE, wintypes.DWORD)
+    k.WaitForSingleObject.restype = wintypes.DWORD
+    return k
+
+
+def _handle_identity(k, h):
+    """(executable path, start time) of an open process handle, or None when it already ended. The two together tell a process
+    apart from a later one that got the same PID."""
+    import ctypes
+    from ctypes import wintypes
+    code = wintypes.DWORD()
+    if not k.GetExitCodeProcess(h, ctypes.byref(code)) or code.value != 259:  # STILL_ACTIVE
+        return None
+    buf = ctypes.create_unicode_buffer(32768)
+    size = wintypes.DWORD(len(buf))
+    if not k.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(size)):
+        return None
+    times = [wintypes.FILETIME() for _ in range(4)]
+    if not k.GetProcessTimes(h, *[ctypes.byref(x) for x in times]):
+        return None
+    return os.path.normcase(os.path.normpath(buf.value)), (times[0].dwHighDateTime << 32) | times[0].dwLowDateTime
+
+
+def process_identity(pid):
+    """(executable path, start time) of a running process, or None."""
+    if not IS_WINDOWS or not pid:
+        return None
+    try:
+        k = _win_kernel32()
+        h = k.OpenProcess(0x1000, False, int(pid))  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not h:
+            return None
+        try:
+            return _handle_identity(k, h)
+        finally:
+            k.CloseHandle(h)
+    except Exception:
+        return None
+
+
+def remember_test_server(proc):
+    """Saves in the config which process the test server is and which editor opened it: an editor that closes without stopping
+    it (a crash, the process killed) leaves it running, and the next start closes it (close_orphan_test_server)."""
+    server, editor = process_identity(proc.pid), process_identity(os.getpid())
+    if not server or not editor:
+        forget_test_server()
+        return
+    update_config(**{_TEST_PROC_KEY: {"pid": proc.pid, "exe": server[0], "started": server[1],
+                                      "editorPid": os.getpid(), "editorExe": editor[0], "editorStarted": editor[1]}})
+
+
+def forget_test_server(only_mine=True):
+    """Erases the test server saved in the config (only_mine: only the one this editor opened)."""
+    with _CONFIG_LOCK:
+        cfg = load_config()
+        rec = cfg.get(_TEST_PROC_KEY)
+        if rec is None or (only_mine and isinstance(rec, dict) and rec.get("editorPid") not in (None, os.getpid())):
+            return
+        cfg.pop(_TEST_PROC_KEY, None)
+        save_config(cfg)
+
+
+def close_orphan_test_server():
+    """At the start: closes the test server that an editor left running when it closed without stopping it. Only when the editor
+    that opened it is no longer running and the PID is still that same process (same executable and start time), so a
+    process that later got the same PID is never touched. The record is erased afterwards."""
+    rec = load_config().get(_TEST_PROC_KEY)
+    if rec is None:
+        return
+    try:
+        editor = (os.path.normcase(os.path.normpath(str(rec["editorExe"]))), int(rec["editorStarted"]))
+        if process_identity(rec["editorPid"]) == editor:
+            return  # the editor that opened it is still running: the server belongs to it
+        server = (os.path.normcase(os.path.normpath(str(rec["exe"]))), int(rec["started"]))
+        k = _win_kernel32() if IS_WINDOWS else None
+        h = k.OpenProcess(0x1000 | 0x0001 | 0x00100000, False, int(rec["pid"])) if k else None  # query, terminate, synchronize
+        if h:
+            try:
+                # Checked on the same handle that ends it: the PID cannot change hands in between
+                if _handle_identity(k, h) == server and k.TerminateProcess(h, 1):
+                    k.WaitForSingleObject(h, 5000)
+                    print("[SA Map Studio] Closed the test server left running by an editor that did not close normally (PID %s)." % rec["pid"])
+            finally:
+                k.CloseHandle(h)
+    except Exception:
+        pass
+    forget_test_server(only_mine=False)
+
+
 def stop_test():
     p = State.test_proc
     State.test_proc = None
@@ -1846,6 +3549,12 @@ def stop_test():
                 p.kill()
             except Exception:
                 pass
+    forget_test_server()
+    if State.test_models is not None:
+        try:
+            mirror_test_models(State.test_models)
+        except OSError as err:
+            print("Models of the test server: %s" % err)
 
 
 def copy_if_newer(src, dst):
@@ -2044,8 +3753,12 @@ def _start_test(body):
             os.makedirs(os.path.join(td, "gamemodes"), exist_ok=True)
             os.makedirs(os.path.join(td, "plugins"), exist_ok=True)
             os.makedirs(os.path.join(td, "scriptfiles", "samapstudio"), exist_ok=True)
-            with open(os.path.join(td, "scriptfiles", "samapstudio", "mapa.txt"), "w", encoding="cp1252", errors="replace", newline="\r\n") as f:
+            with open(os.path.join(td, "scriptfiles", "samapstudio", "map.txt"), "w", encoding="cp1252", errors="replace", newline="\r\n") as f:
                 f.write(map_data)
+            try:
+                os.remove(os.path.join(td, "scriptfiles", "samapstudio", "mapa.txt"))  # the name used up to 4.3.0
+            except OSError:
+                pass
             dst_amx = os.path.join(td, "gamemodes", "samapstudio.amx")
             if amx and os.path.isfile(amx) and os.path.normcase(os.path.abspath(amx)) != os.path.normcase(os.path.abspath(dst_amx)):
                 copy_if_newer(amx, dst_amx)
@@ -2081,6 +3794,8 @@ def _start_test(body):
                             "%s"
                             "query 1\nchatlogging 0\nweburl localhost\nonfoot_rate 40\nincar_rate 40\nweapon_rate 40\n"
                             "stream_distance 300.0\nstream_rate 1000\nmaxnpc 0\nlogtimeformat [%%H:%%M:%%S]\nlanguage English\n" % (rcon, TEST_PORT, plugins_line))
+                    if body.get("models"):
+                        f.write("useartwork 1\nartpath models\n")
             cfg = {
                 "name": "SA Map Studio - Testing server", "max_players": 10 + (npc_count if npc_amx else 0),
                 "max_bots": npc_count if npc_amx else 0, "announce": False, "enable_query": True,
@@ -2090,6 +3805,8 @@ def _start_test(body):
                 "rcon": {"enable": False, "password": rcon},
                 "game": {"use_entry_exit_markers": False, "use_player_ped_anims": bool(body.get("pedAnims", True)), "use_all_animations": True},
             }
+            if mirror_test_models(body.get("models") or []):
+                cfg["artwork"] = {"enable": True, "models_path": "models"}
             with open(os.path.join(td, "config.json"), "w", encoding="utf-8") as f:
                 json.dump(cfg, f, indent=2)
         except Exception as err:
@@ -2105,18 +3822,32 @@ def _start_test(body):
                                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=flags)
     except OSError as err:
         return {"ok": False, "error": "Não consegui iniciar o servidor: %s" % err}
+    remember_test_server(State.test_proc)
     # Waits for the server to come up (the log says so) before opening the game
     started = False
     for _ in range(40):
         time.sleep(0.25)
         if State.test_proc.poll() is not None:
+            forget_test_server()
             return {"ok": False, "error": "O servidor fechou logo depois de abrir. Veja o registro abaixo.", "log": tail_log()}
         log = tail_log(80)
         if "samapstudio" in log.lower() or "started server" in log.lower() or "objetos" in log.lower():
             started = True
             break
-    client = samp_client()
+    chosen = chosen_test_client()
     launched = False
+    versions = samp_versions()
+    version = chosen_samp_version(chosen, versions) if chosen else ""
+    if body.get("launch", True) and chosen and version and IS_WINDOWS:
+        # Another SA-MP version than the folder's own: the game of the folder opens with the samp.dll of that version loaded
+        # from where it is kept, as the open.mp launcher does (the folder's samp.dll stays as it is)
+        error = open_game_with_samp(chosen["folder"], samp_version_file(version, versions), TEST_PORT)
+        res = {"ok": True, "started": started, "launched": not error, "version": version, "address": "127.0.0.1:%d" % TEST_PORT,
+               "log": tail_log()}
+        if error:
+            res["launchError"] = error
+        return res
+    client = chosen["path"] if chosen else None
     if body.get("launch", True) and client:
         point_samp_to_game(client)
         # The SA-MP client writes to the GTA folder: in a protected folder (Program Files) it
@@ -2401,7 +4132,6 @@ def decode_dxt1(data, width, height):
 
 
 def write_png(filename, width, height, rgb_data):
-    import zlib
     def chunk(chunk_type, data):
         c = chunk_type + data
         crc = struct.pack('>I', zlib.crc32(c) & 0xffffffff)
@@ -2699,18 +4429,27 @@ def check_update():
                 trusted = lambda u: isinstance(u, str) and (u.startswith(UPDATE_REPO_URL) or UPDATE_API != _DEFAULT_UPDATE_API)
                 page = rel.get("html_url") or ""
                 download = ""
+                package = {}
+                body = str(rel.get("body") or "")
                 for asset in rel.get("assets") or []:
                     url = asset.get("browser_download_url") or ""
-                    if str(asset.get("name", "")).lower().endswith(".exe") and trusted(url):
+                    name = str(asset.get("name", "")).lower()
+                    if not trusted(url):
+                        continue
+                    if name.endswith(".exe") and not download:
                         download = url
-                        break
+                    if name.endswith(".zip") and not package:
+                        package = {"url": url, "size": int(asset.get("size") or 0), "sha256": _asset_sha256(asset, body)}
                 data = {
                     "ok": True,
                     "version": ".".join(str(n) for n in latest),
                     "newer": latest > _version_tuple(VERSION),
                     "url": page if trusted(page) else UPDATE_REPO_URL + "releases/latest",
-                    "download": download,
+                    "download": download or package.get("url", ""),
                     "published": str(rel.get("published_at") or "")[:10],
+                    "package": package,
+                    "exeSha256": _body_sha256(body, "exe"),
+                    "selfUpdate": bool(package.get("sha256")) and can_self_update(),
                 }
         except Exception:
             pass
@@ -2720,6 +4459,175 @@ def check_update():
 
 
 _DEFAULT_UPDATE_API = "https://api.github.com/repos/Walter-Correa/SA-Map-Studio/releases/latest"
+
+
+def _body_sha256(body, kind):
+    """SHA-256 written in the release notes for the zip ("zip") or the executable inside it ("exe"), or ""."""
+    for line in str(body or "").splitlines():
+        low = line.lower()
+        if "sha-256" in low and ("." + kind) in low:
+            m = re.search(r"\b[0-9a-f]{64}\b", low)
+            if m:
+                return m.group(0)
+    return ""
+
+
+def _asset_sha256(asset, body):
+    """The hash GitHub keeps for the asset (digest "sha256:..."), or the one in the release notes."""
+    digest = str(asset.get("digest") or "").lower()
+    if digest.startswith("sha256:") and re.fullmatch(r"[0-9a-f]{64}", digest[7:]):
+        return digest[7:]
+    return _body_sha256(body, "zip")
+
+
+# ---------------------------------------------------------------------------
+# Updating from inside the editor: the release zip is downloaded and checked against its SHA-256, the executable
+# inside it is checked too and then takes the place of the launcher (SA Map Studio.exe). The editor closes and the
+# new launcher, started with --after-update, waits for it and installs the new version the usual way (with its
+# journal and backup). Only in the executable started by the launcher, which says where it is in SAMAP_LAUNCHER.
+# ---------------------------------------------------------------------------
+UPDATE_DL_NAME = ".sa-map-studio-download"
+_self_update = {"phase": "idle", "done": 0, "total": 0, "error": "", "version": ""}
+_self_update_lock = threading.Lock()
+
+
+def launcher_path():
+    path = os.environ.get("SAMAP_LAUNCHER") or ""
+    return path if FROZEN and path.lower().endswith(".exe") and os.path.isfile(path) else ""
+
+
+def can_self_update():
+    launcher = launcher_path()
+    return bool(launcher) and _dir_writable(os.path.dirname(launcher))
+
+
+def _update_stage():
+    return os.path.join(os.path.dirname(launcher_path()), UPDATE_DL_NAME)
+
+
+def _download_update(info):
+    """Downloads and checks the package (thread). The result is in _self_update."""
+    import hashlib
+    import urllib.request
+    import zipfile
+    st = _self_update
+    try:
+        pkg = info.get("package") or {}
+        want = str(pkg.get("sha256") or "").lower()
+        if not pkg.get("url") or not want:
+            raise RuntimeError("nopackage")
+        stage = _update_stage()
+        if os.path.isdir(stage):
+            shutil.rmtree(stage, ignore_errors=True)
+        os.makedirs(stage, exist_ok=True)
+        zpath = os.path.join(stage, "package.zip")
+        h = hashlib.sha256()
+        req = urllib.request.Request(pkg["url"], headers={"User-Agent": "SAMapStudio/" + VERSION})
+        with urllib.request.urlopen(req, timeout=30) as resp, open(zpath + ".part", "wb") as f:
+            st["total"] = int(resp.headers.get("Content-Length") or pkg.get("size") or 0)
+            while True:
+                chunk = resp.read(1 << 16)
+                if not chunk:
+                    break
+                f.write(chunk)
+                h.update(chunk)
+                st["done"] += len(chunk)
+        st["phase"] = "checking"
+        if h.hexdigest() != want:
+            raise RuntimeError("hash")
+        os.replace(zpath + ".part", zpath)
+        with zipfile.ZipFile(zpath) as z:
+            exes = [i for i in z.infolist() if i.filename.lower().endswith(".exe") and not i.is_dir()]
+            if len(exes) != 1 or exes[0].file_size > 1024 * 1024 * 1024:
+                raise RuntimeError("package")
+            eh = hashlib.sha256()
+            new_exe = os.path.join(stage, "launcher.new")
+            with z.open(exes[0]) as src, open(new_exe, "wb") as out:
+                head = src.read(2)
+                if head != b"MZ":
+                    raise RuntimeError("notexe")
+                out.write(head)
+                eh.update(head)
+                while True:
+                    chunk = src.read(1 << 16)
+                    if not chunk:
+                        break
+                    out.write(chunk)
+                    eh.update(chunk)
+        want_exe = str(info.get("exeSha256") or "").lower()
+        if want_exe and eh.hexdigest() != want_exe:
+            raise RuntimeError("exehash")
+        os.remove(zpath)
+        st["phase"] = "ready"
+    except Exception as err:
+        # a short code the editor turns into a message in its language (a timeout or a dropped connection is the network, not the disk)
+        st["phase"] = "error"
+        net = isinstance(err, (ConnectionError, TimeoutError, socket.timeout)) or hasattr(err, "reason")
+        st["error"] = str(err) if isinstance(err, RuntimeError) else ("disk" if isinstance(err, OSError) and not net else "network")
+        print("Update download failed: %r" % err)
+        shutil.rmtree(_update_stage(), ignore_errors=True)
+
+
+def start_update_download():
+    with _self_update_lock:
+        st = _self_update
+        if st["phase"] in ("downloading", "checking", "ready"):
+            return dict(st)
+        info = check_update()
+        if not info.get("ok") or not info.get("newer") or not info.get("selfUpdate"):
+            return {"phase": "error", "error": "unavailable", "done": 0, "total": 0, "version": ""}
+        st.update(phase="downloading", done=0, total=int((info.get("package") or {}).get("size") or 0), error="", version=info.get("version", ""))
+        threading.Thread(target=_download_update, args=(dict(info),), daemon=True).start()
+        return dict(st)
+
+
+def apply_update():
+    """Puts the checked executable in the place of the launcher and starts it; the editor then closes."""
+    if _self_update["phase"] != "ready":
+        return "notready"
+    launcher = launcher_path()
+    new_exe = os.path.join(_update_stage(), "launcher.new")
+    if not launcher or not os.path.isfile(new_exe):
+        return "notready"
+    old = launcher + ".old"
+    try:
+        if os.path.exists(old):
+            os.remove(old)
+    except OSError:
+        return "inuse"
+    try:
+        os.replace(launcher, old)                    # a running program can be renamed, not overwritten
+    except OSError as err:
+        print("Update swap failed: %r" % err)
+        return "disk"
+    try:
+        os.replace(new_exe, launcher)
+    except OSError as err:
+        os.replace(old, launcher)
+        print("Update swap failed: %r" % err)
+        return "disk"
+    shutil.rmtree(_update_stage(), ignore_errors=True)
+    flags = 0x00000008 | 0x00000200 if IS_WINDOWS else 0  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
+    env = dict(os.environ, PYINSTALLER_RESET_ENVIRONMENT="1")  # a program of its own, not a part of this one
+    env.pop("SAMAP_LAUNCHER", None)
+    try:
+        subprocess.Popen([launcher, "--after-update"], cwd=os.path.dirname(launcher), creationflags=flags, close_fds=True, env=env)
+    except OSError as err:
+        # the new launcher is already in place: it installs the update the next time it is opened
+        print("The new version could not be started by itself: %r" % err)
+    _self_update["phase"] = "applied"
+
+    def close_soon():
+        time.sleep(0.6)
+        if State.window is not None:
+            State.closing_started = True
+            save_projects_then_close()
+        else:
+            State.stopping = True
+            if State.httpd is not None:
+                State.httpd.shutdown()
+    threading.Thread(target=close_soon, daemon=True).start()
+    return ""
 
 
 # ---------------------------------------------------------------------------
@@ -2961,26 +4869,15 @@ class Handler(SimpleHTTPRequestHandler):
                 size = 24
             res = gdi_font_metrics(qs.get("face", ["Arial"])[0], size, qs.get("bold", ["1"])[0] not in ("0", ""))
             return self.send_json(res)
-        if path == "/api/example_project":
-            # Example project: delivered only on the editor's first launch
-            cfg = load_config()
-            if cfg.get("example_shown"):
-                return self.send_json({"ok": False})
-            for cand in (os.path.join(APP_DIR, "example-map.json"), os.path.join(COMPILE_SOURCES_DIR, "example-map.json")):
-                if os.path.isfile(cand):
-                    try:
-                        with open(cand, "r", encoding="utf-8") as f:
-                            project = json.load(f)
-                    except (OSError, ValueError):
-                        break
-                    update_config(example_shown=True)
-                    return self.send_json({"ok": True, "project": project})
-            return self.send_json({"ok": False})
         if path == "/api/update_check":
             info = dict(check_update())
             info["current"] = VERSION
             info["acknowledged"] = str(load_config().get("update_ack") or "")
             return self.send_json(info)
+        if path == "/api/update_progress":
+            return self.send_json(dict(_self_update))
+        if path == "/api/prefabs":
+            return self.send_json({"ok": True, "prefabs": list_prefabs()})
         if path == "/api/config":
             cfg = load_config()
             inside_path = is_editor_inside_gta()
@@ -3014,6 +4911,7 @@ class Handler(SimpleHTTPRequestHandler):
                 "ok": is_valid and not needs_setup,
                 "insideGta": inside_gta,
                 "version": VERSION,
+                "seenVersion": str(cfg.get("seen_version") or State.seen_before),
                 "language": cfg.get("language") or "",
                 "build": build_info(),
                 "problem": gta_problem(State.gta_path) if (State.gta_path and not needs_setup) else "",
@@ -3152,6 +5050,15 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.send_json({"ok": False}, 400)
             update_config(update_ack=ver)
             return self.send_json({"ok": True})
+        if path == "/api/seen_version":
+            # the version whose news the user has already seen (the history opens by itself after an update)
+            update_config(seen_version=VERSION)
+            return self.send_json({"ok": True})
+        if path == "/api/update_download":
+            return self.send_json(start_update_download())
+        if path == "/api/update_apply":
+            err = apply_update()
+            return self.send_json({"ok": not err, "error": err}, 200 if not err else 409)
         if path == "/api/config":
             body = self.read_json() or {}
             p = (body.get("gtaPath") or body.get("gta_path") or "").strip().strip('"')
@@ -3197,16 +5104,48 @@ class Handler(SimpleHTTPRequestHandler):
                                    "problem": gta_problem(chosen) if chosen else ""})
         if path.startswith("/api/projects/"):
             return self.put_project(path[len("/api/projects/"):])
+        if path == "/api/project_files":
+            # [mode, name, mark] of each open project: what happened to its file
+            opened = [o for o in (self.read_json() or {}).get("open") or [] if isinstance(o, list) and len(o) == 3]
+            try:
+                return self.send_json({"ok": True, "files": [project_file_state("sp" if m == "sp" else "mp", str(n), r, [x[1] for x in opened if x[1] != n]) for m, n, r in opened]})
+            except OSError as err:  # a file in use: looked at again in a moment
+                return self.send_json({"ok": False, "error": str(err)})
+        if path.startswith("/api/prefabs/"):
+            body = self.read_body()
+            if len(body) > 16 * 1024 * 1024:             # (the file is indented, which takes more room)
+                return self.send_json({"ok": False}, 413)
+            try:
+                data = json.loads(body.decode("utf-8"))
+                if not isinstance(data, dict) or not isinstance(data.get("items"), list):
+                    raise ValueError
+            except ValueError:
+                return self.send_json({"ok": False}, 400)
+            os.makedirs(PREFABS_DIR, exist_ok=True)
+            full = os.path.join(PREFABS_DIR, safe_name(path[len("/api/prefabs/"):]) + ".json")
+            try:
+                with open(full + ".tmp", "wb") as f:
+                    f.write(body)
+                replace_retry(full + ".tmp", full)
+            except OSError:
+                return self.send_json({"ok": False}, 500)
+            lib_prefabs()
+            return self.send_json({"ok": True})
         if path == "/api/export":
             body = self.read_json()
             if not body or "content" not in body:
                 return self.send_json({"ok": False, "error": "Conteúdo vazio"}, 400)
-            os.makedirs(EXPORTS_DIR, exist_ok=True)
             name = safe_name(body.get("filename") or "mapa.pwn")
             full = os.path.join(EXPORTS_DIR, name)
-            with open(full, "w", encoding="cp1252" if body.get("ansi") else "utf-8", errors="replace", newline="\r\n") as f:
-                f.write(body["content"])
-            return self.send_json({"ok": True, "path": full})
+            models_dir = os.path.join(EXPORTS_DIR, "models")
+            try:  # a file in use or a folder that cannot be written: the editor shows the error
+                os.makedirs(EXPORTS_DIR, exist_ok=True)
+                with open(full, "w", encoding="cp1252" if body.get("ansi") else "utf-8", errors="replace", newline="\r\n") as f:
+                    f.write(body["content"])
+                wrote = write_model_files(models_dir, body.get("models") or [])
+            except OSError as err:
+                return self.send_json({"ok": False, "error": str(err)}, 500)
+            return self.send_json({"ok": True, "path": full, "models": models_dir if wrote else ""})
         if path == "/api/textures/index":
             body = self.read_json() or {}
             return self.send_json({"ok": True, "data": texture_index(body.get("entries") or [])})
@@ -3229,6 +5168,36 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.send_json(info)
             update_config(server_path=folder)
             return self.send_json(test_info())
+        if path == "/api/test/client":
+            body = self.read_json() or {}
+            error = ""
+            if body.get("browse"):
+                folder = browse_folder(State.gta_path or os.path.expanduser("~"), "Escolha a pasta de um GTA com o SA-MP")
+                if folder:
+                    error = add_test_client_folder(folder)
+            elif body.get("addVersion"):
+                dll = browse_file(State.gta_path or os.path.expanduser("~"), "Escolha o samp.dll de uma versão do SA-MP")
+                if dll:
+                    error = add_samp_version(dll)
+            elif "version" in body:
+                # a version of the list opens the game of the client given with it (the first one of the list)
+                want = str(body.get("version") or "")
+                versions = samp_versions()
+                if not want or any(v["version"] == want for v in versions):
+                    # One that comes with the editor is taken out now, so a problem shows up when it is chosen
+                    if want and not samp_version_file(want, versions):
+                        error = "Não consegui preparar essa versão do SA-MP."
+                    else:
+                        if any(c["id"] == str(body.get("id") or "") for c in test_clients()):
+                            update_config(test_client=str(body.get("id")))
+                        update_config(test_samp_version=want)
+            elif any(c["id"] == str(body.get("id") or "") for c in test_clients()):
+                # a client of the list opens with the samp.dll of its own folder
+                update_config(test_client=str(body.get("id")), test_samp_version="")
+            info = test_info()
+            if error:
+                info["clientError"] = error
+            return self.send_json(info)
         if path == "/api/test/start":
             return self.send_json(start_test(self.read_json() or {}))
         if path == "/api/test/stop":
@@ -3275,16 +5244,74 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.send_json({"ok": True})
             except Exception as e:
                 return self.send_json({"ok": False, "error": str(e)}, 500)
-        if path == "/api/sp/asset":
-            qs = parse_qs(urlparse(self.path).query)
+        if path in ("/api/models/places", "/api/models/remove"):
+            # A Multiplayer model's files in the models folder of exported (AddSimpleModel)
+            name = model_file_name((self.read_json() or {}).get("name"))
+            if not name:
+                return self.send_json({"ok": False, "error": "Nome inválido"}, 400)
+            exp_dir = os.path.join(EXPORTS_DIR, "models")
+            if path.endswith("/places"):
+                return self.send_json({"ok": True, "exported": model_files_in(exp_dir, name), "exportedPath": exp_dir})
             try:
-                if qs.get("delete"):
-                    sp_asset_delete(qs["delete"][0])
-                    return self.send_json({"ok": True})
-                sp_asset_save(qs.get("asset", [""])[0], qs.get("name", [""])[0], self.read_body())
-                return self.send_json({"ok": True})
-            except Exception as e:
-                return self.send_json({"ok": False, "error": str(e)}, 400)
+                return self.send_json({"ok": True, "exported": remove_model_files(exp_dir, name)})
+            except OSError as e:
+                return self.send_json({"ok": False, "error": str(e)}, 500)
+        if path.startswith("/api/models/"):
+            # "open" has the open projects as [mode, name], the main one first; "where" the project a change is about (the catalog
+            # without it). X-Model: the request when the body has the files of a model, one after the other ("items": what the same
+            # step changed in the open project, given back when it is undone)
+            action, extra = path[len("/api/models/"):], {}
+            try:
+                req = json.loads(unquote(self.headers["X-Model"])) if self.headers.get("X-Model") else (self.read_json() or {})
+                opened, where = req.get("open") or [], req.get("where") or None
+                step = req.get("step") if isinstance(req.get("step"), dict) else None
+                if action == "look":
+                    # with the mark of what the editor already has (sig), only whether it changed
+                    state = lib_state(opened)
+                    sig = "%08x" % (zlib.crc32(json.dumps([state["catalog"], state["prefabs"], state["projects"]], sort_keys=True).encode("utf-8")) & 0xFFFFFFFF)
+                    return self.send_json({"ok": True, "sig": sig, "history": state["history"], **({} if sig == req.get("sig") else state)})
+                if action == "save":
+                    body, blobs, at = self.read_body(), {}, 0
+                    for kind, size in req.get("files") or []:
+                        if kind in LIB_KINDS and 0 < int(size) <= SP_MAX_ASSET:
+                            blobs[kind] = body[at:at + int(size)]
+                        elif kind == "items" and step:
+                            step["items"] = json.loads(body[at:at + int(size)])
+                        at += int(size)
+                    if at != len(body):
+                        raise ValueError("size")
+                    extra["code"] = lib_at(where).save(req, blobs, step)
+                elif action == "trash":
+                    if not lib_at(where).remove(req.get("code"), step):
+                        raise LookupError("gone")
+                elif action == "undo":
+                    s = lib_undo(bool(req.get("redo")), bool(req.get("force")), opened[0] if opened else None)
+                    codes = s["codes"] if req.get("redo") else s["codes"][::-1]
+                    extra["step"] = {**{k: s[k] for k in ("what", "detail", "name", "items")}, "codes": codes, "catalog": s["lib"] == "catalog"}
+                elif action == "tocatalog":
+                    extra["code"] = lib_to_catalog(where, req.get("code"), req.get("over"), step)
+                elif action == "sync":
+                    # the project has the models its map uses, and no other when it is opened (tidy); the test server has them too
+                    codes = [str(c) for c in req.get("codes") or []]
+                    extra["done"] = lib_at(where).adopt(codes)
+                    if req.get("tidy"):
+                        lib_at(where).tidy(codes)
+                    if isinstance(req.get("test"), list):
+                        try:
+                            mirror_test_models(req["test"])
+                        except OSError as err:
+                            print("Models of the test server: %s" % err)
+                elif action == "move":
+                    extra["moved"] = lib_move("sp" if req.get("mode") == "sp" else "mp", req.get("from"), req.get("to"))
+                else:
+                    return self.send_error(HTTPStatus.NOT_FOUND)
+                return self.send_json({"ok": True, **extra, **lib_state(opened)})
+            except LookupError as e:
+                return self.send_json({"ok": False, "error": str(e.args[0]), "history": lib_history(opened[0] if opened else None)})
+            except PermissionError:  # a file of the model is open in another program
+                return self.send_json({"ok": False, "error": "busy"})
+            except (OSError, ValueError, TypeError) as e:
+                return self.send_json({"ok": False, "error": str(e)}, 500)
         if path.startswith("/api/sp/"):
             body = self.read_json()
             if body is None:
@@ -3352,6 +5379,8 @@ class Handler(SimpleHTTPRequestHandler):
             folder_map = {
                 "logs": LOGS_DIR,
                 "projects": PROJECTS_DIR,
+                "models": LIB_DIR,
+                "projectModels": lib_at(body["where"]).dir if body.get("where") else LIB_DIR,
                 "exports": EXPORTS_DIR,
                 "data": DATA_DIR,
                 "gta": State.gta_path
@@ -3369,11 +5398,18 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_DELETE(self):
         path = unquote(urlparse(self.path).path)
+        if path.startswith("/api/prefabs/"):
+            full = os.path.join(PREFABS_DIR, safe_name(path[len("/api/prefabs/"):]) + ".json")
+            if os.path.isfile(full):
+                os.remove(full)
+            lib_prefabs()
+            return self.send_json({"ok": True})
         if path.startswith("/api/projects/"):
             name = safe_name(path[len("/api/projects/"):])
             full = os.path.join(projects_dir(self.project_mode()), name + ".json")
             if os.path.isfile(full):
                 os.remove(full)
+            lib_forget(self.project_mode(), name)
             return self.send_json({"ok": True})
         self.send_error(HTTPStatus.NOT_FOUND)
 
@@ -3425,10 +5461,10 @@ class Handler(SimpleHTTPRequestHandler):
         if low_rel.startswith("__sp/"):
             parts = [x for x in rel.replace("\\", "/").split("/") if x]
             try:
-                full = os.path.join(sp_asset_dir(parts[1]), safe_name(parts[2]))
+                full = lib_file(parts[1], parts[2])
             except Exception:
                 return self.send_error(HTTPStatus.NOT_FOUND)
-            if not os.path.isfile(full):
+            if not full:
                 return self.send_error(HTTPStatus.NOT_FOUND)
             return self.send_file(full, cache="no-cache")
         if not State.gta_path:
@@ -3585,10 +5621,12 @@ class Handler(SimpleHTTPRequestHandler):
                     }
                     mode = "mp"
                     mod_id = ""
+                    example = False
                     try:
                         with open(full, "r", encoding="utf-8", errors="replace") as pf:
                             pdata = json.load(pf)
                             if isinstance(pdata, dict):
+                                example = pdata.get("example") in EXAMPLE_IDS.values()
                                 mode = "sp" if pdata.get("mode") == "sp" else "mp"
                                 mod_id = sp_clean_id(pdata.get("modId"))
                                 counts["objects"] = len(pdata.get("objects") or [])
@@ -3609,17 +5647,18 @@ class Handler(SimpleHTTPRequestHandler):
                         "size": os.path.getsize(full),
                         "mode": mode,
                         "modId": mod_id,
+                        "example": example,
                         "counts": counts
                     })
             items.sort(key=lambda i: -i["modified"])
-        self.send_json({"projects": items, "folder": pdir})
+        self.send_json({"projects": items, "folder": pdir, "example": example_index().get(self.project_mode()) or {}})
 
     def get_project(self, name):
         migrate_projects()
         full = os.path.join(projects_dir(self.project_mode()), safe_name(name) + ".json")
         if not os.path.isfile(full):
             return self.send_json({"error": "Projeto não encontrado"}, 404)
-        self.send_file(full)
+        self.send_file(full, headers={"X-Rev": project_rev(full)})
 
     def put_project(self, name):
         body = self.read_body()
@@ -3630,8 +5669,20 @@ class Handler(SimpleHTTPRequestHandler):
         pdir = projects_dir(self.project_mode())
         os.makedirs(pdir, exist_ok=True)
         full = os.path.join(pdir, safe_name(name) + ".json")
-        tmp = full + ".tmp"
+        tmp, ask = full + ".tmp", lambda k: parse_qs(urlparse(self.path).query).get(k, [""])[0]
         try:
+            if ask("bin"):  # what the editor had and is being left for what is in the file: to the Recycle Bin
+                left = next(p for p in ("%s (editor%s).json" % (full[:-5], n) for n in [""] + list(range(2, 1000))) if not os.path.exists(p))
+                with open(left, "wb") as f:
+                    f.write(body)
+                recycle(left)
+                return self.send_json({"ok": True})
+            if ask("rev") and not ask("force"):
+                state = project_file_state(self.project_mode(), name, ask("rev"), saving=True)
+                if state["state"] != "same":
+                    return self.send_json({"ok": False, **state}, 409)
+            if ask("force") and os.path.isfile(full) and project_rev(full) != ask("rev"):
+                recycle(full)  # it was changed outside the editor
             with State.lock:
                 with open(tmp, "wb") as f:
                     f.write(body)
@@ -3639,7 +5690,7 @@ class Handler(SimpleHTTPRequestHandler):
                 replace_retry(tmp, full)
         except OSError as err:
             return self.send_json({"ok": False, "error": str(err)}, 500)
-        self.send_json({"ok": True, "path": full})
+        self.send_json({"ok": True, "path": full, "rev": hashlib.sha256(body).hexdigest()[:20]})
 
 
 class StudioServer(ThreadingHTTPServer):
@@ -4068,7 +6119,15 @@ def main():
     ap.add_argument("--browser", "--navegador", dest="navegador", action="store_true", help="opens in the browser instead of the own window (--navegador is the old name)")
     args = ap.parse_args()
 
+    close_orphan_test_server()
+    try:
+        lib_migrate()
+    except Exception as err:  # it never keeps the editor from opening; tried again at the next start
+        print("Models: the migration stopped: %r" % err)
+    update_examples()
     cfg = load_config()
+    if cfg.get("gta_confirmed") and not cfg.get("seen_version"):
+        State.seen_before = "?"
     inside_path = is_editor_inside_gta()
     if inside_path:
         State.gta_path = inside_path
@@ -4087,6 +6146,7 @@ def main():
 
     port = args.port or cfg.get("port") or 8777
     httpd = make_server(port)
+    State.httpd = httpd
     # The animation previews most people open first are downloaded quietly in the background (a few seconds after the start)
     threading.Timer(6.0, lambda: AnimCacheManager.prefetch([tuple(x.split('/', 1)) for x in _ANIM_STARTER if '/' in x])).start()
     url = "http://127.0.0.1:%d/" % httpd.server_address[1]

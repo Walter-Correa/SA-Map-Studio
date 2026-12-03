@@ -15,6 +15,9 @@ import { createSpawnNode } from '../world/spawn.js';
 import { roadSnap, warmRoad, isRoadSnappable } from './roadSnap.js';
 import { isRoadModel } from '../world/roadPieces.js';
 import { gatePose } from './gates.js';
+import { newGroupId } from './project.js';
+import { writingGhost } from '../world/models.js';
+import { isWritingObject } from '../world/categories.js';
 
 const GIZMO_MIN_DIST = 2.5, GIZMO_MIN_SIZE = 0.45, GIZMO_FULL_DIST = 7;     // the manipulator that follows the camera: nearest to the camera (m) and smallest (the fraction of its size)
 const D2R = Math.PI / 180, R2D = 180 / Math.PI;
@@ -25,6 +28,8 @@ export function eulerFromItem(o, kind) {
     : new THREE.Euler((o.rx || 0) * D2R, (o.ry || 0) * D2R, (o.rz || 0) * D2R, 'ZXY');
 }
 
+const attachQuat = (a) => new THREE.Quaternion().setFromEuler(new THREE.Euler((a.rx || 0) * D2R, (a.ry || 0) * D2R, (a.rz || 0) * D2R, 'ZXY'));
+const sameTurn = (a, b) => a.angleTo(b) < 8e-6;              // (the angles are kept with 4 decimals)
 export function quatOfItem(o, kind = 'objects') {
   return new THREE.Quaternion().setFromEuler(eulerFromItem(o, kind));
 }
@@ -47,7 +52,13 @@ function disposeNode(node) {
 }
 
 const round = (v, d = 4) => Math.round(v * 10 ** d) / 10 ** d;
-const normDeg = (a) => { let v = ((a % 360) + 360) % 360; if (v > 359.99995) v = 0; return round(v, 4); };
+// Angles keep their sign (-30 stays -30) and go up to 360 either way. An angle worked out again from a turn (gizmo,
+// surface, road) takes the value nearest to the one the item had, so a negative angle does not jump to its positive twin
+const keepDeg = (a) => { let v = +a || 0; if (Math.abs(v) > 360.00005) v %= 360; v = round(v, 4); return v === 0 ? 0 : v; };
+const normDeg = (a, prev) => {
+  if (Number.isFinite(prev)) return keepDeg(prev + 180 - ((((180 - (a - prev)) % 360) + 360) % 360));
+  let v = ((a % 360) + 360) % 360; if (v > 359.99995) v = 0; return round(v, 4);
+};
 
 export const TRANSFORM_SPEED = { min: 0.001, max: 10.0, def: 1.0 };
 export function clampTransformSpeed(v) {
@@ -73,6 +84,7 @@ export class Editor extends EventTarget {
     this.root.name = 'projeto';
     viewport.scene.add(this.root);
     this.nodes = new Map();          // uid -> Object3D
+    this.writingNodes = new Set();   // uids of clean writing planes, drawn see-through blue while not selected
     this.selection = [];             // project uids
     this.worldSelection = [];        // selected map instances
     this.mode = 'translate';
@@ -246,10 +258,12 @@ export class Editor extends EventTarget {
 
   beginArrowRotation() {
     const items = this.selectedItems();
+    this.holdTurningPoint(true);
     return items.map(s => ({ proj: this.findProjectOf(s.uid), snap: this.findProjectOf(s.uid).snapshot(s.uid) }));
   }
 
   finishArrowRotation(before) {
+    this.holdTurningPoint(false);
     const byProject = new Map();
     for (const b of before) {
       if (!byProject.has(b.proj)) byProject.set(b.proj, []);
@@ -279,6 +293,8 @@ export class Editor extends EventTarget {
     const c = new THREE.Vector3();
     for (const s of items) { const n = this.nodes.get(s.uid); c.add(n ? n.position : new THREE.Vector3(s.item.x, s.item.y, s.item.z)); }
     c.divideScalar(items.length);
+    const chosenPivot = this.turningPoint(items);       // the turning point chosen in the bar (centre, base or a picked point)
+    if (chosenPivot) c.copy(chosenPivot);
     const v = new THREE.Vector3(axis === 'x' ? 1 : 0, axis === 'y' ? 1 : 0, axis === 'z' ? 1 : 0);
     if (this.space === 'local' && items.length === 1) {
       const n = this.nodes.get(items[0].uid);
@@ -295,9 +311,12 @@ export class Editor extends EventTarget {
       node.updateMatrixWorld(true);
       s.item.x = round(node.position.x); s.item.y = round(node.position.y); s.item.z = round(node.position.z);
       const e = new THREE.Euler().setFromQuaternion(node.quaternion, 'ZXY');
-      if (yawOnly(s.kind)) s.item.rz = normDeg(e.z * R2D);
-      else { s.item.rx = normDeg(e.x * R2D); s.item.ry = normDeg(e.y * R2D); s.item.rz = normDeg(e.z * R2D); }
+      if (yawOnly(s.kind)) s.item.rz = normDeg(e.z * R2D, s.item.rz);
+      else { s.item.rx = normDeg(e.x * R2D, s.item.rx); s.item.ry = normDeg(e.y * R2D, s.item.ry); s.item.rz = normDeg(e.z * R2D, s.item.rz); }
     }
+    // an attached item keeps the new turn (its offsets are found again; else they put it back) and what is attached follows
+    for (const s of items) if (s.item.attach?.to) this.attachFromItem(s.item);
+    this.updateAttachedChildren();
     this.attachGizmo();
     this.refreshSelectionBoxes();
     this.emit('live');
@@ -538,6 +557,7 @@ export class Editor extends EventTarget {
     const fill = () => {
       const m = this.models.instantiate(modelId);
       node.clear();
+      delete node.userData.box;                                // measured again: it may be from before the model came, or from the old one
       if (m) {
         node.add(m);
         if (kind === 'vehicles') {
@@ -547,6 +567,11 @@ export class Editor extends EventTarget {
         } else if (o.materials && o.materials.length) {
           this.models.applyMaterials(m, o.materials).then(() => this.updateSlotHighlight());
         }
+        // a writing plane with nothing on it yet: see-through blue, so it can be seen and clicked
+        if (kind === 'objects' && isWritingObject(modelId) && !(o.materials && o.materials.length)) {
+          this.writingNodes.add(o.uid);
+          writingGhost(m, !this.selection.includes(o.uid));
+        } else this.writingNodes.delete(o.uid);
       } else {
         if (kind === 'pickups') {
           const fallback = createPickupFallbackMesh(modelId);
@@ -949,6 +974,14 @@ export class Editor extends EventTarget {
     this.emit('selection');
   }
 
+  // The uids selected together with this one: every member of its group (alone = true, or no group: only it)
+  groupOf(uid, alone = false) {
+    const p = this.findProjectOf(uid);
+    const g = p?.find(uid)?.group?.id;
+    if (!g || alone) return [uid];
+    return p.objects.filter(o => o.group?.id === g).map(o => o.uid);
+  }
+
   selectedItems() { return this.selection.map(u => { const p = this.findProjectOf(u); return { uid: u, kind: p.kindOf(u), item: p.find(u), project: p }; }).filter(s => s.item); }
 
   kindOf(uid) {
@@ -968,7 +1001,7 @@ export class Editor extends EventTarget {
     if (items.length === 1) {
       const node = this.nodes.get(items[0].uid);
       if (node) {
-        this.pivot.position.copy(node.position);
+        this.pivot.position.copy(effectCenter(node) || node.position);   // an emitter is moved and turned by its effect, not by its origin under it
         this.pivot.quaternion.copy(node.quaternion);
       } else {
         this.pivot.position.set(items[0].item.x, items[0].item.y, items[0].item.z);
@@ -985,6 +1018,9 @@ export class Editor extends EventTarget {
       this.pivot.position.copy(c);
       this.pivot.rotation.set(0, 0, 0, 'ZXY');
     }
+    // The turning point chosen in the editing tools (the middle or the base of the selection, or a picked point)
+    const chosenPivot = this.turningPoint(items);
+    if (chosenPivot) this.pivot.position.copy(chosenPivot);
 
     this.pivot.updateMatrixWorld(true);
     this._gizmoHome = this.pivot.position.clone();      // the true center of the selection (the rotation turns around it even when the manipulator follows the camera)
@@ -1021,6 +1057,7 @@ export class Editor extends EventTarget {
       this.transformSpeed.rotate = clampTransformSpeed(speeds.rotate);
       if (this.tc) this.tc.rotationSpeed = this.transformSpeed.rotate;
     }
+    if (this.tc) this.applySnap();
   }
   selectAll(focus = false) {
     this.syncAll();
@@ -1056,14 +1093,26 @@ export class Editor extends EventTarget {
       p.updateItems('Resetar rotação', pItems.map(s => s.uid), (o) => {
         if ('rx' in o) { o.rx = 0; o.ry = 0; o.rz = 0; }
         else if ('rz' in o) { o.rz = 0; }
+        if (o.attach?.to) this.attachFromItem(o);
       });
     }
     this.attachGizmo();
     this.refreshSelectionBoxes();
   }
+  // With the speed below 1 the step of the grid gets smaller with it: with the whole step the mouse had to go a long way before the item started to move
   applySnap() {
-    this.tc.setTranslationSnap(this.snap.enabled ? this.snap.move : null);
-    this.tc.setRotationSnap(this.snap.enabled ? this.snap.rotate * D2R : null);
+    const { move = 1, rotate = 1 } = this.transformSpeed || {};
+    this.tc.setTranslationSnap(this.snap.enabled ? this.snap.move * Math.min(1, move) : null);
+    this.tc.setRotationSnap(this.snap.enabled ? this.snap.rotate * Math.min(1, rotate) * D2R : null);
+  }
+
+  // The items tied to this one by an attachment (what it is attached to, what is attached to it and the others on the same parent): they go together, so
+  // it never snaps to them
+  attachedFamily(uid) {
+    const to = this.findProjectOf(uid)?.find(uid)?.attach?.to || uid;
+    const out = new Set([this.nodes.get(to), ...(this.attachedMap().get(to) || []), ...(this.attachedMap().get(uid) || [])]);
+    out.delete(undefined);
+    return out;
   }
 
   // The place where a piece of the category "Pistas, rampas e estradas" joins the nearest one (see roadSnap.js), or null
@@ -1084,8 +1133,10 @@ export class Editor extends EventTarget {
   followCameraGizmo(snap = false) {
     if (this.dragging || this.externalGizmo) return;
     const items = this.selection.length && !this.placing && this.gizmo.visible && this.tc.object === this.pivot ? this.selectedItems() : [];
-    // pickups are left out: the gizmo stays at the middle of the selection
-    if (!this.gizmoToCamera || !items.length || items.some(s => s.kind === 'pickups') || (this.mode !== 'translate' && this.mode !== 'rotate')) {
+    // pickups are left out: the gizmo stays at the middle of the selection. To rotate around a chosen turning point
+    // (centre, base or a picked point), the gizmo stays on that point, so its rings show what the selection turns around
+    const onPivot = this.mode === 'rotate' && items.length && this.pivotOverride?.(items);
+    if (!this.gizmoToCamera || !items.length || onPivot || items.some(s => s.kind === 'pickups') || (this.mode !== 'translate' && this.mode !== 'rotate')) {
       if (this._camShifted) { this._camShifted = false; this._gizmoSize = 0.9; this.tc.setSize(0.9); this.attachGizmo(); }
       return;
     }
@@ -1173,8 +1224,8 @@ export class Editor extends EventTarget {
         if (item) {
           item.x = round(node.position.x); item.y = round(node.position.y); item.z = round(node.position.z);
           const e = new THREE.Euler().setFromQuaternion(node.quaternion, 'ZXY');
-          if (kind === 'vehicles' || kind === 'actors' || kind === 'labels' || kind === 'pickups' || kind === 'checkpoints' || kind === 'mapIcons' || kind === 'spawns') item.rz = normDeg(e.z * R2D);
-          else { item.rx = normDeg(e.x * R2D); item.ry = normDeg(e.y * R2D); item.rz = normDeg(e.z * R2D); }
+          if (kind === 'vehicles' || kind === 'actors' || kind === 'labels' || kind === 'pickups' || kind === 'checkpoints' || kind === 'mapIcons' || kind === 'spawns') item.rz = normDeg(e.z * R2D, item.rz);
+          else { item.rx = normDeg(e.x * R2D, item.rx); item.ry = normDeg(e.y * R2D, item.ry); item.rz = normDeg(e.z * R2D, item.rz); }
         }
       }
     } else {
@@ -1199,7 +1250,7 @@ export class Editor extends EventTarget {
             node.position.copy(roadHit.pos);
             node.quaternion.copy(roadHit.quat);
             node.updateMatrixWorld(true);
-            if (it) { it.rx = normDeg(roadHit.rot[0]); it.ry = normDeg(roadHit.rot[1]); it.rz = normDeg(roadHit.rot[2]); }
+            if (it) { it.rx = normDeg(roadHit.rot[0], it.rx); it.ry = normDeg(roadHit.rot[1], it.ry); it.rz = normDeg(roadHit.rot[2], it.rz); }
             start.roaded = true;
           } else if (start.roaded && it) {
             it.rx = start.rot[0]; it.ry = start.rot[1]; it.rz = start.rot[2];                      // let go: the rotation it had
@@ -1211,7 +1262,8 @@ export class Editor extends EventTarget {
         if (!roadHit && this.mode === 'translate' && this.snap.magnetic && this.selection.length === 1) {
           const itemAttached = this.findProjectOf(uid)?.find(uid);
           if (!itemAttached?.attach || !itemAttached.attach.to) {
-            const candidates = [...this.nodes.values()].filter(n => n !== node);
+            const family = this.attachedFamily(uid);
+            const candidates = [...this.nodes.values()].filter(n => n !== node && !family.has(n));
             const snapDelta = findMagneticSnap(node, candidates, this.snap.magDist || 0.8);
             if (snapDelta) {
               node.position.add(snapDelta);
@@ -1231,23 +1283,12 @@ export class Editor extends EventTarget {
     for (const u of this.selection) {
       const p = this.findProjectOf(u);
       const it = p?.find(u);
-      if (it && it.attach && it.attach.to) {
-        const rel = this.calculateRelativeAttachOffset(it.uid, it.attach.to);
-        if (rel) {
-          it.attach.ox = rel.ox;
-          it.attach.oy = rel.oy;
-          it.attach.oz = rel.oz;
-          if (it.attach.type === 'vehicle' || it.attach.syncRot !== 0) {
-            it.attach.rx = rel.rx;
-            it.attach.ry = rel.ry;
-            it.attach.rz = rel.rz;
-          }
-        }
-      }
+      if (it && it.attach && it.attach.to) this.attachFromItem(it);
     }
 
     this.updateAttachedChildren();
-    this.refreshSelectionBoxes();
+    this.refreshSelectionBoxes(true);
+    this.vp.requestRender();
     if (this.selection.some(u => this.kindOf(u) === 'checkpoints')) {
       this.refreshCheckpointsChain();
     }
@@ -1297,6 +1338,8 @@ export class Editor extends EventTarget {
     const c = new THREE.Vector3();
     for (const s of items) c.add(new THREE.Vector3(s.item.x, s.item.y, s.item.z));
     c.divideScalar(items.length);
+    const chosenPivot = this.turningPoint(items);
+    if (chosenPivot) c.copy(chosenPivot);
 
     const deltaEuler = new THREE.Euler(rxDeg * D2R, ryDeg * D2R, rzDeg * D2R, 'ZXY');
     const Q = new THREE.Quaternion().setFromEuler(deltaEuler);
@@ -1312,13 +1355,57 @@ export class Editor extends EventTarget {
 
       s.item.x = round(node.position.x); s.item.y = round(node.position.y); s.item.z = round(node.position.z);
       const e = new THREE.Euler().setFromQuaternion(node.quaternion, 'ZXY');
-      if (s.kind === 'vehicles' || s.kind === 'actors' || s.kind === 'labels' || s.kind === 'pickups' || s.kind === 'checkpoints' || s.kind === 'mapIcons' || s.kind === 'spawns') s.item.rz = normDeg(e.z * R2D);
-      else { s.item.rx = normDeg(e.x * R2D); s.item.ry = normDeg(e.y * R2D); s.item.rz = normDeg(e.z * R2D); }
+      if (s.kind === 'vehicles' || s.kind === 'actors' || s.kind === 'labels' || s.kind === 'pickups' || s.kind === 'checkpoints' || s.kind === 'mapIcons' || s.kind === 'spawns') s.item.rz = normDeg(e.z * R2D, s.item.rz);
+      else { s.item.rx = normDeg(e.x * R2D, s.item.rx); s.item.ry = normDeg(e.y * R2D, s.item.ry); s.item.rz = normDeg(e.z * R2D, s.item.rz); }
     }
+    for (const s of items) if (s.item.attach?.to) this.attachFromItem(s.item);
+    this.updateAttachedChildren();
     this.attachGizmo();
     this.refreshSelectionBoxes();
     this.recordSnaps(`Girar ${items.length} itens`, before);
     this.emit('change');
+  }
+
+  // The turning point chosen in the editing tools for these items (the middle or the base of their box, or a picked
+  // point), or null for the usual one. While a point is held (an arrow or a field being dragged), that same point is
+  // kept, so it does not wander as the selection turns (the base of a box changes when it tilts)
+  turningPoint(items = this.selectedItems()) {
+    if (this._heldTurningPoint) return this._heldTurningPoint.clone();
+    return this.pivotOverride?.(items) || null;
+  }
+
+  holdTurningPoint(on) {
+    this._heldTurningPoint = null;
+    if (on) this._heldTurningPoint = this.pivotOverride?.(this.selectedItems()) || null;
+  }
+
+  // Gives an item new angles (rot: any of rx, ry, rz in degrees; vehicles, NPCs and the like only take rz). With a
+  // turning point the item turns around it, so its place moves too; without one it turns where it is. Only the values
+  // change: the caller records the undo step and updates the 3D
+  turnItemTo(o, kind, rot, pivot = null) {
+    const before = quatOfItem(o, kind);
+    const yawOnly = ['vehicles', 'actors', 'labels', 'pickups', 'checkpoints', 'mapIcons', 'spawns'].includes(kind);
+    for (const k of ['rx', 'ry', 'rz']) if (rot[k] !== undefined && (k === 'rz' || !yawOnly)) o[k] = keepDeg(rot[k]);
+    if (o.attach?.to) this.attachFromItem(o);
+    if (!pivot || o.attach?.to || !Number.isFinite(o.x)) return;
+    const Q = quatOfItem(o, kind).multiply(before.invert());
+    const p = new THREE.Vector3(o.x, o.y, o.z).sub(pivot).applyQuaternion(Q).add(pivot);
+    o.x = round(p.x); o.y = round(p.y); o.z = round(p.z);
+  }
+
+  // An attached item got a new place or new angles in the world: the offsets from what it is attached to are found again from them
+  attachFromItem(o) {
+    const parent = this.nodes.get(o.attach?.to);
+    if (!parent || !Number.isFinite(o.x)) return;
+    const a = o.attach;
+    const inv = parent.quaternion.clone().invert();
+    const pos = new THREE.Vector3(o.x, o.y, o.z).sub(parent.position).applyQuaternion(inv);
+    a.ox = round(pos.x); a.oy = round(pos.y); a.oz = round(pos.z);
+    const q = quatOfItem(o);
+    if (a.type === 'vehicle' || a.syncRot !== 0) q.premultiply(inv);                      // (without SyncRotation the angles do not follow the parent)
+    if (sameTurn(q, attachQuat(a))) return;
+    const e = new THREE.Euler().setFromQuaternion(q, 'ZXY');
+    a.rx = normDeg(e.x * R2D, a.rx); a.ry = normDeg(e.y * R2D, a.ry); a.rz = normDeg(e.z * R2D, a.rz);
   }
 
   // Object attachment (AttachObjectToObject / AttachObjectToVehicle)
@@ -1334,8 +1421,7 @@ export class Editor extends EventTarget {
         const childNode = this.nodes.get(obj.uid);
         if (!parentNode || !childNode) continue;
         const offsetPos = new THREE.Vector3(obj.attach.ox || 0, obj.attach.oy || 0, obj.attach.oz || 0);
-        const offsetRot = new THREE.Euler((obj.attach.rx || 0) * D2R, (obj.attach.ry || 0) * D2R, (obj.attach.rz || 0) * D2R, 'ZXY');
-        const offsetQuat = new THREE.Quaternion().setFromEuler(offsetRot);
+        const offsetQuat = attachQuat(obj.attach);
 
         const childWorldPos = offsetPos.clone().applyQuaternion(parentNode.quaternion).add(parentNode.position);
         childNode.position.copy(childWorldPos);
@@ -1348,8 +1434,9 @@ export class Editor extends EventTarget {
         obj.x = round(childNode.position.x);
         obj.y = round(childNode.position.y);
         obj.z = round(childNode.position.z);
+        if (sameTurn(childNode.quaternion, quatOfItem(obj))) continue;                    // the same angle written in another way: what the user sees in the fields stays
         const e = new THREE.Euler().setFromQuaternion(childNode.quaternion, 'ZXY');
-        obj.rx = normDeg(e.x * R2D); obj.ry = normDeg(e.y * R2D); obj.rz = normDeg(e.z * R2D);
+        obj.rx = normDeg(e.x * R2D, obj.rx); obj.ry = normDeg(e.y * R2D, obj.ry); obj.rz = normDeg(e.z * R2D, obj.rz);
       }
     }
   }
@@ -1525,7 +1612,18 @@ export class Editor extends EventTarget {
     return m;
   }
 
-  refreshSelectionBoxes() {
+  // moved: the selected items only changed place, so their red highlight (which goes with them) stays and only the boxes are drawn again
+  refreshSelectionBoxes(moved = false) {
+    if (moved && this.selOverlays?.length) {
+      if (!this.showSelectionBox) return;
+      for (const h of this.selBoxes.children) if (h.userData.of) h.box.setFromObject(h.userData.of);
+      return;
+    }
+    // a selected writing plane loses its blue, so the selection shows as on the other objects
+    for (const uid of this.writingNodes) {
+      const n = this.nodes.get(uid);
+      if (n) writingGhost(n, !this.selection.includes(uid)); else this.writingNodes.delete(uid);
+    }
     this.selBoxes.clear();
     for (const ov of this.selOverlays || []) {
       ov.parent?.remove(ov);
@@ -1552,6 +1650,7 @@ export class Editor extends EventTarget {
         if (!box.isEmpty()) {
           const h = new THREE.Box3Helper(box, color);
           h.userData.noPick = true;
+          h.userData.of = obj;
           this.selBoxes.add(h);
         }
       }
@@ -1590,6 +1689,7 @@ export class Editor extends EventTarget {
     const dom = this.vp.renderer.domElement;
     let down = null;
     let directDrag = null;
+    let lasso = null;                // free-hand selection loop: a left drag that starts outside the project items (lassoHook, ui/editTools.js)
 
     dom.addEventListener('pointerdown', (e) => {
       if (e.button === 2 && this.placing) {
@@ -1613,12 +1713,17 @@ export class Editor extends EventTarget {
               startX: e.clientX,
               startY: e.clientY,
               ndc: this.vp.ndc(e),
-              select: this.selection.includes(hitUid) ? null : { uid: hitUid, add: e.shiftKey || e.ctrlKey },
+              select: this.selection.includes(hitUid) ? null : { uid: hitUid, add: e.shiftKey || e.ctrlKey, alone: e.altKey },
               active: false
             };
             if (!directDrag.select && !this.prepareDirectDrag(directDrag)) directDrag = null;
             if (directDrag) { this.directDragging = true; this.tc.enabled = false; this.tc.axis = null; this.setGizmoButtonPassive(true); }
           }
+        }
+        lasso = null;
+        if (!directDrag && this.lassoHook && !this.tc.dragging && !this.placing && !this.clickHook && this.mode !== 'texture' && !this.gizmoUnderPointer(e)) {
+          const hit = this.vp.raycast(this.vp.ndc(e), this.pickTargets());
+          if (!hit?.object?.userData?.uid) lasso = { x: e.clientX, y: e.clientY, active: false };
         }
       }
     }, true);
@@ -1633,10 +1738,14 @@ export class Editor extends EventTarget {
     dom.addEventListener('pointermove', (e) => {
       this.lastPointer = e;
       if (this.placing) this.updateGhost(e);
+      if (lasso && (e.buttons & 1)) {
+        if (!lasso.active && Math.hypot(e.clientX - lasso.x, e.clientY - lasso.y) > 6) { lasso.active = true; this.lassoHook.begin(lasso.x, lasso.y); }
+        if (lasso.active) { this.lassoHook.move(e); return; }
+      } else if (lasso?.active) { this.lassoHook.cancel(); lasso = null; }
       if (directDrag) {
         const dist = Math.hypot(e.clientX - directDrag.startX, e.clientY - directDrag.startY);
         if (dist > 4 && directDrag.select) {
-          this.select([directDrag.select.uid], directDrag.select.add);
+          this.select(this.groupOf(directDrag.select.uid, directDrag.select.alone), directDrag.select.add);
           directDrag.select = null;
           if (!this.prepareDirectDrag(directDrag)) { directDrag = null; return; }
         }
@@ -1672,7 +1781,7 @@ export class Editor extends EventTarget {
                     if (hit) {
                       node.position.copy(hit.pos); node.quaternion.copy(hit.quat); node.updateMatrixWorld(true);
                       curItem.x = round(hit.pos.x); curItem.y = round(hit.pos.y); curItem.z = round(hit.pos.z);
-                      curItem.rx = normDeg(hit.rot[0]); curItem.ry = normDeg(hit.rot[1]); curItem.rz = normDeg(hit.rot[2]);
+                      curItem.rx = normDeg(hit.rot[0], curItem.rx); curItem.ry = normDeg(hit.rot[1], curItem.ry); curItem.rz = normDeg(hit.rot[2], curItem.rz);
                       directDrag.roaded = true;
                     } else if (directDrag.roaded) {
                       [curItem.rx, curItem.ry, curItem.rz] = directDrag.rot0;                      // let go: the rotation it had
@@ -1684,8 +1793,10 @@ export class Editor extends EventTarget {
                 }
               }
             }
-            this.refreshSelectionBoxes();
+            for (const it of directDrag.itemStarts) { const o = this.findProjectOf(it.uid)?.find(it.uid); if (o?.attach?.to) this.attachFromItem(o); }
             this.updateAttachedChildren();
+            this.refreshSelectionBoxes(true);
+            this.vp.requestRender();
             if (directDrag.itemStarts.some(it => this.kindOf(it.uid) === 'checkpoints')) {
               this.refreshCheckpointsChain();
             }
@@ -1705,7 +1816,7 @@ export class Editor extends EventTarget {
       this.setGizmoButtonPassive(false);
     };
     window.addEventListener('pointerup', releaseGizmo);
-    window.addEventListener('pointercancel', () => { directDrag = null; releaseGizmo(); });
+    window.addEventListener('pointercancel', () => { directDrag = null; releaseGizmo(); if (lasso?.active) this.lassoHook.cancel(); lasso = null; });
 
     dom.addEventListener('pointerup', (e) => {
       releaseGizmo();
@@ -1732,6 +1843,11 @@ export class Editor extends EventTarget {
           this.emit('change');
           return;
         }
+      }
+      if (e.button === 0 && lasso) {
+        const wasLasso = lasso.active;
+        lasso = null;
+        if (wasLasso) { down = null; this.lassoHook.end(e); return; }
       }
       if (e.button !== 0 || !down) return;
       const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y) > 4;
@@ -1803,7 +1919,7 @@ export class Editor extends EventTarget {
         this.emit('notice', { text: `Projeto "${p.name}" está em modo Não editável (somente leitura).` });
         return;
       }
-      this.select([uid], e.shiftKey || e.ctrlKey);
+      this.select(this.groupOf(uid, e.altKey), e.shiftKey || e.ctrlKey);
       return;
     }
     const inst = hit.object.userData.instance;
@@ -1866,6 +1982,8 @@ export class Editor extends EventTarget {
     this.cancelPlacing();
     const def = this.gd.models.get(model);
     if (!def) return;
+    // the new piece is the selection from now on: what was selected lets go of it
+    if (this.selection.length || this.worldSelection.length) this.clearSelection();
     const ghost = new THREE.Group();
     ghost.rotation.order = 'ZXY';
     ghost.userData.noPick = true;
@@ -1878,6 +1996,23 @@ export class Editor extends EventTarget {
       if (m) {
         ghost.add(m);
         const box = m.userData.box || this.models.ready.get(model)?.userData.box;
+        // it shows the red of a selected item while it follows the pointer; the gizmo comes when it is put down
+        const meshes = [];
+        m.traverse(mesh => { if (mesh.isMesh && mesh.geometry && !mesh.userData.selOverlay && !mesh.userData.slotOverlay) meshes.push(mesh); });
+        for (const mesh of meshes) {
+          const ov = new THREE.Mesh(mesh.geometry, this.selOverlayMat);
+          ov.userData.noPick = true;
+          ov.userData.selOverlay = true;
+          ov.raycast = () => {};
+          ov.renderOrder = 1000;
+          mesh.add(ov);
+        }
+        if (this.showSelectionBox && box && !box.isEmpty()) {
+          const h = new THREE.Box3Helper(box.clone(), 0xff5555);
+          h.userData.noPick = true;
+          h.raycast = () => {};
+          ghost.add(h);
+        }
         if (options?.kind === 'pickups') {
           this.placing.offsetZ = 0.98;
         } else if (def?.type === 'peds') {
@@ -1940,7 +2075,7 @@ export class Editor extends EventTarget {
     }
   }
 
-  rotateGhost(step) { if (this.placing) { this.placing.rz = normDeg(this.placing.rz + step); if (this.lastPointer) this.updateGhost(this.lastPointer); } }
+  rotateGhost(step) { if (this.placing) { this.placing.rz = keepDeg(this.placing.rz + step); if (this.lastPointer) this.updateGhost(this.lastPointer); } }
 
   confirmPlace(keep) {
     const pl = this.placing;
@@ -1987,9 +2122,14 @@ export class Editor extends EventTarget {
       byProject.get(p).push(s);
     }
     const createdUids = [];
+    const groupIds = new Map();                    // the copies of a group form a new group
     for (const [p, pItems] of byProject.entries()) {
       const data = pItems.map(s => {
         const itemCopy = JSON.parse(JSON.stringify(s.item));
+        if (itemCopy.group?.id) {
+          if (!groupIds.has(itemCopy.group.id)) groupIds.set(itemCopy.group.id, newGroupId());
+          itemCopy.group.id = groupIds.get(itemCopy.group.id);
+        }
         delete itemCopy.uid;
         delete itemCopy.origin; // a copy is a new object, not the game's one
         delete itemCopy.preComment;
@@ -2122,7 +2262,7 @@ export class Editor extends EventTarget {
     const items = this.selectedItems();
     if (!items.length) return;
     // several objects turn together, around the middle of the set (each one turning in its own place would break the map)
-    if (items.length > 1) { this.rotateSelectionTogether(axis === 'x' ? deg : 0, axis === 'y' ? deg : 0, axis === 'z' ? deg : 0); return; }
+    if (items.length > 1 || this.turningPoint(items)) { this.rotateSelectionTogether(axis === 'x' ? deg : 0, axis === 'y' ? deg : 0, axis === 'z' ? deg : 0); return; }
     const byProject = new Map();
     for (const s of items) {
       const p = this.findProjectOf(s.uid);
@@ -2131,8 +2271,9 @@ export class Editor extends EventTarget {
     }
     for (const [p, pItems] of byProject.entries()) {
       p.updateItems('Girar', pItems.map(s => s.uid), (o) => {
-        if ('rx' in o) o['r' + axis] = normDeg((o['r' + axis] || 0) + deg);
-        else if (axis === 'z') o.rz = normDeg(o.rz + deg);
+        if ('rx' in o) o['r' + axis] = keepDeg((o['r' + axis] || 0) + deg);
+        else if (axis === 'z') o.rz = keepDeg(o.rz + deg);
+        if (o.attach?.to) this.attachFromItem(o);                // (else the attachment puts it back as it was)
       });
     }
   }
@@ -2154,7 +2295,7 @@ export class Editor extends EventTarget {
     for (const s of items) {
       const node = this.nodes.get(s.uid);
       if (!node) continue;
-      const box = new THREE.Box3().setFromObject(node);
+      const box = solidBox(node);
       const bottomOffset = s.item.z - box.min.z;
       let finalOffset = bottomOffset;
       if (s.kind === 'actors' || s.kind === 'pickups' || s.kind === 'labels') {
@@ -2308,6 +2449,7 @@ export class Editor extends EventTarget {
   }
 
   pickSlot(hit, e) {
+    if (this.slotHook?.(hit, e)) return;                     // the texture brush of the Textures tab takes the click
     if (!hit) { if (!e.shiftKey && !e.ctrlKey) this.setMatSel([]); return; }
     const uid = hit.object.userData.uid;
     if (!uid || this.project.kindOf(uid) !== 'objects') {
@@ -2421,7 +2563,7 @@ export class Editor extends EventTarget {
       }
       let count = 0;
       for (const [p, ids] of byProject.entries()) {
-        p.updateItems('Restaurar texturas', ids, (o) => { o.materials = []; });
+        p.updateItems('Restaurar texturas', ids, (o) => { o.materials = []; o.spare = null; });
         count += ids.length;
       }
       return count;
@@ -2461,6 +2603,7 @@ export class Editor extends EventTarget {
     if (isTyping(e)) return false;
     const k = e.key.toLowerCase();
     const ctrl = e.ctrlKey || e.metaKey;
+    if (this.keyHook?.(e, k, ctrl)) return true;            // the editing tools (tape measure, turning point) come first
     if (ctrl && k === 'a') { this.selectAll(); return true; }
     if (k === 'escape') { if (this.placing) this.cancelPlacing(); else this.clearSelection(); return true; }
     if (this.placing && (k === 'r' || k === 'x')) { this.rotateGhost(e.shiftKey ? -15 : (k === 'x' ? 90 : 15)); return true; }
@@ -2544,7 +2687,37 @@ function isDescendant(obj, ancestor) {
   return false;
 }
 
-function getLocalBox(obj) {
+// The middle of the box of a particle emitter, where its effect is (its origin is under it: 1.61 m for those of SA-MP); null for other items
+function effectCenter(node) {
+  let marker = null;
+  node.traverse(o => { if (!marker && o.userData?.isParticle) marker = o; });
+  if (!marker) return null;
+  node.updateWorldMatrix(true, true);
+  return new THREE.Box3().setFromObject(marker).getCenter(new THREE.Vector3());
+}
+
+// The box of the parts of an item that can be clicked, without what only shows it (the name of a particle effect hangs
+// under its box and a dashed line joins the box to the object's origin, so they must not touch the ground)
+function solidBox(node) {
+  node.updateWorldMatrix(true, true);
+  // an invisible model (an effect) is its marker alone: the empty mesh of its file sits at the origin, under the marker
+  let marker = null;
+  node.traverse(o => { if (!marker && o.userData?.isInvisibleMarker) marker = o; });
+  if (marker) node = marker;
+  const box = new THREE.Box3(), part = new THREE.Box3();
+  const walk = (o) => {
+    if (o.userData?.noPick || o.visible === false) return;
+    if (o.isMesh && o.geometry) {
+      if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
+      box.union(part.copy(o.geometry.boundingBox).applyMatrix4(o.matrixWorld));
+    }
+    for (const c of o.children) walk(c);
+  };
+  walk(node);
+  return box.isEmpty() ? new THREE.Box3().setFromObject(node) : box;
+}
+
+export function getLocalBox(obj) {
   let b = obj.userData?.box || obj.children?.[0]?.userData?.box;
   if (!b) {
     const box = new THREE.Box3();
@@ -2554,8 +2727,10 @@ function getLocalBox(obj) {
         box.union(c.geometry.boundingBox);
       }
     });
-    b = box.isEmpty() ? new THREE.Box3(new THREE.Vector3(-0.5, -0.5, -0.5), new THREE.Vector3(0.5, 0.5, 0.5)) : box;
-    obj.userData.box = b;
+    // with nothing drawn yet (its model is still coming) a box of 1 m is lent, but not kept: kept, it stayed around the origin
+    // after the model came (an effect showed its manipulator and the dot of its attachment under it)
+    if (box.isEmpty()) return new THREE.Box3(new THREE.Vector3(-0.5, -0.5, -0.5), new THREE.Vector3(0.5, 0.5, 0.5));
+    b = obj.userData.box = box;
   }
   return b;
 }

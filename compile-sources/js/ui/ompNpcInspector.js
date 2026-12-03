@@ -2,6 +2,7 @@
 // Inspector part of the open.mp NPCs: an actor of a Multiplayer project for open.mp can become a NPC controlled by the server
 // (see editor/ompNpc.js). SA-MP projects show the option locked: the NPC component only exists in open.mp.
 import { app, $, $$, esc, fmt, toast, modelLabel } from './common.js';
+import { tGame } from './i18n.js';
 import {
   normalizeNpc, newNpc, normalizeAction, NPC_ACTIONS, actionInfo, FIGHT_STYLES, SPECIAL_ACTIONS, WEAPON_SKILLS, WEAPON_STATES,
   isMeleeWeapon, cleanNpcName, uniqueNpcName, projectNpcs,
@@ -88,7 +89,7 @@ export function ompNpcSection(a) {
       b += note('Livre: anda pelas calçadas, ou dirige pelas ruas como motorista, passando de uma área do mapa para outra pelo meio da rua (NPC_PlayNode, do open.mp). Antes, anda ou dirige até o ponto de rua mais perto. Para ficar numa faixa e dentro de um lugar, use um raio ou uma área.');
     }
   } else if (n.mode === 'guard') {
-    b += pair(num('Alcance (m)', 'range', 1, 300, 1)) + `<div style="margin-top:6px;">${chk('Persegue o alvo', 'chase')}</div>`
+    b += pair(num('Alcance (m)', 'range', 1, 300, 1))
       + note('Ataca o jogador que entrar no alcance (com a arma ou na mão) e volta ao lugar quando ele sai ou morre.');
   } else if (n.mode === 'follow') {
     b += moveRow + pair(num('Distância do jogador a pé (m)', 'followDist', 0.5, 50, 0.5), num('Procura o jogador até (m)', 'followRange', 5, 1000, 5))
@@ -116,8 +117,18 @@ export function ompNpcSection(a) {
   let f = n.mode === 'guard' ? pair(sel('Estilo de luta', 'fightStyle', FIGHT_STYLES)) + note('A guarda sempre revida quem a ataca.')
     : pair(sel('Ao levar dano', 'onDamage', DAMAGE, true), sel('Estilo de luta', 'fightStyle', FIGHT_STYLES));
   if (fights) {
-    f += pair(sel('Como persegue', 'chaseMove', MOVES3), num('Desiste a (m, 0 = automático)', 'giveUp', 0, 1000, 5, 'Automático: a guarda desiste a 1,5 vez o alcance dela; os outros, a 60 m'))
-      + pair(num('Atualiza o destino a cada (ms)', 'chaseUpdate', 100, 5000, 50, 'NPC_MoveToPlayer: de quanto em quanto tempo ele confere onde o alvo está'));
+    const lost = fmt(n.giveUp || (n.mode === 'guard' ? n.range * 1.5 : 60), 1);
+    const live = (html) => html.replace(/ data-npc=/, ' data-rerender$&'); // the note below says its value
+    f += `<div style="margin-top:8px;">${chk('Persegue o alvo', 'chase', true)}</div>`;
+    if (n.chase) {
+      f += pair(sel('Como persegue', 'chaseMove', MOVES3), live(num('Persegue até (m, 0 = sem limite)', 'leash', 0, 1000, 5, 'Contado de onde ele estava quando a luta começou: no limite ele para, e só continua lutando se alcançar o alvo dali')))
+        + pair(live(num('Desiste com o alvo a (m, 0 = automático)', 'giveUp', 0, 1000, 5, 'Distância entre o NPC e o alvo')), num('Atualiza o destino a cada (ms)', 'chaseUpdate', 100, 5000, 50, 'NPC_MoveToPlayer: de quanto em quanto tempo ele confere onde o alvo está'))
+        + note(n.leash ? `Vai atrás do alvo até ${fmt(n.leash, 1)} m de onde a luta começou e desiste quando o alvo fica a mais de ${lost} m dele.`
+          : `Vai atrás do alvo sem limite de distância e desiste quando o alvo fica a mais de ${lost} m dele.`);
+    } else {
+      f += pair(live(num('Desiste com o alvo a (m, 0 = automático)', 'giveUp', 0, 1000, 5, 'Distância entre o NPC e o alvo')))
+        + note(`Luta sem sair do lugar e desiste quando o alvo fica a mais de ${lost} m dele.`);
+    }
     f += `<div class="insp-label" style="margin-top:8px;">Corpo a corpo</div>`
       + pair(sel('Golpes', 'meleeKind', MELEE_KINDS), num('Entre golpes (ms, -1 = da arma)', 'meleeTime', -1, 10000, 50))
       + pair(num('Alcance do golpe (m)', 'meleeReach', 0.8, 3, 0.1, 'A que distância do alvo ele para e golpeia'))
@@ -137,7 +148,13 @@ export function ompNpcSection(a) {
         num('Espera antes de voltar (s)', 'fleeWait', 0, 600, 1, 'Tempo parado depois da fuga antes de voltar ao que fazia'))
       + note('A pé ele foge pelas calçadas e, dirigindo, pelas ruas, sempre se afastando do agressor; sem calçada ou rua por perto, foge em linha reta.');
   }
-  if (fights && ['idle', 'guard'].includes(n.mode)) f += pair(sel('Volta ao lugar', 'returnMove', MOVES3));
+  // A follower goes on following, and one that walks the streets freely goes on from where it is
+  const reacts = fights || flees;
+  if (reacts && n.mode !== 'follow' && !(n.mode === 'wander' && n.wanderLimit === 'free')) {
+    f += pair(sel(n.mode === 'path' ? 'Volta ao trajeto' : n.mode === 'wander' ? 'Volta à área dele' : n.mode === 'playback' ? 'Volta à gravação' : 'Volta ao lugar', 'returnMove', MOVES3))
+      + note(drives ? 'Volta dirigindo pelas ruas, na mão certa, e continua o que fazia. Sem rua por perto, vai direto.'
+        : 'Volta pelas calçadas mais próximas; sem calçada, pela rua; sem rua, direto. Só depois de chegar volta ao ritmo normal dele.');
+  }
   // In a vehicle: to fight it gets out (and gets back in after); to flee, a driver drives away
   if (n.vehicle && n.onDamage === 'fight') f += note('No veículo, ele desce para lutar e depois volta para o veículo e segue dali.');
   else if (drives && flees) f += note('Como motorista, ele foge dirigindo e depois segue dali.');
@@ -297,12 +314,27 @@ function edit(uid, label, fn, rerender) {
 const valOf = (el) => (el.type === 'checkbox' ? el.checked : el.type === 'number' || el.type === 'range' ? parseFloat(el.value) : el.value);
 
 let pickWatch = false;
+// The editor's click hook while the clicks go to the NPC, and the one it took the place of (the tape measure, for one),
+// which comes back when the picking ends
+let pickHook = null, hookBefore = null;
 function setPick(next, rerender) {
   pick = next;
   const ed = app.editor;
   // Selecting something else leaves the mode
   if (!pickWatch && ed) { pickWatch = true; ed.on('selection', () => { if (pick && !ed.selection.includes(pick.uid)) setPick(null); }); }
-  ed.clickHook = pick ? (pt) => onMapClick(pt, rerender) : null;
+  if (pick) {
+    if (!pickHook || ed.clickHook !== pickHook) hookBefore = ed.clickHook?.npcPick ? null : ed.clickHook;
+    const hook = pickHook = (pt) => {
+      if (pick && pickHook === hook) return onMapClick(pt, rerender);
+      if (ed.clickHook === hook) ed.clickHook = null;          // left behind by a tool that came after: gives the click back
+      return false;
+    };
+    hook.npcPick = true;
+    ed.clickHook = hook;
+  } else {
+    if (ed.clickHook?.npcPick) ed.clickHook = hookBefore;
+    pickHook = hookBefore = null;
+  }
   document.body.classList.toggle('npc-picking', !!pick);
   // A bar over the map while the clicks go to the NPC: says so and leaves the mode
   let bar = document.getElementById('npcPickBar');
@@ -427,7 +459,7 @@ export function bindOmpNpc(a, rerender) {
     const p0 = a.npc.points[app.npcPoint] || a;
     edit(uid, 'Adicionar ação do NPC', (n) => {
       const p = n.points[app.npcPoint];
-      if (p) p.acts.push(normalizeAction({ t, x: p0.x, y: p0.y + 5, z: p0.z, angle: a.rz, veh: a.npc.vehicle?.uid || app.project.vehicles?.[0]?.uid || '', rec: a.npc.rec || Object.keys(app.project.recordings || {})[0] || '' }));
+      if (p) p.acts.push(normalizeAction({ t, ...(t === 'say' ? { text: tGame('Olá!') } : {}), x: p0.x, y: p0.y + 5, z: p0.z, angle: a.rz, veh: a.npc.vehicle?.uid || app.project.vehicles?.[0]?.uid || '', rec: a.npc.rec || Object.keys(app.project.recordings || {})[0] || '' }));
     }, rerender);
   };
   $$('#inspector [data-npc-ac]').forEach(el => el.addEventListener('change', () => {

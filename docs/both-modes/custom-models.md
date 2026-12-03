@@ -1,0 +1,127 @@
+# Custom models
+
+[← Documentation Hub](../README.md)
+
+Models of your own used as objects: game files, 3D models from other programs and pictures.
+
+- [Custom models window](#custom-models-window)
+- [Lists of the models](#lists-of-the-models)
+- [In Multiplayer: AddSimpleModel](#in-multiplayer-addsimplemodel)
+- [In Singleplayer: models of the mod](#in-singleplayer-models-of-the-mod)
+- [Catalog and project copies](#catalog-and-project-copies)
+
+---
+
+## Custom models window
+
+Import a model; it appears in the catalog under **Custom models** and can be placed like any object.
+
+**Path:** Top menu > Models\
+**Modes:** `MP` `SP`\
+**Since:** 4.0.0 (Singleplayer), 4.4.0 (Multiplayer)
+
+The window has three tabs: **Game files**, **3D model** and **Picture**.
+
+| Option | What it does | Default |
+|---|---|---|
+| Name | Name of the model (up to 40 characters); empty takes the name of the file | |
+| Draw distance (m) | Draw distance of a new model (minimum 20) | 300 |
+| An installed game object (name or ID) | Game files tab: Searches a model of the installed game, with previews, to copy it | |
+| Or the model as a file (.dff) | Game files tab: The DFF of the model | |
+| Textures (.txd) | Game files tab: The TXD of the model (needed in Multiplayer) | |
+| Collision (.col) | Game files tab: The collision of the model | |
+| Model and its files | 3D model tab: `.obj` with its `.mtl`, `.gltf` with its `.bin`, `.glb` and binary `.fbx`, and the pictures of the textures; a preview shows the model (drag to turn) | |
+| Up axis in the file | 3D model tab: Y (glTF, Blender) or Z (like the game) | Y |
+| Scale | 3D model tab: Scale of the model | 1 |
+| Collision | Game files and 3D model tabs: By the shape of the model, A box around it or No collision | By the shape of the model |
+| Put the picture in | Picture tab: A new model (a sign with the picture) or a model of the lists | A new model (a sign with the picture) |
+| On the model index | Picture tab: Index of the chosen model that shows the picture, or On none (only as a texture) | |
+| Picture (.png, .jpg) | Picture tab: The picture | |
+| Largest texture size | 3D model and Picture tabs: The size of the picture itself, 256, 512, 1024 or 2048 px | The size of the picture itself |
+| Texture quality | 3D model and Picture tabs: No compression (the picture as it is) or DXT compressed (smaller file) | No compression |
+| Sign width (m) | Picture tab: Width of a new sign | 2 |
+| Base model (ID) | `MP` The object shown to whoever does not load the model, which also gives it its properties on the server; typed, with the arrows or picked from the planes made for writing | 19477 |
+| Virtual world (-1: all) | `MP` Virtual world of the AddSimpleModel line | -1 |
+| Import model | Imports the model (**Import picture** or **Put the picture in the model** in the Picture tab) | |
+
+**Notes:** the last 50 changes made in this window can be undone there (its two buttons, or `Ctrl+Z` and `Ctrl+Y` while
+it is open), until the editor closes; what is changed by hand in the folders is left out, and the map has its own undo.
+Everything about its folders is in
+[The folders of the custom models](../getting-started.md#the-folders-of-the-custom-models).
+
+## Lists of the models
+
+The window lists the **Models of this project** and the **Catalog**. A click on a model opens its details.
+
+**Path:** Top menu > Models > Models of this project\
+**Path:** Top menu > Models > Catalog\
+**Modes:** `MP` `SP`
+
+| Option | What it does | Default |
+|---|---|---|
+| Open folder | Opens the folder of the project's models or of the catalog | |
+| Place on the map | Places the model as an object | |
+| Update from the catalog | The objects of this project start using the version that is in the catalog | |
+| Save in the catalog | Puts this version in the catalog, to use it in other projects (**Replace in the catalog** or **Save as another** when it is already there) | |
+| Remove | Catalog only: removes the model (its folder goes to the Windows Recycle Bin; projects and prefabs keep their own copy) | |
+| Model name | Renames the model | |
+| Change the base model | `MP` Another base model, typed, with the arrows or picked | |
+| Create a model with the shape and the indexes of the base model | `MP` Opens the Game files tab with the base object chosen, so each index can get a picture of its own | |
+| Model indexes | The picture of each index of the model (each index is the `materialindex` of SetObjectMaterial) | |
+| Pictures of the model | The pictures of the model; a picture can be deleted (and given back) | |
+
+**Notes:** a model whose folder is gone stays in the list as **Removed model**; its objects stay in the project and show
+again if the folder comes back. The pictures of the models also become textures: they show up in the Textures tab under
+**My pictures** (see [Textures tab](textures-and-materials.md#textures-tab)).
+
+## In Multiplayer: AddSimpleModel
+
+Own models for SA-MP 0.3.DL and open.mp: the game files (`.dff` and `.txd`), 3D models from other programs (`.obj` with
+`.mtl`, `.gltf`, `.glb` and binary `.fbx`) and pictures.
+
+**Path:** Top menu > Models\
+**Modes:** `MP`\
+**Since:** 4.4.0
+
+- Each model gets a negative id, from -1000 down.
+- The editor writes the DFF and the TXD itself (DXT textures with mipmaps, or not compressed), with the collision inside
+  the DFF (by the shape of the model, one box or none) and colors in the vertices so the pictures keep their brightness
+  in the game.
+- The base model is 19477 unless another object is typed or picked from the planes made for writing (actors, vehicles,
+  pickups and effects are refused) and can be changed later in the list, as can the name.
+- Installed game models are picked by name or ID with previews.
+- A picture becomes a sign of one single face (the same picture, mirrored, from behind) or goes into an imported model
+  (with a model selected in the list, the editor asks which one), at its own size or a chosen one, compressed or not and
+  keeping its transparency. Its texture goes to the Textures tab (**My pictures**) for any object and to the TextDraw
+  sprites as `mdl-<id>:<texture>`, in a category of their own.
+- The list shows how many objects of each model are on the map and all of its pictures; each picture can be put on any
+  material index of the model or deleted.
+
+**Export:** the AddSimpleModel lines with the negative ids (in `OnFilterScriptInit`, or in a `Map_X_Models()` function
+to call in `OnGameModeInit` before the map is created), and the files copied, each model in its folder, with an
+`artconfig.txt` to `exported\models` (see [Export](../multiplayer/export.md)). A model used only by a TextDraw goes too.
+The test server loads them with the artwork on; the window says that the SA-MP 0.3.DL client is needed to see them in
+the server.
+
+**Notes:** importing the Pawn code of a project (see [Import](import.md)) finds its models again.
+
+## In Singleplayer: models of the mod
+
+Import a model (game files with `.dff`, `.txd` and `.col`, a 3D model or a picture, which get a `.col` made by the
+editor); it gets a free model id and goes into the mod when an object uses it.
+
+**Path:** Top menu > Models\
+**Modes:** `SP`\
+**Since:** 4.0.0
+
+**Export:** see [The Modloader mod](../singleplayer/modloader-mod.md#what-goes-into-the-mod).
+
+## Catalog and project copies
+
+The catalog is the same in every project of both modes, and each project keeps its own copies of the models it uses.
+**Update from the catalog** makes the objects of the project use the version of the catalog, and **Save in the
+catalog** does the opposite (see [Lists of the models](#lists-of-the-models)).
+
+**Modes:** `MP` `SP`
+
+**Notes:** see [The folders of the custom models](../getting-started.md#the-folders-of-the-custom-models).

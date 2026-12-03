@@ -10,7 +10,9 @@ import {
   isText, keepsTexture, isNoneTexture, normalizeMaterial, materialCall, cssColor, parseColor,
 } from '../editor/materials.js';
 import { colorPalette, openVehicleColorPicker } from './palette.js';
-import { app, $, $$, esc, fmt, plural, store, toast, copyText, modelLabel, bindScrub, showPrompt } from './common.js';
+import { t, tGame, uiLocale } from './i18n.js';
+import { vehicleLine, EXPORT_DEFAULTS } from '../editor/pwn.js';
+import { app, $, $$, esc, fmt, plural, store, toast, copyText, modelLabel, bindScrub, showPrompt, modelSizeText } from './common.js';
 import { CAR_COLORS, carColorHex, COMPONENT_TYPES, VEHICLE_COMPONENTS, supportsPaintjob, isVehicleValidForColor, isVehicleValidForModding, isPaintjobValidForVehicle, isModValidForVehicle, getCompatiblePaintjobs } from '../world/vehicleMods.js';
 import { POPULAR_ANIMATIONS, ALL_ANIMATIONS, POPULAR_SKINS, ALL_SKINS, getSkinLabel, findSkin } from '../world/actors.js';
 import { openAnimPicker } from './animPicker.js';
@@ -21,7 +23,10 @@ import { DEFAULT_GANGZONE_COLORS, gzColorToRgba, gzColorToHexAndAlpha, hexAndAlp
 import { RACE_CHECKPOINT_TYPES } from '../world/checkpoints.js';
 import { MAP_ICONS, MAPICON_STYLES, getMapIconInfo, getMapIconUrl } from '../world/mapicons.js';
 import { openMapIconPickerModal } from './mapiconDialog.js';
+import { editToolsSection, bindEditTools } from './editTools.js';
+import { showSimilarInCatalog } from './catalog.js';
 import { makeCheckpoint } from '../editor/project.js';
+import { idOf, moveToId, backToFirst } from '../editor/idChange.js';
 
 const round = (v, d = 4) => Math.round((+v || 0) * 10 ** d) / 10 ** d;
 
@@ -111,7 +116,7 @@ export function openCreate3DTextPanel() {
   app.editor.select([]);
   creatingCheckpointDraft = null;
   creatingLabelDraft = {
-    text: 'Novo Texto 3D',
+    text: tGame('Novo Texto 3D'),
     color: 0x33CCFFFF,
     scale: 1.0,
     drawDist: 50.0,
@@ -239,7 +244,152 @@ export function renderInspector() {
 }
 
 function titleThumb(model, isActor = false) {
-  app.thumbs.request(model, (url) => { const img = $('#inspector .insp-title img'); if (img && url) { img.src = url; img.classList.remove('empty'); } });
+  const still = () => $('#inspector .insp-size')?.dataset.sizeOf === String(model);       // the picture may come after another item was selected
+  app.thumbs.request(model, (url) => { const img = $('#inspector .insp-title img'); if (img && url && still()) { if (img.getAttribute('src') !== url) img.src = url; img.classList.remove('empty'); } });
+  titleSize(model);
+  // a picture already decoded takes the place of the new one, so that drawing the panel again never shows it empty for a moment
+  // (not for actors: their picture has a click of its own)
+  const img = $('#inspector .insp-title img'), src = img?.getAttribute('src');
+  if (isActor || !src) return;
+  const kept = titleImgs.get(src);
+  if (kept && kept !== img) { kept.className = img.className; kept.alt = ''; kept.width = kept.height = 64; img.replaceWith(kept); }
+  else if (!kept) img.decode().then(() => keepTitleImg(src, img)).catch(() => {});
+}
+const titleImgs = new Map();
+function keepTitleImg(src, img) {
+  titleImgs.set(src, img);
+  if (titleImgs.size > 60) titleImgs.delete(titleImgs.keys().next().value);
+}
+
+// Waits (a moment at most) for what the panel and the map show of a model, so that a change of id replaces everything at
+// once instead of passing through an empty picture or a panel without the size. Returns how many material indices an
+// object has (null when that is not known).
+let modelJob = null, modelTimer = 0;                                // the change of id being prepared; the pause after typing
+const held = new Map();                                             // id -> timer: models that stay in memory until the item uses them
+function holdModel(id) {
+  clearTimeout(held.get(id));
+  app.thumbs.keep.add(id);
+  held.set(id, setTimeout(() => { held.delete(id); app.thumbs.keep.delete(id); }, 5000));
+}
+async function modelReady(id, kind = 'objects') {
+  const pause = (ms) => new Promise(r => setTimeout(r, ms));
+  holdModel(id);
+  const thumb = new Promise(r => app.thumbs.request(id, r)).then((url) => {
+    if (!url) return;
+    const im = new Image();
+    im.src = url;
+    return im.decode().then(() => keepTitleImg(url, im)).catch(() => {});
+  });
+  await Promise.race([Promise.all([app.models.getModel(id).catch(() => {}), thumb]), pause(900)]);
+  if (kind !== 'objects') return null;
+  // the materials follow the item according to the indices of the new object, so these are waited for a little longer
+  const info = await Promise.race([app.models.slots(id).catch(() => null), pause(6000)]);
+  return info && app.models.ready.get(id) ? info.length : null;
+}
+
+// The change of id of one item, whatever started it (arrows, typing, a list or the gallery of skins). One undo step.
+// back: to the id and the look from before the first change. still: false when the change is not wanted anymore.
+async function changeId(kind, uid, project, id, { back = false, still = null } = {}) {
+  const job = modelJob = { uid, id };
+  const slots = await modelReady(id, kind);
+  if (modelJob !== job) return;                                      // another id was asked for meanwhile
+  modelJob = null;
+  const cur = project.find(uid);
+  if (!cur || (!back && idOf(kind, cur) === id) || (still && !still())) return;
+  const at = document.activeElement;
+  const typing = at?.id === 'inpChangeModelId', arrow = at?.dataset?.modelStep;
+  project.updateItems('Alterar ID do Modelo', [uid], (o) => (back ? backToFirst(kind, o, slots) : moveToId(kind, o, id, slots)));
+  app.editor.syncAll();
+  renderInspector();
+  // who was typing goes on typing, with the cursor at the end; the arrow that had the focus keeps it
+  const again = typing ? $('#inpChangeModelId') : arrow ? $(`#inspector [data-model-step="${arrow}"]`) : null;
+  if (again && again !== document.activeElement) {
+    again.focus({ preventScroll: true });
+    if (typing) { again.value = ''; again.value = id; }
+  }
+}
+
+// Width, height and length of the model under its name, when the model has a size of its own (effects and markers do not)
+function titleSize(model) {
+  const put = () => {
+    const box = $('#inspector .insp-size');
+    const s = app.models?.sizeOf(+model);
+    if (!box || box.dataset.sizeOf !== String(model) || !s) return;
+    box.textContent = modelSizeText(s);
+    box.hidden = false;
+  };
+  if (!app.models) return;
+  if (app.models.sizes.has(+model) || app.models.ready.has(+model)) put(); else app.models.getModel(+model).then(put).catch(() => {});
+}
+
+// The ids each kind of item can have, in order, for the arrows next to the ID
+const idLists = new Map();                                           // kind -> { size, ids }
+const isObjectModel = (id) => { const d = app.gd.models.get(id); return !!d && d.type !== 'peds' && d.type !== 'cars'; };
+const isSkin = new Set(ALL_SKINS.map(s => s.id));
+const idFits = (kind, id) => (kind === 'vehicles' ? app.gd.models.get(id)?.type === 'cars' : kind === 'actors' ? isSkin.has(id) && app.gd.models.has(id) : isObjectModel(id));
+function nextId(kind, cur, dir) {
+  let list = idLists.get(kind);
+  if (!list || list.size !== app.gd.models.size) {
+    list = { size: app.gd.models.size, ids: [...app.gd.models.keys()].filter(id => idFits(kind, id)).sort((a, b) => a - b) };
+    idLists.set(kind, list);
+  }
+  return (dir > 0 ? list.ids.find(i => i > cur) : list.ids.findLast(i => i < cur)) ?? null;
+}
+
+// The id of an item: typed, or the one before or after with the arrows, and the way back to the one it had. The button is
+// always there (off while there is nothing to go back to), so that the first change does not push the panel down.
+function idSection(kind, o) {
+  const id = idOf(kind, o);
+  const back = Number.isInteger(o.firstModel) && app.gd.models.has(o.firstModel);
+  const step = (dir, text) => `<button type="button" class="btn icon small id-step" data-model-step="${dir}" title="${text}" aria-label="${text}"><svg style="transform: rotate(${dir > 0 ? -90 : 90}deg);"><use href="#i-down"/></svg></button>`;
+  return `<div class="insp-section id-section">
+      <div class="id-row"><span>Alterar ID:</span>
+        <div>${step(-1, 'Trocar pelo ID anterior')}
+          <input type="number" id="inpChangeModelId" class="input small" value="${id}" min="0" max="30000" title="Digite o ID: o item troca sozinho quando você para de digitar">
+          ${step(1, 'Trocar pelo ID seguinte')}</div>
+      </div>
+      <button type="button" class="btn small block" id="btnFirstModel" ${back ? '' : 'disabled'} title="Volta ao ID e às personalizações de antes da troca"><svg><use href="#i-restore"/></svg>Voltar ao ID original (${back ? o.firstModel : id})</button>
+    </div>`;
+}
+
+function bindIdSection(kind, uid, project) {
+  const inp = $('#inpChangeModelId');
+  if (!inp) return;
+  // Typing: the id is applied after a short pause, or at once with Enter or when the field is left. Only there (done) an
+  // id that does not serve is refused, because a pause may come in the middle of the number.
+  const typed = (done) => {
+    clearTimeout(modelTimer);
+    const cur = project.find(uid);
+    if (!cur || !inp.isConnected) return;
+    const id = parseInt(inp.value, 10), now = idOf(kind, cur);
+    if (id === now) return;
+    // while the model was being read the number may have been typed further
+    const still = () => { const f = $('#inpChangeModelId'); return !f || document.activeElement !== f || parseInt(f.value, 10) === id; };
+    if (idFits(kind, id)) { changeId(kind, uid, project, id, { still }); return; }
+    if (!done) return;
+    inp.value = now;
+    toast(kind === 'vehicles' ? 'Digite o ID de um veículo (400 a 611)' : kind === 'actors' ? 'Digite o ID de uma skin (0 a 311)'
+      : Number.isFinite(id) ? t('Não existe objeto com o ID {0}', id) : 'Digite o ID de um objeto', 'warn');
+  };
+  inp.addEventListener('input', () => { clearTimeout(modelTimer); modelTimer = setTimeout(() => typed(false), 700); });
+  inp.addEventListener('change', () => typed(true));
+  inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); typed(true); } });
+  // the arrows apply the id at once
+  $$('#inspector [data-model-step]').forEach(b => b.onclick = () => {
+    const cur = project.find(uid);
+    clearTimeout(modelTimer);
+    const id = cur && nextId(kind, modelJob?.uid === uid ? modelJob.id : idOf(kind, cur), +b.dataset.modelStep);
+    if (id === null || id === undefined) { toast(+b.dataset.modelStep > 0 ? 'Não há ID maior' : 'Não há ID menor', 'warn'); return; }
+    inp.value = id;
+    changeId(kind, uid, project, id);
+  });
+  $('#btnFirstModel').onclick = () => {
+    const cur = project.find(uid);
+    clearTimeout(modelTimer);
+    if (!cur || !Number.isInteger(cur.firstModel)) return;
+    inp.value = cur.firstModel;
+    changeId(kind, uid, project, cur.firstModel, { back: true });
+  };
 }
 
 function emptyInspector() {
@@ -278,22 +428,27 @@ const vecInputs = (prefix, labels, values, step) => `<div class="vec">${labels.m
        <button type="button" class="vec-arrow-btn up" data-step-field="${prefix}${a}" data-step-dir="1" data-step-base="${step}" title="Aumentar (Shift: fino, Ctrl: rápido)" aria-label="Aumentar ${a.toUpperCase()}">▲</button>
        <button type="button" class="vec-arrow-btn down" data-step-field="${prefix}${a}" data-step-dir="-1" data-step-base="${step}" title="Diminuir (Shift: fino, Ctrl: rápido)" aria-label="Diminuir ${a.toUpperCase()}">▼</button>
      </div>
+     ${prefix === 'r' ? invertBtn(prefix + a) : ''}
    </label>`).join('')}</div>`;
 
 // A number field with up and down arrows beside it (data: the data-* attributes of the buttons, without the direction)
-const numArrows = (input, data, what) => {
+const numArrows = (input, data, what, extra = '') => {
   const attrs = Object.entries(data).map(([k, v]) => `data-${k.replace(/[A-Z]/g, c => '-' + c.toLowerCase())}="${v}"`).join(' ');
   return `<span class="num-step">${input}<span class="vec-arrows">
      <button type="button" class="vec-arrow-btn up" ${attrs} data-step-dir="1" title="Aumentar" aria-label="Aumentar ${what}">▲</button>
      <button type="button" class="vec-arrow-btn down" ${attrs} data-step-dir="-1" title="Diminuir" aria-label="Diminuir ${what}">▼</button>
-   </span></span>`;
+   </span>${extra}</span>`;
 };
-const angleZInput = (v) => numArrows(`<input type="number" step="1" data-field="rz" value="${fmt(v)}">`, { stepField: 'rz', stepBase: 1 }, 'Ângulo Z');
+const angleZInput = (v) => numArrows(`<input type="number" step="1" data-field="rz" value="${fmt(v)}">`, { stepField: 'rz', stepBase: 1 }, 'Ângulo Z', invertBtn('rz'));
+
+// An own model that is not in the library anymore
+const lostModel = (id) => app.project?.lostModels?.find(m => m.id === id);
 
 const titleBlock = (model, sub, initialSrc = null) => {
-  const isSkin0 = (model === 0 || model === '0');
-  const src = initialSrc || (isSkin0 ? (app.thumbs.url(0) || '') : '');
-  return `<div class="insp-title"><img class="thumb${src ? '' : ' empty'}" ${src ? `src="${src}"` : ''} alt="" width="64" height="64"><div><div class="insp-name">${esc(modelLabel(model))}</div><div class="insp-sub">${sub}</div></div></div>`;
+  const src = initialSrc || app.thumbs.url(+model) || '';
+  const size = app.models?.sizeOf(+model);
+  const name = esc(lostModel(+model)?.label || modelLabel(model));
+  return `<div class="insp-title steady"><img class="thumb${src ? '' : ' empty'}" ${src ? `src="${src}"` : ''} alt="" width="64" height="64" decoding="sync"><div><div class="insp-name" title="${name}">${name}</div><div class="insp-sub">${sub}</div><div class="insp-size" data-size-of="${esc(String(model))}" ${size ? '' : 'hidden'}>${size ? esc(modelSizeText(size)) : ''}</div></div></div>`;
 };
 
 const actionGrid = () => `<div class="btn-grid">
@@ -310,7 +465,7 @@ function speedSection() {
   const sp = app.editor.transformSpeed || { move: 1.0, rotate: 1.0 };
   const input = (type, v) => numArrows(`<input type="number" data-speed="${type}" min="${TRANSFORM_SPEED.min}" max="${TRANSFORM_SPEED.max}" step="0.001" value="${speedText(v)}" style="font-weight:600;">`, { speedStep: type }, type === 'move' ? 'Movimento' : 'Rotação');
   return `<div class="insp-section">
-    <div class="insp-label">Velocidade <span class="tag">0,001 a 10,0</span></div>
+    <div class="insp-label">Velocidade <span class="tag" translate="no">${[TRANSFORM_SPEED.min, TRANSFORM_SPEED.max].map(v => v.toLocaleString(uiLocale(), { minimumFractionDigits: 1, maximumFractionDigits: 3 })).join(' – ')}</span></div>
     <div class="pair">
       <label>Movimento${input('move', sp.move)}</label>
       <label>Rotação${input('rotate', sp.rotate)}</label>
@@ -336,16 +491,10 @@ function objectInspector(o) {
   const first = app.editor.mode === 'texture';
   const attachType = o.attach ? (o.attach.type === 'vehicle' || (app.project.vehicles || []).some(v => v.uid === o.attach.to) ? 'vehicle' : 'object') : 'vehicle';
   const hasChildren = (app.project.objects || []).some(x => x.attach && x.attach.to === o.uid);
-  return `${titleBlock(o.model, `ID ${o.model} <span class="tag">${esc(def ? categoryOf(def) : 'Não existe no jogo')}</span>`)}
-    <div class="insp-section" style="margin-top: 4px; padding-bottom: 4px;">
-      <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px;">
-        <span style="font-size: 12px; font-weight: 600; color: var(--paper-dim);">Alterar ID:</span>
-        <div style="display: flex; align-items: center; gap: 6px;">
-          <input type="number" id="inpChangeModelId" class="input small" value="${o.model}" min="0" max="30000" style="width: 82px; padding: 3px 6px; font-size: 12px; font-weight: 700; background: var(--asphalt-700); color: var(--paper); border: 1px solid var(--line); border-radius: 4px; text-align: center;" title="Digite um novo ID e clique em Alterar ou pressione Enter">
-          <button type="button" class="btn small primary" id="btnApplyModelId" style="padding: 3px 10px; font-size: 11px;">Mudar</button>
-        </div>
-      </div>
-    </div>
+  // (an own model goes by the catalog's category, not by the one its name would give)
+  const category = def ? (def.source === 'samsp-custom' ? 'Modelos próprios' : categoryOf(def)) : lostModel(o.model) ? 'Modelo removido' : 'Não existe no jogo';
+  return `${titleBlock(o.model, `ID ${o.model} <span class="tag">${esc(category)}</span>`)}
+    ${idSection('objects', o)}
     <button type="button" class="btn danger block" data-act="del" style="margin: 8px 0 10px;"><svg><use href="#i-trash"/></svg>Apagar objeto</button>
     ${scopeSection()}
     ${first ? mats : ''}
@@ -353,6 +502,8 @@ function objectInspector(o) {
     <div class="insp-section"><div class="insp-label">Rotação (graus)</div>${vecInputs('r', ['x', 'y', 'z'], [o.rx, o.ry, o.rz], 1)}</div>
     ${speedSection()}
     ${actionGrid()}
+    ${editToolsSection(true)}
+    <button type="button" class="btn block" data-act="similar" title="Mostra no catálogo os modelos do mesmo TXD (a mesma família de objetos)"><svg><use href="#i-search"/></svg>Parecidos no catálogo</button>
 
     <!-- MoveObject -->
     <div class="insp-section">
@@ -454,6 +605,7 @@ function vehicleInspector(v) {
   const unattachedObjs = (app.project.objects || []).filter(o => (!o.attach || o.attach.to !== v.uid) && !(app.project.objects || []).some(c => c.attach && c.attach.to === o.uid));
 
   return `${titleBlock(v.model, `Veículo ${v.model} <span class="tag">${esc(def?.model || '')}</span>`)}
+    ${idSection('vehicles', v)}
     <button type="button" class="btn danger block" data-act="del" style="margin: 8px 0 10px;"><svg><use href="#i-trash"/></svg>Apagar veículo</button>
     ${scopeSection()}
     <div class="insp-section"><div class="insp-label">Posição</div>${vecInputs('', ['x', 'y', 'z'], [v.x, v.y, v.z], 0.1)}</div>
@@ -479,18 +631,18 @@ function vehicleInspector(v) {
       <div class="pair">
         <label>Cor 1
           <div style="display:flex; gap:6px; align-items:center;">
-            <button type="button" class="slot-swatch" id="btnVehColor1" style="width:26px; height:26px; background:${c1Hex}; border-radius:4px; border:1px solid rgba(255,255,255,0.2); cursor:pointer;" title="Abrir paleta de 256 cores"></button>
+            <button type="button" class="slot-swatch" id="btnVehColor1" style="width:26px; height:26px; background:${c1Hex}; border-radius:4px; border:1px solid rgba(255,255,255,0.2); cursor:pointer;" title="Abrir paleta de ${app.project.mode === 'sp' ? 127 : 256} cores"></button>
             <input type="number" step="1" min="-1" max="${app.project.mode === 'sp' ? 126 : 255}" data-field="color1" value="${v.color1}">
           </div>
         </label>
         <label>Cor 2
           <div style="display:flex; gap:6px; align-items:center;">
-            <button type="button" class="slot-swatch" id="btnVehColor2" style="width:26px; height:26px; background:${c2Hex}; border-radius:4px; border:1px solid rgba(255,255,255,0.2); cursor:pointer;" title="Abrir paleta de 256 cores"></button>
+            <button type="button" class="slot-swatch" id="btnVehColor2" style="width:26px; height:26px; background:${c2Hex}; border-radius:4px; border:1px solid rgba(255,255,255,0.2); cursor:pointer;" title="Abrir paleta de ${app.project.mode === 'sp' ? 127 : 256} cores"></button>
             <input type="number" step="1" min="-1" max="${app.project.mode === 'sp' ? 126 : 255}" data-field="color2" value="${v.color2}">
           </div>
         </label>
       </div>
-      <div class="insp-note">-1 significa cor aleatória. Clique no quadrado para abrir a paleta de 256 cores.</div>
+      <div class="insp-note">-1 significa cor aleatória. Clique no quadrado para abrir a paleta de ${app.project.mode === 'sp' ? 127 : 256} cores.</div>
       ` : `
       <div class="insp-note warn">Este modelo de veículo não suporta alteração de cores.</div>
       `}
@@ -548,6 +700,9 @@ function vehicleInspector(v) {
       <div class="insp-note warn">Este modelo não suporta modificações de tuning.</div>
       `}
     </div>
+
+    ${v.spare ? `<div class="insp-note">${esc(t('Guardado, porque não serve neste veículo: {0}. Volta num ID em que sirva.',
+      [v.spare.paintjob >= 0 ? ['Paintjob', v.spare.paintjob + 1].join(' ') : '', ...(v.spare.components || []).map(c => `#${c} ${VEHICLE_COMPONENTS[c]?.name || ''}`.trim())].filter(Boolean).join(', ')))}</div>` : ''}
 
     <!-- Objects attached to the vehicle (AttachObjectToVehicle) -->
     <div class="insp-section" data-mp>
@@ -618,6 +773,7 @@ function actorInspector(a) {
   }
 
   return `${titleBlock(a.skin ?? 0, `Skin ${a.skin ?? 0} <span class="tag">${esc(skinName)}</span>`)}
+    ${idSection('actors', a)}
     <button type="button" class="btn danger block" data-act="del" style="margin: 8px 0 10px;"><svg><use href="#i-trash"/></svg>Apagar actor</button>
     ${scopeSection()}
     <div class="insp-section"><div class="insp-label">Posição</div>${vecInputs('', ['x', 'y', 'z'], [a.x, a.y, a.z], 0.1)}</div>
@@ -694,6 +850,7 @@ function actorInspector(a) {
       <button type="button" class="btn small" data-actorcopy><svg><use href="#i-copy"/></svg>Copiar</button></details>`;
 }
 
+const MULTI_INVERT = 'Virar cada item para o lado contrário: soma 180°, o clique seguinte tira 180°';
 function multiInspector(items, objs) {
   const sameModel = objs.length === items.length && objs.every(o => o.model === objs[0].model);
   const total = getTotalProjectItems();
@@ -719,9 +876,9 @@ function multiInspector(items, objs) {
   <div class="insp-section"><div class="insp-label">Posição do conjunto (centro)</div>${vecInputs('', ['x', 'y', 'z'], [c.x, c.y, c.z], 0.1)}</div>
   <div class="insp-section"><div class="insp-label">Girar conjunto preso ao mesmo eixo</div>
     <div class="vec">
-      <label data-axis="x"><span>X</span><input type="number" step="5" data-multi-rot="x" value="0"></label>
-      <label data-axis="y"><span>Y</span><input type="number" step="5" data-multi-rot="y" value="0"></label>
-      <label data-axis="z"><span>Z</span><input type="number" step="5" data-multi-rot="z" value="0"></label>
+      <label data-axis="x"><span>X</span><input type="number" step="5" data-multi-rot="x" value="0">${invertBtn('rx', MULTI_INVERT)}</label>
+      <label data-axis="y"><span>Y</span><input type="number" step="5" data-multi-rot="y" value="0">${invertBtn('ry', MULTI_INVERT)}</label>
+      <label data-axis="z"><span>Z</span><input type="number" step="5" data-multi-rot="z" value="0">${invertBtn('rz', MULTI_INVERT)}</label>
     </div>
     <div class="mini-actions" style="margin-top:6px;">
       <button type="button" class="btn small" data-rot-preset="0,0,-90">-90° Z</button>
@@ -731,6 +888,7 @@ function multiInspector(items, objs) {
   </div>
   ${speedSection()}
   ${actionGrid()}
+  ${editToolsSection(objs.length > 0)}
   ${objs.length === items.length ? materialSection(objs, !sameModel) : ''}`;
 }
 
@@ -745,7 +903,7 @@ function materialModel(s) {
 function worldMaterials(id) {
   const info = app.editor.slotInfo(id);
   if (!info.length) {
-    if (app.gd.models.has(id) && !pendingSlots.has(id)) {
+    if (app.gd.models.has(id) && !app.models.ready.has(id) && !pendingSlots.has(id)) {   // ready: loaded (or failed), never ask again
       pendingSlots.add(id);
       app.models.slots(id).then(() => { pendingSlots.delete(id); if (app.editor.worldSel?.id === id) renderInspector(); });
     }
@@ -777,6 +935,7 @@ function worldInspector(inst) {
     <button type="button" class="btn primary block" data-act="wadd" title="Cria uma cópia em cima do original, já com o gizmo de mover"><svg><use href="#i-plus"/></svg>Posicionar cópia</button>
     <button type="button" class="btn block" data-act="wconvert"><svg><use href="#i-edit"/></svg>Tornar editável</button>
     <button type="button" class="btn block" data-act="wcopy"><svg><use href="#i-copy"/></svg>Copiar código</button>
+    <button type="button" class="btn block" data-act="wsimilar" title="Mostra no catálogo os modelos do mesmo TXD (a mesma família de objetos)"><svg><use href="#i-search"/></svg>Parecidos no catálogo</button>
     <div class="insp-note">"Tornar editável" remove o original e coloca uma cópia no projeto. "Posicionar cópia" deixa o original e cria a cópia no mesmo lugar.</div>`;
 }
 
@@ -811,7 +970,9 @@ function bindCommon() {
     else if (a === 'dup') ed.duplicateSelection();
     else if (a === 'focus') ed.focusSelection();
     else if (a === 'del') ed.deleteSelection();
+    else if (a === 'similar') { const o = ed.selectedObjects()[0]?.item; if (!o || !showSimilarInCatalog(o.model)) toast('Esse modelo não tem um TXD conhecido', 'warn'); }
   });
+  bindEditTools();
   $$('#inspector [data-scope]').forEach(b => b.onclick = () => {
     if (b.dataset.scope === 'all') app.editor.selectAll(true);
   });
@@ -856,8 +1017,50 @@ function bindStringFields(uid) {
   });
 }
 
+// A field of one item. A rotation field (rx, ry, rz) turns the item around the turning point chosen in the bar
+// (centre, base or a picked point), so its place may move too; the other fields only take the value
+const ROT_FIELDS = new Set(['rx', 'ry', 'rz']);
+function setItemField(uid, o, field, v) {
+  if (ROT_FIELDS.has(field)) app.editor.turnItemTo(o, app.editor.kindOf(uid), { [field]: v }, app.editor.turningPoint());
+  else {
+    o[field] = v;
+    if (o.attach?.to && ['x', 'y', 'z'].includes(field)) app.editor.attachFromItem(o);
+  }
+}
+
+// The button beside a rotation field that makes the item face the other way: it adds 180° (0 becomes 180, 180 becomes
+// 360) and the next click on the same field of the same items takes the 180° away again
+const invertBtn = (field, title = 'Virar para o lado contrário: soma 180°, o clique seguinte tira 180°') => `<button type="button" class="vec-invert-btn" data-rot-invert="${field}" title="${title}" aria-label="Virar para o lado contrário">±</button>`;
+
+// Which field and items the last turn was on, and the angles it left, so the next click can turn them back
+let lastFlip = null;
+
+// The flip buttons: one item turns around the turning point chosen in the bar, like its fields; with several items
+// each one turns where it is (each has its own angle, so they cannot turn together around one point). One undo step.
+function bindRotInvert(uids) {
+  $$('#inspector [data-rot-invert]').forEach(btn => btn.addEventListener('click', () => {
+    const field = btn.dataset.rotInvert;
+    const ed = app.editor;
+    const list = uids.map(u => ({ uid: u, p: ed.findProjectOf(u) })).filter(s => s.p?.find(s.uid));
+    const kindOk = (u) => field === 'rz' || !['vehicles', 'actors', 'labels', 'pickups', 'checkpoints', 'mapIcons', 'spawns'].includes(ed.kindOf(u));
+    const todo = list.filter(s => kindOk(s.uid));
+    if (!todo.length) return;
+    const key = field + '|' + todo.map(s => s.uid).join(',');
+    const angle = (s) => +s.p.find(s.uid)[field] || 0;
+    const back = lastFlip?.key === key && todo.every(s => Math.abs(angle(s) - lastFlip.left.get(s.uid)) < 1e-3);
+    const pivot = list.length === 1 ? ed.turningPoint() : null;
+    const before = todo.map(s => s.p.snapshot(s.uid));
+    for (const s of todo) ed.turnItemTo(s.p.find(s.uid), ed.kindOf(s.uid), { [field]: angle(s) + (back ? -180 : 180) }, pivot);
+    lastFlip = back ? null : { key, left: new Map(todo.map(s => [s.uid, angle(s)])) };
+    ed.syncAll();
+    ed.recordSnaps(`Virar ${field}`, before);
+    updateValues();
+  }));
+}
+
 function bindVecArrows(targetUids, project, isMulti = false) {
   const uids = Array.isArray(targetUids) ? targetUids : [targetUids];
+  bindRotInvert(uids);
   $$('#inspector [data-step-field]').forEach(btn => {
     const field = btn.dataset.stepField;
     const dir = parseInt(btn.dataset.stepDir, 10) || 1;
@@ -882,12 +1085,13 @@ function bindVecArrows(targetUids, project, isMulti = false) {
         let cur = o[field] ?? 0;
         let next = cur + delta;
         if (isRot) {
-          next = Math.round(next * 10) / 10;
-          next = ((next % 360) + 360) % 360;
+          next = Math.round(next * 10000) / 10000;        // (with the speed low the step is far below 0.1)
+          if (Math.abs(next) > 360) next %= 360;          // keeps the sign: below 0 goes on to -1, -2...
         } else {
           next = Math.round(next * 10000) / 10000;
         }
-        o[field] = next;
+        if (!isRot || uids.length === 1) setItemField(uid, o, field, next);
+        else app.editor.turnItemTo(o, app.editor.kindOf(uid), { [field]: next });
       }
       app.editor.syncAll();
       updateValues();
@@ -900,6 +1104,7 @@ function bindVecArrows(targetUids, project, isMulti = false) {
         app.editor.recordSnaps(`Editar ${field}`, before);
         before = null;
       }
+      if (isRot) app.editor.holdTurningPoint(false);
       window.removeEventListener('pointerup', stop);
       window.removeEventListener('pointercancel', stop);
     };
@@ -908,6 +1113,7 @@ function bindVecArrows(targetUids, project, isMulti = false) {
       if (e.button !== 0) return;
       e.preventDefault();
       before = uids.map(u => (app.editor.findProjectOf(u) || project).snapshot(u)).filter(Boolean);
+      if (isRot) app.editor.holdTurningPoint(true);           // the same turning point while the arrow is held
       doStep(e);
       window.addEventListener('pointerup', stop);
       window.addEventListener('pointercancel', stop);
@@ -935,7 +1141,7 @@ function bindItem(item) {
       let v = parseFloat(inp.value);
       if (!Number.isFinite(v)) { inp.value = fmt(project.find(uid)?.[field]); return; }
       if (['interior', 'world', 'color1', 'color2', 'respawn', 'skin'].includes(field)) v = Math.trunc(v);
-      project.updateItems(`Editar ${field}`, [uid], (o) => { o[field] = v; });
+      project.updateItems(`Editar ${field}`, [uid], (o) => setItemField(uid, o, field, v));
     });
     inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') inp.blur(); });
   });
@@ -943,39 +1149,20 @@ function bindItem(item) {
   $$('#inspector [data-scrub]').forEach(sp => {
     const field = sp.dataset.scrub;
     let before = null;
-    sp.addEventListener('pointerdown', () => { before = [project.snapshot(uid)]; }, { capture: true });
-    const isRot = field.startsWith('r');
+    const isRot = ROT_FIELDS.has(field);
+    const release = () => { if (isRot) app.editor.holdTurningPoint(false); };
+    sp.addEventListener('pointerdown', () => { before = [project.snapshot(uid)]; if (isRot) app.editor.holdTurningPoint(true); }, { capture: true });
+    sp.addEventListener('pointercancel', release);
     const speed = isRot ? (app.editor.transformSpeed?.rotate || 1.0) : (app.editor.transformSpeed?.move || 1.0);
     bindScrub(sp, {
       step: (isRot ? 0.5 : 0.02) * speed,
       get: () => project.find(uid)?.[field] || 0,
-      set: (v) => { const o = project.find(uid); if (!o) return; o[field] = v; app.editor.syncAll(); updateValues(); },
-      done: () => { if (before) project.record(`Editar ${field}`, before, [project.snapshot(uid)]); before = null; },
+      set: (v) => { const o = project.find(uid); if (!o) return; setItemField(uid, o, field, v); app.editor.syncAll(); updateValues(); },
+      done: () => { release(); if (before) project.record(`Editar ${field}`, before, [project.snapshot(uid)]); before = null; },
     });
   });
 
-  // Model ID change
-  const inpModel = $('#inpChangeModelId');
-  const btnApplyModel = $('#btnApplyModelId');
-  const doChangeModel = () => {
-    if (!inpModel) return;
-    const newId = parseInt(inpModel.value, 10);
-    if (!Number.isFinite(newId) || newId < 0) {
-      toast('Digite um ID de modelo válido (número positivo)', 'warn');
-      return;
-    }
-    const cur = project.find(uid);
-    if (!cur || cur.model === newId) return;
-    project.updateItems('Alterar ID do Modelo', [uid], (o) => {
-      o.model = newId;
-      o.materials = [];
-    });
-    app.editor.syncAll();
-    renderInspector();
-    toast(`Modelo alterado para ID ${newId}`);
-  };
-  if (btnApplyModel) btnApplyModel.onclick = doChangeModel;
-  if (inpModel) inpModel.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); doChangeModel(); } });
+  bindIdSection('objects', uid, project);
 
   // MoveObject binding
   const chkMove = $('#chkMoveObj');
@@ -1283,6 +1470,7 @@ function bindVehicle(v) {
   bindStringFields(v.uid);
   const uid = v.uid, project = app.editor.findProjectOf(uid) || app.project;
   bindVecArrows(uid, project);
+  bindIdSection('vehicles', uid, project);
 
   for (const [id, key] of [['#chkVehIndestructible', 'indestructible'], ['#chkVehNpcLock', 'npcLock']]) {
     const el = $(id);
@@ -1297,6 +1485,7 @@ function bindVehicle(v) {
     btnC1.onclick = () => {
       openVehicleColorPicker(btnC1, {
         value: v.color1,
+        max: app.project.mode === 'sp' ? 126 : 255,
         onSelect: (cid) => {
           project.updateItems('Alterar Cor 1', [uid], (o) => { o.color1 = cid; });
           app.editor.syncAll();
@@ -1310,6 +1499,7 @@ function bindVehicle(v) {
     btnC2.onclick = () => {
       openVehicleColorPicker(btnC2, {
         value: v.color2,
+        max: app.project.mode === 'sp' ? 126 : 255,
         onSelect: (cid) => {
           project.updateItems('Alterar Cor 2', [uid], (o) => { o.color2 = cid; });
           app.editor.syncAll();
@@ -1329,7 +1519,7 @@ function bindVehicle(v) {
       let val = parseFloat(inp.value);
       if (!Number.isFinite(val)) { inp.value = fmt(project.find(uid)?.[field]); return; }
       if (['color1', 'color2', 'respawn'].includes(field)) val = Math.trunc(val);
-      project.updateItems(`Editar ${field}`, [uid], (o) => { o[field] = val; });
+      project.updateItems(`Editar ${field}`, [uid], (o) => setItemField(uid, o, field, val));
       app.editor.syncAll();
       renderInspector();
     });
@@ -1455,7 +1645,7 @@ function updateVehCode(v) {
   const code = $('#vehCode');
   if (!code || !v) return;
   const lines = [
-    `new vehicleid = AddStaticVehicleEx(${v.model}, ${v.x.toFixed(4)}, ${v.y.toFixed(4)}, ${v.z.toFixed(4)}, ${v.rz.toFixed(4)}, ${v.color1}, ${v.color2}, ${v.respawn});`
+    `new vehicleid = ${vehicleLine(v, EXPORT_DEFAULTS, { x: 0, y: 0, z: 0 })}`   // the line the export writes
   ];
   if (v.paintjob !== undefined && v.paintjob >= 0) lines.push(`ChangeVehiclePaintjob(vehicleid, ${v.paintjob});`);
   for (const c of (v.components || [])) {
@@ -1477,16 +1667,7 @@ function updateVehCode(v) {
 export function changeActorSkin(uid, newSkinId) {
   const skinId = Math.max(0, Math.min(311, parseInt(newSkinId, 10) || 0));
   const project = app.editor.findProjectOf(uid) || app.project;
-  const item = project.find(uid);
-  if (!item) return;
-
-  project.updateItems('Mudar Skin', [uid], (o) => {
-    o.skin = skinId;
-    o.model = skinId;
-  });
-
-  app.editor.syncAll();
-  renderInspector();
+  if (project.find(uid)) changeId('actors', uid, project, skinId);
 }
 
 function bindActor(a) {
@@ -1495,6 +1676,7 @@ function bindActor(a) {
   bindStringFields(a.uid);
   const uid = a.uid, project = app.editor.findProjectOf(uid) || app.project;
   bindVecArrows(uid, project);
+  bindIdSection('actors', uid, project);
 
   $$('#inspector [data-scope]').forEach(b => b.onclick = () => {
     if (b.dataset.scope === 'all') app.editor.selectAll(true);
@@ -1510,7 +1692,7 @@ function bindActor(a) {
         return;
       }
       if (['world'].includes(field)) val = Math.trunc(val);
-      project.updateItems(`Editar ${field}`, [uid], (o) => { o[field] = val; });
+      project.updateItems(`Editar ${field}`, [uid], (o) => setItemField(uid, o, field, val));
       app.editor.syncAll();
       renderInspector();
     });
@@ -1817,7 +1999,7 @@ function bindWorld() {
     if (!s || !s.txd || !s.texture) return;
     app.texlib.thumb(String(s.txd).toLowerCase(), String(s.texture).toLowerCase(), (url) => {
       if (!url || !ph.isConnected) return;
-      const img = document.createElement('img'); img.src = url; img.alt = ''; ph.replaceWith(img);
+      const img = document.createElement('img'); img.decoding = 'sync'; img.src = url; img.alt = ''; ph.replaceWith(img);
     });
   });
   $$('#inspector [data-act]').forEach(b => b.onclick = async () => {
@@ -1828,6 +2010,7 @@ function bindWorld() {
       await copyText(`RemoveBuildingForPlayer(playerid, ${inst.id}, ${inst.x.toFixed(4)}, ${inst.y.toFixed(4)}, ${inst.z.toFixed(4)}, 0.25);`);
       toast('Linha copiada');
     } else if (a === 'wadd') ed.copyWorldSelection();
+    else if (a === 'wsimilar' && !showSimilarInCatalog(inst.id)) toast('Esse modelo não tem um TXD conhecido', 'warn');
   });
 }
 
@@ -1861,7 +2044,7 @@ function materialSection(objs, mixedModels = false) {
   const ed = app.editor;
   const o = objs[0];
   const info = ed.slotInfo(o.model);
-  if (!info.length && app.gd.models.has(o.model) && !pendingSlots.has(o.model)) {
+  if (!info.length && app.gd.models.has(o.model) && !app.models.ready.has(o.model) && !pendingSlots.has(o.model)) {
     pendingSlots.add(o.model);
     app.models.slots(o.model).then(() => { pendingSlots.delete(o.model); renderInspector(); });
   }
@@ -1886,9 +2069,11 @@ function materialSection(objs, mixedModels = false) {
       <span class="slot-name">${esc(main)}${sub ? `<small>${esc(sub)}</small>` : ''}</span>${color}</div>`);
   }
   const n = info.length;
+  const waiting = objs.length === 1 ? (o.spare?.materials || []).map(m => m.index) : [];
   const head = `<div class="insp-label">Materiais <span class="tag">${n ? plural(n, 'índice', 'índices') : 'índices'}</span></div>
     ${mixedModels ? '<div class="insp-note warn">Os objetos selecionados são de modelos diferentes: a lista mostra os índices do primeiro.</div>' : ''}
     <div class="slots">${rows.join('')}</div>
+    ${waiting.length ? `<div class="insp-note">${esc(t('Guardado dos índices {0}, que este objeto não tem: volta num ID que os tenha.', waiting.join(', ')))}</div>` : ''}
     <div class="mini-actions">
       <button type="button" class="link-btn" data-matsel="all">Marcar todos</button>
       <button type="button" class="link-btn" data-matsel="none">Nenhum</button>
@@ -1982,7 +2167,7 @@ function bindMaterials(objs) {
     if (!txd || !name) return;
     app.texlib.thumb(String(txd).toLowerCase(), String(name).toLowerCase(), (url) => {
       if (!url || !ph.isConnected) return;
-      const img = document.createElement('img'); img.src = url; img.alt = ''; ph.replaceWith(img);
+      const img = document.createElement('img'); img.decoding = 'sync'; img.src = url; img.alt = ''; ph.replaceWith(img);
     });
   });
 
@@ -2132,7 +2317,7 @@ function labelInspector(l) {
 
     <div class="insp-section">
       <div class="insp-label" style="display:flex; justify-content:space-between; align-items:center;">
-        <span>Texto (\n quebra, {RRGGBB} cor)</span>
+        <span>Texto (\\n quebra, {RRGGBB} cor)</span>
         <span id="lblCharCount" style="font-family:monospace; font-size:11px; color:var(--paper-dim);">${get3DTextCleanLength(l.text || '')} / 1024</span>
       </div>
       <textarea id="lblText" rows="3" style="width:100%; box-sizing:border-box; font-family:monospace; font-size:13px; resize:vertical; padding:6px 8px; border-radius:4px; border:1px solid rgba(255,255,255,0.15); background:rgba(0,0,0,0.25); color:#fff;">${esc(l.text || '')}</textarea>
@@ -2420,7 +2605,7 @@ function labelCreateInspector(draft) {
 
     <div class="insp-section">
       <div class="insp-label" style="display:flex; justify-content:space-between; align-items:center;">
-        <span>Texto (\n quebra, {RRGGBB} cor)</span>
+        <span>Texto (\\n quebra, {RRGGBB} cor)</span>
         <span id="lblDraftCharCount" style="font-family:monospace; font-size:11px; color:var(--paper-dim);">${get3DTextCleanLength(draft.text || '')} / 1024</span>
       </div>
       <textarea id="lblDraftText" rows="3" style="width:100%; box-sizing:border-box; font-family:monospace; font-size:13px; resize:vertical; padding:6px 8px; border-radius:4px; border:1px solid rgba(255,255,255,0.15); background:rgba(0,0,0,0.25); color:#fff;" placeholder="Digite o texto 3D">${esc(draft.text || '')}</textarea>
@@ -2581,7 +2766,7 @@ function bindLabelCreate(draft) {
     const pt = getCameraLookSurfacePoint(0.5);
     const newLbl = {
       uid: null,
-      text: truncate3DTextToLimit(draft.text || 'Novo Texto 3D', 1024),
+      text: truncate3DTextToLimit(draft.text || tGame('Novo Texto 3D'), 1024),
       color: draft.color || 0x33CCFFFF,
       scale: draft.scale ?? 1.0,
       x: pt.x,
@@ -2610,11 +2795,12 @@ function pickupInspector(p) {
   const categories = [...new Set(PREDEFINED_PICKUPS.map(x => x.category))];
   return `
     ${titleBlock(p.model, `Pickup <span class="tag">ID ${p.model}</span>`)}
+    ${idSection('pickups', p)}
     <button type="button" class="btn danger block" data-act="del" style="margin: 8px 0 10px;"><svg><use href="#i-trash"/></svg>Apagar Pickup</button>
     ${scopeSection()}
 
     <div class="insp-section">
-      <div class="insp-label">Modelo do Pickup (${esc(label)})</div>
+      <div class="insp-label one-line" title="${esc(label)}">Modelo do Pickup (${esc(label)})</div>
       <select id="pkModelSelect" style="width:100%; margin-bottom:6px;">
         <option value="">-- Escolha um pickup pré-definido --</option>
         ${categories.map(cat => `
@@ -2671,11 +2857,8 @@ function bindPickup(p) {
 
   const sel = $('#pkModelSelect');
   const inp = $('#pkModelInput');
-  const updateModel = (mId) => {
-    project.updateItems('Alterar Modelo Pickup', [uid], (o) => { o.model = mId; });
-    app.editor.syncAll();
-    renderInspector();
-  };
+  bindIdSection('pickups', uid, project);
+  const updateModel = (mId) => changeId('pickups', uid, project, mId);
   if (sel) {
     sel.onchange = () => {
       const val = parseInt(sel.value, 10);
@@ -2704,7 +2887,7 @@ function bindPickup(p) {
       let val = parseFloat(inEl.value);
       if (!Number.isFinite(val)) { inEl.value = fmt(project.find(uid)?.[field]); return; }
       if (['world'].includes(field)) val = Math.trunc(val);
-      project.updateItems(`Editar ${field}`, [uid], (o) => { o[field] = val; });
+      project.updateItems(`Editar ${field}`, [uid], (o) => setItemField(uid, o, field, val));
       app.editor.syncAll();
       updatePickupCode(project.find(uid));
     });

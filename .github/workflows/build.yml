@@ -8,8 +8,9 @@ on:
     paths-ignore:
       - "readme.md"
       - "README.md"
-      - "ia-rules.md"
+      - "ai-rules.md"
       - "LICENSE"
+      - "docs/**"
   workflow_dispatch:
 
 permissions:
@@ -24,9 +25,13 @@ jobs:
   build:
     runs-on: windows-latest
     steps:
+      - name: Keep the line endings of the repository
+        run: git config --global core.autocrlf false  # the runner turns LF into CRLF on checkout
+
       - uses: actions/checkout@v5
 
       - uses: actions/setup-python@v6
+        id: python
         with:
           python-version: "3.13"
 
@@ -40,6 +45,7 @@ jobs:
         shell: cmd
         env:
           NO_PAUSE: "1"
+          BUILD_PYTHON: ${{ steps.python.outputs.python-path }}  # "py -3" would take the newest Python of the runner
         run: call build-clean.bat
 
       - name: Check the executable

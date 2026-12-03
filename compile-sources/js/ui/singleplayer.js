@@ -10,10 +10,12 @@ import { quatOfItem } from '../editor/editor.js';
 import { Project, MOD_ID_RE, newModId, MENU_TEXT_MAX, npcLimit, NPC_LIMIT_ENEMIES, NPC_LIMIT_GUARDS, NPC_LIMIT_NEUTRAL } from '../editor/project.js';
 import { isText, isNoneTexture, keepsTexture, parseColor } from '../editor/materials.js';
 import { splitTxd, renameNative, recolorNative, buildTxd, listColBlocks, cloneColBlock } from '../formats/rwwrite.js';
-import { saveNow, listProjects } from './projects.js';
+import { saveNow, saveToLeave, listProjects } from './projects.js';
 import { initDoorDialog, refreshDoorMarkers } from './doorDialog.js';
 import { initWorldDialog } from './worldDialog.js';
 import { initCustomModels, customName } from './customModels.js';
+import { signAgain } from './modelBuild.js';
+import { dffWithoutCollision } from '../formats/rwbuild.js';
 import { initDataDialog } from './dataDialog.js';
 import { startSpWords } from './spWords.js';
 import { actionName, gameText } from './spInspector.js';
@@ -50,10 +52,11 @@ export function setupMode() {
   $('#modeChipLabel').textContent = sp ? 'Singleplayer' : 'Multiplayer';
   $('#btnMode use').setAttribute('href', sp ? '#i-gamepad' : '#i-globe');
   $('#btnMode').onclick = async () => {
-    await saveNow();
-    location.reload();
+    if (await saveToLeave()) location.reload();
   };
+  if (sp) $('#btnCheckpoints').title = 'Criar Checkpoint'; // Singleplayer has no race checkpoint
   if (sp) { setupSingleplayer(); startSpWords(document.body); }
+  else initCustomModels();              // the own models also serve Multiplayer (AddSimpleModel)
 }
 
 // ---------------------------------------------------------------------------  import
@@ -129,8 +132,16 @@ export const usesCleoPlus = (project) => project.pickups?.length > 0 || project.
 // installed by an older version show as out of date
 const MOD_FORMAT = 2;
 // A short fingerprint of what goes into the mod: the installed mod remembers it, to tell whether it is up to date
+// (what only the editor uses is left out: the groups and what an item keeps when its id changes do not go into the mod)
+const EDITOR_ONLY = new Set(['group', 'firstModel', 'firstLook', 'spare']);
 export function projectHash(project) {
-  let text = 'v' + MOD_FORMAT + JSON.stringify([project.objects, project.vehicles, project.removed, project.doors || [], project.actors, project.pickups, project.mapIcons, project.checkpoints, project.world, project.customModels, project.retex, project.handling, project.drawDist, project.weapons, project.spawns]);
+  // the ids of the own models are only the editor's, and may be others another day: their codes take their place
+  const used = project.usedModels(), codes = new Map(used.map(m => [m.id, m.asset]));
+  const own = used.map(({ asset, dff, txd, col, drawDist }) => ({ asset, dff, txd, col, drawDist }));
+  const dist = Object.fromEntries(Object.entries(project.drawDist || {}).map(([k, v]) => [codes.get(+k) ?? k, v]));
+  const byCode = (v) => { const m = typeof v === 'string' && codes.size ? /^samsp_c(\d+)$/i.exec(v) : null; return (m && codes.get(+m[1])) || v; };
+  let text = 'v' + MOD_FORMAT + JSON.stringify([project.objects, project.vehicles, project.removed, project.doors || [], project.actors, project.pickups, project.mapIcons, project.checkpoints, project.world, own, project.retex, project.handling, project.drawDist && dist, project.weapons, project.spawns],
+    (k, v) => (EDITOR_ONLY.has(k) ? undefined : k === 'model' && codes.has(v) ? codes.get(v) : byCode(v)));
   const items = [...(project.pickups || []), ...(project.checkpoints || [])];
   const menus = items.some(i => i.menu?.on);
   // the texts of the menus and the "not enough money" message are in the language of the editor
@@ -472,6 +483,7 @@ async function addCustomModels(project, files, info, mod) {
   const used = new Set([...project.objects, ...(project.pickups || [])].map(o => o.model));
   for (const m of project.customModels || []) {
     if (!used.has(m.id)) continue;
+    if (m.missing) { info.failed++; continue; }
     const id = mod.alloc();
     if (!id) { info.failed++; continue; }
     const name = mod.name('c', id);
@@ -481,7 +493,9 @@ async function addCustomModels(project, files, info, mod) {
       return new Uint8Array(await r.arrayBuffer());
     };
     try {
-      files.set(name + '.dff', await get(m.dff));
+      // a sign follows its Multiplayer base model, which may draw it from both sides: here the sign itself has the two
+      const dff = await get(m.dff);
+      files.set(name + '.dff', dffWithoutCollision(m.kind === 'picture' ? signAgain(dff, name, true) : dff));
       if (m.txd) files.set(name + '.txd', await get(m.txd));
       let hasCol = false;
       if (m.col) {
@@ -724,9 +738,9 @@ export async function buildFiles(project, say = () => {}) {
   await addSampModels(project, files, info, say);
   const clones = await buildClones(project, files, info, say, mod, customCols);
   // The objects of an imported model take its id and name in the mod; one whose model could not go into the mod is left out (the game has no such model)
-  const lost = new Set();
+  const lost = new Set(), own = new Set(project.customModels.map(m => m.id));
   for (const o of project.objects) {
-    if (app.gd.models.get(o.model)?.source !== 'samsp-custom' || clones.has(o.uid)) continue;
+    if (!own.has(o.model) || clones.has(o.uid)) continue;
     if (mod.custom.has(o.model)) clones.set(o.uid, mod.custom.get(o.model)); else lost.add(o);
   }
   await addGameData(project, files, info);
@@ -818,7 +832,7 @@ export async function buildFiles(project, say = () => {}) {
     const c = clones.get(o.uid), g = o.gate, r = gateOpenRot(o);
     return {
       model: c ? c.id : o.model, x: o.x, y: o.y, z: o.z, rx: o.rx || 0, ry: o.ry || 0, rz: o.rz || 0, ox: g.ox, oy: g.oy, oz: g.oz, orx: r.rx, ory: r.ry, orz: r.rz,
-      time: g.time, closeDelay: g.closeDelay, horn: g.trigger === 'horn', vk: g.spKey, range: g.range, sound: g.sound,
+      time: g.time, closeDelay: g.closeDelay, trigger: g.trigger, vk: g.spKey, range: g.range, sound: g.sound,
     };
   }), () => GATE_VARS, gatesScript);
   // A pickup's model in the game: an imported model takes its id in the mod, a model of SA-MP must have gone into the mod; with none the script would wait

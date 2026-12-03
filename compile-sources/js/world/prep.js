@@ -38,13 +38,13 @@ export function prepDff(buf, ambient) {
     const out = {
       flags: g.flags, numVerts: g.numVerts,
       positions: g.positions, normals: g.normals, uvs: g.uvs, colors,
-      materials: g.materials, index, groups, skin: g.skin || null,
+      materials: g.materials, index, groups, skin: g.skin || null, lights: g.lights || null, particles: g.particles || null,
     };
     if (out.skin) transfer.push(out.skin.indices.buffer, out.skin.weights.buffer, out.skin.inverse.buffer);
     for (const a of [out.positions, out.normals, out.uvs, out.colors, out.index]) if (a) transfer.push(a.buffer);
     return out;
   });
-  return { data: { frames: d.frames, atomics: d.atomics, geometries }, transfer };
+  return { data: { frames: d.frames, atomics: d.atomics, geometries, uvAnims: d.uvAnims }, transfer };
 }
 
 export function prepTxd(buf, s3tc = true) {

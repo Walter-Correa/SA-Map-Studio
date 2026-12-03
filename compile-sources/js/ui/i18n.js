@@ -167,6 +167,13 @@ export function tFallback(key) {
   return hit === undefined ? key : fill(hit, []);
 }
 
+// Starting text of something the game shows (3D text, chat bubble; ascii for a TextDraw): in the language when the
+// game can show its letters, otherwise in English
+export function tGame(key, ascii = false) {
+  const s = t(key);
+  return (ascii ? /^[\x20-\x7e]*$/ : /^[\x00-\xff]*$/).test(s) ? s : tFallback(key);
+}
+
 // ---------------------------------------------------------------------------- page
 
 function skipped(el) {

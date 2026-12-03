@@ -30,6 +30,9 @@
     <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></symbol>
     <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="1"/><path d="M16 8V4H4v12h4"/></symbol>
     <symbol id="i-ground" viewBox="0 0 24 24"><path d="M12 3v11M8 10l4 4 4-4"/><path d="M3 18h18M5 21h14"/></symbol>
+    <symbol id="i-ruler" viewBox="0 0 24 24"><path d="M3 16.5L16.5 3 21 7.5 7.5 21z"/><path d="M7 12.5l2 2M10 9.5l1.5 1.5M13 6.5l2 2M5.5 15l1 1"/></symbol>
+    <symbol id="i-pivot" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2.5"/><path d="M12 3a9 9 0 0 1 8.5 6M21 12a9 9 0 0 1-6 8.5M12 21a9 9 0 0 1-8.5-6M3 12a9 9 0 0 1 6-8.5"/><path d="M18 9h2.5V6.5"/></symbol>
+    <symbol id="i-layers" viewBox="0 0 24 24"><path d="M12 4l9 5-9 5-9-5z"/><path d="M3 14l9 5 9-5"/></symbol>
     <symbol id="i-focus" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/><circle cx="12" cy="12" r="2.5"/></symbol>
     <symbol id="i-star" viewBox="0 0 24 24"><path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z"/></symbol>
     <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
@@ -121,8 +124,10 @@
  class="btn ghost mode-chip" title="Voltar à escolha entre Multiplayer e Singleplayer"><svg><use href="#i-globe"/></svg><span id="modeChipLabel">Multiplayer</span></button>
     <div class="project-box">
       <button id="btnProjects" class="btn ghost" title="Abrir, criar ou apagar projetos"><svg><use href="#i-folder"/></svg><span class="lbl">Projetos</span></button>
-      <input id="projectName" class="project-name" aria-label="Nome do projeto" spellcheck="false">
-      <span id="saveState" class="save-state" aria-live="polite">Salvo</span>
+      <span class="project-id">
+        <input id="projectName" class="project-name" aria-label="Nome do projeto" spellcheck="false" translate="no">
+        <span class="save-line"><span id="saveState" class="save-state" aria-live="polite">Salvo</span><i aria-hidden="true">Salvo</i><i aria-hidden="true">Não salvo</i><i aria-hidden="true">Salvando</i><i aria-hidden="true">Erro ao salvar</i></span>
+      </span>
     </div>
     <div class="tools" role="toolbar" aria-label="Ferramentas">
       <div class="seg" role="group" aria-label="Ferramenta do gizmo">
@@ -131,6 +136,18 @@
         <button class="btn seg-btn" data-mode="texture" title="Textura: clique numa face para escolher o pedaço (T)"><svg><use href="#i-brush"/></svg><span class="lbl-seg">Textura</span></button>
       </div>
       <button id="btnSpace" class="btn ghost" title="Sistema de coordenadas: Mundo (eixos globais X/Y/Z) ou Objeto (eixos locais da rotação do objeto) [Tecla L]"><svg><use href="#i-globe"/></svg><span class="lbl-keep">Mundo</span></button>
+      <div class="pop-anchor">
+        <button id="btnPivot" class="btn ghost" aria-pressed="false" title="Ponto de giro da seleção: em volta de onde ela gira [Tecla P]"><svg><use href="#i-pivot"/></svg><span class="lbl">Origem</span></button>
+        <div class="popover" id="popPivot" hidden>
+          <div class="pop-title" style="margin-top:0">Ponto de giro</div>
+          <label class="check"><input type="radio" name="pivotMode" value="origin" checked> Origem (a do item, ou o meio das origens)</label>
+          <label class="check"><input type="radio" name="pivotMode" value="center"> Centro da caixa da seleção</label>
+          <label class="check"><input type="radio" name="pivotMode" value="base"> Base: centro do fundo da caixa</label>
+          <label class="check"><input type="radio" name="pivotMode" value="point"> Um ponto escolhido no mapa</label>
+          <button type="button" class="btn small" id="btnPivotPick"><svg><use href="#i-pin"/></svg>Escolher ponto no mapa</button>
+          <div class="pop-note plain">A tecla P passa de um para o outro. Um losango azul marca o ponto quando ele não é a origem.</div>
+        </div>
+      </div>
       <div class="pop-anchor">
         <button id="btnSnap" class="btn ghost" aria-pressed="false" title="Encaixe em grade"><svg><use href="#i-magnet"/></svg><span class="lbl">Encaixe</span></button>
         <div class="popover" id="popSnap" hidden>
@@ -189,11 +206,17 @@
           <label class="check" title="O gizmo desliza sobre o objeto na direção da câmera, sem sair dele, e fica menor quanto mais perto a câmera estiver"><input type="checkbox" id="gizmoToCamera" checked> Mover o gizmo na direção da câmera</label>
           <label class="check" title="Uma mira discreta no centro da tela, mostrando para onde a câmera olha"><input type="checkbox" id="showCrosshair"> Mostrar mira no centro da tela</label>
           <label class="check" title="Um círculo vermelho marca o ponto do mundo onde você clicou"><input type="checkbox" id="showClickMark" checked> Marcar o ponto do clique</label>
+          <label class="check" title="O nome do modelo, embaixo da caixinha de cada partícula do mapa"><input type="checkbox" id="showFxNames" checked> Mostrar o nome das partículas</label>
+          <label class="check" title="Moinhos, letreiros, cachoeiras, luzes que piscam e tudo o que o jogo anima sozinho. As luzes seguem a hora escolhida neste menu"><input type="checkbox" id="showObjectAnims" checked> Mostrar as animações dos objetos</label>
+          <label class="check" title="Com o item selecionado e a câmera perto, uma linha liga o objeto acoplado ao veículo ou objeto em que ele está preso"><input type="checkbox" id="showAttachLines" checked> Mostrar a ligação dos objetos acoplados</label>
           <label class="check"><input type="checkbox" id="removeLod" checked> Ao remover um objeto, remover o LOD junto</label>
           <label class="check"><input type="checkbox" id="autoCollapseSidebars"> Recolher menus laterais ao mover a câmera</label>
+          <button type="button" class="btn small" id="btnTopbarLayout"><svg><use href="#i-panels"/></svg>Organizar a barra superior</button>
         </div>
       </div>
-      <button id="btnAutoCreate" class="btn ghost" title="Auto Criar: o editor monta pistas, tubos, canos e interiores sozinho, na frente da câmera"><svg><use href="#i-wrench"/></svg><span class="lbl2">Auto Criar</span></button>
+      <button id="btnMeasure" class="btn ghost" aria-pressed="false" title="Medir distâncias, alturas e inclinação no mapa (M)"><svg><use href="#i-ruler"/></svg><span class="lbl2">Medir</span></button>
+      <button id="btnBuilder" class="btn ghost" aria-pressed="false" title="Montar em série: peças ao longo de um caminho e cópias da seleção em linha, grade, anel, escada ou caracol"><svg><use href="#i-path"/></svg><span class="lbl2">Montar</span></button>
+      <button id="btnAutoCreate" class="btn ghost" title="Auto Criar: o editor monta sozinho interiores mobiliados, casas, labirintos e mapas circulares ou quadrados, na frente da câmera"><svg><use href="#i-wrench"/></svg><span class="lbl2">Auto Criar</span></button>
       <button id="btnCheckpoints" class="btn ghost" title="Criar Checkpoint ou Race Checkpoint (Tipos 0 a 4)"><svg><use href="#i-flag"/></svg><span class="lbl2">Checkpoints</span></button>
       <button id="btnMapIcons" class="btn ghost" title="Criar e editar MapIcons no mapa (IDs 0 a 63)"><svg><use href="#i-pin"/></svg><span class="lbl2">MapIcons</span></button>
       <button id="btnGangZones" class="btn ghost" title="Criar e editar GangZones no mapa do radar"><svg><use href="#i-map"/></svg><span class="lbl2">GangZones</span></button>
@@ -236,14 +259,27 @@
     <section class="tab-panel" id="tab-catalog">
       <div class="search">
         <svg><use href="#i-search"/></svg>
-        <input id="catalogSearch" type="search" placeholder="Buscar por nome ou ID" aria-label="Buscar objetos" spellcheck="false">
+        <input id="catalogSearch" type="search" placeholder="Nome, ID, txd:nome ou tex:textura" aria-label="Buscar objetos" spellcheck="false" title="Busca por nome, ID ou TXD. txd:nome mostra os modelos desse TXD; tex:nome mostra os modelos que usam o TXD de uma textura com esse nome">
       </div>
-      <div class="filters">
+      <div class="filters three">
         <select id="catalogCategory" aria-label="Categoria"></select>
-        <select id="catalogRegion" aria-label="Origem"></select>
+        <select id="catalogRegion" aria-label="Origens"></select>
+        <select id="catalogSize" aria-label="Tamanho" title="Pelo maior lado da colisão do modelo">
+          <option value="">Tamanhos</option>
+          <option value="s">Até 1 m</option>
+          <option value="m">De 1 a 5 m</option>
+          <option value="l">De 5 a 20 m</option>
+          <option value="xl">Mais de 20 m</option>
+        </select>
       </div>
       <div class="chips" id="catalogChips" role="group" aria-label="Atalhos"></div>
-      <div class="list-meta"><span id="catalogMeta"></span></div>
+      <div class="list-meta with-tools"><span id="catalogMeta"></span>
+        <span class="view-size" id="catalogView" role="group" aria-label="Tamanho das miniaturas">
+          <button type="button" data-view="s" title="Lista compacta" aria-label="Lista compacta"><i></i></button>
+          <button type="button" data-view="m" title="Lista" aria-label="Lista"><i></i></button>
+          <button type="button" data-view="l" title="Grade com miniaturas grandes" aria-label="Grade com miniaturas grandes"><i></i></button>
+        </span>
+      </div>
       <div class="vlist" id="catalogList" tabindex="0"><div class="vlist-inner"></div></div>
     </section>
     <section class="tab-panel" id="tab-textures" hidden>
@@ -264,7 +300,12 @@
         <div class="chips" id="texChips" role="group" aria-label="Filtros de textura"></div>
         <div class="list-meta"><span id="texMeta"></span><span class="thumb-note" id="texThumbs" hidden title="As miniaturas são feitas aos poucos, quando o mapa não está carregando, e ficam guardadas no disco"></span><button type="button" class="link-btn" id="btnTexReindex" title="Lê de novo as texturas do jogo (depois de instalar mods)">Atualizar lista</button></div>
         <div class="tex-target" id="texTarget"></div>
+        <div class="tex-tools">
+          <button type="button" class="btn small" id="btnTexBrush" aria-pressed="false" title="Pincel: escolha uma textura e clique nas partes dos objetos para pintar, sem selecionar antes. Alt + clique numa parte pega a textura dela. Esc desliga"><svg><use href="#i-brush"/></svg>Pincel</button>
+          <label class="check" title="Ao parar o mouse sobre uma textura, ela aparece nas partes escolhidas do objeto; o clique aplica"><input type="checkbox" id="texTrial" checked> Prova ao passar o mouse</label>
+        </div>
         <label class="check" id="texGlobalWrap" title="A textura escolhida substitui a do modelo em todos os objetos do mapa que a usam"><input type="checkbox" id="texGlobal"> Trocar em todo o mapa</label>
+        <label class="check" id="texSameWrap" title="Também aplica nos mesmos índices de todos os objetos do projeto com o mesmo modelo dos selecionados"><input type="checkbox" id="texSameModel"> Também nos objetos iguais do projeto</label>
         <div class="vlist" id="texList" tabindex="0"><div class="vlist-inner"></div></div>
       </div>
     </section>
@@ -503,17 +544,53 @@
 <dialog class="dialog" id="dlgModels">
   <div class="dialog-body">
     <header class="dialog-head"><h2>Modelos próprios</h2><button class="btn icon" id="cmClose" aria-label="Fechar"><svg><use href="#i-x"/></svg></button></header>
-    <p class="sp-lead">Importe um modelo .dff (com o .txd e a colisão .col, se tiver). Ele ganha um ID livre do jogo, aparece no catálogo em "Modelos próprios" e vai no mod quando algum objeto o usa.</p>
+    <p class="sp-lead sp-only">Traga um modelo do jogo (.dff, .txd e .col), um modelo 3D de outro programa ou uma imagem. Ele ganha um ID livre, aparece no catálogo em "Modelos próprios" e vai no mod quando algum objeto o usa.</p>
+    <p class="sp-lead mp-only">Traga um modelo do jogo (.dff e .txd), um modelo 3D de outro programa ou uma imagem. No servidor ele entra com AddSimpleModel (SA-MP 0.3.DL ou open.mp); quem joga com outro cliente vê o modelo base.</p>
+    <p class="cm-warn mp-only"><svg><use href="#i-globe"/></svg><span>Para ver estes modelos dentro do servidor é preciso o cliente SA-MP 0.3.DL (ou o open.mp com os modelos baixados). No SA-MP 0.3.7 aparece o modelo base no lugar.</span></p>
+    <div class="chips cm-tabs" role="tablist">
+      <button type="button" class="chip active" data-cmtab="game">Arquivos do jogo</button>
+      <button type="button" class="chip" data-cmtab="mesh">Modelo 3D</button>
+      <button type="button" class="chip" data-cmtab="image">Imagem</button>
+    </div>
     <form id="cmForm" class="cm-form">
-      <label class="field">Nome<input type="text" id="cmName" maxlength="40" spellcheck="false"></label>
-      <label class="field">Modelo (.dff)<input type="file" id="cmDff" accept=".dff"></label>
-      <label class="field">Texturas (.txd)<input type="file" id="cmTxd" accept=".txd"></label>
-      <label class="field">Colisão (.col)<input type="file" id="cmCol" accept=".col"></label>
-      <label class="field">Distância de desenho (m)<input type="number" id="cmDist" value="300" min="20" step="10"></label>
+      <label class="field cm-wide" data-cm="image" hidden>Pôr a imagem em<select id="cmImgTarget"><option value="">Um modelo novo (placa com a imagem)</option></select></label>
+      <label class="field">Nome<input id="cmName" maxlength="40" spellcheck="false" autocomplete="off"></label>
+      <label class="field" data-cm="image" data-cm-into hidden>No índice do modelo<select id="cmImgSlot" title="A parte do modelo que passa a mostrar a imagem"><option value="">Em nenhum (só como textura)</option></select></label>
+      <label class="field" data-cm-new>Distância de desenho (m)<input type="number" id="cmDist" value="300" min="20" step="10"></label>
+      <div class="cm-wide cm-gamebox" data-cm="game">
+        <label class="field">Um objeto do jogo instalado (nome ou ID)<input type="search" id="cmGameSearch" spellcheck="false" autocomplete="off" placeholder="Ex.: 1337 ou bin"></label>
+        <div class="cm-game-list" id="cmGameList"></div>
+        <p class="insp-note" id="cmGamePicked"></p>
+      </div>
+      <label class="field" data-cm="game">Ou o modelo em arquivo (.dff)<input type="file" id="cmDff" accept=".dff"></label>
+      <label class="field" data-cm="game">Texturas (.txd)<input type="file" id="cmTxd" accept=".txd"></label>
+      <label class="field" data-cm="game">Colisão (.col)<input type="file" id="cmCol" accept=".col"></label>
+      <label class="field cm-wide" data-cm="mesh" hidden>Modelo e os arquivos dele (.obj com .mtl, .gltf com .bin, .glb, .fbx e as imagens das texturas)<input type="file" id="cmMesh" multiple accept=".obj,.mtl,.gltf,.glb,.bin,.fbx,.png,.jpg,.jpeg,.bmp,.webp"></label>
+      <div class="cm-wide cm-preview" id="cmPreviewBox" data-cm="mesh" hidden><canvas id="cmPreview"></canvas><p class="insp-note" id="cmPrevInfo"></p></div>
+      <label class="field" data-cm="mesh" hidden>Eixo para cima no arquivo<select id="cmUp"><option value="y">Y (glTF, Blender)</option><option value="z">Z (como o jogo)</option></select></label>
+      <label class="field" data-cm="mesh" hidden>Escala<input type="number" id="cmScale" value="1" min="0.001" step="any"></label>
+      <label class="field" data-cm="mesh game" hidden>Colisão<select id="cmColl"><option value="mesh">Pela forma do modelo</option><option value="box">Uma caixa em volta</option><option value="none">Sem colisão</option></select></label>
+      <label class="field cm-wide" data-cm="image" hidden>Imagem (.png, .jpg)<input type="file" id="cmImage" accept=".png,.jpg,.jpeg,.bmp,.webp"></label>
+      <div class="cm-wide cm-img-prev" data-cm="image" hidden><img id="cmImgPrev" alt=""><span class="insp-note" id="cmImgSize"></span></div>
+      <label class="field" data-cm="mesh image" hidden>Tamanho máximo das texturas<select id="cmTexMax"><option value="image" selected>O tamanho da própria imagem</option><option value="256">256 px</option><option value="512">512 px</option><option value="1024">1024 px</option><option value="2048">2048 px</option></select></label>
+      <label class="field" data-cm="mesh image" hidden>Qualidade das texturas<select id="cmTexFmt"><option value="8888">Sem compressão (a imagem como é)</option><option value="dxt">Comprimida DXT (arquivo menor)</option></select></label>
+      <label class="field" data-cm="image" data-cm-new hidden>Largura da placa (m)<input type="number" id="cmSignW" value="2" min="0.1" step="any"></label>
+      <div class="field mp-only cm-base-field" data-cm-new><img id="cmBaseThumb" class="cm-thumb" alt=""><div class="cm-base-side"><label for="cmBase">Modelo base (ID)</label><span class="cm-base-step"><button type="button" class="btn icon small id-step" data-cm-base-step="-1" title="Modelo base de ID anterior" aria-label="Modelo base de ID anterior"><svg style="transform: rotate(90deg);"><use href="#i-down"/></svg></button><input type="number" id="cmBase" value="19477" min="0" step="1" title="O objeto que aparece para quem não carrega o modelo, e que dá as propriedades dele no servidor"><button type="button" class="btn icon small id-step" data-cm-base-step="1" title="Modelo base de ID seguinte" aria-label="Modelo base de ID seguinte"><svg style="transform: rotate(-90deg);"><use href="#i-down"/></svg></button></span><span class="insp-note" id="cmBaseName"></span><div class="cm-base-picks" id="cmBasePicks"></div></div></div>
+      <label class="field mp-only" data-cm-new>Mundo virtual (-1: todos)<input type="number" id="cmWorld" value="-1" min="-1" step="1"></label>
       <button type="submit" class="btn primary" id="cmAdd"><svg><use href="#i-plus"/></svg>Importar modelo</button>
     </form>
-    <ul class="sp-mod-list" id="cmList"></ul>
-    <p class="insp-note">Sem o .col o modelo não tem colisão no jogo.</p>
+    <p class="insp-note" id="cmInfo"></p>
+    <div id="cmLists">
+    <div class="cm-list-head"><h3>Modelos deste projeto <span id="cmCountP"></span></h3><span class="insp-note">Clique num modelo para ver as imagens e os índices dele.</span><button type="button" class="btn small" id="cmFolderP" title="Abre a pasta dos modelos deste projeto"><svg><use href="#i-folder"/></svg>Abrir pasta</button><span class="cm-history"><button type="button" class="btn icon small" id="cmUndo" title="Nada para desfazer" aria-label="Desfazer" disabled><svg><use href="#i-undo"/></svg></button><button type="button" class="btn icon small" id="cmRedo" title="Nada para refazer" aria-label="Refazer" disabled><svg><use href="#i-redo"/></svg></button></span></div>
+    <ul class="sp-mod-list cm-list" id="cmListP"></ul>
+    <div class="cm-list-head"><h3>Catálogo <span id="cmCount"></span></h3><span class="insp-note">O mesmo em todos os projetos.</span><button type="button" class="btn small" id="cmFolder" title="Abre a pasta projects\models, com uma pasta por modelo"><svg><use href="#i-folder"/></svg>Abrir pasta</button></div>
+    <ul class="sp-mod-list cm-list" id="cmList"></ul>
+    </div>
+    <p class="insp-note">Ao pôr um modelo do catálogo no mapa, o projeto ganha uma cópia dele. Mudar ou remover no catálogo não muda os projetos, e mudar no projeto não muda o catálogo. O que for mudado à mão nas pastas aparece aqui.</p>
+    <p class="insp-note mp-only">A pasta models do servidor de testes tem os modelos do projeto aberto, cada um na pasta dele.</p>
+    <p class="insp-note">Com esta janela aberta, Ctrl+Z e Ctrl+Y desfazem e refazem as mudanças feitas nela, até fechar o SA Map Studio. O que for mudado à mão na pasta fica de fora, e o mapa tem o próprio desfazer.</p>
+    <p class="insp-note sp-only">Sem o .col, a colisão é a que o .dff já traz ou a escolhida em Colisão.</p>
+    <p class="insp-note mp-only">A imagem também vira textura: ela aparece na aba Texturas, em "Minhas imagens", e pode ir em qualquer objeto e nas TextDraws.</p>
   </div>
 </dialog>
 
@@ -674,60 +751,68 @@
 <dialog class="dialog" id="dlgTest" style="width: min(1140px, 95vw); max-width: 1140px; height: min(686px, 90vh); min-height: min(686px, 90vh);">
   <form method="dialog" class="dialog-body" style="padding: 26px 32px; gap: 18px; height: 100%; max-height: 90vh; justify-content: space-between; box-sizing: border-box;">
     <header class="dialog-head"><h2 style="font-size: 24px;">Testar o mapa no jogo</h2><button type="button" class="btn icon" value="close" data-close aria-label="Fechar"><svg><use href="#i-x"/></svg></button></header>
-    <p class="dialog-text" style="font-size: 14px; line-height: 1.5; margin: 0; max-width: 100%;"><span id="testIntro">Servidor de teste local (porta 7777). Comandos no jogo:</span> <code>/fly</code> <span>(voar)</span>, <code>/map</code> <span>(centro do mapa)</span>, <code class="i18n-code">/w [clima]</code>, <code class="i18n-code">/t [hora]</code>, <code>/jetpack</code>, <code class="i18n-code">/v [carro]</code>, <code>/spawn</code>, <code>/pos</code>, <code>/god</code>, <code class="i18n-code">/gravar [nome]</code>, <code class="i18n-code">/weapon [id] [munição]</code>.</p>
-    <div class="test-columns" style="display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: minmax(0, 1fr); gap: 32px; align-items: stretch; flex: 1; min-height: 0;">
-      <div style="display: flex; flex-direction: column; justify-content: center; gap: 10px; min-height: 0;">
+    <div class="test-columns">
+      <div class="test-col">
         <div>
-          <div class="insp-label" style="margin-top: 0; margin-bottom: 6px; font-size: 13.5px;">Jogo (GTA San Andreas)</div>
-          <div class="setup-row" style="margin-bottom: 6px;">
-            <input id="testGtaPath" placeholder="Pasta do GTA San Andreas" spellcheck="false" aria-label="Pasta do GTA" readonly style="font-size: 13.5px; height: 38px;">
-            <button type="button" class="btn" id="btnChangeGta" style="height: 38px;"><svg><use href="#i-folder"/></svg>Trocar</button>
+          <div class="insp-label">Jogo (GTA San Andreas)</div>
+          <div class="setup-row">
+            <input id="testGtaPath" placeholder="Pasta do GTA San Andreas" spellcheck="false" aria-label="Pasta do GTA" readonly>
+            <button type="button" class="btn" id="btnChangeGta"><svg><use href="#i-folder"/></svg>Trocar</button>
           </div>
-          <div class="insp-note" id="gtaInfo" style="margin-bottom: 6px; font-size: 12.5px;"></div>
+          <div class="insp-note" id="gtaInfo"></div>
         </div>
-
         <div>
-          <div class="insp-label" style="margin-bottom: 6px; font-size: 13.5px;">Servidor de Teste</div>
-          <div class="setup-row" style="margin-bottom: 6px;">
-            <input id="testServer" placeholder="Pasta do servidor de teste" spellcheck="false" aria-label="Pasta do servidor" style="font-size: 13.5px; height: 38px;">
-            <button type="button" class="btn" id="testBrowse" style="height: 38px;"><svg><use href="#i-folder"/></svg>Procurar</button>
+          <div class="insp-label">Cliente</div>
+          <div class="setup-row">
+            <select id="testClient" aria-label="Cliente"></select>
           </div>
-          <div class="insp-note" id="testServerInfo" style="margin-bottom: 6px; font-size: 12.5px;"></div>
+          <div class="setup-row">
+            <button type="button" class="btn" id="testSampAdd" title="O samp.dll de outra versão do SA-MP: o editor guarda uma cópia e abre o jogo com ela (a pasta do GTA não é alterada)"><svg><use href="#i-plus"/></svg>Adicionar versão</button>
+            <button type="button" class="btn" id="testClientAdd" title="Outra pasta do GTA com o SA-MP já instalado (a pasta não é alterada)"><svg><use href="#i-folder"/></svg>Adicionar pasta</button>
+          </div>
+          <div class="insp-note" id="testClientInfo"></div>
         </div>
-
-        <div style="display: flex; flex-direction: column; gap: 8px; margin-top: 4px;">
-          <div class="insp-label" style="font-size: 13.5px;">Onde nascer</div>
-          <label class="radio" style="font-size: 13.5px;"><input type="radio" name="testSpawn" value="camera" checked> No chão, onde a câmera está olhando</label>
-          <label class="radio" style="font-size: 13.5px;"><input type="radio" name="testSpawn" value="center"> No centro do mapa do projeto</label>
-          <label class="radio" style="font-size: 13.5px;"><input type="radio" name="testSpawn" value="selection"> Em cima do objeto selecionado</label>
-        </div>
-          <pre class="code log" id="testLog" hidden style="flex: 0 1 120px; min-height: 48px; margin: 0; overflow: auto;"></pre>
       </div>
 
-      <div style="display: flex; flex-direction: column; justify-content: center; gap: 14px; min-height: 0;">
+      <div class="test-col">
         <div>
-          <div class="insp-label" style="margin-top: 0; margin-bottom: 8px; font-size: 13.5px;">Local e Ambiente no jogo</div>
-          <div class="pair" style="margin-bottom: 12px; gap: 12px;">
-            <label style="font-size: 13px;">Interior<input type="number" id="testInterior" step="1" min="0" value="0" style="font-size: 13.5px; height: 36px;"></label>
-            <label style="font-size: 13px;">Mundo virtual<input type="number" id="testWorld" step="1" min="0" value="0" style="font-size: 13.5px; height: 36px;"></label>
+          <div class="insp-label">Servidor de Teste</div>
+          <div class="setup-row">
+            <input id="testServer" placeholder="Pasta do servidor de teste" spellcheck="false" aria-label="Pasta do servidor">
+            <button type="button" class="btn" id="testBrowse"><svg><use href="#i-folder"/></svg>Procurar</button>
           </div>
-          <div class="pair" style="gap: 12px;">
-            <label style="font-size: 13px;">Clima (0 a 45)<input type="number" id="testWeather" step="1" min="0" max="45" value="10" style="font-size: 13.5px; height: 36px;"></label>
-            <label style="font-size: 13px;">Horário (HH:MM)<input type="time" id="testTime" value="10:00" style="font-size: 13.5px; height: 36px;"></label>
+          <div class="insp-note" id="testServerInfo"></div>
+        </div>
+        <div class="test-stack">
+          <div class="insp-label">Onde nascer</div>
+          <label class="radio"><input type="radio" name="testSpawn" value="camera" checked> No chão, onde a câmera está olhando</label>
+          <label class="radio"><input type="radio" name="testSpawn" value="center"> No centro do mapa do projeto</label>
+          <label class="radio"><input type="radio" name="testSpawn" value="selection"> Em cima do objeto selecionado</label>
+        </div>
+        <div>
+          <div class="insp-label">Local e Ambiente no jogo</div>
+          <div class="pair">
+            <label>Interior<input type="number" id="testInterior" step="1" min="0" value="0"></label>
+            <label>Mundo virtual<input type="number" id="testWorld" step="1" min="0" value="0"></label>
+          </div>
+          <div class="pair">
+            <label>Clima (0 a 45)<input type="number" id="testWeather" step="1" min="0" max="45" value="10"></label>
+            <label>Horário (HH:MM)<input type="time" id="testTime" value="10:00"></label>
           </div>
         </div>
+      </div>
 
-        <div style="display: flex; flex-direction: column; gap: 10px; margin-top: 4px; min-height: 0; flex: 0 1 auto;">
-          <div class="insp-label" style="font-size: 13.5px;">Opções</div>
-          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px 16px;">
-            <label class="check" style="font-size: 13.5px;"><input type="checkbox" id="testJetpack"> Começar com jetpack</label>
-            <label class="check" style="font-size: 13.5px;" title="Desligado: cada skin anda e corre do seu jeito, também os NPCs (use_player_ped_anims do servidor; vale para todos os jogadores)"><input type="checkbox" id="testPedAnims" checked> Todos andam e correm como o CJ</label>
-            <label class="check" style="font-size: 13.5px;" title="Vida infinita e veículo sempre consertado; no jogo, /god liga e desliga"><input type="checkbox" id="testGod" checked> Entrar em god mode</label>
-            <label class="check" style="font-size: 13.5px;"><input type="checkbox" id="testStreamer" checked> Usar plugin Streamer (itens dinâmicos)</label>
-            <label class="check" style="font-size: 13.5px;"><input type="checkbox" id="testLaunch" checked> Abrir o jogo automaticamente</label>
-          </div>
-          <div class="insp-note" id="testWarn"></div>
+      <div class="test-col">
+        <div class="test-stack">
+          <div class="insp-label">Opções</div>
+          <label class="check"><input type="checkbox" id="testJetpack"> Começar com jetpack</label>
+          <label class="check" title="Desligado: cada skin anda e corre do seu jeito, também os NPCs (use_player_ped_anims do servidor; vale para todos os jogadores)"><input type="checkbox" id="testPedAnims" checked> Todos andam e correm como o CJ</label>
+          <label class="check" title="Vida infinita e veículo sempre consertado; no jogo, /god liga e desliga"><input type="checkbox" id="testGod" checked> Entrar em god mode</label>
+          <label class="check"><input type="checkbox" id="testStreamer" checked> Usar plugin Streamer (itens dinâmicos)</label>
+          <label class="check"><input type="checkbox" id="testLaunch" checked> Abrir o jogo automaticamente</label>
         </div>
+        <div class="insp-note" id="testWarn"></div>
+        <pre class="code log" id="testLog" hidden></pre>
       </div>
     </div>
     <footer class="dialog-foot" style="padding-top: 12px; border-top: 1px solid var(--line);">
@@ -763,6 +848,7 @@
       <dt>Roda do mouse</dt><dd>Avançar e recuar (com o botão direito: velocidade)</dd>
       <dt>Botão do meio + arrastar</dt><dd>Deslizar a câmera</dd>
       <dt>Clique</dt><dd>Selecionar objeto ou prédio do mapa (Shift soma à seleção)</dd>
+      <dt>Arrastar com o botão esquerdo fora dos itens</dt><dd>Laço: seleciona os itens cercados (Shift ou Ctrl soma, Alt pega só objetos)</dd>
       <dt>Duplo clique / F</dt><dd>Focar na seleção</dd>
       <dt>G / R / T</dt><dd>Mover / girar / textura</dd>
       <dt>Ferramenta Textura + clique</dt><dd>Escolher o índice de material (a parte do objeto) que vai receber a textura</dd>
@@ -775,6 +861,9 @@
       <dt>Page Up / Page Down</dt><dd>Subir / descer a seleção</dd>
       <dt>End</dt><dd>Colocar na superfície</dd>
       <dt>Ctrl+D</dt><dd>Duplicar no mesmo lugar (já com o gizmo de mover)</dd>
+      <dt>Alt + clique numa peça</dt><dd>Seleciona só ela, sem o resto do grupo</dd>
+      <dt>M</dt><dd>Medir: clique para marcar pontos, Backspace apaga o último, Esc termina</dd>
+      <dt>P</dt><dd>Trocar o ponto de giro (origem, centro, base, ponto escolhido)</dd>
       <dt>Delete</dt><dd>Apagar selecionados ou remover objetos do mapa</dd>
       <dt>Ctrl+Z / Ctrl+Y</dt><dd>Desfazer / refazer</dd>
       <dt>Ctrl+S</dt><dd>Salvar agora</dd>
@@ -831,10 +920,12 @@
   <form method="dialog" class="dialog-body">
     <header class="dialog-head"><h2>Nova versão disponível</h2></header>
     <p class="dialog-text" id="updMsg"></p>
-    <p class="dialog-text upd-hint">Em qualquer uma das opções este aviso não aparece de novo: o botão do histórico de versões fica com um alerta enquanto houver versão nova.</p>
+    <div class="bar upd-bar" id="updBar" hidden><div class="bar-fill" id="updBarFill"></div></div>
+    <p class="dialog-text upd-hint" id="updHint">Em qualquer uma das opções este aviso não aparece de novo: o botão do histórico de versões fica com um alerta enquanto houver versão nova.</p>
     <footer class="dialog-foot">
       <button type="button" class="btn danger" id="updLater">Baixar depois</button>
-      <button type="button" class="btn primary" id="updNow">Baixar agora</button>
+      <button type="button" class="btn" id="updNow">Baixar agora</button>
+      <button type="button" class="btn primary" id="updInstall" hidden>Atualizar agora</button>
     </footer>
   </form>
 </dialog>
@@ -975,7 +1066,7 @@
       <div style="flex: 1; display: flex; flex-direction: column; min-width: 0; gap: 10px;">
         <input type="search" id="spritePickerSearch" class="input" placeholder="Buscar sprite por nome ou biblioteca (ex: arrow, radar, LD_BEAT, card, crosshair)" style="width: 100%; box-sizing: border-box; padding: 8px 12px; font-size: 13px;" autocomplete="off">
         <div id="spritePickerCategories" style="display: flex; gap: 6px; overflow-x: auto; padding-bottom: 2px; flex-wrap: wrap;"></div>
-        <div id="spritePickerGrid" class="picker-grid-scroll" style="flex: 1; overflow-y: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(115px, 1fr)); gap: 10px; padding-right: 4px;"></div>
+        <div id="spritePickerGrid" class="picker-grid-scroll" style="flex: 1; overflow-y: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(115px, 1fr)); align-content: start; gap: 10px; padding-right: 4px;"></div>
       </div>
 
       <!-- Right: Sprite Preview and Pawn Code -->

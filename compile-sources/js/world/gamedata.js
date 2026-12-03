@@ -27,7 +27,8 @@ export class GameFS {
 }
 
 export { isKitPiece } from './categories.js';
-export const categoryOf = (def) => objectCategory(def);
+// (an own model goes in its own category, as in the catalog below)
+export const categoryOf = (def) => (def?.source === 'samsp-custom' ? 'Modelos próprios' : objectCategory(def));
 
 async function pool(items, limit, fn) {
   let i = 0;
@@ -250,7 +251,7 @@ export class GameData {
   catalog() {
     const out = [];
     for (const d of this.models.values()) {
-      if (d.type === 'hier') continue;
+      if (d.type === 'hier' || d.hidden) continue;                                  // (hidden: an own model of a prefab or of another project)
       if (!this.entries.has(d.model + '.dff')) continue;
       let category = objectCategory(d);
       if (d.type === 'weap' || isWeaponModelId(d.id)) {

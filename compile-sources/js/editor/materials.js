@@ -48,6 +48,20 @@ export function argbParts(v) {
 export function makeArgb(a, r, g, b) {
   return formatColor((((a & 255) << 24) | ((r & 255) << 16) | ((g & 255) << 8) | (b & 255)) >>> 0);
 }
+// A color typed by hand, read as the 0xAARRGGBB of the materials. Six digits are an opaque color. Eight digits can be read in two ways (the opacity at the
+// start, as here, or at the end, as in the labels and the chat): the opacity at the end is assumed when only that reading gives a color that shows.
+// Returns { value, from, other }: from is how the digits were read ('argb' or 'rgba') and other is the second reading, or null when there is no doubt
+export function typedColor(text) {
+  const s = String(text ?? '').trim().replace(/^\{(.*)\}$/, '$1');
+  const m = s.match(/^(?:0x|#)?([0-9a-f]{8}|[0-9a-f]{6})$/i);
+  if (!m) return { value: formatColor(parseColor(s)), from: 'argb', other: null };
+  if (m[1].length === 6) return { value: formatColor(parseInt('FF' + m[1], 16)), from: 'argb', other: null };
+  const argb = parseInt(m[1], 16) >>> 0, rgba = ((argb << 24) | (argb >>> 8)) >>> 0;
+  const first = argb >>> 24, last = argb & 255;
+  if (argb === rgba || first === 255) return { value: formatColor(argb), from: 'argb', other: null };
+  const turned = first === 0 ? last !== 0 : last === 255 && (argb & 0xFFFFFF) !== 0xFFFFFF;        // (0x80FFFFFF is a white that is half transparent)
+  return { value: formatColor(turned ? rgba : argb), from: turned ? 'rgba' : 'argb', other: last || turned ? formatColor(turned ? argb : rgba) : null };
+}
 export const cssColor = (v) => { const p = argbParts(v); return `rgba(${p.r},${p.g},${p.b},${(p.a / 255).toFixed(3)})`; };
 export const hexRgb = (v) => { const p = argbParts(v); return '#' + [p.r, p.g, p.b].map(x => x.toString(16).padStart(2, '0')).join(''); };
 

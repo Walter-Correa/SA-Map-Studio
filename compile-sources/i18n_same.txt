@@ -382,14 +382,8 @@ Update History - version {0} available
 You are using {0}{1}
 · released {0}
 Tab
-Enter / F
 Shift
-Num +
 Alt
-Num 8
-Num 2
-Num 4
-Num 6
 
 # open.mp NPCs (generated Pawn code and table names)
 Kung fu
@@ -429,3 +423,36 @@ ux = vx / vl * 0.6 + wx / wl * 0.4; uy = vy / vl * 0.6 + wy / wl * 0.4;
 pick[c++] = best;
 + dz
 pick[count++] = best;
+Updated from {0} to {1}
+Updated to {0}
+What changed is marked below.
+Update now
+256 px
+512 px
+1024 px
+Y (glTF, Blender)
+Actor
+Spawn
+2048 px
+{0} × {1} px
+{0}.dff · {1}.txd
+Ctrl
+Home
+Left
+Up
+Right
+Down
+Insert
+Num
+done[areas++] = node;
+LCtrl / AltGr / Num0
+Enter / F
+Cfg
+Keys
+Numpad
+Digit
+H / CapsLock
+LCtrl / LMB
+Num1 / MMB
+2 / Num+
+Num-

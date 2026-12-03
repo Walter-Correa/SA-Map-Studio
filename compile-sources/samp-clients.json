@@ -1,0 +1,57 @@
+{
+ "format": 1,
+ "file": "samp-clients.xz",
+ "size": 2553272,
+ "md5": "b5cee8ec1079d5262c5d21710cac5c98",
+ "unpacked": 9498624,
+ "clients": [
+  {
+   "version": "0.3.7-R1",
+   "label": "0.3.7-R1",
+   "offset": 0,
+   "size": 2199552,
+   "md5": "1d22eaa2605717ddf215f68e861de378",
+   "installer": "sa-mp-0.3.7-R1-install.exe"
+  },
+  {
+   "version": "0.3.7-R2",
+   "label": "0.3.7-R2",
+   "offset": 2199552,
+   "size": 2220032,
+   "md5": "074241172174f9f2f93afce3261f97ad",
+   "installer": "sa-mp-0.3.7-R2-install.exe"
+  },
+  {
+   "version": "0.3.7-R3-1",
+   "label": "0.3.7-R3-1",
+   "offset": 4419584,
+   "size": 1204224,
+   "md5": "08cf4166d916e314ed3ee8cff2f13cca",
+   "installer": "sa-mp-0.3.7-R3-1-install.exe"
+  },
+  {
+   "version": "0.3.7-R4-2",
+   "label": "0.3.7-R4-2",
+   "offset": 5623808,
+   "size": 1204224,
+   "md5": "ca0754c5d167f836bae59952704ce53e",
+   "installer": "sa-mp-0.3.7-R4-2-install.exe"
+  },
+  {
+   "version": "0.3.7-R5",
+   "label": "0.3.7-R5",
+   "offset": 6828032,
+   "size": 1204224,
+   "md5": "5ba5f0be7af99dfd03fb39e88a970a2b",
+   "installer": "sa-mp-0.3.7-R5-1-install.exe"
+  },
+  {
+   "version": "0.3.DL-R1",
+   "label": "0.3.DL-R1",
+   "offset": 8032256,
+   "size": 1466368,
+   "md5": "449e4f985215ffb5bffadf23551c0d50",
+   "installer": "sa-mp-0.3.DL-R1-install.exe"
+  }
+ ]
+}

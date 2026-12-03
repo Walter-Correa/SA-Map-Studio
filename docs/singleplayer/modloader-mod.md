@@ -1,0 +1,189 @@
+# The Modloader mod
+
+[← Documentation Hub](../README.md)
+
+A Singleplayer project becomes a **mod for the Modloader**: loose files in `modloader\SA Map Studio\<project>\`, so the
+original game files are never changed and removing the mod is deleting its folder.
+
+- [Mod for the Modloader](#mod-for-the-modloader)
+- [Mods installed in the game](#mods-installed-in-the-game)
+- [What the game needs](#what-the-game-needs)
+- [What goes into the mod](#what-goes-into-the-mod)
+- [The folder of the mod](#the-folder-of-the-mod)
+- [Scripts](#scripts)
+- [Installed mods follow their project](#installed-mods-follow-their-project)
+- [Test in game](#test-in-game)
+
+---
+
+## Mod for the Modloader
+
+Generates a mod folder with what was done in the project: install, uninstall, export as ZIP and open the folder from the
+editor. The window counts what goes into the mod (New objects, Parked vehicles, Entrances and exits, Models with new
+texture, Original objects moved, Original objects removed, IPL files changed and, when the project has them, Fixed NPCs,
+Pickups, Radar icons, Checkpoints, Moving objects, Textures replaced in the map, Handlings changed, View distances and
+Weapons changed), lists the files of the last generated mod with their size and shows the state of the mod in the game.
+
+**Path:** Top menu > Export\
+**Modes:** `SP`\
+**Since:** 4.0.0
+
+| Option | What it does | Default |
+|---|---|---|
+| Open folder | Opens the folder of the generated mod in Windows Explorer. It is available once the mod was generated | |
+| Export ZIP | Generates the mod and makes `singleplayer\<project>\<project>.zip`, with one folder with the name of the mod inside, ready to be put in the `modloader` folder of a game; the folder of the zip opens | |
+| Generate mod | Builds the mod folder in the `singleplayer` folder of the program (`singleplayer\<project>\modloader\<project>`, see [The program folder](../getting-started.md#the-program-folder)) | |
+| Install mod | Generates the mod and copies it to `modloader\SA Map Studio\<project>` in the GTA folder. The first time it says which folder it will create and asks first | |
+| Mods installed in the game | The list of the mods of this editor in the game (see [Mods installed in the game](#mods-installed-in-the-game)) | |
+
+The line above the list says where the mod is: *Mod generated. It still needs to be installed in the game.*, *Mod installed
+and up to date.*, *Mod installed, but out of date. Install again to update it.*, *Mod installed with the project's old name.
+Install again to update it (the old folder will be removed).* or *The game is already running. Close it before testing.*
+
+**Notes:**
+- The project is saved before the mod is generated.
+- After generating, the same line says what was left out of the mod, because the game cannot take it: NPCs with a skin that
+  does not exist in singleplayer, "Give a vehicle" actions with a model that is not a car of the game, pickups with a model
+  the game does not have, NPC animations whose name is longer than 15 letters (the NPC stays without animation), models with
+  a new texture that stayed without collision, texture swaps that could not be applied, game files that could not be read
+  (their removals are left out) and items with no equivalent in the original game.
+- Installing and uninstalling need the game closed. A mod is swapped whole: the new one is copied next to the old one
+  first, so a failure never leaves a broken mod.
+- Installing is refused when a folder with the same name in the Modloader was not made by the editor, or holds the mod of
+  another project (then rename the project).
+
+## Mods installed in the game
+
+The mods that this editor installed in the game (the ones with its marker file), each one with its state and an
+**Uninstall** button.
+
+**Path:** Top menu > Export > Mods installed in the game\
+**Modes:** `SP`\
+**Since:** 4.0.0
+
+| State | Meaning |
+|---|---|
+| Up to date | The mod has what its project has now |
+| Out of date | The project changed after the mod was installed (or a newer editor writes the mod in another way): install it again from the project |
+| No project | No project of the editor has this mod |
+
+**Uninstall** asks *Uninstall the mod "\<name\>" from the game?* and deletes its folder. With no mod, the list says *No mod
+installed by this editor.*
+
+**Notes:** mods installed by the first versions straight inside `modloader` are listed too, and move to
+`modloader\SA Map Studio` the next time their project is installed.
+
+## What the game needs
+
+Before **Install mod** and **Test in game** the editor looks at the GTA folder. When something is missing, the window
+**Something is missing in the game** lists it with the link of where to get it (the link opens in the browser of the
+computer), and nothing is installed.
+
+**Modes:** `SP`\
+**Since:** 4.0.0
+
+| Tool | When it is asked for | Found as |
+|---|---|---|
+| GTA San Andreas (gta_sa.exe) | Always | `gta_sa.exe`, `gta-sa.exe` or `gta.exe` |
+| CLEO Library | When the mod has scripts (see [Scripts](#scripts)) | `CLEO.asi` |
+| ASI Loader | Always | `dinput8.dll`, `vorbisFile.dll`, `vorbisHooked.dll`, `d3d9.dll` or `ddraw.dll` |
+| CLEO+ | When the mod has NPCs, pickups, checkpoints, radar icons or moving objects (gates included), once CLEO is there | `CLEO+.cleo` or `CLEOPlus.cleo` in `cleo` or in `cleo\cleo_plugins` |
+| ModLoader | Always | `modloader.asi` and the `modloader\.data` folder |
+
+Other checks at the same moment:
+
+- **SAMPFUNCS found**: with `SAMPFUNCS.asi` in the game folder (it is made for multiplayer and stops missions and other mods),
+  the editor asks whether to go on. **I will uninstall** stops; **I will continue** goes on and the question does not come
+  again.
+- **NPC limit**: the NPCs of all the installed mods add up in the game. When this mod and the others pass the limit (40 with
+  enemies, 80 with protectors, 90 with neutral NPCs only), or an installed mod made by an old version does not say how many
+  NPCs it has, the editor lists the mods with their NPCs and does not install. Uninstall a mod, remove NPCs or install the
+  old mod again from its project first.
+
+## What goes into the mod
+
+**Modes:** `SP`
+
+- **Map**: new objects go to an IPL of the mod. Original buildings are removed by burying them in a copy of the IPL that
+  holds them (text and binary IPLs), which keeps every index and LOD link intact; game objects that were only moved or
+  turned are changed in place. The doors go into the same IPL (see [Entrances and exits](entrances.md)).
+- **Vehicles**: each parked vehicle is made by a script when the player comes near. It is unique (it stays where the
+  player leaves it) and comes back at its place a time after it is destroyed, with its tuning, paintjob and protection
+  (see [Vehicles](../both-modes/vehicles.md)).
+- **Texture swaps**: each distinct texturing of a model becomes a copy of it with its own id, DFF, TXD (only the swapped
+  textures, the original TXD as its parent) and collision; the pieces are cut from the game's own TXD and COL byte by
+  byte, so the textures keep their DXT format. Textures can also be replaced in the whole map (see
+  [Textures and materials](../both-modes/textures-and-materials.md#replacing-a-texture-in-more-objects)).
+- **Custom models**: an imported model gets a free model id and goes into the mod when an object uses it (see
+  [Custom models](../both-modes/custom-models.md#in-singleplayer-models-of-the-mod)). The ids are chosen away from the ones
+  the other mods of this editor in the game use.
+- **Game data**: only what was changed goes into the mod (see [Game data](game-data.md)).
+- **World**: the spawn point, the weather and the time (see [World](world.md)).
+- **SA-MP objects**: available when SA-MP is installed in the game folder; the mod brings their files, so they are mod
+  objects.
+
+The Modloader only loads an IPL or IDE that has a line in `gta.dat`, and a `gta.dat` in the mod would replace the game's
+one, so those lines go into the `README.txt` of the mod, which the Modloader reads and merges.
+
+## The folder of the mod
+
+The files of the mod are kept by what they do, with the `README.txt` at the top.
+
+**Modes:** `SP`\
+**Since:** 4.0.0
+
+| Folder | What it has |
+|---|---|
+| `README.txt` | How to install and remove the mod, what it has, and the IPL and IDE lines for the Modloader |
+| `objects` | Models, collisions, the IDE and IPL of the mod, the IPL files of the game that were changed and the scripts of moving objects and gates |
+| `vehicles` | The scripts of the vehicles and the `handling.cfg` |
+| `npcs` | The scripts of the NPCs |
+| `pickups` | The scripts of the pickups |
+| `checkpoints` | The scripts of the checkpoints |
+| `mapicons` | The scripts of the radar icons |
+| `world` | The script of the spawn point, the weather and the time |
+| `weapons` | The `weapon.dat` |
+| `textures` | The texture files that are not of the mod's own models: the ones of the game with textures replaced in the whole map, and the ones of the SA-MP objects |
+
+Only the folders the project needs are made. The scripts and the IDE and IPL of the mod are named `samsp_`, the name of
+the project and a tag of the mod, so two mods never share a file name; the files of the game keep their names.
+
+## Scripts
+
+Everything that needs a script is generated as CLEO scripts by an assembler built into the editor, only when something
+needs them (CLEO is required in the game only then).
+
+**Modes:** `SP`\
+**Since:** 4.0.0
+
+**Notes:**
+- Scripts are used by vehicles, NPCs, pickups, checkpoints, radar icons, moving objects, gates and the
+  [World](world.md) settings.
+- The CLEO+ plugin (`CLEO+.cleo` or `CLEOPlus.cleo` in the cleo folder, next to the other `.cleo` plugins, or in
+  `cleo/cleo_plugins`, depending on the CLEO version) is needed when the mod has moving objects, pickups, checkpoints,
+  radar icons or NPCs: just before the game is saved the scripts take away what they keep in the world and make it again
+  right after, so the saved games stay free of the mod.
+- The assembler is `compile-sources/js/formats/cleo.js` (see [Code structure](../development/code-structure.md)).
+
+## Installed mods follow their project
+
+Each project has a permanent id saved in its mod, so a renamed project still finds its installed mod and the mod folder is
+renamed to the new name. Older mods without the id are found by the name.
+
+**Modes:** `SP`\
+**Since:** 4.2.0
+
+**Notes:** a project renamed after its mod was installed shows *Mod installed with the project's old name*: the next
+install puts the mod in a folder with the new name and removes the old one.
+
+## Test in game
+
+Installs the mod in the game and opens the game.
+
+**Path:** Top menu > Test in game\
+**Modes:** `SP`
+
+**Notes:**
+- It generates and installs the mod each time, without asking, and then starts `gta_sa.exe`.
+- It first checks [What the game needs](#what-the-game-needs) and the NPC limit, and stops when something is missing.
+- With the game already open it only warns (*The game is already running. Close it before testing.*).

@@ -20,550 +20,76 @@ folder for the Modloader (the game's own files are never changed).
 
 ## Contents
 
-- [Features](#features)
-- [How to use](#how-to-use)
-- [Building the program](#building-the-program)
-- [The program folder](#the-program-folder)
-- [Shortcuts](#shortcuts)
-- [Code structure](#code-structure)
-- [Languages](#languages)
+- [Quick start](#quick-start)
+- [Documentation](#documentation)
 - [Version history](#version-history)
 - [Author & Credits](#author--credits)
+- [License](#license)
 
 ---
 
-## Features
+## Quick start
 
-### Singleplayer mode (Modloader mods)
-When the program opens you choose **Singleplayer** or **Multiplayer** (the Mode button in the top bar changes it later).
-Each mode has its own projects (`projects\singleplayer` and `projects\multiplayer`). A Singleplayer project becomes a
-**mod for the Modloader**: loose files in `modloader\SA Map Studio\<project>\`, so the original game files are
-never changed and removing the mod is deleting its folder.
+1. Download `SA Map Studio.zip` from the [latest release](https://github.com/Walter-Correa/SA-Map-Studio/releases),
+   unzip it and open `SA Map Studio.exe`. It needs 64-bit Windows 10 or 11 and the original GTA San Andreas for PC (see
+   the [requirements](docs/getting-started.md#requirements)); nothing else has to be installed.
+2. If Windows shows *Windows protected your PC*, click **More info** and then **Run anyway**: the program is not
+   code-signed yet (see [Verifying the download](docs/getting-started.md#verifying-the-download-and-the-windows-warning)).
+3. Choose **Multiplayer** or **Singleplayer**. The editor finds the GTA folder by itself and only reads the game files.
 
-- **Map**: new objects and parked vehicles go to an IPL (the cars as car generators, in the streaming IPL of their area).
-  Original buildings are removed by burying them in a copy of the IPL that holds them (text and binary IPLs), which keeps
-  every index and LOD link intact; game objects that were only moved or turned are changed in place.
-- **Texture swaps**: each distinct texturing of a model becomes a copy of it with its own id, DFF, TXD (only the swapped
-  textures, the original TXD as its parent) and collision; the pieces are cut from the game's own TXD and COL byte by byte,
-  so the textures keep their DXT format. Textures can also be replaced in the whole map.
-- **Own models**: import a `.dff` (with `.txd` and `.col`) from files; it gets a free model id, appears in the catalog under
-  "Own models" and goes into the mod when an object uses it.
-- **Doors** (entrances and exits): an outside marker (yellow) and an inside marker (blue) joined by the same name.
-- **World**: the spawn point is an item like the others (the player starts there, also when a new game ends its intro, and
-  after every death or arrest), fixed
-  weather and fixed time of day, and radar icons.
-- **Game data**: vehicle handling (merged into `handling.cfg`), weapons (`weapon.dat`) at each skill level (with
-  "apply to every level" and a reset that covers every level), view distance of a single model. Only what was changed goes
-  into the mod.
-- **Vehicles**: tuning and paintjobs, indestructible, doors only for the player, and unique vehicles that stay where the
-  player leaves them and come back at their place after a time when destroyed.
-- **Pickups and checkpoints with actions**: show a message (as text or in a box, with color codes such as `~y~`), heal,
-  armour, money, weapon, maximum ammo, wanted level, teleport, give a vehicle, repair, nitro, jetpack, save the game, put fat, muscle, stamina, lung capacity, health, armour, sex appeal or respect at the most or the least, remove hunger,
-  change skin, weather or time, or an explosion trap, optionally only once. Checkpoints are the red mission cylinder with
-  an optional radar point (off by default) and are created only near the player.
-- **In-game menu on pickups and checkpoints**: besides the action, a pickup or checkpoint can open the game's own menu with up
-  to 12 options chosen from the actions, each with its own settings and price. The options show in the editor language and
-  can be renamed (only the letters and signs the game font draws are accepted).
-- **Installed mods follow their project**: each project has a permanent id saved in its mod, so a renamed project still finds
-  its installed mod and the mod folder is renamed to the new name. Older mods without the id are found by the name.
-- **NPCs**: skin, animation, invulnerability, weapon with infinite ammunition (no reloading) or a chosen amount (the weapon
-  is thrown away when it runs out and the NPC fights with its hands), time to come back after dying, and a role:
-  - *Neutral*: stays in place and never reacts; if moved more than 0.5 m it is put back with its angle and animation.
-  - *Protector*: follows the player running (fast or normal speed), each one with its own place around him, gets into his
-    car, and is brought next to him (all together, 3 m behind him or 10 m when he is in a vehicle, never during a cutscene or
-    while he flies or is in the air) when far away, in another interior or stuck. The car he drives goes through the protectors on foot, and
-    protectors and enemies swim instead of drowning. A protector riding in a vehicle with a firearm that shoots bullets
-    (and ammunition) shoots from the car (drive by). It fights with priority over everything:
-    the police helicopters first, then the enemy NPCs, the cops while the player is wanted and anyone shooting at the player,
-    only what it can hit (clear line of sight), spreading over the enemies, and never the characters of the game's story
-    unless they hurt the player. Vehicles and whoever is inside them only with a
-    weapon that shoots and has ammunition (never destroyed ones, and tanks only with a rocket launcher), and a target it
-    has not killed in 15 seconds is let go so it never stays stuck. It never hurts the
-    player, and its kills count as the player's (kill statistics and wanted level).
-  - *Enemy*: attacks the player, and can follow him within 100 m (never into interiors and never teleported).
-- **Moving objects** that go back and forth between two points (they are taken away just before the game saves, so a save has nothing
-  of the mod).
-- **Scripts**: everything that needs a script is generated as CLEO scripts by an assembler built into the editor, only when
-  something needs them (CLEO is required in the game only then).
-- **Install and manage**: install, uninstall, export as ZIP and open the folder from the editor; the list of installed
-  mods shows up to date, out of date or without project. The folder is organized by type with a README. The editor warns
-  when the Modloader, CLEO or an ASI loader is missing and links to where to get them.
-- **Import**: importing a map in Singleplayer brings its objects, texture swaps and removed buildings. The objects of SA-MP are available when SA-MP is installed in the game folder: the mod brings their files, so they are mod objects.
-
-### Map and navigation
-- The whole of San Andreas with streaming and LOD, water, interiors and the SA-MP objects (`SAMP.img`), loaded in the
-  background (Web Workers) and prioritizing what is in front of the camera.
-- Editor-style **free camera**: right button + drag to look, `W` `A` `S` `D` to move, `E` / `Q` to go up and down,
-  `Shift` / `Alt` for faster / slower, middle button to slide, mouse wheel to go forward and back.
-- A green sign with the area name and the coordinates; click it to teleport, right click to copy the position.
-- **Teleport** (`Ctrl+G`): places and interiors with search, or any coordinate (`x, y, z`, `x y z` or a `SetPlayerPos(...)`
-  line); without `z` the camera lands on the ground.
-- **View** menu: view distance (up to 2500 m), camera speed, weather (0 to 45) and time of day shown in the editor, LOD
-  in the distance, water, interiors only, selection box and removing the LOD together with a building.
-- The "Click coordinates" field at the top of the right panel shows where the mouse is pointing, with a button to copy
-  it and another to go there.
-
-### Objects and transformations
-- Catalog with **categories** (Furniture, Buildings and houses, Streets and roads, Beach, Vegetation, Lighting,
-  Doors and windows, Signs, Construction kit, Vehicles and more), **source** (SA-MP, Los Santos, San Fierro,
-  Las Venturas and more), search by name or ID, favorites, nicknames, recent items and thumbnails stored on disk.
-- **Sharp thumbnails**: drawn at 192 px with anti-aliasing and transparent, so they take the background of the theme.
-  Old low resolution ones are shown until each one is drawn again while you browse (or all at once with the button that
-  prepares every thumbnail).
-- **Hover preview**: pointing at an item of the Objects list (objects, vehicles, pickups, actors...) or of the Textures
-  list opens a big picture in the middle of the screen; it closes when the mouse leaves or on click.
-- Place by clicking on the map (`R` / `X` rotate 15° / 90° before dropping, `Shift` + click keeps placing), gizmo to move
-  and rotate (world or object axes), movement and rotation speeds from 0.001x to 10x, **grid snapping**, **magnetic
-  snapping** to the edges of nearby objects and the **automatic snap of tracks, ramps and roads** (category *Tracks, ramps and roads*: the tubes of SA-MP and ramps of the game join by their edges) and **Auto Create**, which builds tracks (roads, tubes, pipes), furnished interiors (up to 4 floors) and mazes in front of the camera.
-- Multiple selection with joint movement and rotation around the common center; `Ctrl+A` selects everything.
-- **Duplicate** (`Ctrl+D`) and **Place another one** create the copy in the same spot, already with the move gizmo;
-  `End` drops the selection on the surface, `X` rotates 90°, `Page Up` / `Page Down` raise and lower.
-- Undo and redo for every change.
-- **Project list**: selecting an item that exists in the world turns on the gizmo and takes the camera to it.
-- Remove buildings from the original map (`RemoveBuildingForPlayer`, together with the LOD) or **make them editable**.
-- Click a **map object** and the right panel shows its position, rotation, file and LOD, plus the list of its **material
-  indexes with the texture and the texture name of each one** (5 rows visible, the rest scrolls).
-
-### Vehicles, tuning and colors
-- Vehicles (`CreateVehicle` / `AddStaticVehicleEx`) with tuning shown live in 3D (`AddVehicleComponent`) and paintjobs
-  previewed on the vehicle.
-- **Compatible tuning and paintjobs**: strict filtering of tuning components, paintjobs (0 to 2) and colors following the
-  official SA-MP/open.mp rules (`IsModValidForVehicle`, `IsPaintjobValidForVehicle`, `IsVehicleValidForModding`,
-  `IsVehicleValidForColor`), showing only compatible parts in the inspector.
-- Palette with the 256 vehicle color IDs (including the new ones from ID 128).
-
-### Actors
-- Created from the catalog with a **skin gallery** (all 312 skins, with categories and search) and an **animation picker**
-  (the game's 135 animation libraries, with a video preview and an offline package to download).
-- Actors stand upright with their feet on the surface (`CreateActor`).
-
-### open.mp NPCs (controllable NPCs)
-- In a Multiplayer project for **open.mp** (the project server, in the project panel), any actor can become a **NPC
-  controlled by the server**, using the official NPC component of open.mp (`NPC_*` natives, no plugins). SA-MP projects
-  show the option locked: the NPC component only exists in open.mp (there the NPCs are exported as actors).
-- Properties: player name, skin, health, armour, invulnerable, interior, virtual world, fighting style, special action,
-  animation, weapon with ammunition, clip, infinite ammo, reloading, accuracy, shoot and reload times, clip size and the
-  skill with the 11 weapon classes, respawn time, damage taken (multiplier), reaction to damage (nothing, fight back,
-  flee).
-- Fights: how it chases (walking, running, sprinting) and when it gives up, hand to hand strikes (normal, the special one
-  of the fighting style or both in turns, time between strikes, reach), with a gun the shooting range, stopping to shoot or
-  shooting while walking, where it aims (body, head, legs), time between shots and what it does out of ammo (puts the gun
-  away and fights hand to hand, flees or keeps aiming), how it flees (along the sidewalks on foot, the roads driving, how far,
-  how long on the alert and how long it waits before going back) and how it goes back to its place. A NPC in a vehicle
-  gets out to fight, then walks back to its vehicle, gets in and drives on.
-- Seen by the players: colour and radar icon, and a chat bubble (the game shows no name tag over a NPC).
-- Behaviours: standing (with animation, looking at the player who comes close), **path drawn on the 3D map** (patrol or
-  driver, in a loop, there and back or once, by clicking the ground), **route through the streets or sidewalks** to a
-  clicked point (worked out by the editor over the official open.mp street nodes), **wandering the streets** on foot or
-  driving, free (`NPC_PlayNode`, going from one area of the map to the next) or **inside a radius or an area** drawn on the
-  map like a gang zone (over the streets of the place, keeping to the right lane on roads with traffic both ways, never
-  against a one-way road, with rounded corners), **guard** (attacks whoever comes within range and
-  goes back to its place), **follow the player** (along the sidewalks on foot, or along the roads in a vehicle, staying on the
-  road 5 m from the player) and **recordings** (`.rec`, with the path previewed on the map). A NPC
-  that moves can start when a player first sees it, so it is seen leaving its place.
-- Each point of a path can have **actions on arrival**: wait, animations, special action, turn, aim and shoot at a point,
-  strike, enter, exit or be put in a vehicle, siren, landing gear, Hydra thrusters, train speed, vehicle health, weapon
-  and weapon state, keys, push, teleport, interior, world, health, armour, skin, play a recording, wander the streets,
-  surf, die and stop.
-- Vehicles of the map as driver or passenger (siren and vehicle health) and surfing on a vehicle or an object.
-- **Preview in the editor** (the NPC walks its path or recording at its speed) and the **real test** in the open.mp test
-  server, which compiles and runs exactly the exported code. In game, `/gravar name` records a path (on foot or driving)
-  and the editor imports it into the project.
-- The Pawn export has tables with the settings (read back by the import) and a ready routine with the OnNPC* callbacks
-  hooked by themselves; the import also reads NPCs written by hand (`NPC_Create` and `NPC_Set*` calls).
-
-### Dynamic objects
-- **`MoveObject` / `MoveDynamicObject`**: test the movement in the world (one cycle) and save its parameters.
-- **`AttachObjectToObject` / `AttachObjectToVehicle`**: attach objects with direct editing of the child object's
-  position in the world; objects attached to project vehicles are exported next to the vehicle.
-
-### 3D Texts (3D Text Labels)
-- Created and shown directly in 3D, billboarded towards the camera (`Create3DTextLabel` / `CreateDynamic3DTextLabel`).
-- Multiple lines (`\n`), embedded `{RRGGBB}` color codes, quick SA-MP palette and hexadecimal picker.
-- Draw distance (`drawDistance`), line-of-sight test (`testLOS`), interior and virtual world.
-
-### Pickups
-- Created and shown in 3D with an animated rotating mesh (`CreatePickup` / `CreateDynamicPickup`).
-- Categorized catalog with the official open.mp presets: Health (1240), Armour (1242), Money (1274), Houses and
-  Information (1272, 1273, 1239), Weapons (IDs 321 to 372) and Equipment.
-- Pickup type, respawn time, interior and virtual world.
-
-### Checkpoints
-- Normal checkpoints and race checkpoints (types 0 to 4) with the real 3D shapes and the arrow towards the next point
-  (`SetPlayerCheckpoint` / `CreateDynamicCP` and `SetPlayerRaceCheckpoint` / `CreateDynamicRaceCP`), placed by clicking the map or in front of the
-  camera, with size and comment.
-
-### MapIcons
-- Visual editor on the radar map to create and move MapIcons (`SetPlayerMapIcon` / `CreateDynamicMapIcon`), with the 64
-  official icons (IDs 0 to 63), a picker with the icon images, the four styles and the color.
-
-### GangZones (interactive radar map)
-- Modal dialog with the official San Andreas radar map (-3000 to +3000) in high resolution, with pan and zoom.
-- Rectangular zones drawn by dragging the mouse (`GangZoneCreate` and `GangZoneShowForAll`); duplicate and add place the
-  new zone in the nearest free space.
-- **Magnetic edge snapping**: automatic alignment between neighboring zones with cyan guides on screen.
-- RGBA color picker with opacity and a flat 3D projection on the map ground.
-
-### TextDraws (visual editor)
-- Visual editor on the native SA-MP screen (640x448, shown in 16:9) with safe margin and grid; texts use GTA SA's own
-  fonts (`fonts.txd` and `fonts.dat`), so what you see in the editor is what you see in the game.
-- Texts and boxes (`TextDrawCreate` / `CreatePlayerTextDraw`).
-- Fonts 0 to 5, text and box colors with transparency, alignment (left, center, right), letter and box size, `outline`
-  and `shadow`; layers (creation order) with buttons to move an element forward or back.
-- **Sprites** (Font 4) from a gallery of 548 game sprites, with the Pawn line of each one.
-- **3D model preview (Font 5)**: vehicles, skins and objects in the TextDraw with rotation (RX, RY, RZ) and zoom, drawn
-  as the SA-MP client does.
-- **Progress bars** (Progress Bar Plus, `ProgressBar.inc`, https://github.com/Walter-Correa/Progress-Bar-Plus, included in
-  the test server) in the four directions, drawn as in the game, as a bar, a ring of segments or a growing circle, with
-  border, minimum and maximum value, blinking, auto fill, a segment scale for rings, colour by value (gradient with an
-  empty, middle and full colour, normal or inverted), a text on the bar (`{PERCENT}`, `{VALUE}`, `{MAX}`, `{MIN}`, with its
-  own colour or the bar colour, alignment, font, orientation, automatic or own size and offset) and a smooth fill when the
-  bar appears; a border of 0 (`PB_BORDER_NONE`) leaves the bar without a border, and a lying bar up to 4.5 high is
-  shown with the height the include gives it in the game (2.5 times, at least 6). Parameter order:
-  `CreatePlayerProgressBar(playerid, x, y, width, height, colour, max, direction, border, bordercolour, style, segments, segmentscale)`,
-  followed by `SetPlayerProgressBarMinValue`, `SetPlayerProgressBarGradient`, `SetPlayerProgressBarLabel`,
-  `SetPlayerProgressBarValue`, `ShowPlayerProgressBar`, `InterpolatePlayerProgressBarValue`, `AutoFillPlayerProgressBar` and
-  `BlinkPlayerProgressBar`. With open.mp the filled part is resized in place and is created together with the bar, so
-  TextDraws made after the bar stay on top of it.
-- **TextDraw effects** (TextDrawFX, `TextDrawFX.inc`, https://github.com/Walter-Correa/TextDrawFX, included in the test
-  server): each TextDraw can have one of the 38 effects of the include, chosen in the Effect list of the editor with the
-  fields of its function and a live preview with the same timings as the game: blink (vanish, colour or character by
-  character), typewriter, fade in, fade out, colour change, size change, pulse, slide, number counter, decrypt, bounce in an area or a
-  circle, orbit, shake, broken neon, float, box fill, fireworks, digital glitch, 3D model spin and hover (font 5, `Spin3D` and `Hover3D`), passing
-  shine, rainbow, slot machine, pendulum, bouncing drop, whirlpool, cinema bars (with a second TextDraw as the bottom bar),
-  sonar ping, colour wave, letter rain, scanner, short circuit, airport board, hologram, impact, wave on the letters and
-  hopping letters, each with a Repeat option. They work on PlayerTextDraws and global TextDraws. In the test server the
-  TextDraws, bars and effects start a moment after the player spawns.
-  The editor exports the call (for example `RainbowPlayerTextDraw(playerid, textdraw_0, "TEXT", 100, 0);`), imports every
-  TextDrawFX function back and the test server runs the effect when the TextDraw appears. New TextDraws are PlayerTextDraws by default.
-- The exported code starts with the includes it needs and their address:
-  `#include <streamer>//https://github.com/samp-incognito/samp-streamer-plugin` (when it uses dynamic items),
-  `#include <ProgressBar>//https://github.com/Walter-Correa/Progress-Bar-Plus` and
-  `#include <TextDrawFX>//https://github.com/Walter-Correa/TextDrawFX`.
-- Clean export of a Pawn script ready to compile.
-
-### SA-MP materials
-- The inspector lists **every material index** of the object (0 to 15) with the original texture of each one.
-- Tick one or more indexes (or click the part of the object with the Texture tool; `Ctrl` + click adds indexes) and:
-  - change the texture: **`SetObjectMaterial`** (modelid, txdname, texturename);
-  - pick the color (`materialcolor`) in a **color panel** with transparency, `0xAARRGGBB` and recent colors;
-  - write text: **`SetObjectMaterialText`** with material size, font, size, bold, alignment, font and background
-    color, `{RRGGBB}` codes and a live preview.
-- Copy the materials of an object and paste them on others; the Pawn code of each object is in the inspector.
-- Library with **every game texture by category** (Bricks and walls, Floors, Wood, Metal and more), with thumbnails and
-  a big preview of the texture when the mouse is over it.
-
-### Sounds
-- Catalog of 2620 sounds for `PlayerPlaySound` with **real audio preview** extracted from the game, search by ID, name
-  or description, categories and a button to copy the code.
-
-### Colors
-- Color picker and **converter** (button between Sounds and Import): choose a color, type or paste a code and copy it in
-  the formats SA-MP and open.mp use: `0xRRGGBBAA`, `0xAARRGGBB` (materials), `{RRGGBB}`, decimal, HTML/CSS, `R, G, B, A` and
-  HSL, ready-to-use `SetPlayerColor`, `SendClientMessage` and `SetObjectMaterial` lines, and the closest text code (`~r~`)
-  and vehicle color ID. Only codes to copy: nothing is saved, exported or imported.
-
-### Cameras
-- Fixed cameras: `SetPlayerCameraPos` + `SetPlayerCameraLookAt` from the current view.
-- Full movements with `InterpolateCameraPos` + `InterpolateCameraLookAt`: several points, time, hold and type of each step
-  (`CAMERA_MOVE` / `CAMERA_CUT`), path drawn on the map and a preview in the editor (Play and Stop buttons, `Esc` stops).
-- The only movement of a project opens by itself; the code of the cameras goes with the export, without warnings.
-
-### Test in game
-- Starts a **local test server** (open.mp or SA-MP) with the editor's gamemode and loads the map with textures, texts,
-  vehicles with their real tuning/paintjobs (`AddVehicleComponent`, `ChangeVehiclePaintjob`), 3D Texts
-  (`Create3DTextLabel`), Pickups (`CreatePickup`), GangZones (`GangZoneCreate`), TextDraws and progress bars, opening
-  SA-MP already connected and spawning where the camera is looking. Changes in the map are synchronized with the server.
-- open.mp NPCs: the exported NPC code is compiled by the server's own compiler (`pawno`) and loaded as a side script, so
-  what runs in the test is exactly what is exported. The street nodes and the project's recordings go with it.
-- In game: `/fly`, `/map`, `/w`, `/t`, `/v [model]`, `/anim`, `/jetpack`, `/spawn`, `/pos`, `/som [id]`, `/cp`, `/god` (infinite health, the vehicle always repaired and upright; once more turns it off), `/gravar [name]` (records a path for the NPCs; once more stops), `/weapon [id] [ammo]` (gets a weapon) and `/help`. The test
-  window chooses whether everyone walks and runs like CJ or each skin, NPCs included, with its own walk.
-  The messages follow the editor language.
-- Options before testing: start in god mode and use the Streamer plugin (both on by default), start with a jetpack and
-  open the game by itself.
-
-### Import and export
-- **Imports any file**, detecting the format by itself: Pawn code (Map Construction, Texture Studio and others, with
-  textures, texts and cameras), SQLite databases, `.json` projects, MTA maps (`.map`) and the game's IPL (text and
-  binary), including `.zip` files. You can also drag the file onto the window.
-- The import can **replace** the open project, **merge** into it or create a new project, and it is a single step in
-  undo/redo.
-- **Exports** to Pawn (`CreateDynamicObject` or `CreateObject`, ready-made functions or just the lines, with the
-  cameras), optionally with the coordinates as an array, and to IPL. The Pawn script can be edited by hand before it is
-  saved. The `.pwn` is saved as ANSI so accents show correctly in pawno. The generated code compiles **without warnings**.
-- **Export as filterscript**: a complete script (`loadfs name`) that creates every item of the project in
-  `OnFilterScriptInit`, destroys them in `OnFilterScriptExit`, handles each player on connect (removed buildings,
-  textdraws, progress bars, map icons, gang zones, checkpoints), runs the gates and open.mp NPCs, and has test commands
-  (`/fs` lists them: go to an item, show/hide textdraws, checkpoints, cameras, gates, recreate the NPCs).
-- The original file is preserved on import: comments (`//` and `/* */`), blank lines, headers, `0xAARRGGBB` materials
-  and material text.
-- In the exported code, the information comments follow the editor language, while functions and section separators
-  are always in English (`stock Map_Example_Map_Load()`, `// 3D Texts:`). Code exported by older versions, with the
-  Portuguese names, is still imported.
-
-### Projects
-- Saved automatically in the `projects` folder, also when closing the editing windows and the program; opening another
-  project saves and closes the one that was open. Create, rename and delete from the Projects button.
-- **Several projects open at the same time**, each one editable or not editable (the non-editable ones cannot be selected
-  or changed by accident); merge projects; list order that can be inverted; "Delete everything" with a confirmation.
-
-### Interface
-- Top bar where the labels shrink first and then hide one by one when space runs out, always keeping the minimum gap
-  between buttons.
-- **Dark and light themes** (button in the top bar, remembered); the light theme has its own blue highlight color.
-- **Languages**: 15, chosen with the Language button (listed in alphabetical order); the switch is instant, without
-  restarting, and is saved. On first launch the editor follows the Windows language (no country: Portuguese from
-  Portugal and Brazil use the same Portuguese); text without a translation shows in English.
-- Numbers and dates use the format of the chosen language. The installer, the warning windows and the test server
-  messages in the game follow the same language. The SA-MP chat only shows Windows-1252 text, so letters outside it lose
-  their accent (ł → l) and the Cyrillic languages use English there.
-- Side menus collapse independently from the buttons on their inner edges (or with `F10`) and can collapse by themselves
-  while the camera moves.
-- **Update History** button: the version history and the build date and time, always in English and never translated.
-- **New release notice**: on opening, the editor checks the latest release of the project on GitHub (at most once every 6 hours, in the background, never delaying the editor). If it is newer than the running version, a box offers *Download now* / *Download later*; either answer is saved and the box does not appear again for that version, while the Update History button keeps a "!" alert and the top of the history shows the new version with a Download button. Offline or private repository: nothing is shown. To test without a release, start the program with `SAMAP_UPDATE_API` set to the address of a JSON like the GitHub release (it also accepts `file:///` paths) and clear `update_ack` in `data/config.json` to see the box again.
-- **Diagnostics and logs** window with the errors found, a button to copy the report and another to open the log folder.
-- Shortcuts window (`?`).
+To run it from the source code or build it yourself, see [Development](#development).
 
 ---
 
-## How to use
+## Documentation
 
-### Requirements to use the compiled program
+Every feature, with the path to it in the interface, is in the **[Documentation Hub](docs/README.md)**. Badges show
+where a feature exists: `MP` (Multiplayer), `SP` (Singleplayer), `open.mp only` or `SA-MP only`.
 
-| Item | Detail |
-|---|---|
-| System | 64-bit Windows 10 or 11. |
-| Permission | Administrator only when the editor is in a protected folder (such as the GTA folder in Program Files): then it asks for elevation (UAC) when opening. In other folders it opens without asking. |
-| Built-in browser | Microsoft Edge WebView2 Runtime (already in Windows 11 and in an updated Windows 10). Without it, the editor opens in the default browser. |
-| Graphics card | WebGL 2 compatible, with an updated driver. |
-| Memory | 4 GB of RAM or more (8 GB recommended for large maps). |
-| Disk | About 170 MB free: about 37 MB for `SA Map Studio.exe` + 125 MB for the `sa-map-studio` folder created on the first run (the built-in browser cache grows a little with use). |
-| Screen | At least 1050 x 650. |
-| Game | Original GTA San Andreas for PC (the same version as SA-MP), with `gta_sa.exe`, `data\gta.dat` and `models\gta3.img`. The Definitive Edition is not compatible. The editor only reads the game files. |
-| Singleplayer mods | The Modloader in the GTA folder (and CLEO plus an ASI loader when the mod uses scripts: NPCs, pickups or checkpoints with actions, moving objects, tuned vehicles; plus the CLEO+ plugin, CLEO+.cleo (or CLEOPlus.cleo) in the cleo folder, next to the other .cleo plugins (or in cleo/cleo_plugins, depending on the CLEO version), when the mod has moving objects, pickups, checkpoints or radar icons, so the saved games stay free of the mod). The editor warns when something is missing and links to where to get it. |
-| Test in game | SA-MP 0.3.7 (or open.mp) client installed in the GTA folder. The open.mp test server is included and uses UDP port 7777 (Windows Firewall may ask for permission). |
-| Internet | Not required. Only used to download extra animation previews. |
+### Start here
+* **[📖 Getting Started](docs/getting-started.md)** — requirements, download, first launch, the program folder and the folders of the custom models.
+* **[⌨️ Shortcuts](docs/shortcuts.md)** — every key of the camera, the selection, the gizmo and the editing windows.
 
-The program does not need Python, Visual C++ or any other installation: everything is inside the `.exe`.
+### Both modes
+* **[🗺️ Map, camera and view](docs/both-modes/map-and-camera.md)** — the whole of San Andreas in 3D with streaming, LOD, water and interiors, a free camera and teleport to any place or coordinate.
+* **[📦 Catalog](docs/both-modes/catalog.md)** — every object of the game and of SA-MP by category, source and size, with search, favorites and sharp thumbnails.
+* **[✋ Editing objects](docs/both-modes/editing.md)** — gizmo, grid, magnetic and track snapping, free-hand selection, turning point, removing map buildings and a tape measure.
+* **[🧱 Build and Auto Create](docs/both-modes/build-and-auto-create.md)** — pieces along a path, copies in patterns, and furnished interiors, houses, mazes and round or square maps built by the editor.
+* **[🧩 Groups and prefabs](docs/both-modes/groups-and-prefabs.md)** — groups and prefabs kept for every project, also made from Pawn code.
+* **[🎨 Textures and materials](docs/both-modes/textures-and-materials.md)** — every material index, textures, colors and text, a texture library, a texture preview on hover and a brush.
+* **[🚗 Vehicles](docs/both-modes/vehicles.md)** — tuning, paintjobs and colors following the official rules, previewed live in 3D.
+* **[🧍 Actors and Singleplayer NPCs](docs/both-modes/actors.md)** — skin gallery, animation picker with video, and protector and enemy NPCs in the mods.
+* **[💊 Pickups and checkpoints](docs/both-modes/pickups-and-checkpoints.md)** — pickups and checkpoints (race checkpoints in Multiplayer), with actions and an in-game menu in Singleplayer.
+* **[📍 MapIcons](docs/both-modes/map-icons.md)** — radar icons placed on the radar map.
+* **[🚪 Moving objects, attached objects and gates](docs/both-modes/moving-objects-and-gates.md)** — objects that move, attach or open with a key.
+* **[🧊 Custom models](docs/both-modes/custom-models.md)** — `.dff`, `.obj`, `.gltf`, `.glb`, `.fbx` and pictures as objects of the map.
+* **[📥 Import](docs/both-modes/import.md)** — any map file: Pawn, SQLite, JSON, MTA and IPL.
+* **[🗂️ Projects](docs/both-modes/projects.md)** — saved automatically, an example project of each version and several open at the same time.
+* **[🖥️ Interface](docs/both-modes/interface.md)** — dark and light themes, 15 languages, a top bar of your own and updates from inside the editor.
 
-### Verifying the download and the Windows warning
+### Multiplayer
+* **[📤 Export (Pawn and IPL)](docs/multiplayer/export.md)** — Pawn code that compiles without warnings, filterscripts and IPL.
+* **[🎮 Test in game](docs/multiplayer/test-server.md)** — a local open.mp / SA-MP server that opens the game on your map.
+* **[🤖 open.mp NPCs](docs/multiplayer/open-mp-npcs.md)** — NPCs controlled by the server that fight, drive, follow routes through the streets and record paths.
+* **[🎥 Cameras](docs/multiplayer/cameras.md)** — fixed cameras and camera movements with a preview.
+* **[💬 3D Texts](docs/multiplayer/3d-texts.md)** — 3D Text Labels shown in 3D.
+* **[🟥 GangZones](docs/multiplayer/gangzones.md)** — zones drawn on the radar map.
+* **[🖼️ TextDraws](docs/multiplayer/textdraws.md)** — a visual editor with the game fonts, sprites, progress bars and 38 effects.
+* **[🔊 Sounds](docs/multiplayer/sounds.md)** — 2620 sounds with a real preview.
+* **[🌈 Colors](docs/multiplayer/colors.md)** — a color converter for every SA-MP and open.mp format.
 
-Every [release](https://github.com/Walter-Correa/SA-Map-Studio/releases) is built by GitHub Actions straight from
-this source code. The program is published as `SA Map Studio.zip` with `SA Map Studio.exe` inside. The release notes show the SHA-256
-hash of the zip and of the executable, and a link to the VirusTotal report of the executable, so you can check that the
-file you downloaded is the published one.
+### Singleplayer
+* **[🛠️ The Modloader mod](docs/singleplayer/modloader-mod.md)** — a mod for the Modloader with CLEO scripts, installed and managed from the editor, without changing the game files.
+* **[🚪 Entrances and exits](docs/singleplayer/entrances.md)** — doors into interiors.
+* **[🌤️ World](docs/singleplayer/world.md)** — spawn point, weather and time.
+* **[📊 Game data](docs/singleplayer/game-data.md)** — vehicle handling, weapons and view distance.
 
-The executable is not code-signed yet, so on the first run Windows SmartScreen may show *Windows protected your PC*.
-This warning is about the publisher being unknown, not about a virus. To open the editor, click **More info** and then
-**Run anyway**.
-
-### Requirements to keep developing on another PC
-
-- Git and **Python 3.10 or newer** from the official site (https://www.python.org/downloads/), with the `py` launcher.
-  The Microsoft Store "python" shortcut does not work.
-- Internet connection on the first build (`build.bat` installs PyInstaller and pywebview in a separate environment in
-  `compile-sources\.venv-build`).
-- To run from the source code, only the Python standard library is needed; pywebview is optional (without it, the editor
-  opens in the browser).
-- Everything else (gamemode, Pawn compiler, open.mp server and a few short sounds) is already in the repository. Apart
-  from a game screenshot used as the TextDraw background, nothing else of the game is stored in it: the thumbnails, skins, sprites, map icons, radar and CJ are drawn from the GTA folder the
-  first time the editor opens, and the animation previews are downloaded.
-- Clone into a folder with a short path (for example `C:\Projects\SA-Map-Studio`): Windows limits paths to 260
-  characters and the build environment is not created in very deep folders.
-
-### Running from the source code
-
-```powershell
-git clone https://github.com/Walter-Correa/SA-Map-Studio.git
-cd SA-Map-Studio
-.\start.bat
-```
-
-Or `py -3 serve.py`. The editor finds GTA by itself (default install folder, Windows registry, Steam and common
-folders). To choose the folder:
-
-```powershell
-py -3 serve.py --gta "D:\Games\GTA San Andreas"
-```
-
-Other options: `--port 8777`, `--no-browser` and `--navegador` (opens in the browser even with pywebview installed).
-
-The test gamemode (`samapstudio.amx`) is not in the repository: `build.bat` compiles it, and when running from source the editor compiles it on the first "Test in game" (and again whenever `samapstudio.pwn` changes).
-
----
-
-## Building the program
-
-| File | Result | Purpose |
-|---|---|---|
-| `build.bat` | `compiled\SA Map Studio\` | Day-to-day use: updates the program **keeping** projects, exports, settings, cache and thumbnails. |
-| `build-clean.bat` | `compiled\SA Map Studio\` | **Clean** copy, with no loaded data, ready to send to someone else. |
-
-Both create a separate Python environment (`compile-sources\.venv-build`), install the latest PyInstaller and
-pywebview, record the build date and time (shown in *Update History* inside the program), check that every interface text is
-translated into every language (a missing translation stops the build) and assemble the `test-server` folder with the gamemode and your
-open.mp / SA-MP server.
-
-```powershell
-Stop-Process -Name "SA Map Studio" -Force -ErrorAction SilentlyContinue
-& ".\build.bat"          # keeps your data
-& ".\build-clean.bat"    # clean copy
-```
-
-> The first time, Windows may show "Windows protected your PC", because the program has no digital signature.
-> Click **More info** and **Run anyway**.
-
----
-
-## The program folder
-
-The build produces a single executable. The first time it is opened, it creates the `sa-map-studio` folder next to
-it with everything inside:
-
-```
-SA Map Studio\
-├── SA Map Studio.exe      the program (launcher with the embedded package)
-└── sa-map-studio\
-    ├── projects\              your maps (saved automatically, in multiplayer\ and singleplayer\)
-    ├── exported\              exported .pwn / .ipl
-    ├── singleplayer\          Singleplayer mods built by the editor and the models imported from files
-    ├── data\                  settings, texture cache, thumbnails and logs
-    ├── test-server\           server used by "Test in game"
-    └── system\                internal program files
-```
-
-To take the program to another computer, just copy `SA Map Studio.exe` (or the whole folder, to keep projects and
-settings). A newer `.exe` updates an existing folder and keeps the user data.
-
----
-
-## Shortcuts
-
-| Key | Action |
-|---|---|
-| Right button + drag | Look around |
-| `W` `A` `S` `D` / `E` `Q` | Move / go up and down |
-| `Shift` / `Alt` | Faster / slower |
-| Mouse wheel | Forward and back (with the right button: camera speed) |
-| Middle button + drag | Slide the camera |
-| Click (`Shift` adds) | Select an object or a map building |
-| `G` / `R` / `T` | Move / rotate / Texture tool |
-| Texture tool + click (`Ctrl` adds an index, `Shift` adds an object) | Choose the material index that gets the texture |
-| `L` | World or object axes |
-| `X` | Rotate 90° |
-| `Ctrl+A` | Select every object of the project |
-| `Page Up` / `Page Down` | Raise / lower the selection |
-| `End` | Drop to the surface |
-| `F` or double click | Focus on the selection |
-| `Ctrl+D` | Duplicate in the same spot |
-| While placing: `R` / `X` | Rotate 15° / 90° before dropping |
-| While placing: `Shift` + click / right button | Drop and keep placing / cancel |
-| Arrows (`Shift` = 0.1) | Move a MapIcon, TextDraw or GangZone in the editing windows |
-| `Ctrl+G` | Teleport to a coordinate |
-| `Ctrl+Z` / `Ctrl+Y` | Undo / redo |
-| `Ctrl+S` | Save now |
-| `Delete` | Delete (or remove the map object) |
-| `F10` | Collapse / restore the side menus |
-| `Esc` | Cancel / clear the selection / stop a camera preview |
-| `?` | All shortcuts |
-
----
-
-## Code structure
-
-```
-serve.py                       local server (Python, standard library only) + own window (pywebview)
-index.html, favicon.svg        main interface page
-icon.ico                       executable icon
-LICENSE                        license of the project (MPL-2.0); the third-party licenses are listed in "License" below
-ia-rules.md                    rules for the work sessions on the project (build, tests, commits)
-.github/workflows/             GitHub Actions: build.yml (checks the translations and builds) and release.yml (publishes a release)
-compile-sources/
-├── css/                       interface styles
-├── js/app.js                  startup
-├── js/ui/                     tabs, inspector, color palette and converter, cameras, dialogs, hover preview, projects, editors, translation (i18n.js)
-├── js/lang/                   interface translations (one file per language)
-├── js/editor/                 core: editor, project, materials, import, Pawn/IPL export, open.mp NPCs (ompNpc.js, npcRoute.js, npcOverlay.js)
-├── js/world/                  game data, map streaming, models, categories, workers
-├── js/formats/                readers for the GTA formats (IMG, IDE, IPL, DFF, TXD), CLEO script assembler (cleo.js) and TXD/COL writers (rwwrite.js)
-├── js/data/                   static catalogs (sprites)
-├── js/vendor/                 Three.js r186
-├── fonts/                     Barlow font (SIL Open Font License)
-├── cache/sounds/              short sounds for the preview of some PlayerPlaySound ids
-├── launcher.py                single executable: extracts or updates the program
-├── launcher_frames/           frames of the launcher's animated icon
-├── package_bundle.py          packs the program into the launcher zip
-├── sync_version.py            copies the editor version (VERSION of serve.py) to version_info.txt before each build
-├── example-map.json           example project opened on the first launch
-├── i18n_check.py, i18n_same.txt, i18n_extra.txt  translation check used by the build
-├── i18n_tool.py               batch translation, plural forms and key rename for the language files
-├── samapstudio.pwn / .amx     test server gamemode (uses ProgressBar.inc and TextDrawFX.inc)
-├── anim-list.json             animation list
-└── version_info.txt           .exe version metadata
-omp-server-source/             base open.mp server used by "Test in game"
-testing/                       temporary test scripts
-build.bat                      builds keeping the data
-build-clean.bat                builds a clean version
-start.bat                      starts the server and the editor with Python
-```
-
-Rotation follows the SA-MP convention (Z, X, Y order), so what you see in the editor is what you see on the server.
-
----
-
-## Languages
-
-The code and the interface are written in Brazilian Portuguese, and the Portuguese text itself is the translation key.
-The files are in `compile-sources/js/lang/` and are always included in the build:
-
-- `languages.json`: the menu list, one entry per language: `code` (file name and `<html lang>`), `name` (written in
-  that language, without a country; the menu sorts by it), `windows` (Windows primary language id, e.g. `"0x19"`, used
-  by `serve.py` to pick the language on first launch) and optional `script` (`"cyrillic"` sets
-  `<html data-script="cyrillic">`, and `css/app.css` swaps the Barlow font, which has no Cyrillic letters, for Segoe UI).
-- `<code>.json` (e.g. `en.json`): `"Portuguese text": "translation"`. Variable parts use `{0}`, `{1}`
-  (e.g. `"{0} itens selecionados": "{0} items selected"`); in the test server texts, `%d`/`%s` stay as they are.
-  A missing text shows in English.
-- Plural forms: a translation can be an object with the language's `Intl.PluralRules` categories instead of a text,
-  e.g. in `ru.json` `"{0} objetos": {"one": "{0} объект", "few": "{0} объекта", "many": "{0} объектов", "other": "{0} объекта"}`.
-  The number is `{0}`; add `"count": 1` when it is another part. `other` is required. Russian, Ukrainian, Polish and
-  Romanian use them for the counts written with `plural()`; the other languages need only the plain text.
-- Texts joined with ` — `, ` · `, ` | ` or ` - ` and labels with a count at the end (`Móveis (985)`) are translated piece
-  by piece, so each piece needs its own key.
-- Game and SA-MP names, keys and the exported Pawn code are not translated (list in `compile-sources/i18n_same.txt`). For
-  a part of the interface that must not be translated, use `translate="no"` in the HTML.
-- Text inside `<code>` is not translated; to translate a command argument such as `[clima]`, use `<code class="i18n-code">`.
-  A lone word between tags (such as `(voar)`) that the check cannot detect goes in `compile-sources/i18n_extra.txt`.
-- Text that does not go through the page (canvas, textarea content, code generated for the game) uses `t('text')` from
-  `js/ui/i18n.js`.
-- The installer (`compile-sources/launcher.py`) keeps its texts in the `TEXTS` table (one block per language), because it
-  runs before the program folder exists.
-- The version history (`CHANGELOG` in `about.js`) is written only in English and has no keys in the language files.
-
-To add a language: add `{"code": "<code>", "name": "<name in its own language>", "windows": "0x.."}` to
-`languages.json`, create `<code>.json` with only `"_meta"`, run `i18n_tool.py export --lang <code>`, translate the batches
-and import them; then add a block for the code to `TEXTS` and to `WINDOWS_LANGS` in `launcher.py` (the installer runs
-before the folder exists, so it cannot read `languages.json`).
-
-Tools (in `compile-sources/`, run with Python 3):
-
-- `python compile-sources/i18n_check.py` checks every language: missing texts, translations whose `{0}`/`%d` parts,
-  plural forms or edge spaces differ from the key, orphan keys the code no longer uses, and `TEXTS`/`WINDOWS_LANGS` in
-  `launcher.py` against `languages.json`, and the test server messages (`TEST_MESSAGES` in `dialogs.js` against `gMsg` in
-  `samapstudio.pwn`). Any of these makes it exit with an error, and `build.bat` stops. It also prints quality warnings that do
-  not stop the build (empty or untranslated texts, wrong script, Portuguese accents, different final punctuation) and, for an
-  orphan key that looks like a changed text, the `i18n_tool.py rename` command to run. `--missing en` lists the texts missing in
-  English, `--orphans` lists the orphan keys and the lines of `i18n_same.txt` that match no text of the code, and `--prune`
-  deletes both. Spanish and Italian skip the "same as Portuguese" warning, since many of their texts are rightly identical.
-- `python compile-sources/i18n_tool.py export [folder] [--lang ru uk] [--size 200]` writes what is missing (default
-  folder `testing/i18n/`): `keys.json` (id → Portuguese key) and batches `<code>-01.txt` with one `id<TAB>English text`
-  line per key. Replace the English text with the translation.
-- `python compile-sources/i18n_tool.py import testing/i18n/ru-01.txt` merges the batch into `ru.json` (the language comes
-  from the file name, or `--lang`). The id can also be the Portuguese key itself; an existing translation is replaced.
-  Plural forms go on one line: `one: {0} объект | few: {0} объекта | many: {0} объектов | other: {0} объекта` (plus
-  `count: N` when needed), and `\n` is a line break. Lines whose `{0}`/`%d` parts differ from the key or with spaces at
-  the edges are refused and listed.
-- `python compile-sources/i18n_tool.py rename "old text" "new text"` renames a key in every language file (and in
-  `i18n_same.txt`) after the Portuguese text changes in the code, keeping the translations.
+### Development
+* **[🏗️ Building the program](docs/development/building.md)** — `build.bat`, `build-clean.bat` and the checks of the build.
+* **[▶️ Running from source](docs/development/running-from-source.md)** — `start.bat` and `serve.py`.
+* **[🧭 Code structure](docs/development/code-structure.md)** — the folders and files of the repository.
+* **[🌐 Languages](docs/development/languages.md)** — translating the interface.
+* **[✍️ Writing the docs](docs/development/documentation.md)** — the template and `docs_check.py`.
 
 ---
 
@@ -571,6 +97,26 @@ Tools (in `compile-sources/`, run with Python 3):
 
 <details>
 <summary>Show the version history</summary>
+
+### 4.4.0 — 04/12/2026
+- Editing tools: a free-hand selection loop, a tape measure (M) with the length, slope and heading of each part, a turning point for the selection (P), a button that turns an item to face the other way, negative angles in the rotation fields and a way to pull apart objects whose faces share a plane.
+- Build panel: pieces laid on a route clicked on the map (curve, straight lines, roads or sidewalks) with an automatic fit, and copies of the selection as a line, grid, ring, stairs or spiral with a live preview. Each result is a group that can be changed later.
+- Groups and prefabs: objects can be grouped, and prefabs keep any set of items (with their attachments, NPC vehicles and own models) for every project and both modes. They are placed with the mouse, can be made from Pawn code and are edited item by item.
+- Textures tab: a live preview on the selected parts, a brush (Alt + click takes a texture), the txd:name search, My pictures and, in Multiplayer, a texture for every object of the same model.
+- Catalog: the txd:name and tex:name searches, a size filter, three thumbnail sizes, the Objects for writing category (19475 to 19483) and a Similar in the catalog button.
+- Own models in Multiplayer: game .dff/.txd files, 3D models (.obj, .gltf, .glb, binary .fbx) and pictures become AddSimpleModel models on a chosen base model, with the DFF, TXD and collision made by the editor. Pictures become signs or textures (also in TextDraws), and the export and the test server carry the files. Singleplayer projects take them too.
+- Own model library: one catalog for every project (projects/models) and a copy in each project, so a change never reaches another map. Folders changed by hand show in the editor, removed models go to the Recycle Bin and the Models window has its own undo and redo.
+- Projects: an open project changed, renamed or deleted outside the editor is noticed and never overwritten without asking, a failed save goes to Logs and Diagnostics, files are saved indented, and each version adds its own example project (Example Project v4.4.0).
+- Update now: the editor downloads a new release, checks its SHA-256 and installs it by itself.
+- Interface: the Update History opens once after an update, the top bar can be arranged (View, Arrange the top bar), the inspector shows the model size, arrows or a typed ID change the ID of an item keeping its changes (and go back to the original), one card shows the project name and its save state, and RGBA colors are read as ARGB.
+- Test window: the SA-MP client is chosen in one list, with six samp.dll versions built in (0.3.7-R1 to 0.3.DL-R1), without changing the GTA folder or asking for administrator, and with a warning when the client cannot show own models or many TextDraws.
+- Objects move as in the game (View, Show the animations of the objects): animated parts, sliding textures and the lights of the models at their hours, traffic lights included.
+- Particle effects are drawn from the game effects file, in their real place, size and colour, in the map, the catalog pictures and the preview.
+- Attached objects: a line to what they are attached to (View, Show the links of the attached objects), rotation with the gizmo and smooth movement with a vehicle.
+- Gates and doors: one key per trigger (on foot, in a vehicle or both), typed or read with Press a key and exported as the SA-MP constant. The horn is no longer a trigger of its own.
+- open.mp NPCs: a chase limit, the way back by sidewalks and roads at their own pace, standing NPCs that fight back and turn back to their place, and getting in and out of vehicles with the animation of the game, without plugins.
+- The executable is about 10% smaller (LZMA), even with the built-in SA-MP clients.
+- Fixes: pointer hidden with Shift, inspector jumping on ID changes, empty map after deleting a project, rotation arrows, grid snapping start, pickup names (1318, 19902), a final line break in object texts, god mode turning vehicles in loops, the CLEO+ link, Singleplayer colours and checkpoints, the vehicle panel Pawn line, the Go to search and untranslated texts.
 
 ### 4.3.0 — 17/11/2026
 - open.mp NPCs: in a Multiplayer project for open.mp, any actor can become a NPC controlled by the server with the official NPC component (NPC_* natives, no plugins). It has every property (name, skin, health, armour, invulnerable, interior, world, fighting style, special action, animation, weapon with ammunition, clip, accuracy, shoot and reload times and skill, respawn, damage taken and the reaction to damage: nothing, fight back or flee), how it fights hand to hand and with a gun, colour, radar icon and chat bubble. SA-MP projects show the option locked.
@@ -1095,6 +641,7 @@ full texts):
 | pywebview (built-in window) | inside `SA Map Studio.exe` | BSD 3-Clause | https://github.com/r0x0r/pywebview |
 | Python runtime | inside `SA Map Studio.exe` | Python Software Foundation License | https://www.python.org/ |
 | PyInstaller bootloader | inside `SA Map Studio.exe` | GPL 2.0 with the bootloader exception | https://github.com/pyinstaller/pyinstaller |
+| SA-MP client (`samp.dll` of 0.3.7-R1, R2, R3-1, R4-2, R5 and 0.3.DL-R1, unchanged, packed in one file) | `compile-sources/samp-clients.xz` | Freeware of the SA-MP team, not covered by this license | https://www.sa-mp.mp/ |
 
 The material of the game is not covered by this license: Grand Theft Auto: San Andreas belongs to Rockstar Games / Take-Two
 Interactive. The editor draws what it shows (thumbnails, skins, sprites, map icons, radar and CJ) from the GTA folder of the

@@ -15,7 +15,7 @@ export const PICKUP_TYPES = [
 ];
 
 export const PREDEFINED_PICKUPS = [
-  // All 59 official IDs from the table ()
+  // The official IDs from the table, and the animated yellow marker that the game puts on its entrances and exits (19902)
   { model: 954, name: 'Ferradura da Sorte (Horseshoe)', category: 'Itens' },
   { model: 1210, name: 'Maleta de Dinheiro (Briefcase)', category: 'Geral e Marcadores' },
   { model: 1212, name: 'Pacote de Dinheiro (Money)', category: 'Geral e Marcadores' },
@@ -38,7 +38,7 @@ export const PREDEFINED_PICKUPS = [
   { model: 1310, name: 'Paraquedas (Parachute)', category: 'Itens' },
   { model: 1313, name: 'Caveira Dupla (Kill frenzy rampage)', category: 'Geral e Marcadores' },
   { model: 1314, name: 'Ícone 2 Jogadores', category: 'Geral e Marcadores' },
-  { model: 1318, name: 'Seta Amarela de Entrada', category: 'Geral e Marcadores' },
+  { model: 1318, name: 'Seta Branca de Entrada', category: 'Geral e Marcadores' },
   { model: 1550, name: 'Saco de Dinheiro (Money bag)', category: 'Geral e Marcadores' },
   { model: 1575, name: 'Pacote de Drogas Branco', category: 'Itens' },
   { model: 1576, name: 'Pacote de Drogas Laranja', category: 'Itens' },
@@ -75,6 +75,7 @@ export const PREDEFINED_PICKUPS = [
   { model: 19606, name: 'Marcador Externo Verde', category: 'Geral e Marcadores' },
   { model: 19607, name: 'Marcador Externo Azul', category: 'Geral e Marcadores' },
   { model: 19832, name: 'Caixa Ammu-Nation', category: 'Geral e Marcadores' },
+  { model: 19902, name: 'Marcador Amarelo de Entrada e Saída (Animado)', category: 'Geral e Marcadores' },
 
   // Melee Weapons and Holdable Objects
   { model: 321, name: 'Dildo Padrão (Regular Dildo)', category: 'Armas Brancas' },

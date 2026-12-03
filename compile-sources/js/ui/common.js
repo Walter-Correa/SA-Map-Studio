@@ -67,7 +67,11 @@ export async function copyText(text) {
 
 export function modelLabel(id) {
   const d = app.gd?.models.get(id);
-  if (!d) return `modelo ${id}`;
+  if (!d) {
+    const gone = app.project?.lostModels?.find(m => m.id === id);
+    return gone ? t('{0} (modelo removido)', gone.label) : `modelo ${id}`;
+  }
+  if (d.source === 'samsp-custom') return d.name;
   return d.type === 'cars' && d.gameName ? d.gameName : d.model;
 }
 
@@ -165,6 +169,13 @@ export function showPrompt({ title = 'Definir apelido', desc = '', value = '', p
   });
 }
 
+// The text of a file the user may open (projects, prefabs): JSON indented with tabs, with the brace or bracket that a name
+// opens on a line of its own. Texts never have a real line break inside JSON, so each line is one value or one opening.
+export const fileJson = (data) => JSON.stringify(data, null, '\t').replace(/^(\t*)("(?:[^"\\\n]|\\.)*"): ([{[])$/gm, '$1$2:\n$1$3');
+
+// The size of a model ([width, length, height] in meters) as the inspector and the hover picture show it
+export const modelSizeText = (s) => t('Largura {0} · Altura {1} · Comprimento {2}', ...[s[0], s[2], s[1]].map(v => v.toLocaleString(uiLocale(), { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' m'));
+
 // Confirmation dialog with the editor's standard design (centered, title "SA Map Studio")
 export function showConfirm(message, {
   title = 'SA Map Studio',
@@ -227,7 +238,7 @@ export function showConfirm(message, {
       resolve(val);
     };
 
-    if (closeBtn) closeBtn.onclick = () => finish(false);
+    if (closeBtn) closeBtn.onclick = () => finish(null);              // closed without an answer (null, still false for an if)
     if (cancelBtn) cancelBtn.onclick = () => finish(false);
     if (form) {
       form.onsubmit = (e) => {
@@ -235,7 +246,7 @@ export function showConfirm(message, {
         finish(true);
       };
     }
-    dlg.oncancel = () => finish(false);
+    dlg.oncancel = () => finish(null);
 
     dlg.showModal();
     setTimeout(() => { if (okBtn) okBtn.focus(); }, 60);

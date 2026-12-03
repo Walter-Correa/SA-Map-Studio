@@ -1,44 +1,128 @@
 // SPDX-License-Identifier: MPL-2.0
-// Gates and doors: any object can open (to a second position and rotation) when the player presses a key or the
-// vehicle horn near it, and close again on its own after a while. The closed position is the object's own one.
+// Gates and doors: any object can open (to a second position and rotation) when the player presses a key near it,
+// and close again on its own after a while. The closed position is the object's own one.
 // Shared by the editor (inspector and test), the Pawn export and import, the test server and the singleplayer mod.
 
-// The keys SA-MP lets a script read (OnPlayerKeyStateChange): constant, value, default key on the PC
-export const GATE_MP_KEYS = [
-  ['KEY_YES', 65536, 'Y'], ['KEY_NO', 131072, 'N'], ['KEY_CTRL_BACK', 262144, 'H'],
-  ['KEY_ACTION', 1, 'Tab'], ['KEY_CROUCH', 2, 'C'], ['KEY_FIRE', 4, 'LMB'], ['KEY_SPRINT', 8, 'Space'],
-  ['KEY_SECONDARY_ATTACK', 16, 'Enter / F'], ['KEY_JUMP', 32, 'Shift'], ['KEY_LOOK_RIGHT', 64, 'E'],
-  ['KEY_HANDBRAKE', 128, 'RMB'], ['KEY_LOOK_LEFT', 256, 'Q'], ['KEY_SUBMISSION', 512, 'Num +'], ['KEY_WALK', 1024, 'Alt'],
-  ['KEY_ANALOG_UP', 2048, 'Num 8'], ['KEY_ANALOG_DOWN', 4096, 'Num 2'], ['KEY_ANALOG_LEFT', 8192, 'Num 4'], ['KEY_ANALOG_RIGHT', 16384, 'Num 6'],
+// The keys SA-MP lets a script read (OnPlayerKeyStateChange): constant, value, default keys of the PC on foot and in a vehicle ('' = none there)
+const GATE_MP_KEYS = [
+  ['KEY_ACTION', 1, 'Tab', 'LCtrl / AltGr / Num0'], ['KEY_CROUCH', 2, 'C', 'H / CapsLock'], ['KEY_FIRE', 4, 'LCtrl / LMB', 'LAlt'],
+  ['KEY_SPRINT', 8, 'Space', 'W'], ['KEY_SECONDARY_ATTACK', 16, 'Enter / F', 'Enter / F'], ['KEY_JUMP', 32, 'LShift', 'S'],
+  ['KEY_LOOK_RIGHT', 64, '', 'E'], ['KEY_HANDBRAKE', 128, 'RMB', 'Space'], ['KEY_LOOK_LEFT', 256, '', 'Q'],
+  ['KEY_SUBMISSION', 512, 'Num1 / MMB', '2 / Num+'], ['KEY_WALK', 1024, 'LAlt', ''],
+  ['KEY_ANALOG_UP', 2048, 'Num8', 'Num8'], ['KEY_ANALOG_DOWN', 4096, 'Num2', 'Num2'], ['KEY_ANALOG_LEFT', 8192, 'Num4', 'Num4'],
+  ['KEY_ANALOG_RIGHT', 16384, 'Num6', 'Num6'], ['KEY_YES', 65536, 'Y', 'Y'], ['KEY_NO', 131072, 'N', 'N'], ['KEY_CTRL_BACK', 262144, 'H', 'H'],
 ];
+const FOOT = 2, CAR = 3;                                     // columns of the list
 const KEY_ALIASES = { KEY_AIM: 'KEY_HANDBRAKE', KEY_LOOK_BEHIND: 'KEY_SUBMISSION', KEY_HORN: 'KEY_CROUCH' };
 const MP_KEY = new Map(GATE_MP_KEYS.map(k => [k[0], k[1]]));
-export const HORN_VALUE = 2; // KEY_HORN is KEY_CROUCH: the horn in a vehicle
+const MP_ALL = GATE_MP_KEYS.reduce((s, k) => s | k[1], 0);
+const HORN_SP = 72;                                          // H, the horn of the game before the player changes its keys
 
-// Singleplayer: the keyboard keys CLEO reads (0AB0, Windows virtual-key codes): letters and digits
-export const GATE_SP_KEYS = [
-  ...Array.from({ length: 26 }, (_, i) => [65 + i, String.fromCharCode(65 + i)]),
-  ...Array.from({ length: 10 }, (_, i) => [48 + i, String(i)]),
-];
-const SP_KEY = new Set(GATE_SP_KEYS.map(k => k[0]));
+// When the key opens the gate. Older gates could also have the horn: now it is the key of the horn, in a vehicle
+const GATE_TRIGGERS = ['key', 'foot', 'vehicle'];
+const OLD_TRIGGERS = ['key', 'horn', 'foot', 'vehicle'];      // numbers of the scripts that older versions exported
+
+// Singleplayer: the keyboard keys and mouse buttons CLEO reads (0AB0, Windows virtual-key codes)
+const span = (first, n, name) => Array.from({ length: n }, (_, i) => [first + i, name(i)]);
+const SP_NAMES = new Map([
+  ...span(65, 26, i => String.fromCharCode(65 + i)), ...span(48, 10, String),
+  [9, 'Tab'], [13, 'Enter'], [16, 'Shift'], [17, 'Ctrl'], [18, 'Alt'], [20, 'CapsLock'], [32, 'Space'], [8, 'Backspace'], [38, 'Up'], [40, 'Down'],
+  [37, 'Left'], [39, 'Right'], [45, 'Insert'], [46, 'Delete'], [36, 'Home'], [35, 'End'], [33, 'PageUp'], [34, 'PageDown'],
+  ...span(96, 10, i => 'Num' + i), [107, 'Num+'], [109, 'Num-'], [106, 'Num*'], [111, 'Num/'], ...span(112, 12, i => 'F' + (i + 1)),
+  [1, 'LMB'], [2, 'RMB'], [4, 'MMB'],
+]);
+
+// A key of SA-MP as the gate keeps it: the constant when its value has one, else the number (a sum: all of them held). null when it is not one
+const mpKey = (key) => {
+  const name = KEY_ALIASES[key] || key;
+  if (MP_KEY.has(name)) return name;
+  const n = Number(key);
+  if (!Number.isInteger(n) || n <= 0 || (n & ~MP_ALL)) return null;
+  return GATE_MP_KEYS.find(k => k[1] === n)?.[0] || n;
+};
+const spKey = (key) => {
+  const v = Number([].concat(key).pop());
+  return Number.isInteger(v) && v >= 1 && v <= 254 ? v : null;
+};
+const valueOf = (key) => MP_KEY.get(key) || +key || 0;
+const keysIn = (value) => GATE_MP_KEYS.filter(k => value & k[1]);
+const existsIn = (value, col) => value > 0 && keysIn(value).every(k => k[col]);
+const pressed = (name, col) => GATE_MP_KEYS.find(k => k[col].split(' / ').includes(name))?.[1] || 0;
+
+// The keys of a gate on foot and in a vehicle (0: it does not open there). They are the same one unless the gate has a key of its own for the vehicle
+export const gateKeyValues = (g) => ({
+  foot: g.trigger === 'vehicle' ? 0 : valueOf(g.key),
+  car: g.trigger === 'foot' ? 0 : valueOf(g.trigger === 'key' && g.carKey ? g.carKey : g.key),
+});
+// Puts them in the gate
+function setValues(g, foot, car) {
+  g.key = mpKey(g.trigger === 'vehicle' ? car : foot) || GATE_DEFAULTS.key;
+  if (g.trigger === 'key' && car && car !== foot) g.carKey = mpKey(car); else delete g.carKey;
+}
+
+// What the keys of a gate are on the keyboard: [on foot?, names of the keys of the PC, constants]
+export function gateKeyText(g) {
+  const v = gateKeyValues(g);
+  return [[FOOT, v.foot], [CAR, v.car]].filter(x => x[1]).map(([col, value]) => {
+    const list = keysIn(value);
+    return [col === FOOT, list.map(k => k[col] || '-').join(' + '), list.map(k => k[0]).join(' + ')];
+  });
+}
+
+// A key that was pressed (its name in the lists above) or a value that was typed, for the trigger of the gate. side: 'foot' or 'car' to change only that one
+// (with the same key in both, a new one on foot goes to the vehicle too, when it exists there).
+// Returns null when it is done, or why not: 'unknown', 'foot' (it only exists on foot) or 'car' (it only exists in a vehicle)
+export function setGateKey(g, { name, value, side }) {
+  const now = gateKeyValues(g);
+  if (side === 'foot' && now.foot === now.car && existsIn(valueOf(mpKey(value)), FOOT) && existsIn(valueOf(mpKey(value)), CAR)) side = undefined;
+  const wants = [['foot', FOOT], ['car', CAR]].filter(([s]) => (side ? s === side : s === 'foot' ? g.trigger !== 'vehicle' : g.trigger !== 'foot'));
+  const got = { foot: now.foot, car: now.car };
+  for (const [s, col] of wants) {
+    const of = (c) => { if (name) return pressed(name, c); const v = valueOf(mpKey(value)); return existsIn(v, c) ? v : 0; };
+    got[s] = of(col);
+    if (!got[s]) return of(col === FOOT ? CAR : FOOT) ? (col === FOOT ? 'car' : 'foot') : 'unknown';
+  }
+  setValues(g, got.foot, got.car);
+  return null;
+}
+
+// Another trigger: the same key of the keyboard goes on, with the value that it has there
+export function setGateTrigger(g, trigger) {
+  const v = gateKeyValues(g);
+  g.trigger = trigger;
+  const same = (value, from, to) => {
+    const k = GATE_MP_KEYS.find(x => x[1] === value);
+    for (const name of k ? k[from].split(' / ').filter(Boolean) : []) { const w = pressed(name, to); if (w) return w; }
+    return existsIn(value, to) ? value : MP_KEY.get(GATE_DEFAULTS.key);
+  };
+  setValues(g, v.foot || same(v.car, CAR, FOOT), v.car || same(v.foot, FOOT, CAR));
+}
+
+// Singleplayer: the code that was typed (or the name of the key), null when it is not one
+export const readSpKey = (text) => spKey(/^\s*\d+\s*$/.test(text) ? text : [...SP_NAMES].find(k => k[1].toLowerCase() === String(text).trim().toLowerCase())?.[0]);
+export const spKeyName = (v) => SP_NAMES.get(v) || `#${v}`;
 
 const fin = (v, d) => (v !== undefined && v !== null && v !== '' && Number.isFinite(+v) ? +v : d);
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 
 export const GATE_DEFAULTS = { time: 2000, closeDelay: 5000, range: 10, key: 'KEY_YES', spKey: 89, trigger: 'key', sound: true };
 
+function triggerAndKeys(g) {
+  if (g.trigger === 'horn') return { trigger: 'vehicle', key: 'KEY_CROUCH', spKey: HORN_SP };
+  const trigger = GATE_TRIGGERS.includes(g.trigger) ? g.trigger : 'key', key = mpKey(g.key) || GATE_DEFAULTS.key;
+  const car = trigger === 'key' ? mpKey(g.carKey) : null;
+  return { trigger, key, ...(car && car !== key ? { carKey: car } : {}), spKey: spKey(g.spKey) || GATE_DEFAULTS.spKey };
+}
+
 // obj: the object the gate belongs to (its position is the closed one)
 export function normalizeGate(g, obj = {}) {
-  const key = KEY_ALIASES[g.key] || g.key;
   return {
     ox: fin(g.ox, +obj.x || 0), oy: fin(g.oy, +obj.y || 0), oz: fin(g.oz, +obj.z || 0),
     orx: fin(g.orx, +obj.rx || 0), ory: fin(g.ory, +obj.ry || 0), orz: fin(g.orz, +obj.rz || 0),
     time: clamp(Math.round(fin(g.time, GATE_DEFAULTS.time)), 100, 60000),
     closeDelay: clamp(Math.round(fin(g.closeDelay, GATE_DEFAULTS.closeDelay)), 0, 600000),
     range: clamp(fin(g.range, GATE_DEFAULTS.range), 1, 100),
-    trigger: g.trigger === 'horn' ? 'horn' : 'key',
-    key: MP_KEY.has(key) ? key : GATE_DEFAULTS.key,
-    spKey: SP_KEY.has(+g.spKey) ? +g.spKey : GATE_DEFAULTS.spKey,
+    ...triggerAndKeys(g),
     sound: g.sound !== false && g.sound !== 0,
   };
 }
@@ -64,7 +148,6 @@ export function gatePose(o, t) {
 }
 
 export const gateDistance = (o) => Math.hypot(o.gate.ox - o.x, o.gate.oy - o.y, o.gate.oz - o.z);
-export const mpKeyValue = (o) => (o.gate.trigger === 'horn' ? HORN_VALUE : MP_KEY.get(o.gate.key) || 65536);
 export const isGate = (o) => !!o.gate && !o.attach;
 
 // ---------------------------------------------------------------------------  Pawn
@@ -84,14 +167,10 @@ export function gatePawn(gates, { id, dynamic, server = [], center, fmt, tr }) {
   const byKind = (srv, dyn) => (mixed ? [`if (${G}_Srv[gate]) ${srv}`, `else ${dyn}`] : [dynamic ? dyn : srv]);
   const L = [];
   L.push('// ================================================================');
-  L.push(`// ${tr('Portões e portas: abrem com uma tecla ou com a buzina perto deles e fecham sozinhos.')}`);
+  L.push(`// ${tr('Portões e portas: abrem com uma tecla perto deles e fecham sozinhos.')}`);
   L.push(`// ${tr('Fica fora das funções, antes da que cria os objetos. Em OnPlayerKeyStateChange chame:')}`);
   L.push(`//   ${G}_Key(playerid, newkeys, oldkeys);`);
   L.push('// ================================================================');
-  L.push('#if !defined KEY_HORN');
-  L.push('    #define KEY_HORN KEY_CROUCH');
-  L.push('#endif');
-  L.push('');
   L.push('// Closed X, Y, Z, RX, RY, RZ, open X, Y, Z, RX, RY, RZ, speed, range');
   L.push(`stock const Float:${G}_Pos[${n}][14] = {`);
   gates.forEach((o, k) => {
@@ -106,12 +185,17 @@ export function gatePawn(gates, { id, dynamic, server = [], center, fmt, tr }) {
     L.push(`    {${v.join(', ')}}${k < n - 1 ? ',' : ''}${o.comment ? ` // ${o.comment}` : ''}`);
   });
   L.push('};');
-  L.push('// Key, horn (1 = only the driver, with the horn), move time (ms), close delay (ms), sound (1 = on)');
-  L.push(`stock const ${G}_Cfg[${n}][5] = {`);
+  L.push('// Key on foot and key in a vehicle (0 = it does not open there): the constant, or the sum of the keys that must be held together');
+  L.push(`stock const ${G}_Keys[${n}][2] = {`);
   gates.forEach((o, k) => {
-    const g = o.gate;
-    L.push(`    {_:${g.trigger === 'horn' ? 'KEY_HORN' : g.key}, ${g.trigger === 'horn' ? 1 : 0}, ${g.time}, ${g.closeDelay}, ${g.sound ? 1 : 0}}${k < n - 1 ? ',' : ''}`);
+    const v = gateKeyValues(o.gate), one = (x) => (x ? (MP_KEY.has(mpKey(x)) ? `_:${mpKey(x)}` : String(x)) : '0');
+    const sums = [...new Set([v.foot, v.car])].filter(x => x && !MP_KEY.has(mpKey(x))).map(x => `${x} = ${keysIn(x).map(i => i[0]).join(' + ')}`);
+    L.push(`    {${one(v.foot)}, ${one(v.car)}}${k < n - 1 ? ',' : ''}${sums.length ? ` // ${sums.join(', ')}` : ''}`);
   });
+  L.push('};');
+  L.push('// Move time (ms), close delay (ms), sound (1 = on)');
+  L.push(`stock const ${G}_Cfg[${n}][3] = {`);
+  gates.forEach((o, k) => L.push(`    {${o.gate.time}, ${o.gate.closeDelay}, ${o.gate.sound ? 1 : 0}}${k < n - 1 ? ',' : ''}`));
   L.push('};');
   L.push(`stock ${dynamic ? 'STREAMER_TAG_OBJECT:' : ''}${G}_Obj[${n}];`);
   L.push(`stock ${G}_State[${n}]; // 0 closed, 1 opening, 2 open, 3 closing`);
@@ -119,12 +203,12 @@ export function gatePawn(gates, { id, dynamic, server = [], center, fmt, tr }) {
   const decl = L.splice(0).join('\n');
   L.push(`stock ${G}_Key(playerid, {KEY, _}:newkeys, {KEY, _}:oldkeys)`);
   L.push('{');
+  L.push('    new where = IsPlayerInAnyVehicle(playerid) ? 1 : 0;');
   L.push(`    for (new i = 0; i < sizeof(${G}_Obj); i++)`);
   L.push('    {');
   L.push(`        if (${G}_State[i] != 0) continue; // only a closed gate opens`);
-  L.push(`        new key = ${G}_Cfg[i][0];`);
-  L.push('        if (!(_:newkeys & key) || (_:oldkeys & key)) continue;');
-  L.push(`        if (${G}_Cfg[i][1] && GetPlayerState(playerid) != PLAYER_STATE_DRIVER) continue;`);
+  L.push(`        new key = ${G}_Keys[i][where];`);
+  L.push('        if (key == 0 || (_:newkeys & key) != key || (_:oldkeys & key) == key) continue; // all of it held, now');
   L.push(`        if (!IsPlayerInRangeOfPoint(playerid, ${G}_Pos[i][13], ${G}_Pos[i][0], ${G}_Pos[i][1], ${G}_Pos[i][2])) continue;`);
   L.push(`        ${G}_Move(i, true);`);
   L.push('    }');
@@ -134,11 +218,11 @@ export function gatePawn(gates, { id, dynamic, server = [], center, fmt, tr }) {
   L.push(`stock ${G}_Move(gate, bool:open)`);
   L.push('{');
   L.push('    new p = open ? 6 : 0;');
-  L.push(`    if (${G}_Cfg[gate][4]) ${G}_Sound(gate, 1153);`);
+  L.push(`    if (${G}_Cfg[gate][2]) ${G}_Sound(gate, 1153);`);
   L.push(`    ${G}_State[gate] = open ? 1 : 3;`);
   const to = `${G}_Pos[gate][p], ${G}_Pos[gate][p + 1], ${G}_Pos[gate][p + 2], ${G}_Pos[gate][12], ${G}_Pos[gate][p + 3], ${G}_Pos[gate][p + 4], ${G}_Pos[gate][p + 5]`;
   for (const l of byKind(`MoveObject(${srvObj}, ${to});`, `MoveDynamicObject(${G}_Obj[gate], ${to});`)) L.push(`    ${l}`);
-  L.push(`    SetTimerEx("${G}_Arrive", ${G}_Cfg[gate][2], false, "i", gate);`);
+  L.push(`    SetTimerEx("${G}_Arrive", ${G}_Cfg[gate][0], false, "i", gate);`);
   L.push('    return 1;');
   L.push('}');
   L.push('');
@@ -157,11 +241,11 @@ export function gatePawn(gates, { id, dynamic, server = [], center, fmt, tr }) {
   L.push(`forward ${G}_Arrive(gate);`);
   L.push(`public ${G}_Arrive(gate)`);
   L.push('{');
-  L.push(`    if (${G}_Cfg[gate][4]) ${G}_Sound(gate, 1154);`);
+  L.push(`    if (${G}_Cfg[gate][2]) ${G}_Sound(gate, 1154);`);
   L.push(`    if (${G}_State[gate] == 1)`);
   L.push('    {');
   L.push(`        ${G}_State[gate] = 2;`);
-  L.push(`        SetTimerEx("${G}_Close", ${G}_Cfg[gate][3], false, "i", gate);`);
+  L.push(`        SetTimerEx("${G}_Close", ${G}_Cfg[gate][1], false, "i", gate);`);
   L.push('    }');
   L.push(`    else ${G}_State[gate] = 0;`);
   L.push('    return 1;');
@@ -180,26 +264,27 @@ export function gatePawn(gates, { id, dynamic, server = [], center, fmt, tr }) {
 // masked: the source with the comments blanked; vars: variable name -> imported object.
 export function importGates(masked, vars) {
   const rows = (body) => [...body.matchAll(/\{([^{}]*)\}/g)].map(m => m[1].split(',').map(s => s.trim()));
-  const cfgs = new Map();
-  for (const m of masked.matchAll(/\b(Gate_\w+)_Cfg\s*\[[^\]]*\]\s*\[\s*5\s*\]\s*=\s*\{([\s\S]*?)\}\s*;/g)) cfgs.set(m[1], rows(m[2]));
+  const table = (name, cols) => new Map([...masked.matchAll(new RegExp(`\\b(Gate_\\w+)_${name}\\s*\\[[^\\]]*\\]\\s*\\[\\s*${cols}\\s*\\]\\s*=\\s*\\{([\\s\\S]*?)\\}\\s*;`, 'g'))].map(m => [m[1], rows(m[2])]));
+  const cfgs = table('Cfg', 3), keys = table('Keys', 2), old = table('Cfg', 5);       // older versions: key, when, move time, close delay, sound in one array
+  const token = (x) => String(x || '').replace(/^_\s*:\s*/, '');
   let count = 0;
   for (const m of masked.matchAll(/\b(Gate_\w+)_Pos\s*\[[^\]]*\]\s*\[\s*14\s*\]\s*=\s*\{([\s\S]*?)\}\s*;/g)) {
-    const cfg = cfgs.get(m[1]) || [];
+    const was = old.get(m[1]);
+    const cfg = was ? was.map(c => c.slice(2)) : cfgs.get(m[1]) || [];
     rows(m[2]).forEach((p, k) => {
       const o = vars.get(`${m[1]}_Obj[${k}]`);
       if (!o || p.length < 14) return;
       const v = p.map(Number);
       const c = cfg[k] || [];
-      const keyTok = String(c[0] || '').replace(/^_\s*:\s*/, '');
-      const horn = +c[1] === 1 || keyTok === 'KEY_HORN';
-      const byValue = GATE_MP_KEYS.find(x => x[1] === +keyTok);
+      const [foot, car] = (keys.get(m[1])?.[k] || []).map(token);
+      const opens = was ? { trigger: token(was[k]?.[0]) === 'KEY_HORN' ? 'horn' : OLD_TRIGGERS[+was[k]?.[1]], key: token(was[k]?.[0]) }
+        : foot === '0' ? { trigger: 'vehicle', key: car } : car === '0' ? { trigger: 'foot', key: foot } : { trigger: 'key', key: foot, carKey: car };
       const dist = Math.hypot(v[6] - v[0], v[7] - v[1], v[8] - v[2]);
       o.gate = normalizeGate({
         ox: v[6] - v[0] + o.x, oy: v[7] - v[1] + o.y, oz: (dist <= 0.0011 ? v[2] : v[8]) - v[2] + o.z,
         orx: v[9], ory: v[10], orz: v[11], range: v[13],
-        time: c[2] !== undefined ? +c[2] : (v[12] > 0 ? Math.max(dist, 0.001) / v[12] * 1000 : undefined),
-        closeDelay: c[3], sound: c[4] === undefined ? true : +c[4] !== 0,
-        trigger: horn ? 'horn' : 'key', key: horn ? undefined : byValue ? byValue[0] : keyTok,
+        time: c[0] !== undefined ? +c[0] : (v[12] > 0 ? Math.max(dist, 0.001) / v[12] * 1000 : undefined),
+        closeDelay: c[1], sound: c[2] === undefined ? true : +c[2] !== 0, ...opens,
       }, o);
       o.move = null;
       count++;
@@ -208,11 +293,11 @@ export function importGates(masked, vars) {
   return count;
 }
 
-// ---------------------------------------------------------------------------  test server (mapa.txt)
-// K|object index|closed x|y|z|rx|ry|rz|open x|y|z|rx|ry|rz|move time|close delay|key value|horn|range|sound
+// ---------------------------------------------------------------------------  test server (map.txt)
+// K|object index|closed x|y|z|rx|ry|rz|open x|y|z|rx|ry|rz|move time|close delay|key on foot|key in a vehicle (0 = none)|range|sound
 export function gateTestLine(o, objIdx) {
-  const g = o.gate, r = gateOpenRot(o);
+  const g = o.gate, r = gateOpenRot(o), keys = gateKeyValues(g);
   const p = [o.x, o.y, o.z].map(v => v.toFixed(5)).concat([o.rx || 0, o.ry || 0, o.rz || 0].map(v => v.toFixed(4)),
     [g.ox, g.oy, g.oz].map(v => v.toFixed(5)), [r.rx, r.ry, r.rz].map(v => v.toFixed(4)));
-  return `K|${objIdx}|${p.join('|')}|${g.time}|${g.closeDelay}|${mpKeyValue(o)}|${g.trigger === 'horn' ? 1 : 0}|${g.range.toFixed(2)}|${g.sound ? 1 : 0}`;
+  return `K|${objIdx}|${p.join('|')}|${g.time}|${g.closeDelay}|${keys.foot}|${keys.car}|${g.range.toFixed(2)}|${g.sound ? 1 : 0}`;
 }

@@ -3,7 +3,7 @@
 // Compatible with what Map Construction, Texture Studio and similar editors export.
 import { normalizeMaterial, materialCall, parseColor, toInt, decodePawnString, encodePawnString } from './materials.js';
 import { VEHICLE_COMPONENTS } from '../world/vehicleMods.js';
-import { mapIconSlots, mapIconOverflow, textDrawNative, progressBarPawn, progressBarVar, textDrawVar, PB_DIRECTIONS, PB_LIMITS, PB_STYLE_NAMES, clampPbStyle, clampPbSegments, clampPbSegmentScale, clampPbAutoFillMax, fitPbBorder, clampPbBlinkInterval, clampPbBlinkDuration, textDrawPawn, PB_INCLUDE, PB_LABEL_ORIENTS } from './project.js';
+import { mpFileName, addSimpleModelLine, mpModelsInUse, mpModelId, mapIconSlots, mapIconOverflow, textDrawNative, progressBarPawn, progressBarVar, textDrawVar, PB_DIRECTIONS, PB_LIMITS, PB_STYLE_NAMES, clampPbStyle, clampPbSegments, clampPbSegmentScale, clampPbAutoFillMax, fitPbBorder, clampPbBlinkInterval, clampPbBlinkDuration, textDrawPawn, PB_INCLUDE, PB_LABEL_ORIENTS } from './project.js';
 import { TDFX_FUNCTIONS, TDFX_INCLUDE, tdfxActive, tdfxFromCall } from './tdfx.js';
 import { gatePawn, gateVar, importGates } from './gates.js';
 import { npcPawn, npcIdent, projectNpcs, importNpcs } from './ompNpc.js';
@@ -473,7 +473,7 @@ export function parsePwn(source) {
 
         for (const c of cases) {
           keys.push({
-            name: c.name || `Câmera ${c.step + 1}`,
+            name: c.name || tr('Câmera {0}', c.step + 1),
             pos: c.toPos,
             look: c.toLook,
             time: c.time,
@@ -802,7 +802,7 @@ export function parsePwn(source) {
           pos: { x: num(a[o]), y: num(a[o + 1]), z: num(a[o + 2]) },
           look: { x: 0, y: 0, z: 0 },
           cut: 'cut',
-          name: `Câmera ${shots.length + 1}`
+          name: tr('Câmera {0}', shots.length + 1)
         };
       }
     } else if (fn === 'SetPlayerCameraLookAt') {
@@ -877,7 +877,7 @@ export function parsePwn(source) {
     } else if (fn === 'GangZoneCreate') {
       if (a.length >= 4) {
         const rawName = inlineComment ? inlineComment.replace(/^\/\/\s*/, '').trim() : '';
-        const gzName = rawName || `Zona ${gangZones.length + 1}`;
+        const gzName = rawName || tr('Zona {0}', gangZones.length + 1);
         const gz = {
           name: gzName,
           minx: num(a[0]), miny: num(a[1]), maxx: num(a[2]), maxy: num(a[3]),
@@ -1261,7 +1261,7 @@ function materialLines(o, opt, varName) {
   });
 }
 
-function vehicleLine(v, opt, center) {
+export function vehicleLine(v, opt, center) {
   const isRel = Boolean(opt.relative && (center.x || center.y || center.z));
   const x = v.x - center.x, y = v.y - center.y, z = v.z - center.z;
   const raw = v.raw || {};
@@ -1292,7 +1292,41 @@ export function projectCenter(project) {
   return { x: (minX + maxX) / 2, y: (minY + maxY) / 2, z: (minZ + maxZ) / 2 };
 }
 
+// Multiplayer projects with their own models: the objects and textures take the AddSimpleModel id and the code gets the
+// AddSimpleModel lines (in OnFilterScriptInit, or in a Map_X_Models() function to call in OnGameModeInit)
 export function exportPawn(project, options = {}) {
+  const own = project.mode !== 'sp' ? new Map((project.customModels || []).filter(m => m.mpId).map(m => [m.id, m])) : new Map();
+  if (!own.size) return exportPawnCore(project, options);
+  const used = mpModelsInUse(project);
+  const objects = (project.objects || []).map((o) => {
+    const m = own.get(o.model);
+    let changed = !!m;
+    const materials = (o.materials || []).flatMap((mt) => {
+      const c = own.get(mt.model);
+      if (!c) return [mt];
+      changed = true;
+      return c.missing ? [] : [{ ...mt, model: c.mpId, txd: mpFileName(c) }];     // the texture of a removed model is nowhere
+    });
+    return changed ? { ...o, model: m ? mpModelId(m) : o.model, materials } : o;
+  });
+  const view = Object.create(project);
+  view.objects = objects;
+  view.pickups = (project.pickups || []).map(o => (own.has(o.model) ? { ...o, model: mpModelId(own.get(o.model)) } : o));
+  const code = exportPawnCore(view, options);
+  if (!used.length) return code;
+  const list = used.sort((a, b) => b.mpId - a.mpId).map(addSimpleModelLine);
+  const note = '// ' + tr('Modelos próprios (SA-MP 0.3.DL ou open.mp): a pasta de cada um vai na pasta models do servidor.');
+  const fsAt = code.indexOf('public OnFilterScriptInit()');
+  if (fsAt >= 0) {
+    const brace = code.indexOf('{', fsAt);
+    return code.slice(0, brace + 1) + '\n    ' + note + '\n' + list.map(l => '    ' + l).join('\n') + code.slice(brace + 1);
+  }
+  if ((options.layout || EXPORT_DEFAULTS.layout) === 'lines') return [note, ...list, ''].join('\n') + code;
+  const id = sanitizeIdent(project.name).slice(0, 17).replace(/_+$/, '');
+  return code.replace(/\s*$/, '') + '\n\n' + note + '\n// ' + tr('Chame esta função no OnGameModeInit, antes de criar o mapa.') + '\nstock Map_' + id + '_Models()\n{\n' + list.map(l => '    ' + l).join('\n') + '\n}\n';
+}
+
+function exportPawnCore(project, options = {}) {
   const opt = { ...EXPORT_DEFAULTS, ...options };
   // The filterscript keeps the ids of what it creates: real positions, one call per item, vehicles that can be destroyed
   if (opt.layout === 'filterscript') Object.assign(opt, { relative: false, exportArray: false, vehicleFn: 'CreateVehicle' });
@@ -1377,7 +1411,7 @@ export function exportPawn(project, options = {}) {
     for (const p of n.points) for (const ac of p.acts) addNpcVeh(ac.veh);
   }
   const npcP = npcIdent(gateId);
-  const npcMod = npcPawn(npcActors, { id: gateId, fmt: (v) => f(v, d), center, vehIdx: npcVehIdx, objIdx: npcObjIdx, tr });
+  const npcMod = npcPawn(npcActors, { id: gateId, fmt: (v) => f(v, d), center, vehIdx: npcVehIdx, vehModel: new Map(vehs.map(v => [v.uid, v.model])), objIdx: npcObjIdx, tr });
   // Server objects: all of them without the Streamer; with it, the ones a NPC surfs on. An attachment only joins two objects of
   // the same kind (the test server does the same): the others stay loose, with a warning
   const isSrv = (o) => !dyn || npcObjIdx.has(o.uid);

@@ -92,6 +92,7 @@ export class TextureLibrary extends EventTarget {
       for (const t of data.data) for (const [name, w, h, a] of t.tex) items.push([t.txd, name, w, h, a]);
       this.progress = { done: entries.length, total: entries.length };
       this.setIndex(items);
+      this.emit('indexed');
       fetch('/api/cache/textures', { method: 'POST', body: JSON.stringify({ signature: sig, items }) }).catch(() => {});
       return;
     } catch { /* old server: reads in the browser */ }
@@ -104,6 +105,7 @@ export class TextureLibrary extends EventTarget {
         for (const t of m.data) for (const [name, w, h, a] of t.tex) items.push([t.txd, name, w, h, a]);
         this.indexWorker.terminate(); this.indexWorker = null;
         this.setIndex(items);
+        this.emit('indexed');
         fetch('/api/cache/textures', { method: 'POST', body: JSON.stringify({ signature: sig, items }) }).catch(() => {});
       } else if (m.type === 'cancelled') {
         this.state = wasReady ? 'ready' : 'none'; this.emit('state');
@@ -160,6 +162,7 @@ export class TextureLibrary extends EventTarget {
   cancelIndex() { this.indexWorker?.postMessage({ type: 'cancel' }); }
 
   setIndex(rows) {
+    const mine = this.items.filter(i => i.custom);
     this.items = [];
     this.byKey.clear();
     for (const [txd, name, w, h, a] of rows) {
@@ -174,12 +177,24 @@ export class TextureLibrary extends EventTarget {
       this.byKey.set(key, item);
     }
     this.items.sort((a, b) => a.name.localeCompare(b.name) || a.txd.localeCompare(b.txd));
+    for (const i of mine) this.byKey.set(i.key, i);
+    this.items = [...mine, ...this.items];
     this.missingThumbs = this.items.filter(i => !this.have.has(i.key)).length;
     this.state = 'ready';
     this.emit('state');
   }
 
   find(txd, name) { return this.byKey.get((txd || '').toLowerCase() + '/' + (name || '').toLowerCase()) || null; }
+
+  // The pictures of the own models ("Minhas imagens"): [{ txd, name, model, label }]; they stay first in the list
+  setCustom(list) {
+    this.items = this.items.filter(i => !i.custom);
+    for (const k of [...this.byKey.keys()]) if (this.byKey.get(k).custom) this.byKey.delete(k);
+    const mine = list.map(c => ({ key: (c.txd + '/' + c.name).toLowerCase(), txd: c.txd.toLowerCase(), name: c.name.toLowerCase(), w: 0, h: 0, alpha: false, model: c.model, samp: false, category: 'Minhas imagens', custom: true, label: c.label }));
+    for (const i of mine) this.byKey.set(i.key, i);
+    this.items = [...mine, ...this.items];
+    this.emit('state');
+  }
 
   // ---------------------------------------------------------------- miniaturas
   thumbUrl(txd, name) {

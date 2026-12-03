@@ -4,6 +4,7 @@
 import { gzColorToRgba, gzColorToHexAndAlpha, hexAndAlphaToGzColor, DEFAULT_GANGZONE_COLORS, snapGangZoneEdges, getNextGangZoneName, findFreeGangZoneSpot } from '../world/gangzones.js';
 import { makeGangZone } from '../editor/project.js';
 import { toast, arrowStep, showAlert, themeVar, esc } from './common.js';
+import { t as tr } from './i18n.js';
 
 export function parseAndNormalizeHexColor(input, currentAlpha = 0.56) {
   if (!input) return null;
@@ -727,8 +728,8 @@ function setupCanvasEvents() {
         if (dragStartSnapshot) gzPushUndoSnapshot(dragStartSnapshot);
         const count = appRef.project.gangZones.length + 1;
         const newZ = makeGangZone({
-          name: `Zona ${count}`,
-          comment: `Zona ${count}`,
+          name: tr('Zona {0}', count),
+          comment: tr('Zona {0}', count),
           minx, miny, maxx, maxy,
           color: 0x33AA3390, // Translucent Grove Street green by default
         });
@@ -1211,8 +1212,8 @@ function createNewZoneAtCenter() {
   gzPushUndo();
   const count = appRef.project.gangZones.length + 1;
   const newZ = makeGangZone({
-    name: `Zona ${count}`,
-    comment: `Zona ${count}`,
+    name: tr('Zona {0}', count),
+    comment: tr('Zona {0}', count),
     minx: Math.round(spot.minx), miny: Math.round(spot.miny), maxx: Math.round(spot.maxx), maxy: Math.round(spot.maxy),
     color: 0x33AA3390,
   });

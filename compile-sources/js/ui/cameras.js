@@ -152,7 +152,7 @@ async function onClick(e) {
   else if (a === 'path-code') { await copyText(cameraFunctions({ shots: [], paths: [path] }).code); toast('Código do movimento copiado'); }
   else if (a === 'key-add') {
     const idx = path.keys.length;
-    path.keys.push({ ...currentView(), name: `Câmera ${idx}`, time: 3000, hold: 0, cut: 'move' });
+    path.keys.push({ ...currentView(), name: tr('Câmera {0}', idx), time: 3000, hold: 0, cut: 'move' });
     changed();
   }
   else if (a === 'key-view') viewFrom(path.keys[ki].pos, path.keys[ki].look);
