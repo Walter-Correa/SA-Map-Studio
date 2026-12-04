@@ -82,6 +82,7 @@ where a feature exists: `MP` (Multiplayer), `SP` (Singleplayer), `open.mp only` 
 * **[🛠️ The Modloader mod](docs/singleplayer/modloader-mod.md)** — a mod for the Modloader with CLEO scripts, installed and managed from the editor, without changing the game files.
 * **[🚪 Entrances and exits](docs/singleplayer/entrances.md)** — doors into interiors.
 * **[🌤️ World](docs/singleplayer/world.md)** — spawn point, weather and time.
+* **[🌿 Ground vegetation](docs/singleplayer/ground-vegetation.md)** — the grass, bushes and rocks of the terrain shown in the editor and removed from the game.
 * **[📊 Game data](docs/singleplayer/game-data.md)** — vehicle handling, weapons and view distance.
 
 ### Development
@@ -97,6 +98,10 @@ where a feature exists: `MP` (Multiplayer), `SP` (Singleplayer), `open.mp only` 
 
 <details>
 <summary>Show the version history</summary>
+
+### 4.5.0 — 04/12/2026
+- Ground vegetation (Singleplayer): View > Show ground vegetation (on by default) draws the grass, bushes and rocks the game places on the terrain, and they can be removed by patch, radius, whole terrain or COL file.
+- Fixes: counts of a single item shown as "1 items" (move the whole project, rotate, import, merge and delete all) and the plural forms of these counts in Polish and Romanian; texts left in the previous language after switching languages (such as the model size in the inspector and the NPC wording of the Singleplayer); the Singleplayer calling its NPCs actors in the languages other than Portuguese; button, list and field texts cut or overflowing in some languages; and the letter i of buttons that looked like an l.
 
 ### 4.4.0 — 04/12/2026
 - Editing tools: a free-hand selection loop, a tape measure (M) with the length, slope and heading of each part, a turning point for the selection (P), a button that turns an item to face the other way, negative angles in the rotation fields and a way to pull apart objects whose faces share a plane.

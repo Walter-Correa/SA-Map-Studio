@@ -5,7 +5,7 @@
 import { makeTextDraw, textDrawNative, progressBarPawn, progressBarVar, textDrawVar, PB_LIMITS, pbMinSize, fitPbBorder, maxPbBorder, clampPbBlinkInterval, clampPbBlinkDuration, clampPbStyle, clampPbSegments, clampPbSegmentScale, clampPbAutoFillMax, pbAutoFillValue, textDrawPawn, pbMinOf, pbCurrentColour, pbLerpValue, clampPbLerpMs, pbLabelTextDraw, clampPbLabelText, PB_INCLUDE } from '../editor/project.js';
 import { TDFX_EFFECTS, TDFX_BY_ID, TDFX_INCLUDE, tdfxActive, tdfxAllowed, tdfxParams, tdfxFrame, tdfxLength, makeFx, newFx, letterboxBar, letterboxTopSize, letterboxBottomSize } from '../editor/tdfx.js';
 import { TD_SCREEN, TD_WIDTH, TD_HEIGHT, loadGtaFonts, drawTextDraw, textDrawRect, textDrawTextWidth, drawProgressBar } from '../editor/tdrender.js';
-import { toast, arrowStep, themeVar, esc } from './common.js';
+import { toast, arrowStep, themeVar, esc, wrapSelect } from './common.js';
 import { modelPreviewImage } from '../editor/modelPreview.js';
 import { t, tGame, onLanguageChange } from './i18n.js';
 
@@ -704,7 +704,7 @@ function bindFieldInputs() {
   bind('#tdPreviewRotZ', 'previewRotZ', true);
   bind('#tdPreviewZoom', 'previewZoom', true);
 
-  const selFont = dialogEl.querySelector('#tdFont');
+  const selFont = wrapSelect(dialogEl.querySelector('#tdFont')); // the long font names wrap
   if (selFont) {
     selFont.onchange = () => {
       const td = getSelectedTd();

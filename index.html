@@ -201,7 +201,7 @@
           </div>
           <label class="check"><input type="checkbox" id="showLod" checked> Mostrar LOD ao longe</label>
           <label class="check"><input type="checkbox" id="showWater" checked> Mostrar água</label>
-          <label class="check" title="Exibe grama, arbustos e plantas gerados pelo jogo sobre o terreno"><input type="checkbox" id="showVegetation"> Mostrar vegetação do terreno</label>
+          <label class="check sp-only" title="Exibe grama, arbustos e plantas gerados pelo jogo sobre o terreno"><input type="checkbox" id="showVegetation" checked> Mostrar vegetação do terreno</label>
           <label class="check"><input type="checkbox" id="showInteriors"> Ver só os interiores</label>
           <label class="check"><input type="checkbox" id="showSelectionBox"> Mostrar caixa de seleção</label>
           <label class="check" title="O gizmo desliza sobre o objeto na direção da câmera, sem sair dele, e fica menor quanto mais perto a câmera estiver"><input type="checkbox" id="gizmoToCamera" checked> Mover o gizmo na direção da câmera</label>
@@ -1461,7 +1461,7 @@
         <div class="pop-title" style="margin: 0 0 6px 0;">Ícone Selecionado</div>
         <button type="button" class="btn small block" id="miBtnPickSelected" style="display:flex; align-items:center; justify-content:center; gap:8px; margin-bottom:8px; height:36px; font-weight:600;"></button>
 
-        <label class="field-row">Descrição <input type="text" id="miFieldComment" placeholder="Ex: Concessionária" style="flex:1;"></label>
+        <div class="pair" style="grid-template-columns: 1fr;"><label>Descrição <input type="text" id="miFieldComment" placeholder="Ex: Concessionária"></label></div>
         <div class="pair" style="margin-top: 6px;">
           <label>Pos X <input type="number" id="miFieldX" step="1"></label>
           <label>Pos Y <input type="number" id="miFieldY" step="1"></label>

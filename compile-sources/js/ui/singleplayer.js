@@ -22,7 +22,8 @@ import { actionName, gameText } from './spInspector.js';
 import { usesMenuOrAction, vehiclesScript, pickupsScript, actorsScript, moversScript, checkpointsScript, blipsScript, taskGuardScript, worldScript, chunkByVars, ACTORS_BUDGET, npcVars, npcTravels, npcHealth, npcSkinOk, npcAnimOk, modSlots, tagSlots, giveVehicleOk } from '../formats/cleo.js';
 import { gatesScript, GATE_VARS } from '../formats/cleoGates.js';
 import { isGate, gateOpenRot } from '../editor/gates.js';
-import { cleanSurfaceFor, patchColArchive } from '../world/vegetation.js';
+import { colIndex } from '../world/colIndex.js';
+import { vegSurfaceSwaps, patchColFaces } from '../world/vegetation.js';
 
 const BURIED_Z = -5000;
 const NOT_OBJECTS = new Set(['cars', 'peds', 'weap', 'hier']);
@@ -56,7 +57,7 @@ export function setupMode() {
     if (await saveToLeave()) location.reload();
   };
   if (sp) $('#btnCheckpoints').title = 'Criar Checkpoint'; // Singleplayer has no race checkpoint
-  if (sp) { setupSingleplayer(); startSpWords(document.body); }
+  if (sp) { setupSingleplayer(); startSpWords(); }
   else initCustomModels();              // the own models also serve Multiplayer (AddSimpleModel)
 }
 
@@ -359,20 +360,16 @@ function removedTargets(project) {
 // ---------------------------------------------------------------------------  textured copies of models
 // A texture swap only exists per object in SA-MP. In the game it belongs to the model, so each distinct texturing becomes
 // a copy of the model with its own id, DFF, TXD (only the swapped textures; the original TXD is its parent) and collision.
-let colIndex = null; // lowercase model name -> { buffer, block }
+const colArchives = new Map(); // COL archive -> its bytes, read once
+let colsSaid = false;
 
 async function findCollision(name, say) {
-  if (!colIndex) {
-    colIndex = new Map();
-    say('Procurando as colisões…');
-    for (const [entry] of app.gd.entries) {
-      if (!entry.endsWith('.col')) continue;
-      const buf = await app.gd.readEntry(entry);
-      if (!buf) continue;
-      for (const block of listColBlocks(buf)) if (!colIndex.has(block.name)) colIndex.set(block.name, { buffer: buf, block });
-    }
-  }
-  return colIndex.get(name.toLowerCase()) || null;
+  if (!colsSaid) { colsSaid = true; say('Procurando as colisões…'); }
+  const hit = (await colIndex(app.gd)).get(name.toLowerCase());
+  if (!hit) return null;
+  if (!colArchives.has(hit.file)) colArchives.set(hit.file, await app.gd.readEntry(hit.file));
+  const buffer = colArchives.get(hit.file);
+  return buffer ? { buffer, block: hit.block, file: hit.file } : null;
 }
 
 // What each material of an object does to the model's texture: another texture (txd + texture) and/or a tint (color).
@@ -404,7 +401,7 @@ function texturedGroups(project) {
   return groups;
 }
 
-async function buildClones(project, files, info, say, mod, customCols = new Map()) {
+async function buildClones(project, files, info, say, mod, customCols = new Map(), veg = null) {
   const clones = new Map(); // object uid -> { id, name }
   const groups = texturedGroups(project);
   if (!groups.size) return clones;
@@ -442,7 +439,7 @@ async function buildClones(project, files, info, say, mod, customCols = new Map(
     files.set(name + '.dff', new Uint8Array(dff));
     files.set(name + '.txd', buildTxd([...chunks.values()], version));
     const col = customCols.get(g.def.model) || await findCollision(g.def.model, say);
-    if (col) files.set(name + '.col', cloneColBlock(col.buffer, col.block, name, id)); else info.noCol++;
+    if (col) files.set(name + '.col', vegPatched(cloneColBlock(col.buffer, col.block, name, id), g.def.model, name, veg)); else info.noCol++;
     ideObjs.push([id, name, name, g.def.drawDist, g.def.flags | 0].join(', '));
     ideParents.push([name, mod.renamed.get(g.def.txd) || g.def.txd].join(', ')); // an imported model has another name in the mod
     for (const o of g.objects) clones.set(o.uid, { id, name });
@@ -731,28 +728,43 @@ async function modModels(project) {
   };
 }
 
-// Patches COL archives from gta3.img to replace procedural surface materials on cleared terrain triangles
-async function patchVegetationCols(project, files, info) {
-  const list = project.vegRemoved || [];
-  if (!list.length) return;
-  const byCol = new Map(); // colFile -> Map(modelName -> Map(faceIndex -> cleanMatId))
-  for (const r of list) {
-    if (!r.colFile || !r.modelName) continue;
-    let models = byCol.get(r.colFile);
-    if (!models) byCol.set(r.colFile, (models = new Map()));
-    let faces = models.get(r.modelName);
-    if (!faces) models.set(r.modelName, (faces = new Map()));
-    faces.set(r.faceIndex | 0, cleanSurfaceFor(r.surfName));
+// The removed ground vegetation: the faces of each terrain model, by the COL archive the game reads the model from, and the surface
+// each vegetation surface becomes (chosen from the game's own surfinfo.dat, plants.dat and procobj.dat). null when nothing was removed.
+async function vegPlan(project) {
+  const byModel = new Map(), byCol = new Map();
+  for (const r of project.vegRemoved || []) {
+    if (!r.model || !r.faces?.length) continue;
+    if (!byModel.has(r.model)) byModel.set(r.model, { colFile: r.colFile, faces: new Set() });
+    r.faces.forEach(f => byModel.get(r.model).faces.add(f));
   }
-  for (const [colFile, models] of byCol) {
+  if (!byModel.size) return null;
+  const index = await colIndex(app.gd);
+  for (const [model, { colFile, faces }] of byModel) {
+    const file = index.get(model)?.file || colFile;
+    if (!byCol.has(file)) byCol.set(file, new Map());
+    byCol.get(file).set(model, faces);
+  }
+  return { byModel, byCol, swaps: await vegSurfaceSwaps(app.gd.fs) };
+}
+
+// A textured copy of a terrain model keeps the vegetation removed from the model
+function vegPatched(bytes, model, name, veg) {
+  const faces = veg?.byModel.get(String(model).toLowerCase())?.faces;
+  return faces ? patchColFaces(bytes, new Map([[name.toLowerCase(), faces]]), veg.swaps).bytes : bytes;
+}
+
+// The COL archives of the terrain models whose vegetation was removed go into the mod with another surface on those faces
+async function patchVegetationCols(files, info, veg) {
+  if (!veg) return;
+  for (const [colFile, models] of veg.byCol) {
     try {
       const buf = await app.gd.readEntry(colFile);
       if (!buf) { info.failed++; continue; }
-      const res = patchColArchive(buf, models);
-      if (res.patchedFaces > 0) {
+      const res = patchColFaces(buf, models, veg.swaps);
+      if (res.patched > 0) {
         files.set(fileBase(colFile), res.bytes);
-        info.vegCols = (info.vegCols || 0) + 1;
-        info.vegFaces = (info.vegFaces || 0) + res.patchedFaces;
+        info.vegCols++;
+        info.vegFaces += res.patched;
       }
     } catch (err) {
       info.failed++;
@@ -767,7 +779,8 @@ export async function buildFiles(project, say = () => {}) {
   const mod = await modModels(project);
   const customCols = await addCustomModels(project, files, info, mod);
   await addSampModels(project, files, info, say);
-  const clones = await buildClones(project, files, info, say, mod, customCols);
+  const veg = await vegPlan(project);
+  const clones = await buildClones(project, files, info, say, mod, customCols, veg);
   // The objects of an imported model take its id and name in the mod; one whose model could not go into the mod is left out (the game has no such model)
   const lost = new Set(), own = new Set(project.customModels.map(m => m.id));
   for (const o of project.objects) {
@@ -775,7 +788,7 @@ export async function buildFiles(project, say = () => {}) {
     if (mod.custom.has(o.model)) clones.set(o.uid, mod.custom.get(o.model)); else lost.add(o);
   }
   await addGameData(project, files, info);
-  await patchVegetationCols(project, files, info);
+  await patchVegetationCols(files, info, veg);
   writeIde(project, files, info);
   const { byFile, moved, movedObjects } = removedTargets(project);
   info.moved = moved;
@@ -1037,7 +1050,7 @@ function setupSingleplayer() {
       + (p.mapIcons?.length ? stat('Ícones no radar', p.mapIcons.length) : '') + (p.checkpoints?.length ? stat('Checkpoints', p.checkpoints.length) : '')
       + (p.retex?.length ? stat('Texturas trocadas no mapa', p.retex.length) : '') + (Object.keys(p.handling || {}).length ? stat('Handlings alterados', Object.keys(p.handling).length) : '') + (Object.keys(p.drawDist || {}).length ? stat('Distâncias de visão', Object.keys(p.drawDist).length) : '') + (Object.keys(p.weapons || {}).length ? stat('Armas alteradas', Object.keys(p.weapons).length) : '')
       + (p.objects.filter(isMover).length ? stat('Objetos em movimento', p.objects.filter(isMover).length) : '') + stat('Modelos com textura nova', texturedGroups(p).size) + stat('Objetos originais movidos', moved) + stat('Objetos originais removidos', total) + stat('Arquivos IPL alterados', byFile.size)
-      + (p.vegRemoved?.length ? stat('Vegetação removida', p.vegRemoved.length) + stat('Arquivos COL alterados', new Set(p.vegRemoved.map(r => r.colFile).filter(Boolean)).size) : '');
+      + (p.vegRemoved?.length ? stat('Trechos de vegetação removidos', p.vegRemoved.reduce((n, r) => n + r.faces.length, 0)) + stat('Arquivos COL alterados', new Set(p.vegRemoved.map(r => r.colFile)).size) : '');
     let st;
     try { st = await postJSON('/api/sp/status', { name: name(), was: app.project.installedAs || '', id: app.project.modId }); } catch { st = null; }
     $('#spOpen').disabled = !st?.built;

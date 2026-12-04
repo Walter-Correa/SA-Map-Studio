@@ -2,7 +2,7 @@
 // 2D visual MapIcon editor (similar to the GangZone one) + Visual MapIcon List Window (IDs 0 to 63)
 import { MAP_ICONS, MAPICON_STYLES, getMapIconInfo, getMapIconUrl, getNextMapIconName } from '../world/mapicons.js';
 import { makeMapIcon, nextMapIconSlot, mapIconSlots } from '../editor/project.js';
-import { app, $, $$, esc, toast, copyText, arrowStep, themeVar } from './common.js';
+import { app, $, $$, esc, toast, copyText, arrowStep, themeVar, wrapSelect } from './common.js';
 import { t } from './i18n.js';
 
 let dialogEl = null;
@@ -432,6 +432,7 @@ function setupDialogEvents() {
   bindField('#miFieldY', 'y');
   bindField('#miFieldZ', 'z');
   bindField('#miFieldType', 'type', true);
+  wrapSelect(dialogEl.querySelector('#miFieldStyle'));
   bindField('#miFieldStyle', 'style', true);
   bindField('#miFieldColor', 'color');
 

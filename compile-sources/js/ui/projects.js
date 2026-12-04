@@ -4,7 +4,7 @@ import { uiLocale, t, onLanguageChange } from './i18n.js';
 import * as THREE from 'three';
 import { Project, newModId } from '../editor/project.js';
 import { sampMissing } from '../editor/importers.js';
-import { app, $, esc, store, toast, showConfirm, fileJson } from './common.js';
+import { app, $, esc, plural, store, toast, showConfirm, fileJson } from './common.js';
 import { AppLogger } from './logger.js';
 import { adoptModels, readModels, syncModels, moveModels } from './customModels.js';
 
@@ -531,7 +531,7 @@ async function openProjectsDialog() {
       textDraws: p.counts?.textDraws || 0,
       removed: p.counts?.removed || 0,
     };
-    const statsLine = Project.defaultMode === 'sp' ? `Objetos: ${counts.objects} | Veículos: ${counts.vehicles} | Actors: ${counts.actors} | Pickups: ${counts.pickups} | Removidos: ${counts.removed}` : `Objetos: ${counts.objects} | Veículos: ${counts.vehicles} | Actors: ${counts.actors} | Pickups: ${counts.pickups} | 3D Texts: ${counts.labels} | GangZones: ${counts.gangZones} | Map Icons: ${counts.mapIcons} | Checkpoints: ${counts.checkpoints} | TextDraws: ${counts.textDraws} | Removidos: ${counts.removed}`;
+    const statsLine = Project.defaultMode === 'sp' ? `Objetos: ${counts.objects} | Veículos: ${counts.vehicles} | NPCs: ${counts.actors} | Pickups: ${counts.pickups} | Removidos: ${counts.removed}` : `Objetos: ${counts.objects} | Veículos: ${counts.vehicles} | Actors: ${counts.actors} | Pickups: ${counts.pickups} | 3D Texts: ${counts.labels} | GangZones: ${counts.gangZones} | Map Icons: ${counts.mapIcons} | Checkpoints: ${counts.checkpoints} | TextDraws: ${counts.textDraws} | Removidos: ${counts.removed}`;
 
     if (isCurrent) li.className = 'current';
     li.innerHTML = `
@@ -611,7 +611,7 @@ async function openProjectsDialog() {
           // the models of its own come along (the project read here is only for this, so its items can change)
           adoptModels(other.usedModels(), ['objects', 'pickups', 'textDraws'].flatMap(k => other[k] || []));
           const uids = app.project.mergeProject(other);
-          toast(`${uids.length} itens mesclados de "${p.name}" para "${app.project.name}"!`, 'ok', 5000);
+          toast(`${plural(uids.length, 'item mesclado', 'itens mesclados')} de "${p.name}" para "${app.project.name}"!`, 'ok', 5000);
           dlg.close();
         } catch (err) {
           toast(`Erro ao mesclar projeto: ${err.message}`, 'error');

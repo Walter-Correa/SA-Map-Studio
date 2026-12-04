@@ -9,6 +9,7 @@ icon.ico                       executable icon
 LICENSE                        license of the project (MPL-2.0); the third-party licenses are listed in "License" of README.md
 ai-rules.md                    rules for the work sessions on the project (build, tests, commits)
 .github/workflows/             GitHub Actions: build.yml (checks the translations and builds) and release.yml (publishes a release)
+.github/release-prs.ps1        list of the pull requests merged in a release, added to its notes by release.yml
 docs/                          the documentation (index in docs/README.md)
 compile-sources/
 ├── css/                       interface styles

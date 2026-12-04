@@ -9,6 +9,12 @@ export const AUTHORS = 'Walter_Correa and Rafael_Hurley';
 // Update History: everything in this dialog is English and never translated (no keys in the language files)
 const CHANGELOG = [
   {
+    version: '4.5.0', date: '04/12/2026', items: [
+      'Ground vegetation (Singleplayer): View > Show ground vegetation (on by default) draws the grass, bushes and rocks the game places on the terrain, and they can be removed by patch, radius, whole terrain or COL file.',
+      'Fixes: counts of a single item shown as "1 items" (move the whole project, rotate, import, merge and delete all) and the plural forms of these counts in Polish and Romanian; texts left in the previous language after switching languages (such as the model size in the inspector and the NPC wording of the Singleplayer); the Singleplayer calling its NPCs actors in the languages other than Portuguese; button, list and field texts cut or overflowing in some languages; and the letter i of buttons that looked like an l.',
+    ]
+  },
+  {
     version: '4.4.0', date: '04/12/2026', items: [
       'Editing tools: a free-hand selection loop, a tape measure (M) with the length, slope and heading of each part, a turning point for the selection (P), a button that turns an item to face the other way, negative angles in the rotation fields and a way to pull apart objects whose faces share a plane.',
       'Build panel: pieces laid on a route clicked on the map (curve, straight lines, roads or sidewalks) with an automatic fit, and copies of the selection as a line, grid, ring, stairs or spiral with a live preview. Each result is a group that can be changed later.',

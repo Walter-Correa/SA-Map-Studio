@@ -45,7 +45,8 @@ The **sources** are: SA-MP, Los Santos, San Fierro, Las Venturas, Countryside, I
 - The chosen category and source are remembered; the size filter and the shortcut start again at All.
 - With no search, no category and the All shortcut, the LOD models are left out of the list (the LOD category or a
   search shows them).
-- The catalog has one actor (ID 0); its skin is chosen after placing it (see [Actors](actors.md#actors)).
+- The catalog has one actor (ID 0); its skin is chosen after placing it (see [Actors](actors.md#actors)). `SP` the
+  actor is a NPC: the shortcut is **NPCs** and the category **NPCs (Characters)**.
 - A pickup model chosen in the Pickups shortcut (or in the Pickups and Signs and signage categories) is placed as a
   [pickup](pickups-and-checkpoints.md#pickups); elsewhere it is placed as an object.
 - The category *Tracks, ramps and roads* has the automatic snap of its pieces (see [Editing](editing.md#snapping)). The

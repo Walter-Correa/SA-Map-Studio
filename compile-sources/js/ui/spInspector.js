@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 // Singleplayer inspector parts: what a NPC carries and does, and what happens when a checkpoint or a pickup is used.
-import { app, $, esc, toast } from './common.js';
+import { app, $, esc, toast, wrapSelect } from './common.js';
 import { t } from './i18n.js';
 import { makeAction, makeMenu, menuText, MENU_BAD_CHARS, MENU_MAX, MENU_TEXT_MAX, STAT_RANGE, npcLimit, npcRole, spSkinOk } from '../editor/project.js';
 import { NPC_WEAPONS, WEAPONS, optionsHtml } from '../world/spWeapons.js';
@@ -159,7 +159,7 @@ export function bindAction(item, project, rerender) {
     project.updateItems('Alterar ação', [uid], (o) => { o.action = makeAction({ ...(o.action || {}), ...fn(o.action || makeAction(null)) }); });
     if (redraw) rerender();
   };
-  const type = $('#actType');
+  const type = wrapSelect($('#actType'));
   if (type) type.onchange = () => {
     const v = type.value;
     save(() => ({ type: v, statValue: 1000 }), true);                                          // a stat starts at the most
@@ -320,7 +320,7 @@ export function bindMenu(item, project, rerender) {
   };
   const k = menuSel.get(uid) ?? 0;
   const saveOpt = (fn, redraw = false) => saveMenu((m) => { const o = m.options[Math.min(k, m.options.length - 1)]; if (o) Object.assign(o, fn(o)); }, redraw);
-  const type = $('#moType');
+  const type = wrapSelect($('#moType'));
   if (type) type.onchange = () => saveOpt(() => ({ type: type.value, statValue: 1000 }), true);
   const label = $('#moLabel');
   clean(label, $('#moBad'));

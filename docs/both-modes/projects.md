@@ -101,14 +101,15 @@ the project.
 
 | Option | What it does | Default |
 |---|---|---|
-| Counts | Objects, Vehicles, Actors, Pickups, Checkpoints, MapIcons and Removed objects; `MP` also open.mp NPCs (open.mp server), 3D Texts, GangZones, TextDraws and Cameras | |
+| Counts | Objects, Vehicles, Actors, Pickups, Checkpoints, MapIcons and Removed objects; `SP` also Removed vegetation patches; `MP` also open.mp NPCs (open.mp server), 3D Texts, GangZones, TextDraws and Cameras | |
 | Project server | `MP` open.mp or SA-MP. Controllable NPCs need open.mp; in SA-MP the NPCs are exported as actors (see [open.mp NPCs](../multiplayer/open-mp-npcs.md)) | open.mp |
 | Move the whole project | Selects every item of the project to move it (shown when the project has items) | |
 
 ## Project tab
 
 The list of the items of the open project, in groups (Vehicles, Spawn point, Actors, 3D Texts, Pickups, Checkpoints,
-MapIcons, GangZones, TextDraws, Objects, Retextures, Text on objects, Removed objects). Selecting an item that exists
+MapIcons, GangZones, TextDraws, Objects, Retextures, Text on objects, Removed objects and, in Singleplayer, Removed
+vegetation). Selecting an item that exists
 in the world turns on the gizmo and takes the camera to it.
 
 **Path:** Left panel > Project\

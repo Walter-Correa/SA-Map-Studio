@@ -48,6 +48,7 @@ Each feature is described once, with the path to it in the interface, its shortc
 * **[🛠️ The Modloader mod](singleplayer/modloader-mod.md)** — what goes into the mod, the CLEO scripts, installing and managing the mods, and the test in game.
 * **[🚪 Entrances and exits](singleplayer/entrances.md)** — doors from the outside into an interior and back.
 * **[🌤️ World](singleplayer/world.md)** — the spawn point, fixed weather and fixed time.
+* **[🌿 Ground vegetation](singleplayer/ground-vegetation.md)** — the grass, bushes and rocks the game places on the ground, shown in the editor and removed by the mod.
 * **[📊 Game data](singleplayer/game-data.md)** — vehicle handling, weapons, view distance of a model and textures replaced in the whole map.
 
 ## Development

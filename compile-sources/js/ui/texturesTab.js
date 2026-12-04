@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-import { t, uiLocale } from './i18n.js';
+import { t, uiLocale, onLanguageChange } from './i18n.js';
 import { attachHoverPreview } from './hoverPreview.js';
 // Textures tab: all the game's textures by category, with thumbnails on disk.
 // Clicking a texture applies it (SetObjectMaterial) to the chosen indices of the selected objects.
@@ -25,6 +25,12 @@ export function setupTexturesTab() {
     el.hidden = !bg?.running;
     if (bg?.running) el.textContent = `miniaturas ${Math.round(100 * bg.done / Math.max(1, bg.total))}%`;
     if (performance.now() - lastRows > 2500) { lastRows = performance.now(); renderTexRows(); }
+  });
+  // the titles of the tiles (several texts in one) and the counts are made again in the new language
+  onLanguageChange(() => {
+    renderStatus();
+    texRowsKey = ''; // a hidden list is made again when it shows up
+    if (texlib.items.length) { fillCategories(); renderTexRows(true); }
   });
   texlib.addEventListener('state', () => {
     renderStatus();

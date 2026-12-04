@@ -3,7 +3,9 @@
 [← Documentation Hub](../README.md)
 
 An actor is a character placed on the map. In Multiplayer it is a `CreateActor` (or, in an open.mp project, a
-[controllable NPC](../multiplayer/open-mp-npcs.md)); in Singleplayer it is a NPC of the game with a weapon and a role.
+[controllable NPC](../multiplayer/open-mp-npcs.md)); in Singleplayer it is a NPC of the game with a weapon and a role,
+and the interface calls it NPC everywhere: the catalog shortcut and the group of the Project tab are **NPCs**, the
+button is **Delete NPC**.
 
 - [Actors](#actors)
 - [Skin gallery](#skin-gallery)
@@ -24,7 +26,7 @@ gizmo and the actions of the right panel work as for objects (see [Editing](edit
 
 | Option | What it does | Default |
 |---|---|---|
-| Delete actor | Deletes the actor | |
+| Delete actor | Deletes the actor (`SP` **Delete NPC**) | |
 | Z angle | Angle of the actor (the section is **Angle (FacingAngle)** in `MP` and **Angle** in `SP`) | 0 |
 | Skin ID | The skin, 0 to 311 (see [Skin gallery](#skin-gallery)) | |
 | Select skin | List of the skins with ID and name | |
@@ -87,7 +89,7 @@ downloaded once for use without internet. Without a video, the animation can sti
 Skin, animation, invulnerability, weapon with infinite ammunition (no reloading) or a chosen amount (the weapon is thrown
 away when it runs out and the NPC fights with its hands), time to come back after dying, and a role.
 
-**Path:** Select an actor > Right panel > Weapon and behavior\
+**Path:** Select a NPC > Right panel > Weapon and behavior\
 **Modes:** `SP`\
 **Since:** 4.0.0
 

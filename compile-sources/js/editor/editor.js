@@ -15,7 +15,7 @@ import { createSpawnNode } from '../world/spawn.js';
 import { roadSnap, warmRoad, isRoadSnappable } from './roadSnap.js';
 import { isRoadModel } from '../world/roadPieces.js';
 import { gatePose } from './gates.js';
-import { newGroupId } from './project.js';
+import { newGroupId, makeObject, makeVegRemoved } from './project.js';
 import { writingGhost } from '../world/models.js';
 import { isWritingObject } from '../world/categories.js';
 
@@ -932,7 +932,7 @@ export class Editor extends EventTarget {
     }
     this.streamer.setHidden(hidden);
     if (this.vegetation) {
-      this.vegetation.setCleared(this.project.vegRemoved || []);
+      this.vegetation.setCleared(this.vegRemovable() ? this.project.vegRemoved : []);
       if (this.vegSelection.length) {
         const prev = this.vegSelection.length;
         this.vegSelection = this.vegSelection.filter(v => !this.vegetation.clearedKeys.has(v.triKey));
@@ -1402,7 +1402,7 @@ export class Editor extends EventTarget {
     this.updateAttachedChildren();
     this.attachGizmo();
     this.refreshSelectionBoxes();
-    this.recordSnaps(`Girar ${items.length} itens`, before);
+    this.recordSnaps(items.length > 1 ? `Girar ${items.length} itens` : 'Girar', before);
     this.emit('change');
   }
 
@@ -1737,11 +1737,13 @@ export class Editor extends EventTarget {
         if (v.triVerts && !drawnTris.has(v.triKey)) {
           drawnTris.add(v.triKey);
           const tv = v.triVerts;
-          const ax = tv[0], ay = tv[1], az = tv[2] + 0.05;
-          const bx = tv[3], by = tv[4], bz = tv[5] + 0.05;
-          const cx = tv[6], cy = tv[7], cz = tv[8] + 0.05;
-          triPos.push(ax, ay, az, bx, by, bz, cx, cy, cz);
-          linePos.push(ax, ay, az, bx, by, bz, bx, by, bz, cx, cy, cz, cx, cy, cz, ax, ay, az);
+          for (let i = 0; i + 8 < tv.length; i += 9) {             // the triangle of each placed copy of the model
+            const ax = tv[i], ay = tv[i + 1], az = tv[i + 2] + 0.05;
+            const bx = tv[i + 3], by = tv[i + 4], bz = tv[i + 5] + 0.05;
+            const cx = tv[i + 6], cy = tv[i + 7], cz = tv[i + 8] + 0.05;
+            triPos.push(ax, ay, az, bx, by, bz, cx, cy, cz);
+            linePos.push(ax, ay, az, bx, by, bz, bx, by, bz, cx, cy, cz, cx, cy, cz, ax, ay, az);
+          }
         }
       }
       if (triPos.length) {
@@ -1973,8 +1975,10 @@ export class Editor extends EventTarget {
   }
 
   pickTargets() { return [this.root, ...this.streamer.pickables()]; }
-  pickTargetsWithVeg() {
-    const veg = this.vegetation?.pickables();
+  // The ground vegetation is picked only in Singleplayer. The grass lies over the ground: it is picked (instead of the terrain) only
+  // with Alt or while vegetation is selected
+  pickTargetsWithVeg(e) {
+    const veg = this.vegRemovable() && this.vegetation?.pickables(!!e?.altKey || this.vegSelection.length > 0);
     return veg && veg.length ? [this.root, ...this.streamer.pickables(), ...veg] : this.pickTargets();
   }
 
@@ -1992,7 +1996,7 @@ export class Editor extends EventTarget {
   }
 
   pick(e) {
-    const targets = this.mode === 'texture' ? this.pickTargets() : this.pickTargetsWithVeg();
+    const targets = this.mode === 'texture' ? this.pickTargets() : this.pickTargetsWithVeg(e);
     const hit = this.vp.raycast(this.vp.ndc(e), targets);
     if (this.mode === 'texture') { this.pickSlot(hit, e); return; }
     // The points of the open camera movement (drawn over everything) come first
@@ -2328,7 +2332,7 @@ export class Editor extends EventTarget {
       return;
     }
     if (this.vegSelection.length) {
-      this.removeVegSelection();
+      if (this.vegRemovable()) this.removeVegSelection();
       return;
     }
     if (!this.selection.length) return;
@@ -2442,9 +2446,7 @@ export class Editor extends EventTarget {
     } else if (this.vegSelection.length) {
       for (const v of this.vegSelection) {
         if (v.triVerts) {
-          box.expandByPoint(new THREE.Vector3(v.triVerts[0], v.triVerts[1], v.triVerts[2]));
-          box.expandByPoint(new THREE.Vector3(v.triVerts[3], v.triVerts[4], v.triVerts[5]));
-          box.expandByPoint(new THREE.Vector3(v.triVerts[6], v.triVerts[7], v.triVerts[8]));
+          for (let i = 0; i + 2 < v.triVerts.length; i += 3) box.expandByPoint(new THREE.Vector3(v.triVerts[i], v.triVerts[i + 1], v.triVerts[i + 2]));
         } else {
           box.expandByPoint(new THREE.Vector3(v.x, v.y, v.z));
         }
@@ -2546,55 +2548,65 @@ export class Editor extends EventTarget {
     return items.length;
   }
 
-  // Clears procedural vegetation on the selected COL triangles (undoable, exported as COL patches in Singleplayer)
+  // The ground vegetation exists only in Singleplayer: the SA-MP client turns it off, and only a mod can remove it (it patches the
+  // game's collision files)
+  vegRemovable() { return this.project.mode === 'sp'; }
+
+  // Removes the vegetation of these faces in one undo step, together with the new objects in `extra`. Each terrain model keeps one
+  // entry with all its faces. Returns how many faces were added and the uids of the new items.
+  addVegRemovals(label, tris, extra = []) {
+    if (!this.vegRemovable()) return { faces: 0, uids: [] };
+    const list = this.project.vegRemoved;
+    const keyOf = (model, colFile) => model + '|' + colFile;
+    const have = new Map(list.map(r => [keyOf(r.model, r.colFile), r]));
+    const add = new Map();
+    let faces = 0;
+    for (const t of tris) {
+      const key = keyOf(String(t.modelName).toLowerCase(), String(t.colFile || '').toLowerCase());
+      if (have.get(key)?.faces.includes(t.faceIndex)) continue;
+      if (!add.has(key)) add.set(key, { entry: have.get(key), t, faces: new Set() });
+      const before = add.get(key).faces.size;
+      if (add.get(key).faces.add(t.faceIndex).size > before) faces++;
+    }
+    if (!faces && !extra.length) return { faces: 0, uids: [] };
+    const touched = [...add.values()].filter(a => a.entry).map(a => a.entry.uid);
+    const uids = [];
+    this.project.transact(label, touched, () => {
+      for (const { entry, t, faces: f } of add.values()) {
+        if (entry) entry.faces = [...new Set([...entry.faces, ...f])].sort((a, b) => a - b);
+        else {
+          const r = makeVegRemoved({ colFile: t.colFile, model: t.modelName, faces: [...f], x: t.x, y: t.y, z: t.z });
+          list.push(r);
+          uids.push(r.uid);
+        }
+      }
+      for (const it of extra) { const o = makeObject(it); this.project.objects.push(o); uids.push(o.uid); }
+      return uids;
+    });
+    return { faces, uids };
+  }
+
+  // Removes the vegetation of the selected triangles (exported as patched collision files in Singleplayer)
   removeVegSelection() {
-    const list = this.vegSelection;
-    if (!list.length) return 0;
-    const seen = new Set((this.project.vegRemoved || []).map(r => `${r.modelName}:${r.faceIndex}`));
-    const items = [];
-    for (const v of list) {
-      const k = `${v.modelName}:${v.faceIndex}`;
-      if (seen.has(k)) continue;
-      seen.add(k);
-      items.push({
-        kind: 'vegRemoved',
-        colFile: v.colFile,
-        modelName: v.modelName,
-        faceIndex: v.faceIndex,
-        surfId: v.surfId,
-        surfName: v.surfName,
-        x: v.x, y: v.y, z: v.z,
-      });
-    }
-    if (items.length) {
-      const label = items.length > 1 ? `Remover vegetação (${items.length})` : 'Remover vegetação';
-      this.project.addItems(label, items);
-    }
+    if (!this.vegSelection.length) return 0;
+    const { faces } = this.addVegRemovals('Remover vegetação', this.vegSelection);
     this.vegSelection = [];
     this.refreshSelectionBoxes();
     this.emit('selection');
-    return items.length;
+    return faces;
   }
 
-  // Clears all procedural COL triangles within `radius` meters of (x, y, z) in one undo step
+  // Removes the vegetation of all triangles within `radius` meters of (x, y, z) in one undo step
   removeVegInRadius(x, y, z, radius) {
     if (!this.vegetation) return 0;
     const tris = this.vegetation.findTrisInRadius(x, y, z, radius);
     if (!tris.length) return 0;
-    const seen = new Set((this.project.vegRemoved || []).map(r => `${r.modelName}:${r.faceIndex}`));
-    const items = [];
-    for (const t of tris) {
-      const k = `${t.modelName}:${t.faceIndex}`;
-      if (seen.has(k)) continue;
-      seen.add(k);
-      items.push({ kind: 'vegRemoved', ...t });
-    }
-    if (!items.length) return 0;
-    this.project.addItems(`Limpar vegetação (${items.length})`, items);
+    const { faces } = this.addVegRemovals('Limpar vegetação na área', tris);
+    if (!faces) return 0;
     this.vegSelection = [];
     this.refreshSelectionBoxes();
     this.emit('selection');
-    return items.length;
+    return faces;
   }
 
   // Places editable project copies of the selected procedural 3D plants (procobj.dat)
@@ -2616,31 +2628,17 @@ export class Editor extends EventTarget {
     return uids;
   }
 
-  // Converts selected procedural 3D plants into editable project objects and clears their terrain triangles
+  // Turns the selected bushes and rocks into objects of the project and removes the vegetation of their triangles (Singleplayer)
   convertVegSelection() {
     const list = this.vegSelection.filter(v => v.kind === 'procobj' && v.modelId);
-    if (!list.length) return [];
-    const seen = new Set((this.project.vegRemoved || []).map(r => `${r.modelName}:${r.faceIndex}`));
-    const items = [];
-    for (const v of list) {
-      const k = `${v.modelName}:${v.faceIndex}`;
-      if (!seen.has(k)) {
-        seen.add(k);
-        items.push({
-          kind: 'vegRemoved',
-          colFile: v.colFile, modelName: v.modelName, faceIndex: v.faceIndex,
-          surfId: v.surfId, surfName: v.surfName, x: v.x, y: v.y, z: v.z,
-        });
-      }
-      items.push({
-        kind: 'objects', model: v.modelId,
-        x: round(v.x), y: round(v.y), z: round(v.z),
-        rx: normDeg(v.rx || 0), ry: normDeg(v.ry || 0), rz: normDeg(v.rz || 0),
-        interior: -1,
-      });
-    }
-    const label = list.length > 1 ? `Tornar ${list.length} vegetações editáveis` : 'Tornar vegetação editável';
-    const uids = this.project.addItems(label, items);
+    if (!list.length || !this.vegRemovable()) return [];
+    const objects = list.map(v => ({
+      kind: 'objects', model: v.modelId,
+      x: round(v.x), y: round(v.y), z: round(v.z),
+      rx: normDeg(v.rx || 0), ry: normDeg(v.ry || 0), rz: normDeg(v.rz || 0),
+      interior: -1,
+    }));
+    const { uids } = this.addVegRemovals('Tornar vegetação editável', list, objects);
     this.vegSelection = [];
     const created = uids.filter(u => this.project.kindOf(u) === 'objects');
     if (created.length) {

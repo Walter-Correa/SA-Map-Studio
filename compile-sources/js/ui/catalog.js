@@ -5,9 +5,9 @@ import { attachHoverPreview } from './hoverPreview.js';
 import { OBJECT_CATEGORIES, REGIONS } from '../world/categories.js';
 import { getSkinLabel } from '../world/actors.js';
 import { PREDEFINED_PICKUPS } from '../world/pickups.js';
-import { app, $, $$, esc, plural, store, showPrompt, modelSizeText } from './common.js';
+import { app, $, $$, esc, plural, store, showPrompt, modelSizeText, wrapSelect } from './common.js';
 
-import { uiLocale } from './i18n.js';
+import { uiLocale, onLanguageChange } from './i18n.js';
 import { Project } from '../editor/project.js';
 import { modelSizes, sizeClassOf } from '../world/modelSizes.js';
 import { listPrefabs, insertPrefab, deletePrefab, renamePrefab, editPrefab, prefabFromPawn, prefabThumbModel, prefabIcon } from './prefabs.js';
@@ -34,9 +34,8 @@ let catalogReady = false; // the listeners are added only once; the data can be 
 let filtered = [];
 let category = store.get('catCategory', ''), region = store.get('catRegion', ''), shortcut = 'Todos';
 
-export function setupCatalog() {
-  catalog = app.gd.catalog();
-  // Categories with counts (LOD goes last)
+// Categories and origins with their counts (LOD goes last), in the number format of the language
+function fillFilters() {
   const count = (key, v) => catalog.filter(c => c[key] === v).length;
   const cats = [...OBJECT_CATEGORIES];
   for (const c of new Set(catalog.map(c => c.category))) if (!cats.includes(c)) cats.push(c);
@@ -52,6 +51,14 @@ export function setupCatalog() {
   if (![...catSel.options].some(o => o.value === category)) category = '';
   if (![...regSel.options].some(o => o.value === region)) region = '';
   catSel.value = category; regSel.value = region;
+  return { catSel, regSel };
+}
+
+export function setupCatalog() {
+  catalog = app.gd.catalog();
+  const { catSel, regSel } = fillFilters();
+  // long categories and origins wrap instead of being cut
+  wrapSelect(catSel); wrapSelect(regSel); wrapSelect($('#catalogSize'));
   catSel.onchange = () => { category = catSel.value; store.set('catCategory', category); filterCatalog(); };
   regSel.onchange = () => { region = regSel.value; store.set('catRegion', region); filterCatalog(); };
 
@@ -66,6 +73,8 @@ export function setupCatalog() {
   };
   if (catalogReady) { filterCatalog(); return; }
   catalogReady = true;
+  // the counts and the sizes in the titles follow the number format of the language
+  onLanguageChange(() => { fillFilters(); catalogRowsKey = ''; renderCatalogRows(true); });
   const sizeSel = $('#catalogSize');
   if (sizeSel) sizeSel.onchange = () => { sizeFilter = sizeSel.value; ensureSizes(); filterCatalog(); };
   const viewBox = $('#catalogView');

@@ -94,6 +94,7 @@ What the editor shows and how the camera moves. The choices are remembered.
 | Time (HH:MM) | Time of day shown in the editor (also the time of the lights of the models) | 10:00 |
 | Show LOD in the distance | Draws the LOD models far away | On |
 | Show water | Draws the water | On |
+| Show ground vegetation | `SP` Draws the grass, bushes and rocks the game places on the ground (see [Ground vegetation](../singleplayer/ground-vegetation.md)) | Off |
 | Show only interiors | Hides the outside world | Off |
 | Show selection box | A box around the selection | Off |
 | Move the gizmo toward the camera | The gizmo slides over the object toward the camera and gets smaller as the camera comes near | On |

@@ -1,30 +1,22 @@
 // SPDX-License-Identifier: MPL-2.0
-// Singleplayer wording: what the multiplayer editor calls an "actor" is a "NPC" here. The words are replaced in the page as it changes
-// (only when the language is Portuguese; the other languages have their own translations).
-import { getLanguage } from './i18n.js';
+// Singleplayer wording: what the Multiplayer editor calls an "actor" is a "NPC" here. Each text below shows, in every
+// language, the translation of its Singleplayer text (setWording in i18n.js); the screens of the Singleplayer alone
+// are already written with NPC.
+import { setWording } from './i18n.js';
 
-const swap = (s) => s.replace(/\bActors\b/g, 'NPCs').replace(/\bActor\b/g, 'NPC').replace(/\bactors\b/g, 'NPCs').replace(/\bactor\b/g, 'NPC');
-const fix = (node) => {
-  if (node.nodeType === 3) {
-    const v = node.nodeValue;
-    if (/[Aa]ctor/.test(v)) { const n = swap(v); if (n !== v) node.nodeValue = n; } // setting the same text again would fire the observer again
-  } else if (node.nodeType === 1) {
-    for (const a of ['title', 'placeholder', 'aria-label']) {
-      const v = node.getAttribute(a);
-      if (v && /[Aa]ctor/.test(v)) { const n = swap(v); if (n !== v) node.setAttribute(a, n); }
-    }
-    for (const c of node.childNodes) fix(c);
-  }
+const SP_TEXTS = {
+  'Actors': 'NPCs',
+  'Nenhum actor criado.': 'Nenhum NPC criado.',
+  'Adicionar actor': 'Adicionar NPC',
+  'Apagar actor': 'Apagar NPC',
+  'Animação removida do actor.': 'Animação removida do NPC.',
+  'Clique para escolher a skin deste actor': 'Clique para escolher a skin deste NPC',
+  'Alterar Animação Actor': 'Alterar animação do NPC',
+  'Remover Animação Actor': 'Remover animação do NPC',
+  'Actors (Personagens)': 'NPCs (Personagens)',
+  'Actor (Personagem)': 'NPC (Personagem)',
 };
 
-export function startSpWords(root) {
-  if (getLanguage() !== 'pt') return;
-  fix(root);
-  new MutationObserver((records) => {
-    for (const r of records) {
-      if (r.type === 'characterData') fix(r.target);
-      else if (r.type === 'attributes') fix(r.target);
-      else r.addedNodes.forEach(fix);
-    }
-  }).observe(root, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['title', 'placeholder', 'aria-label'] });
+export function startSpWords() {
+  setWording(SP_TEXTS);
 }

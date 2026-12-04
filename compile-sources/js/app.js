@@ -14,7 +14,7 @@ import { prepareGameAssets } from './editor/gameAssets.js';
 import { TextureLibrary } from './editor/textures.js';
 import { WORLD_PLACES, INTERIOR_PLACES, PLACES, regionOf } from './editor/places.js';
 import { isText } from './editor/materials.js';
-import { app, $, $$, esc, fmt, store, toast, copyText, modelLabel, parseCoords, postJSON, showConfirm, installLimitClamp } from './ui/common.js';
+import { app, $, $$, esc, fmt, plural, store, toast, copyText, modelLabel, parseCoords, postJSON, showConfirm, installLimitClamp } from './ui/common.js';
 import { setupProjects, openInitialProject, saveNow, saveToLeave, autosaveOnClose } from './ui/projects.js';
 import { setupCatalog, renderCatalogRows } from './ui/catalog.js';
 import { setupTexturesTab, renderTexRows, updateTarget } from './ui/texturesTab.js';
@@ -393,7 +393,7 @@ function setupToolbar(cfg) {
   const objectEffects = startObjectEffects(vp, ed.models, streamer, ed);
   vp.isBusy = () => ed.dragging || ed.directDragging || !!ed.placing;                                    // an item in the mouse moves at the full frame rate
   const view = store.get(
-'view', { dist: 500, speed: 25, lod: true, water: true, vegetation: false, interiors: false, showSelectionBox: false, removeLod: true, autoCollapseSidebars: false, weather: 10, time: '10:00' });
+'view', { dist: 500, speed: 25, lod: true, water: true, vegetation: true, interiors: false, showSelectionBox: false, removeLod: true, autoCollapseSidebars: false, weather: 10, time: '10:00' });
   if (view.dist === 600 && !store.get('viewDist500', false)) { view.dist = 500; store.set('viewDist500', true); }
   const applyView = () => {
     const v = {
@@ -401,7 +401,7 @@ function setupToolbar(cfg) {
       speed: +$('#camSpeed').value,
       lod: $('#showLod').checked,
       water: $('#showWater').checked,
-      vegetation: $('#showVegetation')?.checked ?? false,
+      vegetation: $('#showVegetation')?.checked ?? true,
       interiors: $('#showInteriors').checked,
       showSelectionBox: $('#showSelectionBox')?.checked ?? false,
       gizmoToCamera: $('#gizmoToCamera')?.checked ?? true,
@@ -426,7 +426,8 @@ function setupToolbar(cfg) {
     vp.fly.speed = v.speed;
     if (water) water.visible = v.water && !v.interiors;
     if (app.vegetation) {
-      const vegOn = v.vegetation && !v.interiors;
+      // the SA-MP client (also used by open.mp) turns the game's ground vegetation off, so it is drawn only in Singleplayer
+      const vegOn = v.vegetation && !v.interiors && app.project?.mode === 'sp';
       app.vegetation.setEnabled(vegOn);
       if (!vegOn && ed.vegSelection?.length) ed.clearSelection();
     }
@@ -461,7 +462,7 @@ function setupToolbar(cfg) {
     store.set('view', v);
   };
   $('#viewDist').value = view.dist; $('#camSpeed').value = view.speed; $('#showLod').checked = view.lod;
-  $('#showWater').checked = view.water; if ($('#showVegetation')) $('#showVegetation').checked = view.vegetation === true; $('#showInteriors').checked = view.interiors; $('#removeLod').checked = view.removeLod;
+  $('#showWater').checked = view.water; if ($('#showVegetation')) $('#showVegetation').checked = !store.get('vegetationChosen', false) || view.vegetation !== false; $('#showInteriors').checked = view.interiors; $('#removeLod').checked = view.removeLod;
   if ($('#showSelectionBox')) $('#showSelectionBox').checked = view.showSelectionBox === true;
   if ($('#gizmoToCamera')) $('#gizmoToCamera').checked = view.gizmoToCamera !== false;
   if ($('#showCrosshair')) $('#showCrosshair').checked = view.crosshair === true;
@@ -477,6 +478,8 @@ function setupToolbar(cfg) {
     if (el) el.addEventListener('input', applyView);
     if (el) el.addEventListener('change', applyView);
   });
+  // applyView saves every view option at start, so a stored false alone does not mean the user turned the vegetation off
+  $('#showVegetation')?.addEventListener('change', () => store.set('vegetationChosen', true));
   $('#testWeather')?.addEventListener('input', () => {
     if ($('#viewWeather') && $('#viewWeather').value !== $('#testWeather').value) {
       $('#viewWeather').value = $('#testWeather').value;
@@ -491,9 +494,16 @@ function setupToolbar(cfg) {
   });
   applyView();
   app.on('view-interiors', (on) => { if ($('#showInteriors').checked !== on) { $('#showInteriors').checked = on; applyView(); } });
+  // The ground vegetation follows the mode of the open project: it is drawn only in Singleplayer
+  app.on('project', () => {
+    const on = !!$('#showVegetation')?.checked && !$('#showInteriors').checked && app.project?.mode === 'sp';
+    if (app.vegetation && app.vegetation.enabled !== on) applyView();
+  });
   vp.fly.onSpeed = (s) => { $('#camSpeed').value = Math.round(Math.min(300, s)); $('#camSpeedOut').textContent = Math.round(s); };
   if ($('#testGtaPath')) $('#testGtaPath').value = cfg.gtaPath || '';
-  if ($('#gtaInfo')) $('#gtaInfo').textContent = `Pasta do GTA: ${cfg.gtaPath} · ${app.gd.instances.length.toLocaleString(uiLocale())} objetos no mapa`;
+  const gtaInfo = () => { if ($('#gtaInfo')) $('#gtaInfo').textContent = `Pasta do GTA: ${cfg.gtaPath} · ${app.gd.instances.length.toLocaleString(uiLocale())} objetos no mapa`; };
+  gtaInfo();
+  onLanguageChange(gtaInfo); // the count follows the number format of the language
   const btnChange = $('#btnChangeGta');
   if (btnChange) btnChange.onclick = () => { closePopovers(); changeGtaFolder(); };
 
@@ -1020,9 +1030,7 @@ function setupOutline() {
       const rows = filtered.map(o => {
         const extra = kind === 'removed'
           ? `<button type="button" class="btn icon" data-restore="${o.uid}" title="Restaurar objeto" aria-label="Restaurar"><svg><use href="#i-restore"/></svg></button>`
-          : (kind === 'vegRemoved'
-            ? `<button type="button" class="btn icon" data-restore-veg="${o.uid}" title="Restaurar vegetação" aria-label="Restaurar"><svg><use href="#i-restore"/></svg></button>`
-            : `<button type="button" class="btn icon" data-del="${o.uid}" data-del-kind="${kind}" title="Apagar" aria-label="Apagar"><svg><use href="#i-trash"/></svg></button>`);
+          : `<button type="button" class="btn icon" data-del="${o.uid}" data-del-kind="${kind}" title="Apagar" aria-label="Apagar"><svg><use href="#i-trash"/></svg></button>`;
         const mats = (kind === 'objects') && o.materials?.length ? `<span class="ol-tag" title="${o.materials.length} trocas de material">${o.materials.some(isText) ? 'Aa' : '◧'} ${o.materials.length}</span>` : '';
         let nameStr = modelLabel(o.model);
         let idVal = o.model;
@@ -1034,7 +1042,6 @@ function setupOutline() {
         else if (kind === 'spawns') { nameStr = 'Local de spawn'; idVal = `${Math.round(o.rz || 0)}°`; }
         else if (kind === 'gangZones') { nameStr = o.name || 'GangZone'; idVal = `${o.minx},${o.miny}`; }
         else if (kind === 'textDraws') { nameStr = o.text || 'TextDraw'; idVal = `Font ${o.font ?? 1}`; }
-        else if (kind === 'vegRemoved') { nameStr = o.surfName || o.modelName; idVal = `#${o.faceIndex}`; }
         const cmtStr = o.comment ? `<span class="ol-comment" style="color:var(--text-dim); font-size:11px; margin-left:4px; max-width:130px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="${esc(o.comment)}">// ${esc(o.comment)}</span>` : '';
         return `<div class="ol-item${sel.has(o.uid) ? ' active' : ''}" data-uid="${o.uid}" data-kind="${kind}"><span class="ol-name">${esc(nameStr)}</span>${cmtStr}${mats}<span class="ol-id">${idVal}</span>${extra}</div>`;
       }).join('');
@@ -1051,23 +1058,12 @@ function setupOutline() {
       return `<div class="ol-group"><div class="ol-head"><svg><use href="#i-pin"/></svg>Entradas e saídas <span class="count">${all.length}</span></div>${rows}${empty}</div>`;
     };
 
-    // Removed procedural vegetation grouped by terrain model so large batch removals stay fast and easy to restore
+    // Removed ground vegetation (Singleplayer): one row per terrain model, with its COL file and how many patches
     const vegRemovedGroup = () => {
       const all = project.vegRemoved || [];
-      const byModel = new Map();
-      for (const r of all) {
-        const key = `${r.modelName}|${r.colFile || ''}`;
-        let g = byModel.get(key);
-        if (!g) byModel.set(key, (g = { modelName: r.modelName, colFile: r.colFile || '', items: [] }));
-        g.items.push(r);
-      }
-      const list = [...byModel.values()].filter(g => !q || g.modelName.toLowerCase().includes(q) || g.colFile.toLowerCase().includes(q) || g.items.some(i => (i.surfName || '').toLowerCase().includes(q)));
-      const rows = list.map(g => {
-        const first = g.items[0];
-        const idTag = g.items.length > 1 ? `${g.items.length}x` : `#${first.faceIndex}`;
-        return `<div class="ol-item" data-veg-group="${esc(g.modelName)}" data-uid="${first.uid}" data-kind="vegRemoved"><span class="ol-name">${esc(g.modelName)}</span><span class="ol-comment" style="color:var(--text-dim); font-size:11px; margin-left:4px; max-width:120px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="${esc(g.colFile)}">${esc(g.colFile)}</span><span class="ol-id">${idTag}</span><button type="button" class="btn icon" data-restore-veg-model="${esc(g.modelName)}" title="Restaurar vegetação" aria-label="Restaurar"><svg><use href="#i-restore"/></svg></button></div>`;
-      }).join('');
-      const empty = rows ? '' : '<div class="ol-empty">Clique na vegetação procedural no mapa para remover ou editar.</div>';
+      const rows = all.filter(r => !q || r.model.includes(q) || r.colFile.includes(q)).map(r =>
+        `<div class="ol-item" data-uid="${r.uid}" data-kind="vegRemoved"><span class="ol-name">${esc(r.model)}</span><span class="ol-veg-col" title="${esc(r.colFile)}">${esc(r.colFile)}</span><span class="ol-id">${r.faces.length}x</span><button type="button" class="btn icon" data-restore-veg="${r.uid}" title="Restaurar vegetação" aria-label="Restaurar"><svg><use href="#i-restore"/></svg></button></div>`).join('');
+      const empty = rows ? '' : '<div class="ol-empty">Ligue Mostrar vegetação do terreno e clique num arbusto (na grama, com Alt).</div>';
       return `<div class="ol-group"><div class="ol-head"><svg><use href="#i-map"/></svg>Vegetação removida <span class="count">${all.length}</span></div>${rows}${empty}</div>`;
     };
 
@@ -1087,7 +1083,7 @@ function setupOutline() {
       group('Texturizações', 'objects', texObjs, 'i-image', 'Nenhum objeto texturizado.') +
       mp(group('Texto em objetos', 'objects', textObjs, 'i-text', 'Nenhum objeto com texto.')) +
       group('Objetos removidos', 'removed', order(project.removed), 'i-demolish', 'Clique num objeto do mapa e use "Remover objeto".') +
-      vegRemovedGroup();
+      (sp ? vegRemovedGroup() : '');
     // Most changes (a move, a turn) do not change the list: the page is only rebuilt when it does
     if (html !== lastHtml) { $('#outline').innerHTML = html; lastHtml = html; }
 
@@ -1104,7 +1100,7 @@ function setupOutline() {
       (project.textDraws?.length || 0) +
       (project.doors?.length || 0) +
       project.removed.length +
-      (project.vegRemoved?.length || 0);
+      (sp ? project.vegRemoved?.length || 0 : 0);
   };
 
   const getSpawnTargetPoint = (offsetZ = 0.5) => {
@@ -1174,9 +1170,12 @@ function setupOutline() {
       const total = (app.project.objects?.length || 0) + (app.project.vehicles?.length || 0) + (app.project.actors?.length || 0) +
         (app.project.labels?.length || 0) + (app.project.pickups?.length || 0) + (app.project.gangZones?.length || 0) +
         (app.project.textDraws?.length || 0) + (app.project.checkpoints?.length || 0) + (app.project.mapIcons?.length || 0) +
-        (app.project.removed?.length || 0) + (app.project.vegRemoved?.length || 0);
+        (app.project.removed?.length || 0) + (app.project.mode === 'sp' ? app.project.vegRemoved?.length || 0 : 0);
       if (!total) { toast('O projeto já está vazio', 'warn'); return; }
-      if (!await showConfirm(`Tem certeza que deseja apagar todos os ${total} elementos do projeto "${app.project.name}"?\nEsta ação limpará todos os objetos, veículos, actors, textos 3D, checkpoints, mapicons e remoções.`, { danger: true, confirmText: 'Apagar tudo' })) return;
+      const question = app.project.mode === 'sp'
+        ? `Tem certeza que deseja apagar ${plural(total, 'elemento', 'elementos')} do projeto "${app.project.name}"?\nEsta ação limpará todos os objetos, veículos, NPCs, pickups, checkpoints, mapicons e remoções.`
+        : `Tem certeza que deseja apagar ${plural(total, 'elemento', 'elementos')} do projeto "${app.project.name}"?\nEsta ação limpará todos os objetos, veículos, actors, textos 3D, checkpoints, mapicons e remoções.`;
+      if (!await showConfirm(question, { danger: true, confirmText: 'Apagar tudo' })) return;
       const before = app.project.snapshotAll();
       app.editor.clearSelection();
       app.project.clearAll();
@@ -1199,17 +1198,11 @@ function setupOutline() {
     const doorDel = e.target.closest('[data-door-del]'), doorRow = e.target.closest('[data-door]');
     if (doorDel) { app.emit('door-delete', doorDel.dataset.doorDel); return; }
     if (doorRow) { app.emit('door-select', doorRow.dataset.door); return; }
-    const del = e.target.closest('[data-del]'), res = e.target.closest('[data-restore]'), resVeg = e.target.closest('[data-restore-veg]'), resVegModel = e.target.closest('[data-restore-veg-model]');
+    const del = e.target.closest('[data-del]'), res = e.target.closest('[data-restore]'), resVeg = e.target.closest('[data-restore-veg]');
     // Any kind (labels, pickups, zones...) is deleted the same way: one undo step, and the project is saved
     if (del) { project.deleteItems('Apagar', [del.dataset.del]); return; }
     if (res) { ed.restoreRemoved([res.dataset.restore]); toast('Objeto restaurado'); return; }
     if (resVeg) { ed.restoreVegRemoved([resVeg.dataset.restoreVeg]); toast('Vegetação restaurada'); return; }
-    if (resVegModel) {
-      const m = resVegModel.dataset.restoreVegModel;
-      const uids = (project.vegRemoved || []).filter(r => r.modelName === m).map(r => r.uid);
-      if (uids.length) { ed.restoreVegRemoved(uids); toast('Vegetação restaurada'); }
-      return;
-    }
     const it = e.target.closest('.ol-item'); if (!it) return;
     if (it.dataset.kind === 'gangZones') {
       openGangZoneDialog();
@@ -1221,7 +1214,7 @@ function setupOutline() {
     }
     if (it.dataset.kind === 'removed' || it.dataset.kind === 'vegRemoved') {
       const r = project.find(it.dataset.uid);
-      if (r) ed.goTo(r.x - 20, r.y - 20, r.z + 18, Math.PI / 4);
+      if (r) ed.goTo(r.x - 30, r.y - 30, r.z + 25, Math.PI / 4);
       return;
     }
     ed.select([it.dataset.uid], e.shiftKey || e.ctrlKey);

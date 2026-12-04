@@ -284,16 +284,33 @@ export function makeRemoved(data) {
   };
 }
 
+// Removed ground vegetation (Singleplayer): one entry per terrain model, with the collision faces whose vegetation was removed
+// and a point of the first removal (to go to it from the item list)
 export function makeVegRemoved(data) {
+  const faces = Array.isArray(data.faces) ? data.faces : data.faceIndex !== undefined ? [data.faceIndex] : [];
   return {
     uid: data.uid || newUid(),
     colFile: String(data.colFile || '').toLowerCase(),
-    modelName: String(data.modelName || '').toLowerCase(),
-    faceIndex: data.faceIndex | 0,
-    surfId: data.surfId | 0,
-    surfName: String(data.surfName || ''),
+    model: String(data.model || data.modelName || '').toLowerCase(),
+    faces: [...new Set(faces.map(f => f | 0).filter(f => f >= 0))].sort((a, b) => a - b),
     x: +data.x || 0, y: +data.y || 0, z: +data.z || 0,
   };
+}
+
+// The first format kept one entry per face: those become one entry per model
+function groupVegRemoved(list) {
+  const out = [], byModel = new Map();
+  for (const r of list || []) {
+    if (!r) continue;
+    const model = String(r.model || r.modelName || '').toLowerCase(), key = model + '|' + String(r.colFile || '').toLowerCase();
+    const faces = Array.isArray(r.faces) ? r.faces : r.faceIndex !== undefined ? [r.faceIndex] : [];
+    const same = byModel.get(key);
+    if (same) { same.faces.push(...faces); continue; }
+    const entry = { ...r, faces: [...faces] };
+    byModel.set(key, entry);
+    out.push(entry);
+  }
+  return out;
 }
 
 export function makeLabel(data) {
@@ -1017,7 +1034,7 @@ export class Project {
     for (const [k, v] of Object.entries(data.weapons || {})) if (Array.isArray(v) && v.length >= 8) p.weapons[k] = v.map(String);
     p.drawDist = {};
     for (const [k, v] of Object.entries(data.drawDist || {})) if (Number.isFinite(+v) && +v >= 20) p.drawDist[k] = +v;
-    for (const k of KINDS) p[k] = (data[k] || []).map(MAKERS[k]);
+    for (const k of KINDS) p[k] = (k === 'vegRemoved' ? groupVegRemoved(data[k]) : data[k] || []).map(MAKERS[k]);
     for (const cp of p.checkpoints) spCheckpoint(p, cp);
     repairAttachments(p.objects, p.vehicles);
     fixMapIconSlots(p.mapIcons); // old projects: every icon was in slot 0

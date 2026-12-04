@@ -174,6 +174,33 @@ export function showPrompt({ title = 'Definir apelido', desc = '', value = '', p
 export const fileJson = (data) => JSON.stringify(data, null, '\t').replace(/^(\t*)("(?:[^"\\\n]|\\.)*"): ([{[])$/gm, '$1$2:\n$1$3');
 
 // The size of a model ([width, length, height] in meters) as the inspector and the hover picture show it
+// A select whose options are longer than the field (descriptions): the chosen option shows on as many lines as it
+// needs. The select stays on top, transparent, so it is still the control that opens the list with the whole texts.
+export function wrapSelect(sel) {
+  if (!sel || sel.parentElement?.classList.contains('wrap-select')) return sel;
+  const box = document.createElement('div');
+  box.className = 'wrap-select';
+  const face = document.createElement('div');
+  face.className = 'wrap-select-face';
+  face.setAttribute('aria-hidden', 'true');
+  sel.replaceWith(box);
+  box.append(face, sel);
+  const show = () => {
+    const o = sel.options[sel.selectedIndex];
+    const s = o ? o.textContent.trim() : '';
+    if (face.textContent !== s) face.textContent = s;
+  };
+  sel.addEventListener('change', show);
+  // the options are translated in place when the language changes, and the code may pick another one
+  new MutationObserver(show).observe(sel, { subtree: true, childList: true, characterData: true });
+  for (const prop of ['value', 'selectedIndex']) {
+    const d = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, prop);
+    Object.defineProperty(sel, prop, { configurable: true, get() { return d.get.call(this); }, set(v) { d.set.call(this, v); show(); } });
+  }
+  show();
+  return sel;
+}
+
 export const modelSizeText = (s) => t('Largura {0} · Altura {1} · Comprimento {2}', ...[s[0], s[2], s[1]].map(v => v.toLocaleString(uiLocale(), { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' m'));
 
 // Confirmation dialog with the editor's standard design (centered, title "SA Map Studio")

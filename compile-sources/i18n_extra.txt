@@ -1,7 +1,9 @@
-# Texts that need a translation but that i18n_check.py cannot find on its own (a lone word between tags).
+# Texts that need a translation but that i18n_check.py cannot find on its own (a lone word between tags, or one in capitals
+# such as the Singleplayer's NPCs, spWords.js).
 # One per line, exactly as the page shows it, without the edge spaces.
 (voar)
 Cima/baixo
 Esquerda/direita
 Escolha…
 Curto-circuito
+NPCs

@@ -4,6 +4,8 @@
 // from data/surfinfo.dat against data/plants.dat and data/procobj.dat.
 import * as THREE from 'three';
 import { iplQuaternion } from './models.js';
+import { listColBlocks, colFaces } from '../formats/rwwrite.js';
+import { colIndex } from './colIndex.js';
 
 const GRASS_RADIUS = 95;
 const PROCOBJ_RADIUS = 120;
@@ -19,83 +21,96 @@ const normDeg = (a) => { let v = ((a % 360) + 360) % 360; if (v > 359.99995) v =
 
 export const vegTriKey = (modelName, faceIndex) => `${String(modelName || '').toLowerCase()}:${faceIndex | 0}`;
 
-// Maps a procedural surface name (surfinfo.dat) to a clean non-procedural surface ID with matching physics/sound.
-// Verified against vanilla data/surfinfo.dat, plants.dat and procobj.dat (PROC_PLANT=0, PROC_OBJ=0).
-export function cleanSurfaceFor(surfName) {
-  const s = String(surfName || '').toUpperCase();
-  if (s.includes('SANDBEACH')) return 33; // SAND_BEACH
-  if (s.includes('UNDERWATER') || s.includes('RIVER') || s.includes('SEAWEED')) return 38; // WATER_RIVERBED
-  if (s.includes('ROCK') || s.includes('MOUNTAIN')) return 35; // ROCK_DRY
-  if (s.includes('GRASS') || s.includes('BUSH') || s.includes('FLOWER') || s.includes('WOOD') || s.includes('FOREST') || s.includes('CORN') || s.includes('MARSH')) return 15; // GOLFGRASS_ROUGH
-  if (s.includes('TARMAC') || s.includes('CONCRETE') || s.includes('FLOOR') || s.includes('AIRPORT') || s.includes('INDUSTRIAL') || s.includes('DOCK') || s.includes('POOL')) return 4; // PAVEMENT
-  return 26; // DIRT
+// A surfinfo.dat line: name, adhesion group, tyre grip, wet grip, skidmark, friction effect, 29 flags, bullet effect and audio name.
+// The flags 27 and 28 say whether the surface creates plants and objects; the game also needs the surface in plants.dat or procobj.dat.
+const PROC_PLANT = 32, PROC_OBJ = 33, LAST_COMPARED = 35;
+
+function parseSurfInfo(text) {
+  const byName = new Map();
+  const byId = new Map();
+  const rows = [];
+  for (const raw of text.split(/\r?\n/)) {
+    const s = raw.trim();
+    if (!s || s.startsWith(';') || s.startsWith('#')) continue;
+    const cols = s.split(/\s+/);
+    const name = cols[0].toUpperCase();
+    byName.set(name, rows.length);
+    byId.set(rows.length, name);
+    rows.push(cols);
+  }
+  return { byName, byId, rows };
 }
 
-// Patches 1-byte face surface material IDs in place inside a COL1/COL2/COL3/COL4 archive buffer.
-// patchesByModel: Map(modelNameLower -> Map(faceIndex -> newMatId)).
-// Returns { bytes: Uint8Array, patchedFaces: number }.
-export function patchColArchive(buf, patchesByModel) {
-  const out = new Uint8Array(buf.slice(0));
-  const dv = new DataView(out.buffer);
-  const len = out.length;
-  let p = 0;
-  let patchedFaces = 0;
-
-  while (p + 8 <= len) {
-    const c0 = out[p], c1 = out[p + 1], c2 = out[p + 2], c3 = out[p + 3];
-    if (c0 !== 0x43 || c1 !== 0x4F || c2 !== 0x4C) break; // "COL"
-    const ver = c3; // 'L'=0x4C, '2'=0x32, '3'=0x33, '4'=0x34
-    if (ver !== 0x4C && ver !== 0x32 && ver !== 0x33 && ver !== 0x34) break;
-    const blockSize = dv.getUint32(p + 4, true);
-    const blockEnd = p + 8 + blockSize;
-    if (blockEnd > len || blockSize < 64) break;
-
-    let nameEnd = p + 8;
-    while (nameEnd < p + 30 && out[nameEnd] !== 0) nameEnd++;
-    let name = '';
-    for (let i = p + 8; i < nameEnd; i++) name += String.fromCharCode(out[i]);
-    name = name.trim().toLowerCase();
-
-    const faceMap = patchesByModel.get(name);
-    if (faceMap && faceMap.size) {
-      if (ver === 0x4C) {
-        let q = p + 72;
-        if (q + 4 <= blockEnd) {
-          const nSph = dv.getUint32(q, true); q += 4 + nSph * 20;
-          if (q + 4 <= blockEnd) { dv.getUint32(q, true); q += 4; }
-          const nBox = q + 4 <= blockEnd ? dv.getUint32(q, true) : 0; q += 4 + nBox * 28;
-          const nVert = q + 4 <= blockEnd ? dv.getUint32(q, true) : 0; q += 4 + nVert * 12;
-          const nFace = q + 4 <= blockEnd ? dv.getUint32(q, true) : 0; q += 4;
-          const fStart = q;
-          if (nFace > 0 && fStart + nFace * 16 <= blockEnd) {
-            for (const [fi, newMat] of faceMap) {
-              if (fi >= 0 && fi < nFace) {
-                out[fStart + fi * 16 + 12] = newMat & 0xff;
-                patchedFaces++;
-              }
-            }
-          }
-        }
-      } else if (p + 108 <= blockEnd) {
-        const nFaces = dv.getUint16(p + 76, true);
-        const offFaces = dv.getUint32(p + 100, true);
-        if (nFaces > 0 && offFaces > 0) {
-          const fBase = p + 4 + offFaces;
-          if (fBase + nFaces * 8 <= blockEnd) {
-            for (const [fi, newMat] of faceMap) {
-              if (fi >= 0 && fi < nFaces) {
-                out[fBase + fi * 8 + 6] = newMat & 0xff;
-                patchedFaces++;
-              }
-            }
-          }
-        }
-      }
-    }
-    p = blockEnd;
+// The surfaces named on the lines of plants.dat (with a density) or procobj.dat
+function surfacesIn(text, minCols, densityCol, surfMap) {
+  const out = new Set();
+  for (const raw of (text || '').split(/\r?\n/)) {
+    const p = raw.split(/[;#]/)[0].trim().split(/\s+/);
+    if (p.length < minCols) continue;
+    if (densityCol >= 0 && !(parseFloat(p[densityCol]) > 0)) continue;
+    const id = surfMap.get(p[0].toUpperCase());
+    if (id !== undefined) out.add(id);
   }
+  return out;
+}
 
-  return { bytes: out, patchedFaces };
+const flagOn = (cols, at) => cols.length > at && cols[at] !== '0';
+
+// What each surface does about vegetation in the user's own data files: makesPlants/makesObjects (what the game draws)
+// and clean (a surface that can never make any)
+function vegSurfaceInfo(surfText, plantsText, procText) {
+  const surf = parseSurfInfo(surfText);
+  const inPlants = surfacesIn(plantsText, 18, 17, surf.byName), inProc = surfacesIn(procText, 14, -1, surf.byName);
+  const makesPlants = new Set(), makesObjects = new Set(), clean = [];
+  surf.rows.forEach((cols, id) => {
+    const flagged = cols.length > PROC_OBJ;
+    if (inPlants.has(id) && (!flagged || flagOn(cols, PROC_PLANT))) makesPlants.add(id);
+    if (inProc.has(id) && (!flagged || flagOn(cols, PROC_OBJ))) makesObjects.add(id);
+    if (!inPlants.has(id) && !inProc.has(id) && !flagOn(cols, PROC_PLANT) && !flagOn(cols, PROC_OBJ)) clean.push(id);
+  });
+  return { surf, inPlants, inProc, makesPlants, makesObjects, clean };
+}
+
+// The surface each vegetation surface becomes in a patched collision: one that makes no vegetation, of the same adhesion group
+// (the grip of the tyres and of the feet), with as many of the other properties equal as possible. Map(surface id -> new id).
+export async function vegSurfaceSwaps(fs) {
+  const [surfText, plantsText, procText] = await Promise.all(['surfinfo', 'plants', 'procobj'].map(n => fs.tryText(`data/${n}.dat`)));
+  if (!surfText) return new Map();
+  const { surf, makesPlants, makesObjects, clean } = vegSurfaceInfo(surfText, plantsText, procText);
+  const out = new Map();
+  for (const id of new Set([...makesPlants, ...makesObjects])) {
+    const cols = surf.rows[id];
+    let best = -1, bestScore = -1;
+    for (const c of clean) {
+      const other = surf.rows[c];
+      let score = other[1] === cols[1] ? 1000 : 0;
+      for (let k = 2; k <= LAST_COMPARED; k++) if (k !== PROC_PLANT && k !== PROC_OBJ && other[k] === cols[k]) score++;
+      if (score > bestScore) { best = c; bestScore = score; }
+    }
+    if (best >= 0) out.set(id, best);
+  }
+  return out;
+}
+
+// A copy of a COL archive (or of one block of it) where the chosen faces of the chosen models get another surface.
+// facesByModel: Map(lowercase model name -> Set of face indexes); swaps: Map(surface id -> new id). Returns { bytes, patched }.
+export function patchColFaces(buffer, facesByModel, swaps) {
+  const bytes = new Uint8Array(buffer.slice(0));
+  let patched = 0;
+  for (const block of listColBlocks(bytes.buffer)) {
+    const faces = facesByModel.get(block.name);
+    if (!faces?.size) continue;
+    const col = colFaces(bytes.buffer, block);
+    if (!col) continue;
+    for (const fi of faces) {
+      if (fi < 0 || fi >= col.matAt.length) continue;
+      const to = swaps.get(bytes[col.matAt[fi]]);
+      if (to === undefined) continue;
+      bytes[col.matAt[fi]] = to;
+      patched++;
+    }
+  }
+  return { bytes, patched };
 }
 
 // Fast deterministic PRNG (Mulberry32) so vegetation stays fixed in world space
@@ -113,21 +128,6 @@ function hash3(a, b, c) {
   let h = (Math.imul(a | 0, 374761393) + Math.imul(b | 0, 668265263) + Math.imul(c | 0, 2147483647)) | 0;
   h = Math.imul(h ^ (h >>> 13), 1274126177);
   return (h ^ (h >>> 16)) >>> 0;
-}
-
-function parseSurfInfo(text) {
-  const byName = new Map();
-  const byId = new Map();
-  let id = 0;
-  for (const raw of text.split(/\r?\n/)) {
-    const s = raw.trim();
-    if (!s || s.startsWith(';') || s.startsWith('#')) continue;
-    const name = s.split(/\s+/)[0].toUpperCase();
-    byName.set(name, id);
-    byId.set(id, name);
-    id++;
-  }
-  return { byName, byId };
 }
 
 function parsePlantsDat(text, surfMap) {
@@ -206,102 +206,24 @@ function parseProcObjDat(text, surfMap, gd) {
   return out;
 }
 
-// Extracts only collision triangles whose surface material ID is in wantedSurfaces.
-// Returns Map(modelNameLower -> { colFile, verts: Float32Array, tris: Uint32Array(5 per tri: a,b,c,mat,origFaceIndex), bounds }).
-function parseColArchive(buf, wantedSurfaces, colFile) {
+// The faces of the models of one COL archive whose surface makes vegetation (only the models `want` accepts).
+// Returns Map(lowercase model name -> { colFile, verts, tris: Uint32Array(5 per face: a, b, c, surface, face index), bounds }).
+function vegFacesOf(buf, wantedSurfaces, colFile, want) {
   const out = new Map();
-  const dv = new DataView(buf);
   const bytes = new Uint8Array(buf);
-  const len = bytes.length;
-  let p = 0;
-
-  while (p + 8 <= len) {
-    const c0 = bytes[p], c1 = bytes[p + 1], c2 = bytes[p + 2], c3 = bytes[p + 3];
-    if (c0 !== 0x43 || c1 !== 0x4F || c2 !== 0x4C) break; // "COL"
-    const ver = c3; // 'L'=0x4C, '2'=0x32, '3'=0x33, '4'=0x34
-    if (ver !== 0x4C && ver !== 0x32 && ver !== 0x33 && ver !== 0x34) break;
-    const blockSize = dv.getUint32(p + 4, true);
-    const blockEnd = p + 8 + blockSize;
-    if (blockEnd > len || blockSize < 64) break;
-
-    // Model name: 22 bytes null-terminated at p + 8
-    let nameEnd = p + 8;
-    while (nameEnd < p + 30 && bytes[nameEnd] !== 0) nameEnd++;
-    let name = '';
-    for (let i = p + 8; i < nameEnd; i++) name += String.fromCharCode(bytes[i]);
-    name = name.trim().toLowerCase();
-
-    if (ver === 0x4C) {
-      // COL1 (COLL): radius(4) center(12) min(12) max(12) at p+32..p+71
-      const minX = dv.getFloat32(p + 48, true), minY = dv.getFloat32(p + 52, true), minZ = dv.getFloat32(p + 56, true);
-      const maxX = dv.getFloat32(p + 60, true), maxY = dv.getFloat32(p + 64, true), maxZ = dv.getFloat32(p + 68, true);
-      let q = p + 72;
-      if (q + 4 <= blockEnd) {
-        const nSph = dv.getUint32(q, true); q += 4 + nSph * 20;
-        const nUnk = q + 4 <= blockEnd ? dv.getUint32(q, true) : 0; q += 4 + nUnk * 0;
-        const nBox = q + 4 <= blockEnd ? dv.getUint32(q, true) : 0; q += 4 + nBox * 28;
-        const nVert = q + 4 <= blockEnd ? dv.getUint32(q, true) : 0; q += 4;
-        const vStart = q; q += nVert * 12;
-        const nFace = q + 4 <= blockEnd ? dv.getUint32(q, true) : 0; q += 4;
-        const fStart = q;
-        if (nVert > 0 && nFace > 0 && fStart + nFace * 16 <= blockEnd) {
-          const kept = [];
-          for (let fi = 0; fi < nFace; fi++) {
-            const fo = fStart + fi * 16;
-            const mat = bytes[fo + 12];
-            if (!wantedSurfaces.has(mat)) continue;
-            const a = dv.getUint32(fo, true), b = dv.getUint32(fo + 4, true), c = dv.getUint32(fo + 8, true);
-            if (a < nVert && b < nVert && c < nVert) kept.push(a, b, c, mat, fi);
-          }
-          if (kept.length) {
-            const verts = new Float32Array(nVert * 3);
-            for (let vi = 0; vi < nVert; vi++) {
-              verts[vi * 3] = dv.getFloat32(vStart + vi * 12, true);
-              verts[vi * 3 + 1] = dv.getFloat32(vStart + vi * 12 + 4, true);
-              verts[vi * 3 + 2] = dv.getFloat32(vStart + vi * 12 + 8, true);
-            }
-            out.set(name, { colFile, verts, tris: new Uint32Array(kept), bounds: [minX, minY, minZ, maxX, maxY, maxZ] });
-          }
-        }
-      }
-    } else if (p + 108 <= blockEnd) {
-      // COL2 / COL3 / COL4: min(12) max(12) center(12) radius(4) at p+32..p+71
-      const minX = dv.getFloat32(p + 32, true), minY = dv.getFloat32(p + 36, true), minZ = dv.getFloat32(p + 40, true);
-      const maxX = dv.getFloat32(p + 44, true), maxY = dv.getFloat32(p + 48, true), maxZ = dv.getFloat32(p + 52, true);
-      const nFaces = dv.getUint16(p + 76, true);
-      const offVerts = dv.getUint32(p + 96, true);
-      const offFaces = dv.getUint32(p + 100, true);
-      if (nFaces > 0 && offVerts > 0 && offFaces > 0) {
-        const vBase = p + 4 + offVerts;
-        const fBase = p + 4 + offFaces;
-        if (fBase + nFaces * 8 <= blockEnd && vBase < blockEnd) {
-          const kept = [];
-          let maxVi = -1;
-          for (let fi = 0; fi < nFaces; fi++) {
-            const fo = fBase + fi * 8;
-            const mat = bytes[fo + 6];
-            if (!wantedSurfaces.has(mat)) continue;
-            const a = dv.getUint16(fo, true), b = dv.getUint16(fo + 2, true), c = dv.getUint16(fo + 4, true);
-            if (a > maxVi) maxVi = a;
-            if (b > maxVi) maxVi = b;
-            if (c > maxVi) maxVi = c;
-            kept.push(a, b, c, mat, fi);
-          }
-          if (kept.length && maxVi >= 0 && vBase + (maxVi + 1) * 6 <= blockEnd) {
-            const nVert = maxVi + 1;
-            const verts = new Float32Array(nVert * 3);
-            for (let vi = 0; vi < nVert; vi++) {
-              const vo = vBase + vi * 6;
-              verts[vi * 3] = dv.getInt16(vo, true) / 128;
-              verts[vi * 3 + 1] = dv.getInt16(vo + 2, true) / 128;
-              verts[vi * 3 + 2] = dv.getInt16(vo + 4, true) / 128;
-            }
-            out.set(name, { colFile, verts, tris: new Uint32Array(kept), bounds: [minX, minY, minZ, maxX, maxY, maxZ] });
-          }
-        }
-      }
+  for (const block of listColBlocks(buf)) {
+    if (!want(block.name)) continue;
+    const col = colFaces(buf, block);
+    if (!col) continue;
+    const kept = [];
+    const nVerts = col.verts.length / 3;
+    for (let fi = 0; fi < col.matAt.length; fi++) {
+      const mat = bytes[col.matAt[fi]];
+      if (!wantedSurfaces.has(mat)) continue;
+      const a = col.faces[fi * 3], b = col.faces[fi * 3 + 1], c = col.faces[fi * 3 + 2];
+      if (a < nVerts && b < nVerts && c < nVerts) kept.push(a, b, c, mat, fi);
     }
-    p = blockEnd;
+    if (kept.length) out.set(block.name, { colFile, verts: col.verts, tris: new Uint32Array(kept), bounds: col.bounds });
   }
   return out;
 }
@@ -338,10 +260,10 @@ export class ProceduralVegetation {
     this.grassMats = new Map();
     this.grassTextures = [];
 
-    // Lazy COL archive loading grouped by IPL prefix (e.g. "countn2" -> ["countn2_1.col", ...])
-    this.colArchivesByPrefix = new Map();
-    this.loadedPrefixes = new Set();
-    this.loadingPrefixes = new Set();
+    // The COL archive of each model (shared index); an archive is read when a model of it is first near the camera
+    this.colIndex = null;
+    this.loadedCols = new Set();
+    this.loadingCols = new Set();
     this.colByModel = new Map(); // modelNameLower -> { colFile, verts, tris, bounds }
 
     // Active procobj model IDs (kept pinned in ModelCache while visible)
@@ -378,9 +300,10 @@ export class ProceduralVegetation {
     return this.enabled ? [...this.activeProcModelIds] : [];
   }
 
-  pickables() {
+  // The bushes and rocks can always be clicked; the grass (which lies over the ground) only when asked for
+  pickables(withGrass = false) {
     if (!this.enabled || !this.ready) return [];
-    return [...this.procGroup.children, ...this.grassGroup.children];
+    return withGrass ? [...this.procGroup.children, ...this.grassGroup.children] : [...this.procGroup.children];
   }
 
   findLiveProcNode(selId) {
@@ -391,10 +314,11 @@ export class ProceduralVegetation {
     return null;
   }
 
+  // The removals of the project: one entry per terrain model, with the faces whose vegetation was removed
   setCleared(vegRemovedList) {
     const next = new Set();
     for (const r of (vegRemovedList || [])) {
-      if (r && r.modelName) next.add(vegTriKey(r.modelName, r.faceIndex));
+      if (r?.model) for (const f of r.faces || []) next.add(vegTriKey(r.model, f));
     }
     let same = next.size === this.clearedKeys.size;
     if (same) {
@@ -474,37 +398,12 @@ export class ProceduralVegetation {
     return [...found.values()];
   }
 
-  // Counts un-cleared upward-facing procedural triangles matching a terrain modelName or colFile.
-  countGroupTris({ modelName = null, colFile = null } = {}) {
-    const targetModel = modelName ? String(modelName).toLowerCase() : null;
-    const targetCol = colFile ? String(colFile).toLowerCase() : null;
-    let count = 0;
-    for (const [mName, col] of this.colByModel) {
-      if (targetModel && mName !== targetModel) continue;
-      if (targetCol && col.colFile !== targetCol) continue;
-      const { verts, tris } = col;
-      const triCount = (tris.length / 5) | 0;
-      for (let ti = 0; ti < triCount; ti++) {
-        const t5 = ti * 5;
-        if (this.clearedKeys.has(vegTriKey(mName, tris[t5 + 4]))) continue;
-        const ia = tris[t5] * 3, ib = tris[t5 + 1] * 3, ic = tris[t5 + 2] * 3;
-        this._vA.set(verts[ia], verts[ia + 1], verts[ia + 2]);
-        this._vB.set(verts[ib], verts[ib + 1], verts[ib + 2]);
-        this._vC.set(verts[ic], verts[ic + 1], verts[ic + 2]);
-        this._e1.subVectors(this._vB, this._vA);
-        this._e2.subVectors(this._vC, this._vA);
-        this._norm.crossVectors(this._e1, this._e2);
-        const crossLen = this._norm.length();
-        if (crossLen < 0.05) continue;
-        if (Math.abs(this._norm.z) / crossLen < 0.35) continue;
-        count++;
-      }
-    }
-    return count;
-  }
+  // Counts the un-cleared upward-facing vegetation triangles of a terrain model or COL archive
+  countGroupTris(target = {}) { return this.findTrisByGroup(target, true); }
 
-  // Returns selectable procedural vegetation entries for all un-cleared triangles of a terrain model or COL archive.
-  findTrisByGroup({ modelName = null, colFile = null } = {}) {
+  // Selectable vegetation entries for all un-cleared triangles of a terrain model or COL archive. A triangle belongs to the model,
+  // so its entry carries the triangle of every placed copy of the model (triVerts: 9 numbers per copy). count: only how many.
+  findTrisByGroup({ modelName = null, colFile = null } = {}, count = false) {
     const targetModel = modelName ? String(modelName).toLowerCase() : null;
     const targetCol = colFile ? String(colFile).toLowerCase() : null;
     const wanted = new Map();
@@ -513,23 +412,22 @@ export class ProceduralVegetation {
       if (targetCol && col.colFile !== targetCol) continue;
       wanted.set(mName, col);
     }
-    if (!wanted.size) return [];
+    if (!wanted.size) return count ? 0 : [];
 
-    // Locate a non-LOD world instance for each matching model to project COL triangles into world space
+    // every placed (non-LOD) copy of each model, to put its triangles in world space
     const instByModel = new Map();
     for (const inst of this.gd.instances || []) {
       if (inst.isLod) continue;
       const mName = inst.def?.model;
-      if (mName && wanted.has(mName) && !instByModel.has(mName)) {
-        instByModel.set(mName, inst);
-        if (instByModel.size === wanted.size) break;
-      }
+      if (!mName || !wanted.has(mName)) continue;
+      if (!instByModel.has(mName)) instByModel.set(mName, []);
+      instByModel.get(mName).push({ inst, q: iplQuaternion(inst, new THREE.Quaternion()) });
     }
 
     const items = [];
+    let found = 0;
     for (const [mName, col] of wanted) {
-      const inst = instByModel.get(mName) || null;
-      const q = inst ? iplQuaternion(inst, this._q) : null;
+      const places = instByModel.get(mName) || [null];
       const { verts, tris } = col;
       const triCount = (tris.length / 5) | 0;
       for (let ti = 0; ti < triCount; ti++) {
@@ -537,27 +435,31 @@ export class ProceduralVegetation {
         const faceIndex = tris[t5 + 4];
         const triKey = vegTriKey(mName, faceIndex);
         if (this.clearedKeys.has(triKey)) continue;
-
         const ia = tris[t5] * 3, ib = tris[t5 + 1] * 3, ic = tris[t5 + 2] * 3;
-        const mat = tris[t5 + 3];
-        this._vA.set(verts[ia], verts[ia + 1], verts[ia + 2]);
-        this._vB.set(verts[ib], verts[ib + 1], verts[ib + 2]);
-        this._vC.set(verts[ic], verts[ic + 1], verts[ic + 2]);
-        if (inst && q) {
-          this._vA.applyQuaternion(q).add(inst);
-          this._vB.applyQuaternion(q).add(inst);
-          this._vC.applyQuaternion(q).add(inst);
+        const triVerts = [];
+        let center = null;
+        for (const place of places) {
+          this._vA.set(verts[ia], verts[ia + 1], verts[ia + 2]);
+          this._vB.set(verts[ib], verts[ib + 1], verts[ib + 2]);
+          this._vC.set(verts[ic], verts[ic + 1], verts[ic + 2]);
+          if (place) {
+            this._vA.applyQuaternion(place.q).add(place.inst);
+            this._vB.applyQuaternion(place.q).add(place.inst);
+            this._vC.applyQuaternion(place.q).add(place.inst);
+          }
+          this._e1.subVectors(this._vB, this._vA);
+          this._e2.subVectors(this._vC, this._vA);
+          this._norm.crossVectors(this._e1, this._e2);
+          const crossLen = this._norm.length();
+          if (crossLen < 0.05 || Math.abs(this._norm.z) / crossLen < 0.35) continue;
+          if (count) { center = true; break; }
+          if (!center) center = [(this._vA.x + this._vB.x + this._vC.x) / 3, (this._vA.y + this._vB.y + this._vC.y) / 3, (this._vA.z + this._vB.z + this._vC.z) / 3];
+          if (place) triVerts.push(this._vA.x, this._vA.y, this._vA.z, this._vB.x, this._vB.y, this._vB.z, this._vC.x, this._vC.y, this._vC.z);
         }
-
-        this._e1.subVectors(this._vB, this._vA);
-        this._e2.subVectors(this._vC, this._vA);
-        this._norm.crossVectors(this._e1, this._e2);
-        const crossLen = this._norm.length();
-        if (crossLen < 0.05) continue;
-        this._norm.divideScalar(crossLen);
-        if (this._norm.z < 0) this._norm.negate();
-        if (this._norm.z < 0.35) continue;
-
+        if (!center) continue;
+        found++;
+        if (count) continue;
+        const mat = tris[t5 + 3];
         items.push({
           kind: 'grass',
           selId: `grass:${triKey}`,
@@ -567,18 +469,12 @@ export class ProceduralVegetation {
           faceIndex,
           surfId: mat,
           surfName: this.surfNameById.get(mat) || `SURF_${mat}`,
-          x: round((this._vA.x + this._vB.x + this._vC.x) / 3, 3),
-          y: round((this._vA.y + this._vB.y + this._vC.y) / 3, 3),
-          z: round((this._vA.z + this._vB.z + this._vC.z) / 3, 3),
-          triVerts: inst ? [
-            this._vA.x, this._vA.y, this._vA.z,
-            this._vB.x, this._vB.y, this._vB.z,
-            this._vC.x, this._vC.y, this._vC.z,
-          ] : null,
+          x: round(center[0], 3), y: round(center[1], 3), z: round(center[2], 3),
+          triVerts: triVerts.length ? triVerts : null,
         });
       }
     }
-    return items;
+    return count ? found : items;
   }
 
   setEnabled(on) {
@@ -614,22 +510,18 @@ export class ProceduralVegetation {
       fs.tryText('data/procobj.dat'),
     ]);
     if (!surfText) return;
-    const { byName: surfMap, byId } = parseSurfInfo(surfText);
-    this.surfNameById = byId;
+    const { surf, makesPlants, makesObjects } = vegSurfaceInfo(surfText, plantsText, procText);
+    const surfMap = surf.byName;
+    this.surfNameById = surf.byId;
     if (plantsText) this.plantsBySurf = parsePlantsDat(plantsText, surfMap);
     if (procText) this.procBySurf = parseProcObjDat(procText, surfMap, this.gd);
+    for (const id of this.plantsBySurf.keys()) if (!makesPlants.has(id)) this.plantsBySurf.delete(id);
+    for (const id of this.procBySurf.keys()) if (!makesObjects.has(id)) this.procBySurf.delete(id);
 
     for (const s of this.plantsBySurf.keys()) this.wantedSurfaces.add(s);
     for (const s of this.procBySurf.keys()) this.wantedSurfaces.add(s);
 
-    // Index all .col entries from the already-indexed IMG directories by IPL prefix
-    for (const name of this.gd.entries.keys()) {
-      if (!name.endsWith('.col')) continue;
-      const prefix = name.replace(/(_\d+)?\.col$/i, '');
-      let list = this.colArchivesByPrefix.get(prefix);
-      if (!list) this.colArchivesByPrefix.set(prefix, (list = []));
-      list.push(name);
-    }
+    this.colIndex = await colIndex(this.gd);
 
     // Load grass TXD (models/grass/plant1.txd)
     const txdMap = new Map();
@@ -690,42 +582,20 @@ export class ProceduralVegetation {
     this.dirty = true;
   }
 
-  async _loadColPrefix(prefix) {
-    if (this.loadedPrefixes.has(prefix) || this.loadingPrefixes.has(prefix)) return;
-    const extraAliases = {
-      countrys: ['cuntysouth', 'counxref'],
-      countryn: ['counxref'],
-      countrye: ['counxref'],
-      countryw: ['counxref'],
-      countn2: ['cuntdesxref'],
-    };
-    const keys = [prefix, ...(extraAliases[prefix] || [])];
-    const files = [];
-    for (const k of keys) {
-      const list = this.colArchivesByPrefix.get(k);
-      if (list) files.push(...list);
-    }
-    if (!files.length) {
-      this.loadedPrefixes.add(prefix);
-      return;
-    }
-    this.loadingPrefixes.add(prefix);
+  // Reads the vegetation faces of the models whose collision is in this archive
+  async _loadColFile(file) {
+    if (this.loadedCols.has(file) || this.loadingCols.has(file)) return;
+    this.loadingCols.add(file);
     try {
-      await Promise.all(files.map(async (name) => {
-        try {
-          const buf = await this.gd.readEntry(name);
-          if (!buf) return;
-          const parsed = parseColArchive(buf, this.wantedSurfaces, name);
-          for (const [modelName, col] of parsed) {
-            if (!this.colByModel.has(modelName)) this.colByModel.set(modelName, col);
-          }
-        } catch { /* ignore unreadable col */ }
-      }));
-      this.loadedPrefixes.add(prefix);
-      this.dirty = true;
-    } finally {
-      this.loadingPrefixes.delete(prefix);
-    }
+      const buf = await this.gd.readEntry(file);
+      if (buf) {
+        const mine = (name) => this.colIndex.get(name)?.file === file;
+        for (const [modelName, col] of vegFacesOf(buf, this.wantedSurfaces, file, mine)) this.colByModel.set(modelName, col);
+      }
+    } catch { /* an archive that cannot be read is skipped */ }
+    this.loadingCols.delete(file);
+    this.loadedCols.add(file);
+    this.dirty = true;
   }
 
   clearMeshes() {
@@ -769,22 +639,16 @@ export class ProceduralVegetation {
   _rebuild(camPos) {
     // Find nearby visible non-LOD world instances from the streamer's spatial grid
     const nearby = this.streamer.instancesNear(camPos.x, camPos.y, camPos.z, PROCOBJ_RADIUS + 260);
-    const prefixesNeeded = new Set();
     const candidates = [];
 
     for (const inst of nearby) {
       if (inst.isLod) continue;
       if (!this.streamer.instanceVisibleByFilter(inst)) continue;
-      if (inst.ipl) prefixesNeeded.add(inst.ipl.toLowerCase());
       const col = this.colByModel.get(inst.def.model);
-      if (col) candidates.push({ inst, col });
-    }
-
-    // Trigger lazy loading of any COL archives needed for the current map region
-    for (const pref of prefixesNeeded) {
-      if (!this.loadedPrefixes.has(pref) && !this.loadingPrefixes.has(pref)) {
-        this._loadColPrefix(pref);
-      }
+      if (col) { candidates.push({ inst, col }); continue; }
+      // the archives of the models near the camera are read in the background
+      const file = this.colIndex.get(String(inst.def.model).toLowerCase())?.file;
+      if (file && !this.loadedCols.has(file)) this._loadColFile(file);
     }
 
     // Collect grass instances grouped by "geoKey|matKey"

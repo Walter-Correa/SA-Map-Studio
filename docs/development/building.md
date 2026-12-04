@@ -59,4 +59,6 @@ Before building, `build.bat` runs:
 
 The GitHub Actions workflow `build.yml` checks the translations and builds on every push to `main` (pushes that only
 change the README, the docs or the license do not build); `release.yml` publishes a release and reads its notes from the
-version history of the README.
+version history of the README. Below them, `.github/release-prs.ps1` adds an open "Pull requests merged" block with
+every pull request merged since the previous release ("Title by @author in #number"); GitHub shows the people
+mentioned there in the Contributors section of the release. A release without pull requests gets no block.

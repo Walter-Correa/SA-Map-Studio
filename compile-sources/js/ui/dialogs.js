@@ -129,7 +129,7 @@ export function setupImport() {
     const sp = app.project.mode === 'sp';
     const spExtra = sp ? (parsed.spawns?.length || 0) + (parsed.doors?.length || 0) + (parsed.customModels?.length || 0) + (parsed.retex?.length || 0) + Object.keys(parsed.handling || {}).length + Object.keys(parsed.weapons || {}).length + Object.keys(parsed.drawDist || {}).length : 0;
     const total = spExtra + objs.length + (parsed.vehicles || []).length + actors.length + (parsed.removed || []).length + cams + labels.length + pickups.length + gangZones.length + checkpoints.length + mapIcons.length + textDraws.length;
-    const parts = sp ? [plural(objs.length, 'objeto', 'objetos'), plural(mats - texts, 'textura trocada', 'texturas trocadas'), plural((parsed.vehicles || []).length, 'veículo', 'veículos'), plural(actors.length, 'actor', 'actors'), plural(pickups.length, 'pickup', 'pickups'), plural((parsed.removed || []).length, 'objeto removido', 'objetos removidos')]
+    const parts = sp ? [plural(objs.length, 'objeto', 'objetos'), plural(mats - texts, 'textura trocada', 'texturas trocadas'), plural((parsed.vehicles || []).length, 'veículo', 'veículos'), plural(actors.length, 'NPC', 'NPCs'), plural(pickups.length, 'pickup', 'pickups'), plural((parsed.removed || []).length, 'objeto removido', 'objetos removidos')]
       : [plural(objs.length, 'objeto', 'objetos'), plural(mats - texts, 'textura trocada', 'texturas trocadas'), plural(texts, 'texto', 'textos'),
       plural((parsed.vehicles || []).length, 'veículo', 'veículos')];
     if (!sp && actors.length) parts.push(plural(actors.length, 'actor', 'actors'));
@@ -237,7 +237,7 @@ export function setupImport() {
     const header = parsed.pwnHeader || parsed.preservedHeader || '';
     const cams = parsed.cameras ? normalizeCameras(parsed.cameras) : null;
     // A single undo/redo step: items, header, original code and cameras
-    project.importItems(`Importar ${items.length} itens`, removeUids, items, (p) => {
+    project.importItems(`Importar ${plural(items.length, 'item', 'itens')}`, removeUids, items, (p) => {
       if (merge) {
         if (header && !p.pwnHeader) p.pwnHeader = header;
         if (parsed.rawPawn && !p.rawPawn) p.rawPawn = parsed.rawPawn;

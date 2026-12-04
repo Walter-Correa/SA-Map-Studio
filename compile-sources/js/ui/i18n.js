@@ -22,12 +22,37 @@ const SKIP_SELECTOR = `${NO_TRANSLATE}, ${NO_CONTENT}`;
 let languages = [];          // [{ code, name, windows, script }] from languages.json
 let current = SOURCE_LANG;
 let tables = [];             // [{ exact: Map, patterns: [] }] of the current language and the fallback
+let wording = null;          // { Portuguese text: the Portuguese text shown in its place } (the Singleplayer's, spWords.js)
 const cache = new Map();     // code -> Promise<file object>
 const textState = new WeakMap(); // text node -> { orig, shown }
 const attrState = new WeakMap(); // elemento -> { [atributo]: { orig, shown } }
 let observer = null;
 const listeners = new Set();
 export const missing = new Set(); // untranslated texts seen on screen (to complete the files)
+// Texts the code already made in the language (t(), translateText()) -> their Portuguese text. A text node or
+// attribute that receives one keeps the Portuguese as its original, so a later language switch translates it again
+// instead of leaving it in the language it was made in (the size line of the inspector, built lists and dialogs).
+const madeFrom = new Map();
+function remember(out, src) {
+  if (typeof out !== 'string' || out === src || out.length > 2000) return;
+  if (madeFrom.size >= 20000) madeFrom.delete(madeFrom.keys().next().value);
+  madeFrom.set(out, src);
+}
+const sourceOf = (v) => (typeof v === 'string' ? madeFrom.get(v) ?? v : v);
+// Original (Portuguese) of a text found on the page, keeping its edge spaces; a text joined from several made
+// texts ("a | b", one per line) is taken back piece by piece
+const JOINED = /( \| | · | — |\n)/;
+function originalOf(text) {
+  if (!text || !madeFrom.size) return text;
+  const m = /^(\s*)([\s\S]*?)(\s*)$/.exec(text);
+  let src = madeFrom.get(m[2]) ?? madeFrom.get(m[2].replace(/\s+/g, ' '));
+  if (src === undefined && JOINED.test(m[2])) {
+    let changed = false;
+    src = m[2].split(JOINED).map((p, i) => { const o = i % 2 ? undefined : madeFrom.get(p); if (o !== undefined) changed = true; return o ?? p; }).join('');
+    if (!changed) src = undefined;
+  }
+  return src === undefined ? text : m[1] + src + m[3];
+}
 
 // ---------------------------------------------------------------------------- translation
 
@@ -137,27 +162,50 @@ function translateJoined(core, level = 0) {
 
 // Translates a whole text (keeps the edge spaces)
 export function translateText(text) {
-  if (current === SOURCE_LANG || !text) return text;
+  if (!tables.length || !text) return text;
   const m = /^(\s*)([\s\S]*?)(\s*)$/.exec(text);
   const core = m[2].replace(/\s+/g, ' ');
   if (!core || !/[A-Za-zÀ-ÿ]/.test(core)) return text;
   let out = lookup(core);
   if (out === null) out = translateJoined(core);
+  if (out === null && m[2].includes('\n')) out = translateLines(m[2]);
   if (out === null) {
-    if (missing.size < 5000) missing.add(core);
+    if (current !== SOURCE_LANG && missing.size < 5000) missing.add(core);
     return text;
   }
+  remember(out, m[2]);
   return m[1] + out + m[3];
 }
 
+// Text made of lines joined by the code (a tooltip with one piece per line): each line on its own, when the whole
+// text is not a key. null if no line has a translation.
+function translateLines(text) {
+  let changed = false;
+  const out = text.split('\n').map(line => {
+    const core = line.trim().replace(/\s+/g, ' ');
+    if (!core || !/[A-Za-zÀ-ÿ]/.test(core)) return line;
+    const hit = lookup(core) ?? translateJoined(core);
+    if (hit === null) return line;
+    changed = true;
+    return line.replace(line.trim(), hit);
+  });
+  return changed ? out.join('\n') : null;
+}
+
+// Two variable parts side by side ("Desfazer: {0}{1}"): the text cannot be taken apart again, so it keeps no
+// original (its code writes it again when the language changes)
+const SIDE_BY_SIDE = /\}\s*\{/;
+
 // For code: t('Carregando modelo'), t('Som #{0}', id)
 export function t(key, ...args) {
-  if (current === SOURCE_LANG) return args.length ? fill(key, args) : key;
   for (const table of tables) {
     const hit = table.exact.get(key);
-    if (hit !== undefined) return fill(hit, args, table.rules);
+    if (hit === undefined) continue;
+    const out = fill(hit, args, table.rules);
+    if (!SIDE_BY_SIDE.test(key)) remember(out, args.length ? fill(key, args.map(sourceOf)) : key);
+    return out;
   }
-  return fill(key, args);
+  return args.length ? fill(key, args) : key;
 }
 
 // Only the fallback table (English): for where the language's alphabet does not appear (SA-MP chat)
@@ -184,7 +232,7 @@ function doText(node) {
   const parent = node.parentElement;
   if (!parent || skipped(parent)) return;
   let st = textState.get(node);
-  if (!st || node.data !== st.shown) { st = { orig: node.data, shown: node.data }; textState.set(node, st); }
+  if (!st || node.data !== st.shown) { st = { orig: originalOf(node.data), shown: node.data }; textState.set(node, st); }
   const out = translateText(st.orig);
   if (out !== node.data) node.data = out;
   st.shown = out;
@@ -198,7 +246,7 @@ function doAttrs(el) {
     const now = el.getAttribute(attr);
     if (!st) { st = {}; attrState.set(el, st); }
     let a = st[attr];
-    if (!a || now !== a.shown) { a = { orig: now, shown: now }; st[attr] = a; }
+    if (!a || now !== a.shown) { a = { orig: originalOf(now), shown: now }; st[attr] = a; }
     const out = translateText(a.orig);
     if (out !== now) el.setAttribute(attr, out);
     a.shown = out;
@@ -261,6 +309,14 @@ export function getLanguages() { return languages.slice().sort((a, b) => byName.
 export function getLanguage() { return current; }
 // Language number and date format (toLocaleString)
 export function uiLocale() { return current === 'pt' ? 'pt-BR' : current; }
+// Wording of the interface (the Singleplayer calls the actor a NPC): { Portuguese text: the text shown in its place }.
+// Every language then shows its translation of the text in place, Portuguese included; the originals stay on the page,
+// so a language switch translates them again.
+export async function setWording(texts) {
+  wording = texts;
+  await useLanguage(current);
+  walk(document.body);
+}
 export function onLanguageChange(fn) { listeners.add(fn); return () => listeners.delete(fn); }
 
 // System language: just the language, without the country (pt-BR and pt-PT use the same Portuguese)
@@ -273,13 +329,30 @@ export function systemLanguage() {
   return codes.includes(FALLBACK_LANG) ? FALLBACK_LANG : (codes[0] || SOURCE_LANG);
 }
 
-export async function setLanguage(code, { save = false } = {}) {
-  if (!languages.some(l => l.code === code)) code = systemLanguage();
+// A language file with the wording: each text takes the translation of the text shown in its place, when the file
+// has it. Portuguese has no file: its texts are the keys of the fallback's, each its own translation.
+function worded(data, source = false) {
+  if (!wording) return data;
+  const out = source ? Object.fromEntries(Object.keys(data).filter(k => !k.startsWith('_')).map(k => [k, k])) : { ...data };
+  for (const [key, alt] of Object.entries(wording)) {
+    const value = source ? alt : data[alt];
+    if (key in out && value !== undefined) out[key] = value;
+  }
+  return out;
+}
+
+async function useLanguage(code) {
   const list = [];
-  if (code !== SOURCE_LANG) list.push(compile(await loadFile(code), code));
-  if (code !== SOURCE_LANG && code !== FALLBACK_LANG) list.push(compile(await loadFile(FALLBACK_LANG), FALLBACK_LANG));
+  if (code !== SOURCE_LANG) list.push(compile(worded(await loadFile(code)), code));
+  if (code !== SOURCE_LANG && code !== FALLBACK_LANG) list.push(compile(worded(await loadFile(FALLBACK_LANG)), FALLBACK_LANG));
+  if (code === SOURCE_LANG && wording) list.push(compile(worded(await loadFile(FALLBACK_LANG), true), code));
   current = code;
   tables = list;
+}
+
+export async function setLanguage(code, { save = false } = {}) {
+  if (!languages.some(l => l.code === code)) code = systemLanguage();
+  await useLanguage(code);
   missing.clear();
   document.documentElement.lang = code;
   // Language script (languages.json "script"): the CSS swaps the font when Barlow lacks the letters

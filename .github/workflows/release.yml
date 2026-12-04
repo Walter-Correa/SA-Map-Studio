@@ -8,6 +8,7 @@ on:
 
 permissions:
   contents: write
+  pull-requests: read  # the list of pull requests merged in the release
 
 jobs:
   build:
@@ -57,6 +58,8 @@ jobs:
 
       - name: Write the release notes
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           $v = "${{ steps.ver.outputs.version }}"
           $lines = (Get-Content readme.md -Encoding utf8) -replace "`r$", ""
@@ -74,6 +77,9 @@ jobs:
           if (-not $body) { throw "The section of version $v in readme.md is empty" }
           # The changelog always shows open (a release body takes up to 125000 characters)
           $notes = $body
+          # Pull requests merged since the previous release; their authors appear in the Contributors section of the release
+          $prs = & .github/release-prs.ps1 -Repo $env:GITHUB_REPOSITORY -Tag "v$v" -Target $env:GITHUB_SHA
+          if ($prs) { $notes += "`n`n" + ($prs -join "`n") }
           # Hashes of the zip and of the executable inside it, plus the VirusTotal report of the executable
           $hash = (Get-FileHash "compiled\SA Map Studio\SA Map Studio.exe" -Algorithm SHA256).Hash.ToLower()
           $zipHash = (Get-FileHash "compiled\SA Map Studio.zip" -Algorithm SHA256).Hash.ToLower()

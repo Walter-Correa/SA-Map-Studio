@@ -34,7 +34,7 @@ function build() {
             <div data-roomlist="${f}" style="display:flex; flex-direction:column; gap:6px;">${floorDefaults(f).map(roomRow).join('')}</div>
             <button type="button" class="btn" data-roomadd="${f}" style="align-self:flex-start;">${esc(t('Adicionar cômodo'))}</button>`;
   const corridorBox = (id, f) => `<label class="check" title="${esc(t('Um corredor de 3,21 m separa os cômodos e leva a todos eles.'))}"><input type="checkbox" ${id ? `id="${id}"` : `data-floorcorridor="${f}"`} checked> ${esc(t('Com corredor'))}</label>`;
-  const styleRow = (attrs) => `<div style="display:grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap:8px;">
+  const styleRow = (attrs) => `<div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap:8px;">
               <label class="field" style="margin:0; min-width:0">${esc(t('Paredes'))}<select style="width:100%; min-width:0" ${attrs.wall}>${styleOpts}</select></label>
               <label class="field" style="margin:0; min-width:0">${esc(t('Piso'))}<select style="width:100%; min-width:0" ${attrs.floor}>${styleOpts}</select></label>
               <label class="field" style="margin:0; min-width:0">${esc(t('Estilo do teto'))}<select style="width:100%; min-width:0" ${attrs.ceil}>${styleOpts}</select></label></div>`;

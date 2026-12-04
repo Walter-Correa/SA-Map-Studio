@@ -74,6 +74,56 @@ export function listColBlocks(buffer) {
   return blocks;
 }
 
+// The triangles of one collision block: the vertices, the three vertex indexes of each face, where the surface byte of each face
+// is in the buffer (so it can be read or changed) and the bounding box. null when the block has no faces or is broken.
+export function colFaces(buffer, block) {
+  const v = new DataView(buffer);
+  const p = block.pos, end = block.pos + block.size;
+  const version = new Uint8Array(buffer, p + 3, 1)[0];
+  const f32 = (at) => v.getFloat32(at, true);
+  if (version === 0x4C) {
+    // version 1: radius and center, box, then counted lists of spheres, (unused), boxes, vertices and faces
+    if (p + 76 > end) return null;
+    const bounds = [f32(p + 48), f32(p + 52), f32(p + 56), f32(p + 60), f32(p + 64), f32(p + 68)];
+    let q = p + 72;
+    const count = () => (q + 4 <= end ? u32(v, q) : 0);
+    q += 4 + count() * 20;
+    q += 4;
+    q += 4 + count() * 28;
+    const nVerts = count(), vStart = q + 4;
+    q = vStart + nVerts * 12;
+    const nFaces = count(), fStart = q + 4;
+    if (!nVerts || !nFaces || fStart + nFaces * 16 > end) return null;
+    const verts = new Float32Array(nVerts * 3);
+    for (let i = 0; i < nVerts * 3; i++) verts[i] = f32(vStart + i * 4);
+    const faces = new Uint32Array(nFaces * 3), matAt = new Uint32Array(nFaces);
+    for (let i = 0; i < nFaces; i++) {
+      const at = fStart + i * 16;
+      faces[i * 3] = u32(v, at); faces[i * 3 + 1] = u32(v, at + 4); faces[i * 3 + 2] = u32(v, at + 8);
+      matAt[i] = at + 12;
+    }
+    return { verts, faces, matAt, bounds };
+  }
+  // versions 2 to 4: box first, then the counts and the offsets of each list (counted from the size field)
+  if (p + 108 > end) return null;
+  const bounds = [f32(p + 32), f32(p + 36), f32(p + 40), f32(p + 44), f32(p + 48), f32(p + 52)];
+  const nFaces = v.getUint16(p + 76, true), offVerts = u32(v, p + 96), offFaces = u32(v, p + 100);
+  const vStart = p + 4 + offVerts, fStart = p + 4 + offFaces;
+  if (!nFaces || !offVerts || !offFaces || fStart + nFaces * 8 > end) return null;
+  const faces = new Uint32Array(nFaces * 3), matAt = new Uint32Array(nFaces);
+  let last = -1;
+  for (let i = 0; i < nFaces; i++) {
+    const at = fStart + i * 8;
+    for (let k = 0; k < 3; k++) { const n = v.getUint16(at + k * 2, true); faces[i * 3 + k] = n; if (n > last) last = n; }
+    matAt[i] = at + 6;
+  }
+  // the vertex count is not stored: it is the highest index used, and each vertex is three 16-bit numbers (1/128 m)
+  if (vStart + (last + 1) * 6 > end) return null;
+  const verts = new Float32Array((last + 1) * 3);
+  for (let i = 0; i < verts.length; i++) verts[i] = v.getInt16(vStart + i * 2, true) / 128;
+  return { verts, faces, matAt, bounds };
+}
+
 // One collision block with another name and model id
 export function cloneColBlock(buffer, block, name, id) {
   const out = new Uint8Array(buffer, block.pos, block.size).slice();
