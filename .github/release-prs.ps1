@@ -14,7 +14,8 @@ $ErrorActionPreference = 'Stop'
 
 $headers = @{ Accept = 'application/vnd.github+json'; 'X-GitHub-Api-Version' = '2022-11-28'; 'User-Agent' = 'release-notes' }
 if ($env:GH_TOKEN) { $headers.Authorization = "Bearer $env:GH_TOKEN" }
-function Get-Api([string] $path) { Invoke-RestMethod -Headers $headers -Uri "https://api.github.com/$path" }
+# Invoke-RestMethod hands a JSON list over as a single object: ForEach-Object sends its items one by one
+function Get-Api([string] $path) { Invoke-RestMethod -Headers $headers -Uri "https://api.github.com/$path" | ForEach-Object { $_ } }
 
 if (-not $Previous) {
     $last = @(Get-Api "repos/$Repo/releases?per_page=100") |
