@@ -8,7 +8,7 @@ This file defines ongoing guidelines and rules that must be strictly followed in
 - **Executable version**: the version written into the `.exe` always comes from `VERSION` in `serve.py` (`build.bat` runs `compile-sources/sync_version.py` before PyInstaller). When changing the version, only change `serve.py`, `about.js` and `README.md` ("Version history"; the release badge at the top of the readme follows the GitHub releases by itself); never edit `version_info.txt` by hand.
 
 ## 2. Version Control (Git)
-- **Commit and push at the end of each task**, without asking before pushing, unless the user asked to hold the commits (for example while a version is being tested): then everything stays in the working tree until the user approves it.
+- **Commit only when the user authorizes it**: a finished task does not get a commit of its own; its changes stay in the working tree until the user says to commit them. Once authorized, the commit is pushed in the same turn, without asking again.
 - Commit messages must be clear, objective and always in English, following a single pattern:
   - Title starting with a present-tense verb in the 3rd person singular (`Adds`, `Fixes`, `Removes`, `Updates`, `Adjusts`).
   - No prefixes (`feat:`, `fix:`, `docs:`) and no period at the end of the title.
