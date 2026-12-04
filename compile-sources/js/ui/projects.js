@@ -81,7 +81,7 @@ export function saveNow(options = {}) {
 // coexisting project or nothing selected (for example after deleting) leave the project with no selection.
 function resumableSelection(project) {
   const ed = app.editor;
-  if (!ed || ed.worldSelection?.length) return [];
+  if (!ed || ed.worldSelection?.length || ed.vegSelection?.length) return [];
   const sel = ed.selection || [];
   if (!sel.length || sel.some(u => !project.kindOf(u))) return [];
   return [...sel];
