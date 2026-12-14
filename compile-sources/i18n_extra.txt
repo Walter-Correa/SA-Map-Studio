@@ -7,3 +7,5 @@ Esquerda/direita
 Escolha…
 Curto-circuito
 NPCs
+zonas
+Estilo (0-3)

@@ -46,7 +46,7 @@ def same_keys():
         return set()
 
 # Files that have no interface text (libraries, proper game names, binary data)
-SKIP_FILES = {"vendor", "lang", "sprites.js", "loader.worker.js", "textures.worker.js",
+SKIP_FILES = {"vendor", "lang", "sprites.js", "cleoRaceStats.js", "loader.worker.js", "textures.worker.js",
               "prep.js", "streamer.js", "binary.js", "dff.js", "img.js", "iplbin.js", "txd.js", "text.js",
               "meshImport.js", "rwbuild.js"}
 TEXT_ATTRS = ("title", "placeholder", "aria-label", "alt", "data-tip", "data-title")
@@ -232,7 +232,7 @@ CODEISH = re.compile(r"=>|===|!==|\(\)\s*[;{]|\bfunction\b|\breturn\b|\bconst\b|
 
 
 # Generated Pawn code and file signatures (not interface texts)
-PAWN_LIKE = re.compile(r"^(//(?! Ex)|# |#[A-Za-z]|new |stock |forward |public |case |for \(|[a-z]\w*\s*=\s*[A-Z]\w+\()|playerid|\);\s*(\{\d+\})?\s*($|//)|^\{\d+\}\(|"
+PAWN_LIKE = re.compile(r"^(//(?! Ex)|# |#[A-Za-z]|new |static |stock |forward |public |case |for \(|[a-z]\w*\s*=\s*[A-Z]\w+\()|playerid|\);\s*(\{\d+\})?\s*($|//)|^\{\d+\}\(|"
                        r"^(\{\d+\})?(else\s+)?(if|switch|while|for)\s*\(|\bsizeof\(|^[\w{}\[\].]+\s*=\s*[^;=]+;\s*(\{\d+\})?$")
 
 

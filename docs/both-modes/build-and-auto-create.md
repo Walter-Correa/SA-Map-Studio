@@ -13,7 +13,7 @@ Tools that place many pieces at once. Both work in Multiplayer and Singleplayer.
 
 ## Build panel
 
-Pieces along a path clicked on the map, and copies of the selection in a pattern. The panel opens over the map with two
+Pieces along a path clicked on the map, and copies of the selection in a pattern. The panel opens over the map with its
 tabs; the result is shown as see-through blue ghosts while the values change.
 
 **Path:** Top menu > Build\
@@ -51,7 +51,7 @@ Objects placed one after the other along points clicked on the map.
 | Follow the direction | Each piece turns with the path | On |
 | Tilt on slopes | Each piece leans with the path when it goes up or down | Off |
 | On both sides | With *To the side* not 0: puts the pieces on both sides of the path | Off |
-| On the ground | Each piece sits on the surface under it (under a bridge, the street, not the bridge) | On |
+| On the ground | Each piece sits on the surface under it (under a bridge, the street, not the bridge; over the sea, the water) | On |
 | Automatic fit | Each point marked or dragged goes to the right distance for the pieces to end on it, edge to edge (straight lines and curves) | Off |
 | Route | Smooth curve between the points / Straight lines between the points / Along the roads / Along the sidewalks | Smooth curve between the points |
 | Mark points | Each click on the map marks a point (`Shift`: same height as the point before); drag a marked point to move it | |

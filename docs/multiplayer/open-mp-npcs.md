@@ -129,8 +129,8 @@ With *Fight back* in *When hurt* (see [Fights](#fights)) it defends itself from 
 
 Plays a recording: see [Recordings](#recordings).
 
-**Notes:** a NPC that moves can start when a player first sees it, so it is seen leaving its place. Standing and guard
-NPCs stay on foot.
+**Notes:** a NPC that moves can start when a player first sees it, so it is seen leaving its place (the other NPCs seeing
+it do not count). Standing and guard NPCs stay on foot.
 
 ## Actions on arrival
 
@@ -356,18 +356,38 @@ server, which compiles and runs exactly the exported code (see [Test in game](te
 **Path:** Select an actor > Right panel > Controllable NPC (open.mp) > Behavior > Preview in the editor\
 **Modes:** `open.mp only`
 
-**Notes:** in game, `/gravar name` records a path (on foot or driving) and the editor brings it into the project with
-*From the test server* (see [Recordings](#recordings)).
+How the NPC moves in the preview (since 4.5.0, drawn on its skeleton as in
+[Actors that move as in the game](../both-modes/actors.md#actors-that-move-as-in-the-game)):
+
+| What | In the preview |
+|---|---|
+| On foot | The walking cycle of a player of the game for its move type: walking (`WALK_player`), jogging (`run_player`) or sprinting (`sprint_civi`), at the real speed of open.mp (1.55, 5.64 and 9.27 m/s); a speed of its own plays the cycle faster or slower. Automatic walks |
+| With a weapon | The weapon in the right hand (without the flash of the shot), with the poses and cycles of a player for it: a shotgun or a rifle (not the sawn-off) in both hands (`IDLE_armed`, `WALK_armed`, `run_armed`), a rocket launcher on the shoulder (`idle_rocket`, `walk_rocket`, `run_rocket`), the chainsaw, the flamethrower and the minigun carried in front (`IDLE_csaw`, `walk_csaw`, `run_csaw`), the other weapons in one hand (`run_1armed`); the parachute on the back |
+| Waiting at a point | Its own animation (one that moves only some bones plays over the standing pose), or standing in the pose of its weapon (`IDLE_stance` without one) |
+| Recording | The cycle that matches the speed of each stretch (standing, walking, jogging or sprinting) |
+| In a vehicle | Sits in its seat (the driver behind the wheel, `CAR_sit`; a passenger `CAR_sitp`) and the vehicle goes along the path |
+
+**Notes:**
+- The preview moves the NPC even with **Show the animation of Actors and NPCs** off; at the end the NPC and its vehicle go
+  back to their places.
+- During the preview the move gizmo is hidden and the NPC stays selected; the gizmo comes back when the preview ends.
+- In game, `/gravar name` records a path (on foot or driving) and the editor brings it into the project with
+  *From the test server* (see [Recordings](#recordings)).
 
 ## Export and import
 
 **Modes:** `open.mp only`
 
 **Export:** the Pawn export has tables with the settings (read back by the import) and a ready routine (`Npc_<name>_Load()`
-and `Npc_<name>_Unload()`) with the OnNPC* callbacks hooked by themselves, so the code goes above the callbacks of the
-script. `Map_<name>_Load()` of the [exported code](export.md#the-exported-code) also creates the NPCs. Its header says
+and `Npc_<name>_Unload()`) with a function for each callback it uses (`Npc_<name>_OnNPCSpawn(npcid)` and the others):
+the "How to use" note of the [exported code](export.md#the-exported-code) lists the callback where each one goes, and
+the filterscript and the [include](export.md#export-as-include) call them by themselves. A timer is used only where no
+callback serves, with a comment that says why. `Map_<name>_Load()` also creates the NPCs. Its header says
 what the server needs: open.mp with the NPC component and `max_bots` in `config.json` (at least the number of NPCs), the
 recordings in `npcmodes/recordings` and, for NPCs that walk the streets, the `scriptfiles/NPCs/nodes` files, which the
-server downloads by itself the first time.
+server downloads by itself the first time. They are the game's own `data/Paths/NODES0.DAT` to `NODES63.DAT`: copied from a
+GTA folder, the server needs no download (without them and without internet, it stops for minutes trying). The editor
+reads them from the GTA folder too, to draw the streets and the routes, and the [test server](test-server.md) gets them
+from there before it opens; when one is missing, the test opens without the NPCs and says which one.
 
 **Notes:** the import also reads NPCs written by hand (`NPC_Create` and `NPC_Set*` calls).

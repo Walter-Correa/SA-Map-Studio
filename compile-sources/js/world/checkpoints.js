@@ -2,6 +2,7 @@
 // Full support for Checkpoints (SetPlayerCheckpoint / CreateDynamicCP)
 // e Race Checkpoints tipos 0 a 4 (SetPlayerRaceCheckpoint / CreateDynamicRaceCP).
 import * as THREE from 'three';
+import { vehicleSize, RACE_DEFAULT_VEHICLE } from './vehicleNames.js';
 
 export const RACE_CHECKPOINT_TYPES = [
   { id: 0, name: '0 - Normal (Cilindro com Seta)', desc: 'Cilindro vermelho no solo com seta apontando para o próximo ponto.' },
@@ -32,9 +33,86 @@ function getCheckeredTexture() {
   return checkeredTexture;
 }
 
-export function updateRaceCheckpointsChain(checkpoints = []) {
+// A race point higher than this above the ground (meters) is an air one (a ring) when its kind is automatic
+export const AIR_HEIGHT = 6;
+export const pointAir = (cp) => cp.airMode === 'air' || (cp.airMode !== 'ground' && cp.airMode !== 'water' && Boolean(cp.airAuto));
+// What a race point stands on: 'air' (a ring), 'water' or 'ground' (the same cylinder in the game). A race on the water has no ground
+// points. With airMode 'auto' it comes from airAuto and waterAuto, which the editor works out from the map under the point
+export const pointKind = (cp, race = null) => (pointAir(cp) ? 'air'
+  : race?.category === 'sea' || cp.airMode === 'water' || (cp.airMode !== 'ground' && cp.waterAuto) ? 'water' : 'ground');
+
+// The points of a race (the race checkpoints whose route is its uid), in order: routeIdx, then the order of the list
+export function racePoints(checkpoints, race) {
+  if (!race || !Array.isArray(checkpoints)) return [];
+  return checkpoints.map((c, i) => [c, i]).filter(([c]) => c && c.route === race.uid && (c.isRace || c.cpKind === 'race'))
+    .sort((a, b) => (a[0].routeIdx - b[0].routeIdx) || (a[1] - b[1])).map(([c]) => c);
+}
+
+// The starting grid: `gridCount` places in a line behind the first point, `gridCols` side by side (4.5 m apart), the first row 6 m behind
+// it and each other row `gridGap` meters further (more for a vehicle bigger than that), all facing the second point. groundZ(x, y, z)
+// puts each place on the ground under it (on land when it finds one up to 15 m from the start's height; in the air the first surface
+// under the start; on the water the surface). Each place: { x, y, z, angle } (0 = north).
+export function raceGrid(race, pts, groundZ = null) {
+  if (!race || pts.length < 2) return [];
+  const a = pts[0], b = pts[1];
+  let dx = b.x - a.x, dy = b.y - a.y;
+  const len = Math.hypot(dx, dy);
+  if (len < 0.01) { dx = 0; dy = 1; } else { dx /= len; dy /= len; }
+  const angle = ((Math.atan2(-dx, dy) * 180 / Math.PI) % 360 + 360) % 360;
+  const cols = Math.max(1, race.gridCols | 0), out = [];
+  // the slots fit the vehicle of the race (the wings of a plane, the rotor of a helicopter): side by side its width apart and the rows
+  // its length apart, at least (4.5 m and the distance of the race); with no vehicle, the one the race gives in the air or on the water
+  const size = vehicleSize(race.gridModel || RACE_DEFAULT_VEHICLE[race.category]);
+  const sideGap = Math.max(4.5, size ? size[0] + 1.5 : 0), rowGap = Math.max(+race.gridGap || 8, size ? size[1] + 1.5 : 0);
+  const first = Math.max(6, size ? size[1] / 2 + 3 : 0);
+  for (let k = 0; k < race.gridCount; k++) {
+    const back = first + Math.floor(k / cols) * rowGap, side = ((k % cols) - (cols - 1) / 2) * sideGap;
+    const x = a.x - dx * back + dy * side, y = a.y - dy * back - dx * side;
+    const g = groundZ ? groundZ(x, y, a.z) : null;
+    const has = g !== null && g !== undefined, near = has && Math.abs(g - a.z) < 15;
+    // in the air the racers start on the first surface under the start, however far down (the ground or the roof of a building; over
+    // the sea, the water); on the water the slot floats at the height of the start (the surface), not on the bottom, or on a shore
+    // above it; on land, on the ground near the start
+    const z = race.category === 'air' ? (has && g <= a.z + 3 ? Math.max(g, 0) : a.z)
+      : race.category === 'sea' ? (near && g > a.z ? g : a.z) : (near ? g : a.z);
+    out.push({ x, y, z, angle });
+  }
+  return out;
+}
+
+// Points straight ahead of `cp`, in the way it came from `prev` (or to the east)
+function aheadOf(cp, prev) {
+  const dx = prev ? cp.x - prev.x : 0, dy = prev ? cp.y - prev.y : 0, dz = prev ? cp.z - prev.z : 0;
+  const len = Math.hypot(dx, dy, dz);
+  if (len < 0.001) return { x: cp.x + 15, y: cp.y, z: cp.z };
+  const d = Math.max(15, Math.min(30, len));
+  return { x: cp.x + (dx / len) * d, y: cp.y + (dy / len) * d, z: cp.z + (dz / len) * d };
+}
+
+// The points of a race chain by themselves: each one points to the next; ground or air by its kind; in a sprint the last one is the finish,
+// in a circuit the first one is the start and finish line and the last one leads back to it
+function chainRoute(pts, race) {
+  const loop = race.mode === 'circuit' && pts.length > 2;
+  pts.forEach((cp, i) => {
+    cp.isRace = true; cp.cpKind = 'race'; cp.hasNext = true;
+    const air = pointAir(cp);
+    const finish = loop ? i === 0 : (i === pts.length - 1 && pts.length > 1);
+    cp.type = finish ? (air ? 4 : 1) : (air ? 3 : 0);
+    const next = loop ? pts[(i + 1) % pts.length] : pts[i + 1];
+    const to = next || aheadOf(cp, pts[i - 1]);
+    cp.nextx = to.x; cp.nexty = to.y; cp.nextz = to.z;
+  });
+}
+
+export function updateRaceCheckpointsChain(checkpoints = [], races = []) {
   if (!Array.isArray(checkpoints)) return;
-  const raceCps = checkpoints.filter(c => c && (c.isRace || c.cpKind === 'race'));
+  const routed = new Set();
+  for (const race of races || []) {
+    const pts = racePoints(checkpoints, race);
+    for (const cp of pts) routed.add(cp);
+    chainRoute(pts, race);
+  }
+  const raceCps = checkpoints.filter(c => c && (c.isRace || c.cpKind === 'race') && !routed.has(c));
   for (let i = 0; i < raceCps.length; i++) {
     const cp = raceCps[i];
     cp.isRace = true;
@@ -198,8 +276,12 @@ export function createCheckpointNode(cp) {
     }
   }
 
+  // Drawn after the water (2) and the models drawn last (2.5), as the game draws them: the water does not cover them
+  group.traverse(o => { if (o.isMesh) o.renderOrder = 3; });
+
   group.userData.isCheckpoint = true;
   group.userData.kind = 'checkpoints';
+  group.userData.rType = isRace ? rType : -1; // a race point whose type changed (ground/air, finish) is made again
   return group;
 }
 

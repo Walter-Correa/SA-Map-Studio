@@ -12,17 +12,17 @@
 
 #define SAMSP_ARQUIVO        "samapstudio/map.txt"
 #define SAMSP_MAX_OBJETOS    5000
-#define SAMSP_MAX_REMOVIDOS  500
-#define SAMSP_MAX_VEICULOS   500
-#define SAMSP_MAX_ACTORS     250
-#define SAMSP_MAX_LABELS     500
-#define SAMSP_MAX_PICKUPS    500
-#define SAMSP_MAX_GANGZONES   200
-#define SAMSP_MAX_TEXTDRAWS   256
-#define SAMSP_MAX_CHECKPOINTS 256
-#define SAMSP_MAX_MAPICONS    200
-#define SAMSP_MAX_PBARS       32
-#define SAMSP_MAX_GATES       200
+#define SAMSP_MAX_REMOVIDOS  1000  // RemoveBuildingForPlayer: the SA-MP client stops removing at about 1000
+#define SAMSP_MAX_VEICULOS   1999  // MAX_VEHICLES (ids start at 1)
+#define SAMSP_MAX_ACTORS     1000  // MAX_ACTORS
+#define SAMSP_MAX_LABELS     1024  // MAX_3DTEXT_GLOBAL
+#define SAMSP_MAX_PICKUPS    4096  // MAX_PICKUPS
+#define SAMSP_MAX_GANGZONES   1024  // GangZoneCreate in SA-MP and open.mp (a radar drawing alone can pass 200)
+#define SAMSP_MAX_TEXTDRAWS   256   // MAX_PLAYER_TEXT_DRAWS (each player gets his own)
+#define SAMSP_MAX_CHECKPOINTS 1024  // no limit in the game: the nearest one is shown
+#define SAMSP_MAX_MAPICONS    1024  // 100 slots per player; past them the streamer shares the slots out
+#define SAMSP_MAX_PBARS       85    // MAX_PLAYER_BARS of ProgressBar.inc (3 PlayerTextDraws each)
+#define SAMSP_MAX_GATES       1000  // gates are objects of the map
 #define SAMSP_COR_INFO       0xF0A630FF
 #define SAMSP_COR_OK         0x57B77AFF
 
@@ -61,11 +61,11 @@ new gFlySavedWorld[MAX_PLAYERS];
 new bool:gReturningFromFly[MAX_PLAYERS];
 // Messages shown in game. The editor sends the translation in the chosen language (MSG|id|text lines in
 // map.txt); with no translation Portuguese is used. The order is the same as TEST_MESSAGES in the editor's dialogs.js.
-#define SAMSP_MAX_MSGS        37
+#define SAMSP_MAX_MSGS        41
 new gMsg[SAMSP_MAX_MSGS][192] =
 {
     "SA Map Studio: teste do mapa.",
-    "Comandos: /fly /map /w [clima] /t [hora] /anim /jetpack /v [modelo] /spawn /pos /god /gravar [nome] /weapon [id] [munição]",
+    "Comandos: /fly /map /w [clima] /t [hora] /anim /jetpack /v [modelo] /skin [id] /spawn /pos /god /gravar [nome] /weapon [id] [munição]",
     "Modo de voo livre ativado! W/S/A/D para mover, mouse para olhar. Digite /fly para sair.",
     "Modo de voo desativado. Você retornou à posição onde o voo foi ativado.",
     "Animações dos actors sincronizadas e reaplicadas.",
@@ -73,8 +73,8 @@ new gMsg[SAMSP_MAX_MSGS][192] =
     "Teleportado para o centro do mapa em teste.",
     "Posição: %.4f, %.4f, %.4f Ângulo: %.1f Interior: %d",
     "Use /v [modelo], de 400 a 611.",
-    "Uso: /w [0 a 45] (ou /weather, /clima) - Clima atual: %d",
-    "ID de clima inválido! Escolha um valor entre 0 e 45.",
+    "Uso: /w [0 a 255] (ou /weather, /clima) - Clima atual: %d",
+    "ID de clima inválido! Escolha um valor entre 0 e 255.",
     "Clima alterado para %d.",
     "Uso: /t [0-23] [minutos] ou /t HH:MM (ex: /t 12 ou /t 22:30) - Horário atual: %02d:%02d",
     "Horário inválido! Use hora de 0 a 23 e minutos de 0 a 59 (ex: /t 14 ou /t 14:30).",
@@ -86,7 +86,7 @@ new gMsg[SAMSP_MAX_MSGS][192] =
     "Comandos do servidor de teste:",
     "  /fly - Alternar voo livre da câmera",
     "  /map - Teleportar ao centro do mapa em teste",
-    "  /w [0-45] - Alterar clima (ex: /w 10)",
+    "  /w [0-255] - Alterar clima (ex: /w 10)",
     "  /t [0-23] [min] - Alterar horário (ex: /t 12 ou /t 22:30)",
     "  /v [modelo] - Criar veículo (ex: /v 411)",
     "  /anim - Ressincronizar animações dos actors",
@@ -100,7 +100,11 @@ new gMsg[SAMSP_MAX_MSGS][192] =
     "Uso: /gravar [nome] (letras, números e _)",
     "  /weapon [id] [munição] - Pegar uma arma (ex: /weapon 31 500)",
     "Uso: /weapon [1 a 46] [munição] (ex: /weapon 24 200)",
-    "Arma %d com %d balas."
+    "Arma %d com %d balas.",
+    "  /skin [0-311] - Trocar a skin do jogador (ex: /skin 0)",
+    "Uso: /skin [0 a 311] (ex: /skin 0) - Skin atual: %d",
+    "Skin inválida! Escolha um valor entre 0 e 311, menos 74.",
+    "Skin trocada para %d."
 };
 new bool:gGravando[MAX_PLAYERS];
 new bool:gPedAnims = true;
@@ -165,6 +169,8 @@ enum E_SAMSP_TD
     Float:td_rotY,
     Float:td_rotZ,
     Float:td_zoom,
+    td_vehCol1,
+    td_vehCol2,
     td_text[128]
 }
 new gTd[SAMSP_MAX_TEXTDRAWS][E_SAMSP_TD];
@@ -272,10 +278,12 @@ new gIgnorados;
 new Float:gSpawn[4] = {0.0, 0.0, 3.0, 0.0};
 new gSpawnInterior;
 new gSpawnMundo;
-new bool:gJetpack = true;
+// Test option "Iniciar no modo de voo": the player starts at the spawn point already in the fly mode (/fly)
+new bool:gFlyOnSpawn = false;
 // God mode (/god): infinite health, and the vehicle the player is in is kept repaired and upright. gGodOnSpawn comes from the test options
 new bool:gGodOnSpawn = false;
 new bool:gGod[MAX_PLAYERS];
+new gSkin[MAX_PLAYERS]; // skin chosen with /skin: it stays after death, respawn and /fly
 new gGodFlip[MAX_PLAYERS]; // for how many turns of the timer the vehicle has been upside down and stopped
 
 // Weather, Time and Map Center
@@ -327,10 +335,15 @@ stock SAMSP_Resto(const linha[], campo, destino[], tamanho)
     }
     while (linha[i] != EOS && j < tamanho - 1)
     {
-        // "\n" written in the file becomes a real line break
+        // "\n" written in the file becomes a real line break, and "\\" one bar
         if (linha[i] == '\\' && linha[i + 1] == 'n')
         {
             destino[j] = '\n';
+            i += 2;
+        }
+        else if (linha[i] == '\\' && linha[i + 1] == '\\')
+        {
+            destino[j] = '\\';
             i += 2;
         }
         else
@@ -541,7 +554,7 @@ stock SAMSP_CarregarMapa()
                 gSpawn[3] = SAMSP_Float(linha, 4);
                 gSpawnInterior = SAMSP_Int(linha, 5);
                 gSpawnMundo = SAMSP_Int(linha, 6);
-                gJetpack = (SAMSP_Int(linha, 7) != 0);
+                gFlyOnSpawn = (SAMSP_Int(linha, 7) != 0);
                 gGodOnSpawn = (SAMSP_Int(linha, 8) != 0);
             }
             case 'E':
@@ -724,8 +737,12 @@ stock SAMSP_CarregarMapa()
                 new Float:vx = SAMSP_Float(linha, 2);
                 new Float:vy = SAMSP_Float(linha, 3);
                 new Float:vz = SAMSP_Float(linha, 4);
-                new veh = CreateVehicle(SAMSP_Int(linha, 1), vx, vy, vz,
-                    SAMSP_Float(linha, 5), SAMSP_Int(linha, 6), SAMSP_Int(linha, 7), -1);
+                // Trains: CreateVehicle makes none; AddStaticVehicleEx makes the engine and its carriages. A carriage alone is never made
+                new mdl = SAMSP_Int(linha, 1), veh = INVALID_VEHICLE_ID;
+                if (mdl == 537 || mdl == 538 || mdl == 449)
+                    veh = AddStaticVehicleEx(mdl, vx, vy, vz, SAMSP_Float(linha, 5), SAMSP_Int(linha, 6), SAMSP_Int(linha, 7), -1);
+                else if (mdl != 569 && mdl != 570 && mdl != 590)
+                    veh = CreateVehicle(mdl, vx, vy, vz, SAMSP_Float(linha, 5), SAMSP_Int(linha, 6), SAMSP_Int(linha, 7), -1);
                 gVeiculos[gTotalVeiculos] = veh;
                 new svar[16];
                 format(svar, sizeof(svar), "samsp_v%d", gTotalVeiculos);
@@ -802,7 +819,7 @@ stock SAMSP_CarregarMapa()
                 if (actorid != INVALID_ACTOR_ID)
                 {
                     new world = SAMSP_Int(linha, 6);
-                    if (world != 0) SetActorVirtualWorld(actorid, world);
+                    if (world > 0) SetActorVirtualWorld(actorid, world); // -1 = every world, which an actor does not have
                     // An actor is born invulnerable: the vulnerable one needs the call too
                     new inv = SAMSP_Int(linha, 7);
                     SetActorInvulnerable(actorid, inv != 0);
@@ -1036,8 +1053,10 @@ stock SAMSP_CarregarMapa()
                 gTd[tdi][td_rotY] = SAMSP_Float(linha, 19);
                 gTd[tdi][td_rotZ] = SAMSP_Float(linha, 20);
                 gTd[tdi][td_zoom] = SAMSP_Float(linha, 21);
+                gTd[tdi][td_vehCol1] = SAMSP_Int(linha, 22);
+                gTd[tdi][td_vehCol2] = SAMSP_Int(linha, 23);
                 gTdFx[tdi][0] = EOS;
-                SAMSP_Resto(linha, 22, texto, sizeof(texto));
+                SAMSP_Resto(linha, 24, texto, sizeof(texto));
                 if (gTd[tdi][td_font] == 4) SAMSP_NormalizeSprite(texto, sizeof(texto));
                 strmid(gTd[tdi][td_text], texto, 0, strlen(texto), 128);
                 gTotalTextDraws++;
@@ -1120,7 +1139,7 @@ public SAMSP_GodTick()
 {
     for (new playerid = 0; playerid < MAX_PLAYERS; playerid++)
     {
-        if (!gGod[playerid] || !gPlayerSpawned[playerid] || !IsPlayerConnected(playerid)) continue;
+        if (!gGod[playerid] || !gPlayerSpawned[playerid] || !IsPlayerConnected(playerid) || IsPlayerNPC(playerid)) continue;
         new Float:health;
         GetPlayerHealth(playerid, health);
         if (health < 1000000.0) SetPlayerHealth(playerid, (Float:0x7F800000));
@@ -1465,6 +1484,14 @@ public OnPlayerEnterRaceCheckpoint(playerid)
 
 public OnPlayerConnect(playerid)
 {
+    // The open.mp NPCs belong to the NPC script: nothing of the player's test applies to them (spawn point, god mode, fly mode)
+    if (IsPlayerNPC(playerid))
+    {
+        gGod[playerid] = false;
+        gPlayerSpawned[playerid] = false;
+        gNoClip[playerid][noclip_cameramode] = CAMERA_MODE_NONE;
+        return 1;
+    }
     gPlayerSpawned[playerid] = false;
     gSpawnRequested[playerid] = false;
     gNoClip[playerid][noclip_cameramode] = CAMERA_MODE_NONE;
@@ -1476,8 +1503,9 @@ public OnPlayerConnect(playerid)
     gNoClip[playerid][noclip_accelmul] = 0.0;
     gReturningFromFly[playerid] = false;
     gGod[playerid] = gGodOnSpawn;
+    gSkin[playerid] = 0;
 
-    SetSpawnInfo(playerid, NO_TEAM, 0, gSpawn[0], gSpawn[1], gSpawn[2], gSpawn[3], 0, 0, 0, 0, 0, 0);
+    SetSpawnInfo(playerid, NO_TEAM, gSkin[playerid], gSpawn[0], gSpawn[1], gSpawn[2], gSpawn[3], 0, 0, 0, 0, 0, 0);
     SetPlayerTime(playerid, gHora, gMinuto);
     SetPlayerWeather(playerid, gClima);
 
@@ -1518,7 +1546,8 @@ public OnPlayerDisconnect(playerid, reason)
 // selection appears; so the spawn is requested once, right after, and only repeats if it does not happen.
 public OnPlayerRequestClass(playerid, classid)
 {
-    SetSpawnInfo(playerid, NO_TEAM, 0, gSpawn[0], gSpawn[1], gSpawn[2], gSpawn[3], 0, 0, 0, 0, 0, 0);
+    if (IsPlayerNPC(playerid)) return 1;
+    SetSpawnInfo(playerid, NO_TEAM, gSkin[playerid], gSpawn[0], gSpawn[1], gSpawn[2], gSpawn[3], 0, 0, 0, 0, 0, 0);
     if (gPlayerSpawned[playerid] || gSpawnRequested[playerid]) return 1;
     gSpawnRequested[playerid] = true;
     SetTimerEx("SAMSP_Spawnar", 150, false, "ii", playerid, 0);
@@ -1536,21 +1565,23 @@ public SAMSP_Spawnar(playerid, tentativa)
         SetTimerEx("SAMSP_Spawnar", 2000, false, "ii", playerid, 1);
         return 1;
     }
-    SetSpawnInfo(playerid, NO_TEAM, 0, gSpawn[0], gSpawn[1], gSpawn[2], gSpawn[3], 0, 0, 0, 0, 0, 0);
+    SetSpawnInfo(playerid, NO_TEAM, gSkin[playerid], gSpawn[0], gSpawn[1], gSpawn[2], gSpawn[3], 0, 0, 0, 0, 0, 0);
     SpawnPlayer(playerid);
     return 1;
 }
 
 public OnPlayerRequestSpawn(playerid)
 {
-    SetSpawnInfo(playerid, NO_TEAM, 0, gSpawn[0], gSpawn[1], gSpawn[2], gSpawn[3], 0, 0, 0, 0, 0, 0);
+    if (IsPlayerNPC(playerid)) return 1;
+    SetSpawnInfo(playerid, NO_TEAM, gSkin[playerid], gSpawn[0], gSpawn[1], gSpawn[2], gSpawn[3], 0, 0, 0, 0, 0, 0);
     return 1;
 }
 
 public OnPlayerDeath(playerid, killerid, reason)
 {
+    if (IsPlayerNPC(playerid)) return 1;
     gPlayerSpawned[playerid] = false;
-    SetSpawnInfo(playerid, NO_TEAM, 0, gSpawn[0], gSpawn[1], gSpawn[2], gSpawn[3], 0, 0, 0, 0, 0, 0);
+    SetSpawnInfo(playerid, NO_TEAM, gSkin[playerid], gSpawn[0], gSpawn[1], gSpawn[2], gSpawn[3], 0, 0, 0, 0, 0, 0);
     return 1;
 }
 
@@ -1561,7 +1592,6 @@ stock SAMSP_IrParaSpawn(playerid)
     SetPlayerPos(playerid, gSpawn[0], gSpawn[1], gSpawn[2]);
     SetPlayerFacingAngle(playerid, gSpawn[3]);
     SetCameraBehindPlayer(playerid);
-    if (gJetpack) SetPlayerSpecialAction(playerid, SPECIAL_ACTION_USEJETPACK);
 }
 
 // Recreates the map's progress bars for the player (same as CreatePlayerProgressBar in the exported code)
@@ -1647,7 +1677,7 @@ stock SAMSP_CreatePlayerTd(playerid, i)
         {
             PlayerTextDrawSetPreviewModel(playerid, td, gTd[i][td_model]);
             PlayerTextDrawSetPreviewRot(playerid, td, gTd[i][td_rotX], gTd[i][td_rotY], gTd[i][td_rotZ], (gTd[i][td_zoom] > 0.0 ? gTd[i][td_zoom] : 1.0));
-            PlayerTextDrawSetPreviewVehCol(playerid, td, 1, 1);
+            PlayerTextDrawSetPreviewVehCol(playerid, td, gTd[i][td_vehCol1], gTd[i][td_vehCol2]);
         }
     }
     else
@@ -1853,6 +1883,10 @@ stock SAMSP_ShowHud(playerid)
 
 public OnPlayerSpawn(playerid)
 {
+    // A NPC (open.mp) is spawned by the NPC script, which gives it its place, health and actions. Without this the test put the
+    // NPCs at the spawn point, in god mode (they could not be killed) and, with "Iniciar no modo de voo", in the fly mode, where
+    // their movements no longer reached the players (they stood still and shot with no shooting animation)
+    if (IsPlayerNPC(playerid)) return 1;
     gPlayerSpawned[playerid] = true;
     gSpawnRequested[playerid] = false;
     if (gGod[playerid]) SAMSP_SetGod(playerid, true);
@@ -1887,6 +1921,17 @@ public OnPlayerSpawn(playerid)
     SetTimerEx("SAMSP_SyncActorAnims", 1500, false, "i", playerid);
     SendClientMessage(playerid, SAMSP_COR_INFO, gMsg[0]);
     SendClientMessage(playerid, SAMSP_COR_OK, gMsg[1]);
+    // "Iniciar no modo de voo": the fly mode starts once the player is really in the game, at the spawn point (leaving it
+    // with /fly puts the player there)
+    if (gFlyOnSpawn) SetTimerEx("SAMSP_VooAoNascer", 400, false, "i", playerid);
+    return 1;
+}
+
+forward SAMSP_VooAoNascer(playerid);
+public SAMSP_VooAoNascer(playerid)
+{
+    if (!IsPlayerConnected(playerid) || !gPlayerSpawned[playerid] || gNoClip[playerid][noclip_cameramode] == CAMERA_MODE_FLY) return 0;
+    IniciarFlyMode(playerid);
     return 1;
 }
 
@@ -2010,14 +2055,16 @@ stock CancelarFlyMode(playerid)
     gNoClip[playerid][noclip_cameramode] = CAMERA_MODE_NONE;
     gReturningFromFly[playerid] = true;
     TogglePlayerSpectating(playerid, false);
-    SetTimerEx("SAMSP_RestaurarPosVoo", 150, false, "i", playerid);
+    // Leaving the spectator mode spawns the player again: OnPlayerSpawn puts the player back. The timer is only in case that spawn
+    // does not come
+    SetTimerEx("SAMSP_RestaurarPosVoo", 1500, false, "i", playerid);
     return 1;
 }
 
 forward SAMSP_RestaurarPosVoo(playerid);
 public SAMSP_RestaurarPosVoo(playerid)
 {
-    if (!IsPlayerConnected(playerid)) return 0;
+    if (!IsPlayerConnected(playerid) || !gReturningFromFly[playerid]) return 0; // already put back (the message once)
     SetPlayerInterior(playerid, gFlySavedInterior[playerid]);
     SetPlayerVirtualWorld(playerid, gFlySavedWorld[playerid]);
     SetPlayerPos(playerid, gFlySavedPos[playerid][0], gFlySavedPos[playerid][1], gFlySavedPos[playerid][2]);
@@ -2135,10 +2182,7 @@ public OnPlayerCommandText(playerid, cmdtext[])
         (!strcmp(cmdtext, "/clima", true, 6) && (cmdtext[6] == ' ' || cmdtext[6] == EOS)))
     {
         new paramIdx = 0;
-        if (!strcmp(cmdtext, "/w", true, 2)) paramIdx = 2;
-        else if (!strcmp(cmdtext, "/weather", true, 8)) paramIdx = 8;
-        else if (!strcmp(cmdtext, "/clima", true, 6)) paramIdx = 6;
-
+        while (cmdtext[paramIdx] != ' ' && cmdtext[paramIdx] != EOS) paramIdx++; // after the name of the command
         while (cmdtext[paramIdx] == ' ') paramIdx++;
 
         if (cmdtext[paramIdx] == EOS)
@@ -2177,11 +2221,7 @@ public OnPlayerCommandText(playerid, cmdtext[])
         (!strcmp(cmdtext, "/tempo", true, 6) && (cmdtext[6] == ' ' || cmdtext[6] == EOS)))
     {
         new paramIdx = 0;
-        if (!strcmp(cmdtext, "/t", true, 2)) paramIdx = 2;
-        else if (!strcmp(cmdtext, "/time", true, 5)) paramIdx = 5;
-        else if (!strcmp(cmdtext, "/hora", true, 5)) paramIdx = 5;
-        else if (!strcmp(cmdtext, "/tempo", true, 6)) paramIdx = 6;
-
+        while (cmdtext[paramIdx] != ' ' && cmdtext[paramIdx] != EOS) paramIdx++; // after the name of the command
         while (cmdtext[paramIdx] == ' ') paramIdx++;
 
         if (cmdtext[paramIdx] == EOS)
@@ -2282,6 +2322,7 @@ public OnPlayerCommandText(playerid, cmdtext[])
         SendClientMessage(playerid, SAMSP_COR_OK, gMsg[22]);
         SendClientMessage(playerid, SAMSP_COR_OK, gMsg[23]);
         SendClientMessage(playerid, SAMSP_COR_OK, gMsg[24]);
+        SendClientMessage(playerid, SAMSP_COR_OK, gMsg[37]);
         SendClientMessage(playerid, SAMSP_COR_OK, gMsg[25]);
         SendClientMessage(playerid, SAMSP_COR_OK, gMsg[26]);
         SendClientMessage(playerid, SAMSP_COR_OK, gMsg[29]);
@@ -2309,6 +2350,51 @@ public OnPlayerCommandText(playerid, cmdtext[])
         GivePlayerWeapon(playerid, WEAPON:arma, balas);
         new msg[96];
         format(msg, sizeof(msg), gMsg[36], arma, balas);
+        SendClientMessage(playerid, SAMSP_COR_OK, msg);
+        return 1;
+    }
+
+    // Changes the skin of the player (/skin [0-311]): kept for the next spawns
+    if (!strcmp(cmdtext, "/skin", true, 5) && (cmdtext[5] == ' ' || cmdtext[5] == EOS))
+    {
+        new p = 5;
+        while (cmdtext[p] == ' ') p++;
+        if (cmdtext[p] == EOS)
+        {
+            new msg[96];
+            format(msg, sizeof(msg), gMsg[38], GetPlayerSkin(playerid));
+            SendClientMessage(playerid, SAMSP_COR_INFO, msg);
+            return 1;
+        }
+        new skin = -1;
+        for (new i = p; cmdtext[i] != EOS && cmdtext[i] != ' '; i++)
+        {
+            if (cmdtext[i] < '0' || cmdtext[i] > '9' || i - p > 2) { skin = -2; break; }
+        }
+        if (skin == -1) skin = strval(cmdtext[p]);
+        if (skin < 0 || skin > 311 || skin == 74) // 74 is not a skin of the game
+        {
+            SendClientMessage(playerid, SAMSP_COR_INFO, gMsg[39]);
+            return 1;
+        }
+        gSkin[playerid] = skin;
+        SetSpawnInfo(playerid, NO_TEAM, skin, gSpawn[0], gSpawn[1], gSpawn[2], gSpawn[3], 0, 0, 0, 0, 0, 0);
+        // In the fly mode the skin is given when the player leaves it (the spawn info above)
+        if (gNoClip[playerid][noclip_cameramode] != CAMERA_MODE_FLY)
+        {
+            // A new skin on a player in a vehicle makes the players around crash: out of it and back in the same seat
+            new veh = GetPlayerVehicleID(playerid), seat = GetPlayerVehicleSeat(playerid);
+            if (veh)
+            {
+                new Float:x, Float:y, Float:z;
+                GetPlayerPos(playerid, x, y, z);
+                SetPlayerPos(playerid, x, y, z);
+            }
+            SetPlayerSkin(playerid, skin);
+            if (veh) PutPlayerInVehicle(playerid, veh, seat);
+        }
+        new msg[96];
+        format(msg, sizeof(msg), gMsg[40], skin);
         SendClientMessage(playerid, SAMSP_COR_OK, msg);
         return 1;
     }

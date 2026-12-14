@@ -56,8 +56,8 @@ The name of the project and its save state share one card in the top bar, whose 
 | State | What it means |
 |---|---|
 | Saved | Everything is in the file |
-| Saving | From an edit until the file is written, about a second after the last edit |
-| Not saved | Only while a window that saves when it closes (TextDraws, MapIcons, GangZones) has changes |
+| Saving | From any change until the file is written, about a second after the last change (also the changes made in the windows, like TextDraws, GangZones and MapIcons, while they are open) |
+| Not saved | Only while the file of the project was changed or deleted outside the editor: `Ctrl+S` asks what to do |
 | Error saving | The save failed: resting the mouse on it shows the reason, which is also written in [Logs and Diagnostics](interface.md#logs-and-diagnostics) |
 
 **Notes:** the files of the projects and prefabs are written indented with tabs, with each opening brace on a line of
@@ -65,11 +65,11 @@ its own (a file in a single line opens as before and changes at the next save).
 
 ## Example project
 
-Every version of the editor puts its own example project among the projects of each mode, named with the version at the
-end (*Example Project v4.4.0*), in new installations and in updates.
+Every version of the editor puts its own example project among the Multiplayer projects, named with the version at the
+end (*Example Project v4.5.0*), in new installations and in updates.
 
 **Path:** Top menu > Projects\
-**Modes:** `MP` `SP`\
+**Modes:** `MP`\
 **Since:** 4.4.0
 
 **Notes:** it takes the place of the example of the version before, which goes to the Recycle Bin, unless you changed or
@@ -101,24 +101,46 @@ the project.
 
 | Option | What it does | Default |
 |---|---|---|
-| Counts | Objects, Vehicles, Actors, Pickups, Checkpoints, MapIcons and Removed objects; `SP` also Removed vegetation patches; `MP` also open.mp NPCs (open.mp server), 3D Texts, GangZones, TextDraws and Cameras | |
+| Counts | Objects, Vehicles, Actors, Pickups, Checkpoints, MapIcons, Entrances and exits and Removed objects; `SP` also Removed vegetation patches; `MP` also open.mp NPCs (open.mp server), 3D Texts, GangZones, TextDraws and Cameras | |
 | Project server | `MP` open.mp or SA-MP. Controllable NPCs need open.mp; in SA-MP the NPCs are exported as actors (see [open.mp NPCs](../multiplayer/open-mp-npcs.md)) | open.mp |
 | Move the whole project | Selects every item of the project to move it (shown when the project has items) | |
 
 ## Project tab
 
-The list of the items of the open project, in groups (Vehicles, Spawn point, Actors, 3D Texts, Pickups, Checkpoints,
-MapIcons, GangZones, TextDraws, Objects, Retextures, Text on objects, Removed objects and, in Singleplayer, Removed
-vegetation). Selecting an item that exists
-in the world turns on the gizmo and takes the camera to it.
+The map list: every item of the open project in a tree, by kind (Vehicles, Entrances and exits, Actors, Pickups, Checkpoints, MapIcons, Objects with the pieces of each group together, Retextures and Removed objects; `MP` also 3D Texts, GangZones, TextDraws and Text on objects; `SP` also Spawn point and Removed vegetation), by named layer or
+by model. A click selects the item and takes the camera to it; the eye hides it in the editor only and the lock keeps the
+click and the selection loop from taking it.
 
 **Path:** Left panel > Project\
-**Modes:** `MP` `SP`
+**Shortcut:** `H` (hides the selection), `Shift+H` (isolates it), `Alt+H` (shows all)\
+**Modes:** `MP` `SP`\
+**Since:** 4.5.0 (the map list)
 
 | Option | What it does | Default |
 |---|---|---|
-| Filter the project | Filters the list | Empty |
+| Filter the project | Filters the list by name, model or ID | Empty |
+| Types / Layers / Models | How the list is organized: by kind, by layer, or how many items of each model there are (a click on a model selects all its items) | Types |
+| New layer (with the selected items) | Creates a layer with a name; the selected items go into it | |
+| Show all | Shows every item the list hid (lit while something is hidden) | |
 | Reverse order | Newest or oldest items first | Oldest first |
-| Delete all | Clears every item of the current project, with a confirmation | |
+| Delete all | Clears every item of the current project, of every kind, with the entrances and exits (`MP` also the cameras and the streets of the NPCs). The confirmation lists what goes, and one `Ctrl+Z` brings it all back | |
+| Eye of a row | Hide in the editor / Show in the editor (the items attached to it hide with it) | Shown |
+| Lock of a row | Lock: the click and the loop do not take the item, and it leaves the selection / Unlock | Unlocked |
+| Eye and lock of a kind | Hide the whole category / Lock the whole category | |
+| Double click on a name | Renames the item, the group or the layer (the name of an item is only for the list: its comment and the export do not change; an empty name brings the usual one back) | |
+| Put the selection here | On the head of a layer: puts the selected items in it (dragging the rows onto the head does the same) | |
+| Eye and lock of a layer | Hide the layer / Lock the layer | |
+| Delete the layer | Takes the layer away; its items stay in the project, with no layer | |
 
-**Notes:** the tab shows how many items the project has.
+**Notes:**
+- Hiding and locking change only the editor: the export is the same, and the state (hidden, locked, layers, names of the
+  layers) is saved in the project.
+- A hidden or locked item is not taken by a click, by the loop or by `Ctrl+A`, and can not be selected or edited: a click
+  on it in the list only shows a notice. A hidden item is also left out of the surface under the pointer and of the
+  magnetic snap. The items attached to a vehicle or object hide and lock with it.
+- Locking an item, a layer or a kind takes it out of the selection (the gizmo goes away). A locked item shows a padlock
+  over it on the map; a click on the padlock unlocks it (and its layer or kind, when those are the ones locked).
+- With the whole project selected, Delete deletes everything the same way as Delete all.
+- Isolate (`Shift+H`) hides every other item of the project; Show all (`Alt+H`) brings them back.
+- The keys can be changed in the [Shortcuts window](interface.md#shortcuts-window).
+- The tab shows how many items the project has.

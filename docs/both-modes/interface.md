@@ -4,9 +4,11 @@
 
 - [Top bar](#top-bar)
 - [Side menus](#side-menus)
+- [Shortcuts window](#shortcuts-window)
 - [Themes](#themes)
 - [Languages](#languages)
 - [Objects that move as in the game](#objects-that-move-as-in-the-game)
+- [Actors that move as in the game](#actors-that-move-as-in-the-game)
 - [Particle effects](#particle-effects)
 - [Update History](#update-history)
 - [New release notice and Update now](#new-release-notice-and-update-now)
@@ -16,27 +18,61 @@
 
 ## Top bar
 
-The labels of the top bar shrink first and then hide one by one when space runs out, always keeping the minimum gap
-between buttons. **Top bar of your own**: the tools in the middle of the bar (from Go to to Import) can be shown, hidden
-and reordered, and the axes, turning point and snapping buttons of the left group can be hidden.
+The bar has two designs, picked in View:
+
+| Design | What it shows |
+|---|---|
+| **Two rows** (default) | Every button, with its icon and its name. The first row goes to the end of the window, with all the buttons that fit, and the others are in the second row |
+| **Categories** | One row. The projects, the gizmo tools, Undo, Redo, Import, Export and Test have their buttons, and the other tools are in four categories: **Create** (what goes into the map), **Map** (the camera, the view and the checks), **Resources** (models, catalogs and data of the game) and **Settings** (the language, the theme, the keyboard shortcuts, the Update History and the logs). Each tool of a category shows its icon, its name, what it does and its shortcut. The map gains 30 px of height |
+
+**Path:** Top menu > View > Two rows\
+**Path:** Top menu > View > Categories\
+**Modes:** `MP` `SP`\
+**Since:** 4.5.0
+
+**Notes:**
+- This documentation gives the paths of the two rows. In Categories the tool is in the list of its category: *Top menu >
+  View* is the Map button and then View.
+- In two rows, the buttons are placed like the words of a text: in a wider window more of them go up to the first row, and
+  in a narrower one more go down to the second. When all fit in one row, the second one goes away and the map gains its
+  height.
+- Every button shows its icon and its name. When the window has no room for that, the buttons get a little smaller; only
+  then some show just the icon, starting with the least used, and the name shows under the mouse.
+- The bars that show over the map during a task (the points of a race, the marker of an entrance, the preview of a
+  camera...) stay below the top bar, whatever its height, and inside the map.
+- With a category open, the mouse on the name of another one opens that one. The arrow keys go through the tools, and
+  `Esc` closes the list.
+- When a tool of a category is on (Measure, Build), the name of the category changes color. The count of the Diagnosis
+  shows on Map, and the count of the logs, or an exclamation mark when there is a new version, shows on Settings.
+- The name of the open project is never cut: a long name goes on more lines, with smaller letters when needed.
+
+### Arrange the top bar
+
+Only in the design of **Two rows**, where every button is in the bar.
+
+**Drag a button of the bar** to change its place, also from one row to the other: a line shows where it goes, and `Esc`
+gives up. As the first row is always full, a button that goes to it sends the last ones of that row to the second, and one
+that leaves it brings the next ones up. Move, Rotate and Texture go together. A click without dragging works as always.
+
+The **Arrange the top bar** window does the same with the keyboard, and also hides what is not used.
 
 **Path:** Top menu > View > Arrange the top bar\
 **Modes:** `MP` `SP`\
-**Since:** 4.4.0 (arranging the tools)
+**Since:** 4.4.0 (arranging the tools), 4.5.0 (two rows, dragging in the bar)
 
 | Option | What it does | Default |
 |---|---|---|
-| Tools in the middle of the bar | One row per tool: the box shows or hides it; drag the row, or use Move left / Move right, to change the order | All shown, in the order of the program |
-| Left group | Shows or hides World / Object, the turning point (Origin) and Snap | Shown |
-| Restore the default | Shows every tool again in the order of the program | |
+| First row, Second row | One line per button, in the order of the bar, under the row it is in now: drag it, or use Move left / Move right, to change the order | |
+| The box of a line | Shows or hides the button. The gizmo tools, Undo, Redo, View, Export, Test and the buttons of the settings always show | Shown |
+| Restore the default | Brings back the order of the program and all the buttons | |
 | Ready | Closes the window | |
 
 **Notes:**
-- View can not be hidden, because the window is opened from it. Export, Test and the icons at the end of the bar always
-  stay in place.
-- A tool of the other mode shows dimmed in the list. Some tools exist only in one mode, so the top bar of each mode is
-  different (see the [Documentation Hub](../README.md)).
-- The choice is saved for the user and applies to every project.
+- A tool that exists only in the other mode is not in the list, and keeps its place in the bar of that mode (see the
+  [Documentation Hub](../README.md)).
+- The choice is saved for the user and applies to every project. Who arranged the bar in 4.4.0 keeps the order and what
+  was hidden in this design.
+- The keys work with the button hidden (`Ctrl+G` still opens Go to).
 
 ## Side menus
 
@@ -55,13 +91,45 @@ collapse by themselves while the camera moves.
 | `F10` | Collapses both menus, or brings both back when both are collapsed | |
 | Collapse side menus when moving the camera | In the [View menu](map-and-camera.md#view-menu): the menus collapse while the camera moves and come back when it stops | Off |
 
+**Notes:** nothing in the side menus passes their edges or shows cut with "...", at any width of the window and in
+every language: a long text goes on another line, a list that does not fit its column takes the whole row, and the
+tabs get closer together.
+
+## Shortcuts window
+
+Every key of the editor, by group (Camera, Selection and editing, Map list, While placing, Tools, Project and
+interface), with search. Any key can be changed: click it and press the new one. The mouse and the keys of the windows
+are listed as Fixed.
+
+**Path:** Top menu > Shortcuts\
+**Shortcut:** `?`\
+**Modes:** `MP` `SP`\
+**Since:** 4.5.0 (changing the keys)
+
+| Option | What it does | Default |
+|---|---|---|
+| Search a shortcut or key | Filters the list by the name of the action or by the key | Empty |
+| A key of a row | Click it and press the new key (`Esc` cancels); the key goes in place of that one | |
+| + | Another key for the same action (up to 3) | |
+| × | Remove this key | |
+| Back to the default key | Restores the keys of that action | |
+| Use anyway / Cancel | When the new key is already the key of another action that works at the same time, the window says which: Use anyway takes the key away from it | |
+| Restore all | All keys go back to the default | |
+| Export / Import | Saves the set of keys to a JSON file / reads a set from one (the actions it does not know are skipped) | |
+
+**Notes:**
+- Letters follow the letter printed on the key (the keyboard layout); digits and the camera keys follow the place of
+  the key. The camera keys are held, so they take a key alone, `Shift` and `Alt` included.
+- The keys are saved for the user and apply to every project. The editing windows (GangZones, TextDraws, MapIcons, the
+  custom models) use the same Duplicate, Delete, Undo and Redo keys.
+- A changed action has a dot after its name. The full list of the default keys: [Shortcuts](../shortcuts.md).
+
 ## Themes
 
-**Dark and light themes** (button in the top bar, remembered); the light theme has its own blue highlight color. The
+**Dark and light themes** (remembered); the light theme has its own blue highlight color. The
 button shows a sun in the dark theme and a moon in the light theme.
 
-**Path:** Top menu > Switch to the light theme\
-**Path:** Top menu > Switch to the dark theme\
+**Path:** Top menu > Theme\
 **Modes:** `MP` `SP`\
 **Since:** 3.24.0
 
@@ -103,6 +171,19 @@ the models at the time of the View menu, blinking as in the game.
 
 **Notes:** the same goes for the objects of the map and of the project.
 
+## Actors that move as in the game
+
+Actors and NPCs on their own skeleton, playing the game's animations. See
+[Actors that move as in the game](actors.md#actors-that-move-as-in-the-game).
+
+**Path:** Top menu > View > Show the animation of Actors and NPCs\
+**Modes:** `MP` `SP`\
+**Since:** 4.5.0
+
+| Option | What it does | Default |
+|---|---|---|
+| Show the animation of Actors and NPCs | Actors and NPCs breathe while standing, play their animation and, in the preview of a NPC, walk along the path; off, each one stands still in the pose it is in (the previews still move) | On |
+
 ## Particle effects
 
 Particle emitters show a small see-through box at the real base of the effect (Surface puts that base on the ground),
@@ -128,7 +209,7 @@ stand at the base of its particles. Effects and markers have no size of their ow
 The version history and the build date and time, always in English and never translated. After an update it opens by
 itself once, with the versions since the one used before marked (*Updated from ... to ...*).
 
-**Path:** Top menu > Update History\
+**Path:** Top menu > History\
 **Modes:** `MP` `SP`\
 **Since:** 2.1.0
 
@@ -139,10 +220,10 @@ editor can install it, see the next section).
 
 On opening, the editor checks the latest release of the project on GitHub (at most once every 6 hours, or 30 minutes
 after a failed check, in the background, never delaying the editor). If it is newer than the running version, the
-*New version available* box opens. Any answer is saved and the box does not appear again for that version, while the
-Update History button keeps a "!" alert and the top of the history shows the new version.
+*New version available* box opens. Any answer is saved and the box does not appear again for that version, while
+the History button keeps a "!" alert and the top of the history shows the new version.
 
-**Path:** Top menu > Update History\
+**Path:** Top menu > History\
 **Modes:** `MP` `SP`\
 **Since:** 4.1.38 (the notice), 4.4.0 (Update now)
 
@@ -156,6 +237,7 @@ Update History button keeps a "!" alert and the top of the history shows the new
 **Notes:**
 - Nothing is changed when a check fails: the box says why (the file does not match the published SHA-256, no internet,
   no permission to write in the program folder, an old copy of the program still open...).
+- What an update changes and what it keeps is in [Getting Started](../getting-started.md#updating-an-existing-folder).
 - Offline or private repository: nothing is shown. To test without a release, start the program with
   `SAMAP_UPDATE_API` set to the address of a JSON like the GitHub release (it also accepts `file:///` paths) and clear
   `update_ack` in `data/config.json` to see the box again.
@@ -166,7 +248,7 @@ Window with the errors and warnings of the editor and the errors of the local se
 another to open the log folder. A counter on the button shows how many there are: red when there is an error, amber for
 warnings only.
 
-**Path:** Top menu > Error logs and system diagnostics\
+**Path:** Top menu > Logs\
 **Modes:** `MP` `SP`\
 **Since:** 2.7.0
 

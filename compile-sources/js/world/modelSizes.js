@@ -7,8 +7,8 @@ import { parseImgHeader, parseImgDirectory } from '../formats/img.js';
 
 const f32 = (v, at) => v.getFloat32(at, true);
 
-// Bounding boxes of every block of a COL archive: name -> [dx, dy, dz]
-function colSizes(buffer, out) {
+// Bounding boxes of every block of a COL archive: name -> [dx, dy, dz] (and, in `boxes`, name -> [min x, y, z, max x, y, z])
+function colSizes(buffer, out, boxes) {
   const v = new DataView(buffer);
   const bytes = new Uint8Array(buffer);
   let pos = 0;
@@ -24,13 +24,18 @@ function colSizes(buffer, out) {
       // version 1 starts with the sphere (radius, center), the later ones with the box
       const at = tag === 'COLL' ? b + 16 : b;
       const dx = f32(v, at + 12) - f32(v, at), dy = f32(v, at + 16) - f32(v, at + 4), dz = f32(v, at + 20) - f32(v, at + 8);
-      if ([dx, dy, dz].every(n => Number.isFinite(n) && n >= 0 && n < 5000)) out.set(name.toLowerCase(), [dx, dy, dz]);
+      if ([dx, dy, dz].every(n => Number.isFinite(n) && n >= 0 && n < 5000)) {
+        out.set(name.toLowerCase(), [dx, dy, dz]);
+        boxes?.set(name.toLowerCase(), [0, 4, 8, 12, 16, 20].map(k => f32(v, at + k)));
+      }
     }
     pos += 8 + size;
   }
 }
 
 let pending = null;
+const boxesByName = new Map();
+let boxesById = null;
 
 // Map model id -> [dx, dy, dz]. onProgress(done, total) while reading.
 export function modelSizes(gd, onProgress) {
@@ -50,7 +55,7 @@ export function modelSizes(gd, onProgress) {
     }
     let done = 0;
     for (const c of cols) {
-      try { const buf = await gd.fs.read(c.img, c.size ? c.offset : undefined, c.size || undefined); if (buf) colSizes(buf instanceof ArrayBuffer ? buf : buf.buffer, byName); } catch { /* a broken archive is skipped */ }
+      try { const buf = await gd.fs.read(c.img, c.size ? c.offset : undefined, c.size || undefined); if (buf) colSizes(buf instanceof ArrayBuffer ? buf : buf.buffer, byName, boxesByName); } catch { /* a broken archive is skipped */ }
       onProgress?.(++done, cols.length);
     }
     const out = new Map();
@@ -59,9 +64,20 @@ export function modelSizes(gd, onProgress) {
       if (d) out.set(d.id, size);
     }
     for (const d of gd.models.values()) if (!out.has(d.id) && byName.has(String(d.model).toLowerCase())) out.set(d.id, byName.get(String(d.model).toLowerCase()));
+    boxesById = new Map();
+    for (const d of gd.models.values()) {
+      const box = boxesByName.get(String(d.model).toLowerCase());
+      if (box) boxesById.set(d.id, box);
+    }
     return out;
   })();
   return pending;
+}
+
+// Map model id -> the box of its collision around its own origin: [min x, y, z, max x, y, z] (read with the sizes)
+export async function modelBoxes(gd) {
+  await modelSizes(gd);
+  return boxesById || new Map();
 }
 
 // Size classes used by the catalog filter (by the largest side)

@@ -14,8 +14,9 @@
 
 ## TextDraw editor
 
-Visual editor on the native SA-MP screen (640x448, shown in 16:9) with safe margin and grid; texts use GTA SA's own
-fonts (`fonts.txd` and `fonts.dat`), so what you see in the editor is what you see in the game.
+Visual editor on the native SA-MP screen (640x448, stretched to the shape of the chosen screen) with rulers, guides,
+a magnet, margins and grid; texts use GTA SA's own fonts (`fonts.txd` and `fonts.dat`), so what you see in the editor
+is what you see in the game.
 
 **Path:** Top menu > TextDraws\
 **Shortcut:** arrows move the selected TextDraw (`Shift` = 0.1)\
@@ -25,12 +26,20 @@ fonts (`fonts.txd` and `fonts.dat`), so what you see in the editor is what you s
 | Option | What it does | Default |
 |---|---|---|
 | HUD / GTA SA Screen | Shows a game screenshot behind the TextDraws (`compile-sources/css/game_bg.png`) | On |
-| Grid & Safe Zone | Shows the grid and the safe margin | On |
-| Zoom (button with the %) | Resets the zoom to 100% | |
+| Grid | Shows the grid every 10 units; when zoomed in close, also every unit | On |
+| Margins and safe area | Shows the margin of the screen and hatches the places of the game HUD (radar, weapon, health and money), where a TextDraw would cover it or be covered | On |
+| Rulers and guides | Shows the rulers in units on the top and left edges, the guides and the mouse position | On |
+| Magnet | While moving or resizing, the edges and the centre of the items snap to the guides, the margin, the HUD areas, the centre of the screen and the edges and centres of the other items (since 4.5.0) | On |
+| Guides | Margin (units) of the screen, the lists of Vertical (X) and Horizontal (Y) guides with their exact positions, X guide / Y guide to add one and Delete all guides (since 4.5.0) | Margin 20 |
+| Screen | Shape of the player's screen: 4:3, 16:10, 16:9 or 21:9. The 640x448 screen is stretched like in the SA-MP client, and the label shows how much wider a unit is than tall (since 4.5.0) | 16:9 |
+| Zoom − / + (and the button with the %) | Zooms out or in, up to 3200%, with a sharp screen; the % button resets it to 100% | |
+| Standard screen | Puts the screen back to 16:9 and the zoom to 100% (since 4.5.0) | |
 | Expand | Makes the window fill the editor area, and back to its default size | |
 | + Text / + Box / + 3D Model / + Sprite / + Progress Bar | Adds an item of that kind (see the sections below) | |
 | Items | The list of TextDraws in creation order: the one at the bottom of the list is on top | |
 | Back / Backward / Forward / Front | Moves the selected item behind all of its group, one layer back, one layer forward or in front of all of its group | |
+| Group / Ungroup | Joins the selected items in a group, or splits it: a click on any item of a group picks the whole group (since 4.5.0) | |
+| Lock | Locks the selected items (also the lock button on each line of the list): a locked item is not picked or moved on the screen, only in the list (since 4.5.0) | |
 | Duplicate | Copies the selected item right under it (or above it, when it does not fit on the screen), in the same column | |
 | Copy Pawn | Copies the Pawn code of every TextDraw of the project, with the includes it needs | |
 | Delete | Deletes the selected items | |
@@ -39,10 +48,16 @@ fonts (`fonts.txd` and `fonts.dat`), so what you see in the editor is what you s
 | Key / mouse | What it does |
 |---|---|
 | Drag an item | Moves it |
+| Drag a side or a corner of the selected item | Resizes it: over a side or corner the mouse shows its double arrow, and the opposite side stays in place. A text changes its letter size, a box its width (`TextDrawTextSize`) and height, a sprite, a model preview or a progress bar its width and height (since 4.5.0) |
 | `Shift` or `Ctrl` + click | Selects several items: they can only be moved or deleted together |
 | Mouse wheel | Zooms the screen; with zoom, dragging the background pans it |
+| Drag from a ruler | Creates a guide; dragging a guide moves it, dropping it back on the ruler deletes it |
+| Double click on a guide | Types its exact position |
+| `Alt` while dragging | Moves or resizes without the magnet |
+| `Alt` + click | Picks one item of a group alone |
+| `Ctrl+G` / `Ctrl+Shift+G` | Groups / ungroups the selected items |
 | Arrows | Move the selected items 1 unit (`Shift` = 0.1) |
-| `Ctrl+Z` / `Ctrl+Y` | Undo / redo |
+| `Ctrl+Z` / `Ctrl+Y` | Undo / redo: every change is a step (position, size, text, colors, font, alignment, shadow, outline, box, model, guides, locks, groups, order, delete, duplicate...); a field typed in is one step until a pause, and selecting alone is not a step. What changes in the TextDraws is a step of the project too: after the editor closes, `Ctrl+Z` on the map undoes it (the guides only here) (since 4.5.0) |
 | `Ctrl+C` or `Ctrl+D` | Duplicates the selected item (one item only) |
 | `Delete` | Deletes the selected items |
 
@@ -50,6 +65,11 @@ fonts (`fonts.txd` and `fonts.dat`), so what you see in the editor is what you s
 - SA-MP draws in creation order: the first one is under and the last one on top. PlayerTextDraws (and bars) are always
   on top of the global ones, so the order buttons work inside each group.
 - New TextDraws are PlayerTextDraws by default.
+- SA-MP stretches the 640x448 screen to the whole game window, so the same TextDraw is wider on a wide screen: a unit
+  is 0.93 times as wide as tall on 4:3, 1.12 on 16:10, 1.24 on 16:9 and 1.66 on 21:9. Check round shapes and sprites
+  on the screens your players use.
+- The guides, the margin, the locks and the groups are saved in the project; they only help the editing and do not
+  change the exported code.
 
 ## Texts and boxes
 
@@ -62,13 +82,14 @@ The fields of the selected TextDraw. A progress bar only shows the position and 
 
 | Option | What it does | Default (+ Text / + Box) |
 |---|---|---|
-| Text | The text, with the game's colour codes (`~y~`, `~r~`...) | `NEW TEXT` / `_` |
+| Text | The text, with the game's colour codes (`~y~`, `~r~`...); `Enter` starts a new line and the field shows it as `~n~`, like the exported code (since 4.5.0) | `NEW TEXT` / `_` |
 | Pos X (0-640) / Pos Y (0-448) | Position on the screen | 320, 200 / 200, 150 |
-| Font | Font 0: Diploma / Gothic, Font 1: Chalet / Normal, Font 2: Pricedown / GTA, Font 3: Bank Gothic, Font 4: Sprite / TXD, Font 5: 3D Model Preview | Font 1 |
+| Font | Font 0: Diploma / Gothic, Font 1: Chalet / Normal, Font 2: Bank Gothic, Font 3: Pricedown / GTA, Font 4: Sprite / TXD, Font 5: 3D Model Preview | Font 1 |
 | Alignment | 1: Left, 2: Center, 3: Right | 2: Center / 1: Left |
-| Letter Size X / Letter Size Y | Letter size | 0.35, 1.4 / 0, 5 |
-| Box end (X) / Text Size X | `TextDrawTextSize` X: where the box ends with the left alignment (*Box end (X)*), the text size X with center or right; *Width* with fonts 4 and 5 | 0 / 440 |
-| Text Size Y / Box width | `TextDrawTextSize` Y: *Box width* with the center alignment; *Height* with fonts 4 and 5 | 640 / 0 |
+| Letter Size X / Letter Size Y | Letter size; resizing on the screen takes each one down to 0.05 | 0.35, 1.4 / 0, 5 |
+| Keep proportions | While resizing or typing a letter size, the letters take the standard shape: Letter Size Y four times X (for example 0.5 and 2.0), the 1:4 that open.mp advises, which on screen is the 1:2 of the game's own HUD texts (the game halves the TextDraw Y). Kept between sessions (since 4.5.0) | Off |
+| Box end (X) / Line end (X) / Text Size X | `TextDrawTextSize` X: with the left alignment, where the box ends (*Box end (X)*) or, without a box, where the lines break (*Line end (X)*); the text size X with center or right; *Width* with fonts 4 and 5 | 0 / 440 |
+| Text Size Y / Box width / Line width | `TextDrawTextSize` Y: with the center alignment, the width of the box (*Box width*) or, without a box, of the lines (*Line width*); *Height* with fonts 4 and 5 | 640 / 0 |
 | Text Color / Text Opacity | Colour of the text, with its transparency (0 to 100) | White |
 | Enable Box | Draws the box, with its colour and opacity (0 to 100) | Off, black 50% / On, black 50% |
 | Outline | Outline (`TextDrawSetOutline`) | Off |
@@ -82,8 +103,13 @@ The fields of the selected TextDraw. A progress bar only shows the position and 
 (`TextDrawShowForPlayer`); a PlayerTextDraw uses `CreatePlayerTextDraw` and the `PlayerTextDraw*` functions with
 `playerid`, created and shown for each player (`PlayerTextDrawShow`).
 
-**Notes:** the text of a new TextDraw is in the language of the interface, or in English when it has letters the
-TextDraw fonts cannot show.
+**Notes:**
+- The game breaks the lines of a text by its `TextDrawTextSize` even without a box: on the left at TextSize X, in the
+  center at the width TextSize Y, and on the right when a line would pass the left edge of the screen. The editor breaks
+  them in the same places. Changing the alignment, moving, resizing or turning a sprite or model back into a text keeps a
+  text without a box breaking in the same places, and never one word per line (since 4.5.0).
+- The text of a new TextDraw is in the language of the interface, or in English when it has letters the
+  TextDraw fonts cannot show.
 
 ## Sprites (Font 4)
 

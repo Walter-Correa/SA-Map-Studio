@@ -266,7 +266,7 @@ export function tdfxFromCall(fn, a, named, helpers) {
 
 // Line of the test server map file: DF|TextDraw number|effect number|number of the other TextDraw (-1)|parameters...|text
 // (the text goes last because it may have a |)
-export function tdfxMapLine(td, tdIdx, text, refIdx = () => -1) {
+export function tdfxMapLine(td, tdIdx, text, lineText, refIdx = () => -1) {
   const fx = td.fx, e = TDFX_BY_ID[fx?.type];
   if (!e || !tdfxActive(td)) return '';
   const signed = (v) => (Number(v) | 0);
@@ -286,7 +286,7 @@ export function tdfxMapLine(td, tdIdx, text, refIdx = () => -1) {
   }
   if (e.id === 'blink') longText = text;
   const ref = e.id === 'letterbox' ? refIdx(fx.bottomBarTD) : -1;
-  return ['DF', tdIdx, TDFX_EFFECTS.indexOf(e), ref, ...out, ...(longText !== null ? [longText] : [])].join('|');
+  return ['DF', tdIdx, TDFX_EFFECTS.indexOf(e), ref, ...out, ...(longText !== null ? [lineText(longText)] : [])].join('|');
 }
 
 // ---------- Preview ----------

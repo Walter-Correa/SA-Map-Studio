@@ -6,6 +6,7 @@ import { Project, newModId } from '../editor/project.js';
 import { sampMissing } from '../editor/importers.js';
 import { app, $, esc, plural, store, toast, showConfirm, fileJson } from './common.js';
 import { AppLogger } from './logger.js';
+import { importExtras } from './dialogs.js';
 import { adoptModels, readModels, syncModels, moveModels } from './customModels.js';
 
 let currentName = null;
@@ -13,7 +14,7 @@ let unsub = null;
 const saveTimers = new Map();   // the projects with a save waiting (each one leaves the list when it is saved)
 
 // Under the name of the project: "Salvo"; "Salvando", from the edit until the file is written (about a second after the last
-// edit); "Não salvo", only while a window that saves when it closes has changes; "Erro ao salvar" (tip: the reason)
+// edit); "Não salvo", only while the file was changed outside the editor and waits for an answer; "Erro ao salvar" (tip: the reason)
 function setSaveState(text, cls = '', tip = text) {
   const el = $('#saveState');
   if (!el) return;
@@ -42,18 +43,13 @@ export function saveProject(project, options = {}) {
   return chain;
 }
 
-// Edit windows (TextDraws, MapIcons, GangZones) work directly on the project:
-// on closing (X, Done or Esc), saves right away if anything changed since the window opened
+// Edit windows (TextDraws, MapIcons, GangZones) work directly on the project: while open, their changes are saved like any other
+// (see lookForChanges); on closing (X, Done or Esc), what is not saved yet is saved right away, and the rest of the editor hears of
+// the change if the window changed its items
 export function autosaveOnClose(dialogEl, kind) {
   if (!dialogEl) return;
   let before = null;
   const snap = () => JSON.stringify(app.project?.[kind] || []);
-  // While the window is open, an edit marks the project as not saved (closing the browser then saves it first)
-  // (checked after the window's own handlers ran: in the capture phase a change, like a picked <select> option, is not applied yet)
-  const markDirty = () => setTimeout(() => {
-    if (dialogEl.open && before !== null && app.project && !isDirty() && snap() !== before) setSaveState('Não salvo', 'dirty');
-  });
-  for (const ev of ['input', 'change', 'pointerup', 'keyup']) dialogEl.addEventListener(ev, markDirty, true);
   // The "open" attribute changes with any way of opening or closing the <dialog>
   new MutationObserver(() => {
     if (dialogEl.open) {
@@ -62,12 +58,33 @@ export function autosaveOnClose(dialogEl, kind) {
     }
     const changed = before !== null && app.project && snap() !== before;
     before = null;
+    if (!app.project || !app.initialProjectLoaded) return;
+    if (changed || saveTimers.has(app.project) || (app.project.fileRev && isChanged(app.project))) saveProject(app.project);
     if (!changed) return;
     app.project.modified = true;
-    saveProject(app.project);
     app.emit('project-change', { type: 'edit', kind });
   }).observe(dialogEl, { attributes: true, attributeFilter: ['open'] });
 }
+
+// Windows and fields that change the project without telling it (no undo step of the map) would leave the change waiting: a moment
+// after each click, choice or key typed in a field (not on the 3D view: what is done there tells; nor the keys that fly the camera),
+// a changed project with no save on the way gets one. (Compared after the handlers ran: in the capture phase a picked <select>
+// option is not applied yet)
+let lookTimer = 0;
+function lookForChanges(e) {
+  if (e.target === app.vp?.renderer?.domElement) return;
+  if (e.type === 'keyup' && !e.target?.closest?.('input, textarea, select, [contenteditable], dialog[open]')) return;
+  clearTimeout(lookTimer);
+  lookTimer = setTimeout(() => {
+    // (only the project the editor opened and knows the file of: while it starts, the project there is a stand-in that must never be
+    // saved, or it takes the place of the file of the one that opens)
+    const p = app.project;
+    if (!app.initialProjectLoaded || !p || p.placeholder || p.held || !p.fileRev || saveTimers.has(p)) return;
+    if (saves % 2) { lookForChanges(e); return; }         // a save is on the way: looks again after it
+    if (isChanged(p)) scheduleSave(p);
+  }, 1000);
+}
+for (const ev of ['input', 'change', 'click', 'pointerup', 'keyup']) document.addEventListener(ev, lookForChanges, true);
 
 const openOnes = () => [app.project, ...(app.editor?.extraProjects ? [...app.editor.extraProjects.values()].map(e => e.project) : [])];
 // Before the page is loaded again (another mode or GTA folder): false while a question about a file is open, so nothing is lost
@@ -106,7 +123,7 @@ const isChanged = (p) => textOf(p) !== p.savedText;
 async function doSave(project, { force = false, closing = false, ask = false } = {}) {
   if (!project || project.placeholder) return;            // the empty map left by deleting the open project is saved only if the Projects window closes on it
   if (project.held && !force) {
-    if (!isChanged(project)) return true;                             // nothing of the editor is waiting: the file stays as it is
+    if (!isChanged(project)) { if (app.project === project) setSaveState('Salvo'); return true; }   // nothing of the editor is waiting: the file stays as it is
     if (!closing) { hold(project, project.held, ask); return false; }
     force = true;
   }
@@ -134,7 +151,8 @@ async function doSave(project, { force = false, closing = false, ask = false } =
     project.savedText = text;
     delete project.held;
     syncModels(project);
-    if (app.project === project) { currentName = project.name; store.set(lastKey(), project.name); setSaveState('Salvo'); }
+    // (a change made while the file was written has its save on the way)
+    if (app.project === project) { currentName = project.name; store.set(lastKey(), project.name); setSaveState(saveTimers.has(project) ? 'Salvando' : 'Salvo', saveTimers.has(project) ? 'dirty' : ''); }
     setBackup(project.name, null);
     return true;
   } catch (err) {
@@ -227,13 +245,44 @@ async function closeDeleted(project) {
   openProjectsDialog();
 }
 
-// The name in the bar. The title shows it whole when the card is too narrow (the field is translate="no", so a name
-// that is also an interface text, like "Meu mapa", is not translated there)
+// The name in the bar (the field is translate="no", so a name that is also an interface text, like "Meu mapa", is not
+// translated there)
 function showName(name) {
   const el = $('#projectName');
   if (!el) return;
   el.value = name;
   el.title = name;
+  fitName();
+}
+
+// The card grows with the name, so the name is never cut; a name too long for the bar is shown in two smaller lines
+// over the field (while it is edited, the field itself shows it)
+const NAME_MAX_W = 220;
+let nameCap = NAME_MAX_W;
+const nameCtx = document.createElement('canvas').getContext('2d');
+function fitName() {
+  const el = $('#projectName'), card = el?.closest('.project-id'), view = $('#projectNameView');
+  if (!card) return;
+  const cs = getComputedStyle(el);
+  nameCtx.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+  const w = Math.ceil(nameCtx.measureText(el.value).width + parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight)) + 2;
+  const long = w > nameCap;
+  card.style.setProperty('--name-w', Math.min(w, nameCap) + 'px');
+  card.classList.toggle('long-name', long);
+  if (!view) return;
+  view.textContent = long ? el.value : '';
+  // up to three lines fit the bar; a longer name gets smaller letters
+  view.style.fontSize = view.style.lineHeight = '';
+  if (long && view.scrollHeight > 33) { view.style.fontSize = '9px'; view.style.lineHeight = '9.5px'; }
+}
+
+// The top bar of the smallest windows asks for a narrower card (fitTopbar in topbar.js): the name then shows in two lines
+// sooner. No width: the usual limit again.
+export function capProjectName(px) {
+  const cap = px ? Math.max(80, Math.min(NAME_MAX_W, Math.floor(px))) : NAME_MAX_W;
+  if (cap === nameCap) return;
+  nameCap = cap;
+  fitName();
 }
 
 // The file has another name: so does the project
@@ -253,6 +302,8 @@ async function followFile(project, name) {
 function watchFiles() {
   const missing = new WeakMap();                           // a program may delete a file and write it again when it saves: gone is gone at the second look
   const look = async () => {
+    // while a save is on the way the file may already be the new one and the editor not know its version yet: looks next time
+    if (saves % 2) return;
     const list = openOnes().filter(p => p?.fileRev && !p.placeholder), before = saves;
     const sent = list.map(p => [p.mode === 'sp' ? 'sp' : 'mp', p.name, p.fileRev]);
     if (!list.length) return;
@@ -264,7 +315,7 @@ function watchFiles() {
       if (f.state !== 'gone') missing.delete(p);
       if (f.state === 'writing') continue;
       if (f.state === 'moved') { delete p.held; await followFile(p, f.name); }
-      else if (f.state === 'same') { if (p.held) { delete p.held; if (isChanged(p)) scheduleSave(p); } }
+      else if (f.state === 'same') { if (p.held) { delete p.held; if (isChanged(p)) scheduleSave(p); else if (p === app.project) setSaveState('Salvo'); } }
       else if (f.state === 'changed' || missing.get(p)) hold(p, f);
       else missing.set(p, true);
     }
@@ -609,8 +660,8 @@ async function openProjectsDialog() {
         try {
           const other = await fetchProject(p.name);
           // the models of its own come along (the project read here is only for this, so its items can change)
-          adoptModels(other.usedModels(), ['objects', 'pickups', 'textDraws'].flatMap(k => other[k] || []));
-          const uids = app.project.mergeProject(other);
+          adoptModels(other.usedModels(), ['objects', 'pickups', 'textDraws'].flatMap(k => other[k] || []), other);
+          const uids = app.project.mergeProject(other, (p) => importExtras(p, other));
           toast(`${plural(uids.length, 'item mesclado', 'itens mesclados')} de "${p.name}" para "${app.project.name}"!`, 'ok', 5000);
           dlg.close();
         } catch (err) {
@@ -677,6 +728,7 @@ export function setupProjects() {
   onLanguageChange(label);
   nameInput.addEventListener('keydown', e => { if (e.key === 'Enter') nameInput.blur(); if (e.key === 'Escape') { nameInput.value = app.project.name; nameInput.blur(); } });
   nameInput.addEventListener('change', () => renameProject(nameInput.value));
+  document.fonts?.ready?.then(fitName);   // (measured with the bar's own font)
   $('#btnProjects').onclick = openProjectsDialog;
   // closing the window on the empty map that replaced a deleted project keeps that map
   $('#dlgProjects').addEventListener('close', () => {

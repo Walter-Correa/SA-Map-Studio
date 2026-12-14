@@ -3,13 +3,17 @@
 // Compatible with what Map Construction, Texture Studio and similar editors export.
 import { normalizeMaterial, materialCall, parseColor, toInt, decodePawnString, encodePawnString } from './materials.js';
 import { VEHICLE_COMPONENTS } from '../world/vehicleMods.js';
-import { mpFileName, addSimpleModelLine, mpModelsInUse, mpModelId, mapIconSlots, mapIconOverflow, textDrawNative, progressBarPawn, progressBarVar, textDrawVar, PB_DIRECTIONS, PB_LIMITS, PB_STYLE_NAMES, clampPbStyle, clampPbSegments, clampPbSegmentScale, clampPbAutoFillMax, fitPbBorder, clampPbBlinkInterval, clampPbBlinkDuration, textDrawPawn, PB_INCLUDE, PB_LABEL_ORIENTS } from './project.js';
+import { mpFileName, addSimpleModelLine, mpModelsInUse, mpModelId, mapIconSlots, mapIconOverflow, progressBarPawn, progressBarVar, textDrawVar, PB_DIRECTIONS, PB_LIMITS, PB_STYLE_NAMES, clampPbStyle, clampPbSegments, clampPbSegmentScale, clampPbAutoFillMax, clampPbBlinkInterval, clampPbBlinkDuration, textDrawPawn, PB_INCLUDE, PB_LABEL_ORIENTS } from './project.js';
 import { TDFX_FUNCTIONS, TDFX_INCLUDE, tdfxActive, tdfxFromCall } from './tdfx.js';
 import { gatePawn, gateVar, importGates } from './gates.js';
+import { doorPart, doorPrefix, callbackUsage, incHooks, hookPrefix, INCLUDES, importDoors, doorSpans } from './gameScripts.js';
 import { npcPawn, npcIdent, projectNpcs, importNpcs } from './ompNpc.js';
-import { filterscriptPawn, tdParts, boolArgs, ompArgs } from './filterscript.js';
+import { filterscriptPawn, tdParts, idKeeper, boolArgs, ompArgs } from './filterscript.js';
 
-import { t as tr, uiLocale } from '../ui/i18n.js';
+import { t } from '../ui/i18n.js';
+import { tr, inPawnLanguage, pawnDate } from './pawnText.js';
+import { evalPawn, expandPawn, pawnConstants } from './pawnEval.js';
+import { trainAngle } from './trains.js';
 const VEHICLE_MIN = 400, VEHICLE_MAX = 611;
 export const isVehicleModel = (id) => id >= VEHICLE_MIN && id <= VEHICLE_MAX;
 
@@ -101,6 +105,11 @@ const OMP_VALUES = Object.fromEntries([
   ...['LOCAL', 'GLOBAL', 'LOCAL_CHECKPOINT', 'GLOBAL_CHECKPOINT'].map((n, i) => [`MAPICON_${n}`, i]),
   ...['GROUND_NORMAL', 'GROUND_FINISH', 'GROUND_EMPTY', 'AIR_NORMAL', 'AIR_FINISH', 'AIR_ROTATING', 'AIR_STROBING', 'AIR_SWINGING', 'AIR_BOBBING'].map((n, i) => [`CP_TYPE_${n}`, i]),
 ]);
+// The #define and const values of the file being read (pawnEval.js), so a number can also be a name or a sum
+let exprLook = null;
+const lookName = (name) => (exprLook && exprLook(name)) || (OMP_VALUES[name] !== undefined ? { v: OMP_VALUES[name], f: false } : undefined);
+// A plain number, a #define/const name or a sum of them (MapObjects[i][0] is not one)
+const isNumber = (v) => Number.isFinite(Number(String(v ?? '').trim())) || evalPawn(v, lookName) !== null;
 const num = (v, def = 0) => {
   if (v === undefined) return def;
   // open.mp takes true/false in the bool arguments (the export writes them so)
@@ -109,6 +118,12 @@ const num = (v, def = 0) => {
   // Without the tag (Float:1.0, and TEXT_DRAW_FONT:1 and the others of open.mp), or by the open.mp name
   const s = String(v).trim().replace(/^\(?\s*[A-Za-z_@][\w@]*:\s*/, '');
   if (OMP_VALUES[s] !== undefined) return OMP_VALUES[s];
+  if (/^[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i.test(s)) return parseFloat(s);
+  // An expression: 1500.0 + 2.5, BASE_X + 3.0, floatsin(30.0, degrees) * 10.0, 0xFF
+  const e = evalPawn(v, lookName);
+  if (e !== null) return e;
+  // (a name the file does not give a value to has no number: the digits next to it would be a wrong one)
+  if (/(?<![\w.])[A-Za-z_@]/.test(s)) return def;
   const n = parseFloat(s.replace(/[^\d.eE+\-]/g, ''));
   return Number.isFinite(n) ? n : def;
 };
@@ -169,7 +184,13 @@ const DECL_BEFORE_RE = /\b(?:stock|public|static|forward|native|hook|function)\s
 
 const varKey = (s) => String(s || '').replace(/\s+/g, '');
 // Color written as a number (0xRRGGBBAA or decimal); anything else is 0 (default color)
-const colorArgOrZero = (v) => (v !== undefined && /^-?(0x[0-9a-f]+|\d+)$/i.test(String(v).trim()) ? (parseColor(v) >>> 0) : 0);
+const colorArg = (v) => { const e = /^\s*-?(0x[0-9a-f]+|\d+)\s*$/i.test(String(v ?? '')) ? null : evalPawn(v, lookName); return e !== null && Number.isInteger(e) ? e >>> 0 : parseColor(v); };
+const colorArgOrZero = (v) => {
+  if (v === undefined) return 0;
+  if (/^-?(0x[0-9a-f]+|\d+)$/i.test(String(v).trim())) return parseColor(v) >>> 0;
+  const e = evalPawn(v, lookName); // #define COLOR_RED 0xFF0000FF
+  return e !== null && Number.isInteger(e) ? e >>> 0 : 0;
+};
 
 // Named Pawn arguments (.worldid = 0) become a separate map
 function splitNamed(args) {
@@ -181,22 +202,29 @@ function splitNamed(args) {
   return { pos, named };
 }
 
+// The titles of the sections of the exported code (in the language of the Pawn: see SECTION_KEYS)
+const SECTION_KEYS = ['Objetos', 'Veículos', 'Actors', 'Textos 3D', 'Pickups', 'GangZones', 'Checkpoints', 'MapIcons', 'TextDraws', 'Câmeras',
+  'Objetos removidos (em OnPlayerConnect)', 'Extras dos objetos (texturas, movimento e anexo)', 'Coordenadas dos objetos: modelo, X, Y, Z, RX, RY, RZ',
+  'NPCs do open.mp:', 'Entradas e saídas:'];
 export function isStudioSectionComment(str) {
   if (!str) return false;
-  const t = String(str).trim();
+  const s = String(str).trim();
   // The note of the relative export: "... (x, y, z)"
-  if (/^\/\/ .*\(-?[\d.]+, -?[\d.]+, -?[\d.]+\)$/.test(t)) return true;
-  return /^\/\/\s*(textos?\s*3d|3d\s*text(s|label)?|pickups?|gang\s*zones?|checkpoints?|map\s*icons?|text\s*draws?|actors?|objetos?|objects?|ve[íi]culos|vehicles?|sons\s*\(playerplaysound\)|sons?|extras dos objetos.*|object extras.*|object coordinates array.*|coloque em onplayerconnect.*|removed objects.*|c[âa]meras):?$/i.test(t);
+  if (/^\/\/ .*\(-?[\d.]+, -?[\d.]+, -?[\d.]+\)$/.test(s)) return true;
+  const title = s.replace(/^\/\/\s*/, '').replace(/:$/, '').trim().toLowerCase();
+  if (SECTION_KEYS.some(k => [k, t(k)].some(v => v.replace(/:$/, '').toLowerCase() === title))) return true;
+  return /^\/\/\s*(textos?\s*3d|3d\s*text(s|label)?|pickups?|gang\s*zones?|checkpoints?|map\s*icons?|text\s*draws?|actors?|objetos?|objects?|ve[íi]culos|vehicles?|sons\s*\(playerplaysound\)|sons?|extras dos objetos.*|object extras.*|object coordinates array.*|coloque em onplayerconnect.*|removed objects.*|c[âa]meras):?$/i.test(s);
 }
 
 function extractPreceding(between) {
   const lines = between.split('\n');
   const commentLines = [];
   let blankLines = 0;
-  for (const rawLine of lines) {
+  for (const [i, rawLine] of lines.entries()) {
     const t = rawLine.trim();
     if (!t) {
-      blankLines++;
+      // The last piece is the start of the item's own line (its indentation), not an empty line
+      if (i < lines.length - 1) blankLines++;
     } else if (t.startsWith('//') || t.startsWith('/*') || t.startsWith('*') || t.endsWith('*/')) {
       if (!isStudioSectionComment(t)) {
         commentLines.push(t);
@@ -213,11 +241,17 @@ export function cleanPwnHeader(headerText) {
   if (!headerText) return '';
   const rawLines = String(headerText).split('\n');
   const kept = [];
-  let inStudioBanner = false;
+  let inStudioBanner = false, continued = false;
 
   for (let i = 0; i < rawLines.length; i++) {
     const l = rawLines[i];
     const t = l.trim();
+
+    // What the import already turned into numbers: #define and const values, the variables and loops of pasted code (the
+    // exported map writes plain numbers, so in its header they would be dead code, or code outside a function)
+    if (continued) { continued = /\\[ \t\r]*$/.test(l); continue; }
+    if (/^#\s*(define|undef)\b/.test(t)) { continued = /\\[ \t\r]*$/.test(l); continue; }
+    if (/^(const|new|static)\s+(?!stock\b|public\b|forward\b|native\b)[^;{]*;\s*(\/\/.*)?$/.test(t) || /^(for|while|if|else|do)\b/.test(t)) continue;
 
     // Start / end of editor comment bands (// ================= or // -----------------)
     if (t.startsWith('// =====') || t.startsWith('// -----')) {
@@ -252,6 +286,12 @@ export function cleanPwnHeader(headerText) {
 
   while (kept.length && !kept[0].trim()) kept.shift();
   while (kept.length && !kept[kept.length - 1].trim()) kept.pop();
+  // The head of the function the items were in (public OnGameModeInit()): its body is not in the header, so alone it breaks the code
+  const last = kept.length ? kept[kept.length - 1].trim() : '';
+  if (/^(?:(?:public|stock|static)\s+)+(?:[A-Za-z_@][\w@]*\s*:\s*)?[A-Za-z_@][\w@]*\s*\([^;{}]*\)$/.test(last) || /^main\s*\(\s*\)$/.test(last)) {
+    kept.pop();
+    while (kept.length && !kept[kept.length - 1].trim()) kept.pop();
+  }
   return kept.join('\n');
 }
 
@@ -341,7 +381,25 @@ function splitHeaderAndFirstItem(between, isFilterscript = false) {
 }
 
 // Reads the text and returns {objects, vehicles, actors, removed, labels, pickups, gangZones, checkpoints, mapIcons, textDraws, cameras, spawn, preservedHeader, rawPawn}
-export function parsePwn(source) {
+// opts.positions: each item gets _at, the index of its statement in the text (the loops are not written out then).
+// The #define/const values, the sums and the simple for loops are worked out first (pawnEval.js); exprNotes tells about the loops
+export function parsePwn(source, opts = {}) {
+  const prev = exprLook;
+  try {
+    const ex = opts.positions ? { text: source, look: pawnConstants(maskComments(source)), loops: 0, stuck: 0 } : expandPawn(source, maskComments);
+    exprLook = ex.look;
+    const out = parsePwnCore(ex.text, opts);
+    out.rawPawn = source;
+    out.exprNotes = [];
+    if (ex.loops) out.exprNotes.push(tr('Laços for repetidos para criar os itens: {0}.', ex.loops));
+    if (ex.stuck) out.exprNotes.push(tr('Laços for que criam itens e não puderam ser repetidos (o limite ou o passo não é um número conhecido): {0}. Os itens deles vieram uma vez só.', ex.stuck));
+    return out;
+  } finally {
+    exprLook = prev;
+  }
+}
+
+function parsePwnCore(source, opts = {}) {
   const masked = maskComments(source);
   const objects = [], vehicles = [], actors = [], removed = [];
   const labels = [], pickups = [], gangZones = [], textDraws = [];
@@ -356,13 +414,14 @@ export function parsePwn(source) {
   for (const m of masked.matchAll(/\[\s*\]\s*\[\s*7\s*\]\s*=\s*\{([\s\S]*?)\}\s*;/g)) {
     for (const row of m[1].matchAll(/\{([^{}]*)\}/g)) {
       const c = row[1].split(',').map(v => v.trim());
-      if (c.length < 7 || !Number.isFinite(Number(c[0]))) continue;
+      if (c.length < 7 || !isNumber(c[0])) continue;
       objects.push({
         model: int(c[0]), x: num(c[1]), y: num(c[2]), z: num(c[3]), rx: num(c[4]), ry: num(c[5]), rz: num(c[6]),
         world: -1, interior: -1, streamDist: 0, drawDist: 0, materials: [],
         comment: '', preComment: '', blankLinesBefore: 0,
         raw: { x: c[1], y: c[2], z: c[3], rx: c[4], ry: c[5], rz: c[6] },
       });
+      if (opts.positions) objects[objects.length - 1]._at = m.index + m[0].indexOf(m[1]) + row.index;
     }
   }
   let lastTopStmtEnd = 0;
@@ -389,7 +448,8 @@ export function parsePwn(source) {
   ]);
 
   // Pre-parse of batch camera movement callbacks with switch(step) and cases
-  const ignoredSpans = [];
+  // The code of the door systems makes their markers, texts and dark screen: they come back as the doors (importDoors)
+  const ignoredSpans = doorSpans(masked);
   const cbRegex = /(?:forward\s+([A-Za-z0-9_]+)\s*\([^)]*\)\s*;\s*)?public\s+([A-Za-z0-9_]+)\s*\(([^)]*)\)\s*(?:\/\/\s*([^\r\n]*))?\s*\{([\s\S]*?)\n\}/g;
   let cbm;
   while ((cbm = cbRegex.exec(source))) {
@@ -496,8 +556,14 @@ export function parsePwn(source) {
 
   const re = new RegExp(FN_RE.source, 'g');
   let m;
+  // With opts.positions each item keeps where its statement starts (_at): the export window links its lines to the items
+  const tagLists = [objects, vehicles, actors, removed, labels, pickups, gangZones, checkpoints, mapIcons];
+  const tagged = tagLists.map(l => l.length);
+  let prevStart = 0;
+  const tagNew = (at) => tagLists.forEach((l, k) => { for (let j = tagged[k]; j < l.length; j++) if (l[j]._at === undefined) l[j]._at = at; tagged[k] = l.length; });
   while ((m = re.exec(masked))) {
     const stmtStart = m.index;
+    if (opts.positions) { tagNew(prevStart); prevStart = stmtStart; }
     if (ignoredSpans.some(([s, e]) => stmtStart >= s && stmtStart < e)) continue;
     let i = re.lastIndex, depth = 1, str = false;
     for (; i < masked.length && depth > 0; i++) {
@@ -582,7 +648,7 @@ export function parsePwn(source) {
       const o = fn === 'CreatePlayerObject' ? 1 : 0;
       if (a.length < 7 + o) continue;
       // A model that is not a number (e.g. the array loop, MapObjects[i][0]) is not a map object
-      if (!Number.isFinite(Number(String(a[o]).trim()))) continue;
+      if (!isNumber(a[o])) continue;
       const raw = {
         x: a[o + 1], y: a[o + 2], z: a[o + 3],
         rx: a[o + 4], ry: a[o + 5], rz: a[o + 6],
@@ -760,11 +826,12 @@ export function parsePwn(source) {
       const target = (a[0] ? vars.get(varKey(a[0])) : null) || lastActor;
       if (target && a.length >= 4) { target.x = num(a[1]); target.y = num(a[2]); target.z = num(a[3]); }
     } else if (fn === 'SetObjectMaterial' || fn === 'SetDynamicObjectMaterial' || fn === 'SetPlayerObjectMaterial') {
+      if (fn === 'SetPlayerObjectMaterial' && /^\s*"/.test(a[4] ?? '')) a.shift();        // (playerid, objectid, index, ...)
       const target = (a[0] ? vars.get(varKey(a[0])) : null) || last;
       if (target && a.length >= 5) {
         const mat = normalizeMaterial({
           index: int(a[1]), model: int(a[2]), txd: unquote(a[3]), texture: unquote(a[4]),
-          color: a[5] !== undefined ? parseColor(a[5]) : 0,
+          color: a[5] !== undefined ? colorArg(a[5]) : 0,
         });
         if (mat) {
           if (inlineComment) mat.comment = inlineComment;
@@ -772,6 +839,7 @@ export function parsePwn(source) {
         }
       }
     } else if (fn === 'SetObjectMaterialText' || fn === 'SetDynamicObjectMaterialText' || fn === 'SetPlayerObjectMaterialText') {
+      if (fn === 'SetPlayerObjectMaterialText' && !/^\s*"/.test(a[1] ?? '') && /^\s*"/.test(a[2] ?? '') && a.length > 3) a.shift();   // (playerid, objectid, text, ...)
       const target = (a[0] ? vars.get(varKey(a[0])) : null) || last;
       if (target && a.length >= 3) {
         let textArg, indexArg;
@@ -786,8 +854,8 @@ export function parsePwn(source) {
           font: a[4] ? unquote(a[4]) : 'Arial',
           fontSize: a[5] !== undefined ? toInt(a[5], 24) : 24,
           bold: a[6] !== undefined ? (toInt(a[6], 1) ? 1 : 0) : 1,
-          fontColor: a[7] !== undefined ? parseColor(a[7]) : 0xFFFFFFFF,
-          backColor: a[8] !== undefined ? parseColor(a[8]) : 0,
+          fontColor: a[7] !== undefined ? colorArg(a[7]) : 0xFFFFFFFF,
+          backColor: a[8] !== undefined ? colorArg(a[8]) : 0,
           align: a[9] !== undefined ? toInt(a[9], 0) : 0,
         });
         if (mat) {
@@ -848,7 +916,7 @@ export function parsePwn(source) {
     } else if (fn === 'Create3DTextLabel' || fn === 'CreateDynamic3DTextLabel') {
       if (a.length >= 6) {
         const text = decodePawnString(a[0]);
-        const color = parseColor(a[1]);
+        const color = colorArg(a[1]);
         const x = num(a[2]), y = num(a[3]), z = num(a[4]);
         const drawDist = num(a[5], 50);
         const world = fn === 'CreateDynamic3DTextLabel' ? int(a[9], -1) : int(a[6], 0);
@@ -889,10 +957,10 @@ export function parsePwn(source) {
       }
     } else if (fn === 'GangZoneShowForPlayer' || fn === 'GangZoneShowForAll') {
       const zoneArg = fn === 'GangZoneShowForPlayer' ? a[1] : a[0];
-      const colorArg = fn === 'GangZoneShowForPlayer' ? a[2] : a[1];
+      const shownIn = fn === 'GangZoneShowForPlayer' ? a[2] : a[1];
       const target = (zoneArg ? vars.get(varKey(zoneArg)) : null) || gangZones[gangZones.length - 1];
-      if (target && colorArg !== undefined) {
-        target.color = parseColor(colorArg);
+      if (target && shownIn !== undefined) {
+        target.color = colorArg(shownIn);
       }
     } else if (fn === 'SetPlayerCheckpoint' || fn === 'CreateDynamicCP') {
       const o = fn === 'SetPlayerCheckpoint' ? 1 : 0;
@@ -930,7 +998,7 @@ export function parsePwn(source) {
           iconid: int(a[1], mapIcons.length),
           x: num(a[2]), y: num(a[3]), z: num(a[4]),
           type: Math.max(0, Math.min(63, int(a[5], 0))),
-          color: a[6] !== undefined ? parseColor(a[6]) : 0xFF0000FF,
+          color: a[6] !== undefined ? colorArg(a[6]) : 0xFF0000FF,
           style: a[7] !== undefined ? Math.max(0, Math.min(3, int(a[7], 0))) : 0,
           comment: inlineComment, preComment, blankLinesBefore,
         };
@@ -941,8 +1009,9 @@ export function parsePwn(source) {
           iconid: mapIcons.length,
           x: num(a[0]), y: num(a[1]), z: num(a[2]),
           type: Math.max(0, Math.min(63, int(a[3], 0))),
-          color: a[4] !== undefined ? parseColor(a[4]) : 0xFF0000FF,
+          color: a[4] !== undefined ? colorArg(a[4]) : 0xFF0000FF,
           style: a[9] !== undefined ? Math.max(0, Math.min(3, int(a[9], 0))) : 0,
+          ...(num(a[8], 0) > 0 ? { streamDist: num(a[8]) } : {}),
           comment: inlineComment, preComment, blankLinesBefore,
         };
         mapIcons.push(mi);
@@ -1000,7 +1069,7 @@ export function parsePwn(source) {
           name: String(inlineComment || '').replace(/^\/\/\s*/, '').trim() || (/^(progress_?\d+|Map_\w+_PB\d+)$/i.test(nameFromVar(variable)) ? '' : nameFromVar(variable)),
           x: num(a[1]), y: num(a[2]),
           pbWidth: num(arg(3, 'width'), 60), pbHeight: num(arg(4, 'height'), 8),
-          color: colArg !== undefined && /^-?(0x[0-9a-f]+|\d+)$/i.test(String(colArg).trim()) ? parseColor(colArg) : 0xE74C3CFF,
+          color: colorArgOrZero(colArg) || 0xE74C3CFF,
           pbMax: num(arg(6, 'max'), 100) || 100, pbValue: 0,
           pbDir: dirIdx >= 0 ? dirIdx : Math.max(0, Math.min(3, int(dirArg, 0))),
           pbBorder: /PB_BORDER_NONE/i.test(String(arg(iBorder, 'border') ?? '')) ? 0 : num(arg(iBorder, 'border'), PB_LIMITS.borderDefault),
@@ -1101,13 +1170,13 @@ export function parsePwn(source) {
       if (target && a[1] !== undefined) target.font = int(a[1], 1);
     } else if (fn === 'TextDrawColor') {
       const target = vars.get(varKey(a[0])) || textDraws[textDraws.length - 1];
-      if (target && a[1] !== undefined) target.color = parseColor(a[1]);
+      if (target && a[1] !== undefined) target.color = colorArg(a[1]);
     } else if (fn === 'TextDrawBoxColor') {
       const target = vars.get(varKey(a[0])) || textDraws[textDraws.length - 1];
-      if (target && a[1] !== undefined) target.boxColor = parseColor(a[1]);
+      if (target && a[1] !== undefined) target.boxColor = colorArg(a[1]);
     } else if (fn === 'TextDrawBackgroundColor') {
       const target = vars.get(varKey(a[0])) || textDraws[textDraws.length - 1];
-      if (target && a[1] !== undefined) target.backgroundColor = parseColor(a[1]);
+      if (target && a[1] !== undefined) target.backgroundColor = colorArg(a[1]);
     } else if (fn === 'TextDrawLetterSize') {
       const target = vars.get(varKey(a[0])) || textDraws[textDraws.length - 1];
       if (target && a.length >= 3) { target.letterSizeX = num(a[1], 0.48); target.letterSizeY = num(a[2], 1.12); }
@@ -1151,6 +1220,7 @@ export function parsePwn(source) {
       if (a.length >= 1) interior = int(a[0]);
     }
   }
+  if (opts.positions) tagNew(prevStart);
   importGates(masked, vars);
   // open.mp NPCs (exported by the editor or written by hand): they come as actors with the NPC settings
   for (const t of importNpcs(masked, vehicles, vars)) actors.push({ ...t, comment: t.npc.name, preComment: '', blankLinesBefore: 0 });
@@ -1158,7 +1228,7 @@ export function parsePwn(source) {
     const o = vars.get(ref);
     if (o && o.type !== 'progress') { if (!o.uid) o.uid = 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7); fx.bottomBarTD = o.uid; }
   }
-  return { objects, vehicles, actors, removed, labels, pickups, gangZones, checkpoints, mapIcons, textDraws, cameras: { shots, paths }, spawn, preservedHeader, rawPawn: source };
+  return { objects, vehicles, actors, removed, labels, pickups, gangZones, checkpoints, mapIcons, textDraws, cameras: { shots, paths }, spawn, preservedHeader, rawPawn: source, doors: importDoors(source) };
 }
 
 // =====================================================================  exportar Pawn
@@ -1174,7 +1244,8 @@ export function formatCoord(val, rawStr) {
   if (rawStr !== undefined && rawStr !== null) {
     const s = String(rawStr).trim().replace(/^Float:/i, '');
     const parsed = parseFloat(s);
-    if (!isNaN(parsed) && Math.abs(parsed - num) < 1e-6) {
+    // Only a plain number is kept as written (an imported sum like "10.5 + 0.0" is written as its value)
+    if (/^[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i.test(s) && Math.abs(parsed - num) < 1e-6) {
       return s;
     }
   }
@@ -1202,9 +1273,19 @@ export function sanitizeIdent(name) {
   return (/^\d/.test(base) ? 'M' + base : base) || 'Mapa';
 }
 
+// The map in the names of its Pawn functions, which have up to 31 letters: a longer name is cut and takes a short code of the whole
+// name, so two maps that start the same still get different names
+export function mapIdent(name) {
+  const id = sanitizeIdent(name);
+  if (id.length <= 17) return id;
+  let h = 0;
+  for (const ch of id) h = (h * 31 + ch.codePointAt(0)) >>> 0;
+  return id.slice(0, 13).replace(/_+$/, '') + '_' + (h % 46656).toString(36).padStart(3, '0');
+}
+
 export const EXPORT_DEFAULTS = {
   objectFn: 'CreateDynamicObject', // or 'CreateObject'
-  layout: 'module',                // 'module' (ready-made functions) or 'lines' (just the lines)
+  layout: 'module',                // 'module' (ready-made functions), 'lines' (just the lines), 'filterscript' or 'include'
   includeRemoved: true,
   includeVehicles: true,
   includeActors: true,
@@ -1261,12 +1342,22 @@ function materialLines(o, opt, varName) {
   });
 }
 
+// Trains (see editor/trains.js): CreateVehicle makes none (open.mp gives back INVALID_VEHICLE_ID for 537, 538 and 449), AddStaticVehicleEx
+// makes the engine and its 3 carriages (4 vehicle ids in a row). A carriage alone is never made by the server (only with its engine).
+const TRAIN_ENGINES = new Set([449, 537, 538]), CARRIAGES = new Set([569, 570, 590]);
+export const carriageAlone = (v) => CARRIAGES.has(v.model);
+export const carriageNote = (v) => `// ${tr('Vagão {0} sozinho: o servidor só cria vagões junto com o trem (537 ou 538)', v.model)}`;
+
 export function vehicleLine(v, opt, center) {
+  if (carriageAlone(v)) return carriageNote(v);
   const isRel = Boolean(opt.relative && (center.x || center.y || center.z));
   const x = v.x - center.x, y = v.y - center.y, z = v.z - center.z;
   const raw = v.raw || {};
-  const respawn = v.respawn > 0 ? v.respawn : (opt.vehicleFn === 'CreateVehicle' ? -1 : 300);
-  return `${opt.vehicleFn}(${v.model}, ${formatCoord(x, isRel ? null : raw.x)}, ${formatCoord(y, isRel ? null : raw.y)}, ${formatCoord(z, isRel ? null : raw.z)}, ${formatCoord(v.rz, isRel ? null : raw.rz)}, ${v.color1 ?? -1}, ${v.color2 ?? -1}, ${respawn});`;
+  const fn = TRAIN_ENGINES.has(v.model) ? 'AddStaticVehicleEx' : opt.vehicleFn;
+  const respawn = v.respawn > 0 ? v.respawn : (fn === 'CreateVehicle' ? -1 : 300);
+  // a train: the client turns it by the angle (over 180: the way its rail goes), so the angle may come out plus or minus 360
+  const rz = trainAngle(v), rot = rz === v.rz ? formatCoord(v.rz, isRel ? null : raw.rz) : formatCoord(+rz.toFixed(4), null);
+  return `${fn}(${v.model}, ${formatCoord(x, isRel ? null : raw.x)}, ${formatCoord(y, isRel ? null : raw.y)}, ${formatCoord(z, isRel ? null : raw.z)}, ${rot}, ${v.color1 ?? -1}, ${v.color2 ?? -1}, ${respawn});`;
 }
 
 export function projectCenter(project) {
@@ -1292,9 +1383,16 @@ export function projectCenter(project) {
   return { x: (minX + maxX) / 2, y: (minY + maxY) / 2, z: (minZ + maxZ) / 2 };
 }
 
-// Multiplayer projects with their own models: the objects and textures take the AddSimpleModel id and the code gets the
-// AddSimpleModel lines (in OnFilterScriptInit, or in a Map_X_Models() function to call in OnGameModeInit)
+// The Pawn of a Multiplayer map. options: EXPORT_DEFAULTS, ansi (the file is saved in ANSI: a language that does not fit in it
+// writes the comments in English, see pawnText.js) and chatText
 export function exportPawn(project, options = {}) {
+  return inPawnLanguage(() => exportPawnModels(project, options), { ansi: !!options.ansi });
+}
+
+// Multiplayer projects with their own models: the objects and textures take the AddSimpleModel id and the code gets the
+// AddSimpleModel lines (in OnFilterScriptInit, at the start of Map_X_Load() in the include, or in a Map_X_Models() function to call
+// in OnGameModeInit)
+function exportPawnModels(project, options = {}) {
   const own = project.mode !== 'sp' ? new Map((project.customModels || []).filter(m => m.mpId).map(m => [m.id, m])) : new Map();
   if (!own.size) return exportPawnCore(project, options);
   const used = mpModelsInUse(project);
@@ -1322,7 +1420,12 @@ export function exportPawn(project, options = {}) {
     return code.slice(0, brace + 1) + '\n    ' + note + '\n' + list.map(l => '    ' + l).join('\n') + code.slice(brace + 1);
   }
   if ((options.layout || EXPORT_DEFAULTS.layout) === 'lines') return [note, ...list, ''].join('\n') + code;
-  const id = sanitizeIdent(project.name).slice(0, 17).replace(/_+$/, '');
+  const id = mapIdent(project.name);
+  const loadAt = options.layout === 'include' ? code.indexOf(`stock Map_${id}_Load()`) : -1;
+  if (loadAt >= 0) {
+    const brace = code.indexOf('{', loadAt);
+    return code.slice(0, brace + 1) + '\n    ' + note + '\n' + list.map(l => '    ' + l).join('\n') + code.slice(brace + 1);
+  }
   return code.replace(/\s*$/, '') + '\n\n' + note + '\n// ' + tr('Chame esta função no OnGameModeInit, antes de criar o mapa.') + '\nstock Map_' + id + '_Models()\n{\n' + list.map(l => '    ' + l).join('\n') + '\n}\n';
 }
 
@@ -1330,6 +1433,8 @@ function exportPawnCore(project, options = {}) {
   const opt = { ...EXPORT_DEFAULTS, ...options };
   // The filterscript keeps the ids of what it creates: real positions, one call per item, vehicles that can be destroyed
   if (opt.layout === 'filterscript') Object.assign(opt, { relative: false, exportArray: false, vehicleFn: 'CreateVehicle' });
+  // The include creates the map by itself: at the real positions
+  if (opt.layout === 'include') opt.relative = false;
   const d = opt.decimals;
   const dyn = opt.objectFn !== 'CreateObject';
   // open.mp project: the Pawn gets the open.mp tags and names (filterscript.js, ompArgs); a SA-MP one keeps the plain numbers
@@ -1340,8 +1445,8 @@ function exportPawnCore(project, options = {}) {
   const actors = (opt.includeActors ? project.actors : []) || [];
   const rems = opt.includeRemoved ? project.removed : [];
   const lines = [];
-  // The map in the Pawn names, so two maps fit in the same script (Pawn names: up to 31 letters)
-  const id = sanitizeIdent(project.name).slice(0, 17).replace(/_+$/, '');
+  // The map in the Pawn names, so two maps fit in the same script
+  const id = mapIdent(project.name);
 
   const vehUidSet = new Set(vehs.map(v => v.uid).filter(Boolean));
   const objUidSet = new Set(objs.map(o => o.uid).filter(Boolean));
@@ -1411,7 +1516,7 @@ function exportPawnCore(project, options = {}) {
     for (const p of n.points) for (const ac of p.acts) addNpcVeh(ac.veh);
   }
   const npcP = npcIdent(gateId);
-  const npcMod = npcPawn(npcActors, { id: gateId, fmt: (v) => f(v, d), center, vehIdx: npcVehIdx, vehModel: new Map(vehs.map(v => [v.uid, v.model])), objIdx: npcObjIdx, tr });
+  const npcMod = npcPawn(npcActors, { id: gateId, fmt: (v) => f(v, d), center, vehIdx: npcVehIdx, vehModel: new Map(vehs.map(v => [v.uid, v.model])), objIdx: npcObjIdx, tr, project });
   // Server objects: all of them without the Streamer; with it, the ones a NPC surfs on. An attachment only joins two objects of
   // the same kind (the test server does the same): the others stay loose, with a warning
   const isSrv = (o) => !dyn || npcObjIdx.has(o.uid);
@@ -1469,6 +1574,7 @@ function exportPawnCore(project, options = {}) {
     const v = vehs[idx];
     if (v.blankLinesBefore > 0 && idx > 0) vehLines.push('');
     preLines(v, vehLines);
+    if (carriageAlone(v)) { vehLines.push(carriageNote(v)); continue; }
     const attachedToVeh = vehTrees.get(v.uid);
     const hasMods = (v.paintjob !== undefined && v.paintjob >= 0) || (v.components && v.components.length > 0) || attachedToVeh.length > 0 || npcVehIdx.has(v.uid);
     const cmt = commentSuffix(v);
@@ -1566,7 +1672,13 @@ function exportPawnCore(project, options = {}) {
 
   // Checkpoints: SA-MP shows one of each kind at a time to a player; the streamer shows all of them (the nearest one)
   const checkpointLines = [], cpDynLines = [];
-  const checkpoints = project.checkpoints || [];
+  // the points of the races are in the races script (gameScripts.js), not here
+  const raceUids = new Set((project.races || []).map(r => r.uid));
+  const checkpoints = (project.checkpoints || []).filter(c => !raceUids.has(c.route));
+  // Multiplayer doors: their own system, created after the map
+  const near = (p) => (p && { ...p, x: p.x - center.x, y: p.y - center.y, z: p.z - center.z });
+  const doorsFrom = isRel ? { doors: (project.doors || []).map(x => ({ ...x, out: near(x.out), in: near(x.in) })) } : project;
+  const doorSys = project.mode === 'sp' ? null : doorPart(doorsFrom, doorPrefix(gateId), { dynamic: dyn });
   for (const cp of checkpoints) {
     preLines(cp, checkpointLines);
     preLines(cp, cpDynLines);
@@ -1601,7 +1713,7 @@ function exportPawnCore(project, options = {}) {
     const out = dynIcons ? mapIconDynLines : mapIconLines;
     preLines(mi, out);
     const mx = mi.x - center.x, my = mi.y - center.y, mz = mi.z - center.z;
-    if (dynIcons) out.push(`CreateDynamicMapIcon(${formatCoord(mx)}, ${formatCoord(my)}, ${formatCoord(mz)}, ${mi.type ?? 0}, ${hex8(mi.color ?? 0xFF0000FF)}, -1, -1, -1, 200.0, ${mi.style ?? 0});${commentSuffix(mi)}`);
+    if (dynIcons) out.push(`CreateDynamicMapIcon(${formatCoord(mx)}, ${formatCoord(my)}, ${formatCoord(mz)}, ${mi.type ?? 0}, ${hex8(mi.color ?? 0xFF0000FF)}, -1, -1, -1, ${f(mi.streamDist > 0 ? mi.streamDist : 200, 1)}, ${mi.style ?? 0});${commentSuffix(mi)}`);
     else out.push(`SetPlayerMapIcon(playerid, ${iconSlots[idx]}, ${formatCoord(mx)}, ${formatCoord(my)}, ${formatCoord(mz)}, ${mi.type ?? 0}, ${hex8(mi.color ?? 0xFF0000FF)}, ${mi.style ?? 0});${commentSuffix(mi)}`);
   }
 
@@ -1625,8 +1737,9 @@ function exportPawnCore(project, options = {}) {
   // Limits of the game: what goes past them does not appear (the streamer has no limit for its own items)
   const warnLines = [];
   const warn = (count, fn, limit) => { if (count > limit) warnLines.push(`// ${tr('Aviso: {0} itens com {1}, mais que o limite de {2}: os que passarem não aparecem no jogo.', count, fn, limit)}`); };
-  warn(dyn ? npcObjIdx.size : objs.length, 'CreateObject', 1000);
-  warn(vehs.length, opt.vehicleFn, 2000);
+  // objects and vehicles start at id 1: a pool of 1000 (SA-MP 0.3.7) or 2000 (open.mp) holds one less (see editor/diagnosis.js mpLimits)
+  warn(dyn ? npcObjIdx.size : objs.length, 'CreateObject', project.server === 'samp' ? 999 : 1999);
+  warn(vehs.length, opt.vehicleFn, 1999);
   warn(actors.length - npcActors.length, 'CreateActor', 1000);
   if (!dyn) { warn(labels.length, 'Create3DTextLabel', 1024); warn(pickups.length, 'CreatePickup', 4096); }
   warn(gangZones.length, 'GangZoneCreate', 1024);
@@ -1644,7 +1757,7 @@ function exportPawnCore(project, options = {}) {
   const useArray = opt.exportArray && arrayObjs.length > 0;
   const arrayLines = [];
   if (useArray) {
-    arrayLines.push('// Object coordinates array: Model, X, Y, Z, RX, RY, RZ');
+    arrayLines.push(`// ${tr('Coordenadas dos objetos: modelo, X, Y, Z, RX, RY, RZ')}`);
     arrayLines.push(`new Float:${arrayName}[][7] = {`);
     for (let idx = 0; idx < arrayObjs.length; idx++) {
       const o = arrayObjs[idx];
@@ -1659,8 +1772,8 @@ function exportPawnCore(project, options = {}) {
     }
     arrayLines.push('};');
   }
-  const arrayLoop = (ind) => [`${ind}for (new i = 0; i < sizeof(${arrayName}); i++)`, `${ind}{`,
-    `${ind}    ${opt.objectFn === 'CreateObject' ? 'CreateObject' : 'CreateDynamicObject'}(floatround(${arrayName}[i][0]), ${arrayName}[i][1], ${arrayName}[i][2], ${arrayName}[i][3], ${arrayName}[i][4], ${arrayName}[i][5], ${arrayName}[i][6]);`, `${ind}}`];
+  const arrayLoop = (ind, kept = '') => [`${ind}for (new i = 0; i < sizeof(${arrayName}); i++)`, `${ind}{`,
+    `${ind}    ${kept}${opt.objectFn === 'CreateObject' ? 'CreateObject' : 'CreateDynamicObject'}(floatround(${arrayName}[i][0]), ${arrayName}[i][1], ${arrayName}[i][2], ${arrayName}[i][3], ${arrayName}[i][4], ${arrayName}[i][5], ${arrayName}[i][6]);`, `${ind}}`];
   const extraLines = [];
   if (useArray) {
     const inArray = new Set(arrayObjs);
@@ -1684,7 +1797,8 @@ function exportPawnCore(project, options = {}) {
   if (opt.layout === 'filterscript') {
     const fs = filterscriptPawn({ project, fc: (v) => f(v, d), fileName: sanitizeIdent(project.name).toLowerCase() + '_fs', gateId, gateObjs, gates, npcMod, npcActors,
       actors: actors.filter(a => !npcSet.has(a)), vehs, cams, objLines, vehLines, actorLines, remLines, labelLines, pickupLines, gangZoneLines,
-      checkpointLines, mapIconLines, mapIconDynLines, needObjId, attachDecl, needVehId, warnLines, chatText: opt.chatText });
+      checkpointLines, mapIconLines, mapIconDynLines, needObjId, attachDecl, needVehId, warnLines, chatText: opt.chatText, doorSys, checkpoints,
+      parts: [gates, doorSys, npcMod].filter(Boolean) });
     return withIncludes(fs.lines, fs.incAt, incs, omp);
   }
 
@@ -1692,11 +1806,24 @@ function exportPawnCore(project, options = {}) {
     const cleanHeader = cleanPwnHeader(project.pwnHeader);
     if (cleanHeader) lines.push(cleanHeader, '');
     const incAt = lines.length;
-    if (warnLines.length) lines.push('// ----------------------------------------------------------------', ...warnLines, '// ----------------------------------------------------------------');
+    // The systems (gates, doors, NPCs): what goes in each callback of the gamemode
+    const sysParts = [gates, doorSys, npcMod].filter(Boolean);
+    const sysUse = callbackUsage(sysParts), sysExit = sysParts.flatMap(p => p.exit || []);
+    if (warnLines.length || sysUse.length || sysExit.length) {
+      lines.push('// ----------------------------------------------------------------', ...warnLines);
+      if (sysUse.length || sysExit.length) {
+        lines.push(`// ${tr('Como usar: as linhas vão em OnGameModeInit (os objetos removidos em OnPlayerConnect); as variáveis e as funções, fora das funções. Nos callbacks do gamemode:')}`);
+        if (sysExit.length) lines.push(`//   OnGameModeExit():  ${sysExit.join(' ')}`);
+        for (const u of sysUse) lines.push('//   ' + u);
+      }
+      lines.push('// ----------------------------------------------------------------');
+    }
     if (opt.relative) lines.push(`// ${tr('Posições relativas ao centro ({0})', `${f(center.x, 4)}, ${f(center.y, 4)}, ${f(center.z, 4)}`)}`);
+    // The variables of the gates, doors and NPCs come before the lines that use them (Pawn wants a variable declared before its use)
+    for (const d of [gates.decl, doorSys?.decl, npcMod.decl]) if (d) lines.push(d, '');
     if (useArray) {
       lines.push(...arrayLines, '', ...arrayLoop(''));
-      if (extraLines.length) lines.push('', '// Object extras (textures, movement and attachment):');
+      if (extraLines.length) lines.push('', `// ${tr('Extras dos objetos (texturas, movimento e anexo)')}:`);
     }
     if (needObjId) lines.push('new objectid;');
     if (attachDecl) lines.push(attachDecl);
@@ -1705,31 +1832,34 @@ function exportPawnCore(project, options = {}) {
     if (needActorId) lines.push('new actorid;');
     if (needGzId) lines.push('new gangzoneid;');
     if (vehLines.length) lines.push('', ...vehLines);
-    if (actorLines.length) lines.push('', '// Actors:', ...actorLines);
-    if (labelLines.length) lines.push('', '// 3D Texts:', ...labelLines);
-    if (pickupLines.length) lines.push('', '// Pickups:', ...pickupLines);
-    if (gangZoneLines.length) lines.push('', '// GangZones:', ...gangZoneLines);
+    if (actorLines.length) lines.push('', `// ${tr('Actors')}:`, ...actorLines);
+    if (labelLines.length) lines.push('', `// ${tr('Textos 3D')}:`, ...labelLines);
+    if (pickupLines.length) lines.push('', `// ${tr('Pickups')}:`, ...pickupLines);
+    if (gangZoneLines.length) lines.push('', `// ${tr('GangZones')}:`, ...gangZoneLines);
     if (checkpoints.length) {
-      lines.push('', '// Checkpoints:');
+      lines.push('', `// ${tr('Checkpoints')}:`);
       if (dyn) lines.push(...cpDynLines);
       else {
         if (cpCalls.length > 1) lines.push(`// ${tr('Sem o streamer, o jogador vê um checkpoint de cada tipo por vez: o último chamado substitui o anterior.')}`);
         lines.push(...checkpointLines);
       }
     }
-    if (mapIconLines.length || mapIconDynLines.length) lines.push('', '// MapIcons:', ...mapIconLines, ...mapIconDynLines);
-    if (textDrawLines.length) lines.push('', '// TextDraws:', ...textDrawLines);
+    if (mapIconLines.length || mapIconDynLines.length) lines.push('', `// ${tr('MapIcons')}:`, ...mapIconLines, ...mapIconDynLines);
+    if (textDrawLines.length) lines.push('', `// ${tr('TextDraws')}:`, ...textDrawLines);
     if (npcMod.load) lines.push('', `// ${tr('NPCs do open.mp: chame depois de criar os veículos:')}`, npcMod.load);
-    if (remLines.length) lines.push('', '// Removed objects (put in OnPlayerConnect):', ...remLines);
+    if (remLines.length) lines.push('', `// ${tr('Objetos removidos (em OnPlayerConnect)')}:`, ...remLines);
+    if (doorSys) lines.push('', `// ${tr('Entradas e saídas:')}`, ...doorSys.init);
+    // The functions go outside the others, after all the lines (the NPC call is with the lines above)
     if (cams.code) lines.push('', cams.code);
-    if (gates.code) lines.push('', gates.decl, '', gates.code);
-    // The NPC system goes outside the functions, like the cameras and the gates (its call is with the other lines above)
-    if (npcMod.code) lines.push('', npcMod.decl, '', npcMod.code);
+    if (gates.code) lines.push('', gates.code);
+    if (doorSys) lines.push('', doorSys.code);
+    if (npcMod.code) lines.push('', npcMod.code);
     return withIncludes(lines, incAt, incs, omp);
   }
 
   // Module: Map_<id>_Load() creates the map, Map_<id>_Player(playerid) gives each player what is per player
-  // (map icons, gang zones, TextDraws, bars and checkpoints)
+  // (map icons, gang zones, TextDraws, bars and checkpoints). The include is the same code, with a guard and the callbacks hooked
+  const include = opt.layout === 'include';
   const td = tdParts(textDraws, fc, {
     varOf: (t, all) => (t.type === 'progress' ? progressBarVar(t, all).replace('progress_', `Map_${id}_PB`) : textDrawVar(t, all).replace('textdraw_', `Map_${id}_TD`)),
     comment: commentSuffix, preComments: true,
@@ -1743,40 +1873,79 @@ function exportPawnCore(project, options = {}) {
   playerLines.push(...td.playerTdLines);
   if (useCpFn && firstCp >= 0) playerLines.push(`${cpFn}(playerid, ${firstCp});`);
   if (useCpFn && firstRace >= 0) playerLines.push(`${cpFn}(playerid, ${firstRace});`);
+  // The callbacks: what each player gets when connecting, the gates, the doors and the NPCs
+  const onConnect = [...(playerLines.length ? [`Map_${id}_Player(playerid);`] : []), ...(remLines.length ? [`Map_${id}_Remove(playerid);`] : [])];
+  const parts = [{ hooks: onConnect.length ? { OnPlayerConnect: onConnect } : {} }, gates, doorSys, npcMod].filter(Boolean);
+  const exitLines = parts.flatMap(p => p.exit || []);
+  // The include takes down everything it created: a filterscript that is unloaded leaves its items on the server. It keeps the ids
+  const ids = include ? idKeeper(k => `Map_${id}${k}`) : null;
+  const kept = ids ? ids.track : (ls) => ls;
+  const inLoop = ids && useArray ? `${ids.take(opt.objectFn === 'CreateObject' ? 'CreateObject' : 'CreateDynamicObject', arrayObjs.length).arr}[i] = ` : '';
+  const loadObjs = kept(bodyObjLines), loadVehs = kept(vehLines), loadActors = kept(actorLines), loadLabels = kept(labelLines), loadPickups = kept(pickupLines);
+  const loadIcons = kept(mapIconDynLines), loadCps = dyn ? kept(cpDynLines) : [];
+  const ofPlayers = [];      // (the players already on the server when a filterscript with the include is loaded or unloaded)
+  if (ids) {
+    for (const { arr, destroy } of ids.used()) exitLines.push(`for (new i = 0; i < sizeof(${arr}); i++) ${destroy}(${arr}[i]);`);
+    if (zones.length) exitLines.push(`for (new i = 0; i < sizeof(Map_${id}_Zone); i++) GangZoneDestroy(Map_${id}_Zone[i]);`);
+    for (const x of td.globalTds) exitLines.push(`TextDrawDestroy(${x.v});`);
+    for (const l of mapIconLines) { const m = /^SetPlayerMapIcon\(playerid, (\d+)/.exec(l); if (m) ofPlayers.push(`RemovePlayerMapIcon(i, ${m[1]});`); }
+    for (const x of td.playerTds) ofPlayers.push(`PlayerTextDrawDestroy(i, ${x.v}[i]);`);
+    for (const x of td.bars) ofPlayers.push(`DestroyPlayerProgressBar(i, ${x.v}[i]);`);
+    if (useCpFn && firstCp >= 0) ofPlayers.push('DisablePlayerCheckpoint(i);');
+    if (useCpFn && firstRace >= 0) ofPlayers.push('DisablePlayerRaceCheckpoint(i);');
+  }
+  const eachPlayer = (ls) => (ids && ls.length ? ['', '    #if defined FILTERSCRIPT', `    // ${tr('Jogadores que já estão no servidor')}`, '    for (new i = 0; i < MAX_PLAYERS; i++)', '    {',
+    '        if (!IsPlayerConnected(i) || IsPlayerNPC(i)) continue;', ...ls.map(l => '        ' + l), '    }', '    #endif'] : []);
 
-  const date = new Date().toLocaleDateString(uiLocale());
+  const date = pawnDate();
   const cleanHeader = cleanPwnHeader(project.pwnHeader);
   if (cleanHeader) lines.push(cleanHeader, '');
-  const incAt = lines.length;
+  let incAt = lines.length;
   lines.push('// ================================================================');
   lines.push(`// ${tr('Mapa: {0}', project.name)}`);
   lines.push(`// ${tr('Gerado pelo SA Map Studio em {0}', date)}`);
   lines.push(`// ${tr('Objetos: {0}', objs.length)}   ${tr('Veículos: {0}', vehs.length)}   ${tr('Actors: {0}', actors.length)}   ${tr('Objetos removidos: {0}', rems.length)}`);
   if (labels.length || pickups.length || gangZones.length || textDraws.length || checkpoints.length || mapIcons.length) {
-    lines.push(`// ${tr('Textos 3D: {0}', labels.length)}   Pickups: ${pickups.length}   GangZones: ${gangZones.length}   Checkpoints: ${checkpoints.length}   MapIcons: ${mapIcons.length}   TextDraws: ${textDraws.length}`);
+    lines.push(`// ${tr('Textos 3D: {0}', labels.length)}   ${tr('Pickups')}: ${pickups.length}   ${tr('GangZones')}: ${gangZones.length}   ${tr('Checkpoints')}: ${checkpoints.length}   ${tr('MapIcons')}: ${mapIcons.length}   ${tr('TextDraws')}: ${textDraws.length}`);
   }
   if (npcActors.length) lines.push(`// ${tr('NPCs do open.mp: {0}', npcActors.length)}`);
   lines.push(...warnLines);
   lines.push('// ----------------------------------------------------------------');
-  lines.push(`// ${tr('Como usar:')}`);
-  lines.push(`//   OnGameModeInit():   Map_${id}_Load();${npcActors.length ? `  // ${tr('também cria os NPCs')}` : ''}`);
-  if (playerLines.length) lines.push(`//   OnPlayerConnect():  Map_${id}_Player(playerid);`);
-  if (remLines.length) lines.push(`//   OnPlayerConnect():  Map_${id}_Remove(playerid);`);
+  if (include) {
+    const file = `${sanitizeIdent(project.name).toLowerCase()}.inc`;
+    lines.push(`// ${tr('Como usar: #include "{0}" no gamemode, depois de {1} ou {2}.', file, '<open.mp>', '<a_samp>')}`);
+    lines.push(`// ${tr('Ele se liga sozinho aos callbacks: cria o mapa quando o script começa e o tira quando ele termina. Num filterscript, ponha #define FILTERSCRIPT antes dos includes.')}`);
+  } else {
+    lines.push(`// ${tr('Como usar: cole no gamemode, fora das funções, e chame cada função no callback indicado:')}`);
+    lines.push(`//   OnGameModeInit():  Map_${id}_Load();${npcActors.length ? `  // ${tr('também cria os NPCs')}` : ''}`);
+    if (exitLines.length) lines.push(`//   OnGameModeExit():  Map_${id}_Unload();`);
+    for (const u of callbackUsage(parts)) lines.push('//   ' + u);
+  }
   if (useCpFn && cpCalls.length > 1) lines.push(`//   ${tr('Checkpoints: troque com {0}', `${cpFn}(playerid, 0..${cpCalls.length - 1});`)}`);
-  for (const u of gates.usage) lines.push('//   ' + u);
   if (cams.usage.length) { lines.push(`//   ${tr('Câmeras (chame quando quiser, com o jogador já spawnado):')}`); for (const u of cams.usage) lines.push('//     ' + u); }
   if (opt.relative) lines.push(`//   ${tr('Posições relativas: some ({0}) ou passe a origem.', `${f(center.x, 4)}, ${f(center.y, 4)}, ${f(center.z, 4)}`)}`);
   lines.push('// ================================================================');
   lines.push('');
+  if (include) {
+    // The guard: the file included twice only counts once (a Pawn name keeps up to 31 letters)
+    const guard = `_map_${id.toLowerCase()}_included`;
+    lines.push(`#if defined ${guard}`, '    #endinput', '#endif', `#define ${guard}`, '', ...INCLUDES);
+    incAt = lines.length;
+    lines.push('');
+  }
 
+  // The names of the map are its own (static) in the include; the code pasted in a gamemode or filterscript keeps them global
+  const glob = include ? 'static' : 'new';
   if (useArray) lines.push(...arrayLines, '');
   if (gates.decl) lines.push(gates.decl, '');
   if (npcMod.decl) lines.push(npcMod.decl, '');
+  if (doorSys) lines.push(doorSys.decl, '', doorSys.code, '');
   const globals = [];
-  if (zones.length) globals.push(`new ${zoneVar(zones.length)};`);
-  for (const x of td.globalTds) globals.push(`new Text:${x.v} = INVALID_TEXT_DRAW;`);
-  for (const x of td.playerTds) globals.push(`new PlayerText:${x.v}[MAX_PLAYERS];`);
-  for (const x of td.bars) globals.push(`new ${x.v}[MAX_PLAYERS];`);
+  if (zones.length) globals.push(`${glob} ${zoneVar(zones.length)};`);
+  for (const x of td.globalTds) globals.push(`${glob} Text:${x.v} = INVALID_TEXT_DRAW;`);
+  for (const x of td.playerTds) globals.push(`${glob} PlayerText:${x.v}[MAX_PLAYERS];`);
+  for (const x of td.bars) globals.push(`${glob} ${x.v}[MAX_PLAYERS];`);
+  if (ids) for (const { arr, n, tag } of ids.used()) globals.push(`${glob} ${tag}${arr}[${n}];`);
   if (globals.length) lines.push(...globals, '');
 
   const indent = (l) => (l === '' ? '' : '    ' + l);
@@ -1787,26 +1956,32 @@ function exportPawnCore(project, options = {}) {
   if (needVehId) lines.push('    new vehicleid;');
   if (needActorId) lines.push('    new actorid;');
   if (useArray) {
-    lines.push(...arrayLoop('    '));
-    if (extraLines.length) lines.push('    // Object extras (textures, movement and attachment):');
+    lines.push(...arrayLoop('    ', inLoop));
+    if (extraLines.length) lines.push(`    // ${tr('Extras dos objetos (texturas, movimento e anexo)')}:`);
   }
-  for (const l of bodyObjLines) lines.push(indent(l));
-  if (vehLines.length) { if (bodyObjLines.length || useArray) lines.push(''); for (const l of vehLines) lines.push(indent(l)); }
-  if (actorLines.length) { lines.push(''); for (const l of actorLines) lines.push(indent(l)); }
-  if (labelLines.length) { lines.push('', '    // 3D Texts:'); for (const l of labelLines) lines.push(indent(l)); }
-  if (pickupLines.length) { lines.push('', '    // Pickups:'); for (const l of pickupLines) lines.push(indent(l)); }
-  if (mapIconDynLines.length) { lines.push('', '    // MapIcons:'); for (const l of mapIconDynLines) lines.push(indent(l)); }
+  for (const l of loadObjs) lines.push(indent(l));
+  if (vehLines.length) { if (bodyObjLines.length || useArray) lines.push(''); for (const l of loadVehs) lines.push(indent(l)); }
+  if (actorLines.length) { lines.push(''); for (const l of loadActors) lines.push(indent(l)); }
+  if (labelLines.length) { lines.push('', `    // ${tr('Textos 3D')}:`); for (const l of loadLabels) lines.push(indent(l)); }
+  if (pickupLines.length) { lines.push('', `    // ${tr('Pickups')}:`); for (const l of loadPickups) lines.push(indent(l)); }
+  if (mapIconDynLines.length) { lines.push('', `    // ${tr('MapIcons')}:`); for (const l of loadIcons) lines.push(indent(l)); }
   if (zones.length) {
-    lines.push('', '    // GangZones:');
+    lines.push('', `    // ${tr('GangZones')}:`);
     zones.forEach((z, k) => { if (z.blank && k > 0) lines.push(''); lines.push(...z.pre.map(indent), indent(`${zoneVar(k)} = ${z.create};${z.cmt}`)); });
   }
-  if (dyn && cpDynLines.length) { lines.push('', '    // Checkpoints:'); for (const l of cpDynLines) lines.push(indent(l)); }
-  if (td.globalTdLines.length) { lines.push('', '    // TextDraws:'); for (const l of td.globalTdLines) lines.push(indent(l)); }
+  if (dyn && cpDynLines.length) { lines.push('', `    // ${tr('Checkpoints')}:`); for (const l of loadCps) lines.push(indent(l)); }
+  if (td.globalTdLines.length) { lines.push('', `    // ${tr('TextDraws')}:`); for (const l of td.globalTdLines) lines.push(indent(l)); }
   if (npcMod.load) lines.push('', `    // ${tr('NPCs do open.mp:')}`, indent(npcMod.load));
+  if (doorSys) lines.push('', `    // ${tr('Entradas e saídas:')}`, ...doorSys.init.map(indent));
+  lines.push(...eachPlayer(onConnect.map(l => l.replace('(playerid)', '(i)'))));
   lines.push('    return 1;');
   lines.push('}');
+  if (exitLines.length) {
+    lines.push('', `// ${include ? tr('Tira tudo o que o mapa criou') : tr('Tira o que o mapa criou e que não sai sozinho com o script (as entradas, os NPCs)')}`);
+    lines.push(`stock Map_${id}_Unload()`, '{', ...exitLines.map(indent), ...eachPlayer(ofPlayers), '    return 1;', '}');
+  }
   if (playerLines.length) {
-    lines.push('', `stock Map_${id}_Player(playerid)`, '{', '    if (IsPlayerNPC(playerid)) return 1; // the NPCs need none of it');
+    lines.push('', `stock Map_${id}_Player(playerid)`, '{', `    if (IsPlayerNPC(playerid)) return 1; // ${tr('os NPCs não precisam disso')}`);
     for (const l of playerLines) lines.push(indent(l));
     lines.push('    return 1;', '}');
   }
@@ -1827,6 +2002,8 @@ function exportPawnCore(project, options = {}) {
   if (cams.code) { lines.push(''); lines.push(cams.code); }
   if (gates.code) lines.push('', gates.code);
   if (npcMod.code) lines.push('', npcMod.code);
+  if (include) lines.push('', `// ${tr('Os callbacks: cada um faz a sua parte e passa para o próximo script')}`, ...incHooks(parts, hookPrefix(id), { init: [`Map_${id}_Load();`], exit: exitLines.length ? [`Map_${id}_Unload();`] : [] }));
+  while (lines[lines.length - 1] === '') lines.pop();
   return withIncludes(lines, incAt, incs, omp);
 }
 export const exportPwn = exportPawn;
@@ -1877,7 +2054,7 @@ export function cameraFunctions(cameras, { id = '', center = { x: 0, y: 0, z: 0 
   for (const s of shots) {
     const fn = camIdent(id ? `Cam_${id}_` : 'CameraShot_', s.name, used);
     usage.push(`${fn}(playerid);  // ${s.name}`);
-    out.push(`// Camera shot: ${s.name}`, `stock ${fn}(playerid)`, '{',
+    out.push(`// ${tr('Câmera: {0}', s.name)}`, `stock ${fn}(playerid)`, '{',
       `    SetPlayerCameraPos(playerid, ${p3(s.pos)});`,
       `    SetPlayerCameraLookAt(playerid, ${p3(s.look)}, ${cutName(s.cut)});`,
       '    return 1;', '}', '');

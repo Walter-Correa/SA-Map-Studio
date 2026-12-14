@@ -19,6 +19,8 @@ export class Asm {
   op(code, ...args) { this.items.push({ code, args }); return this; }
   label(name) { this.items.push({ label: name }); return this; }
   jump(name) { return this.op(0x0002, ref(name)); }
+  // Bytes that are data (read through a label, 0AC6), where the script never gets to run them
+  raw(bytes) { this.items.push({ raw: bytes, args: [] }); return this; }
 
   build() {
     const size = (a) => (a.end ? 1 : a.ref ? 5 : a.s !== undefined ? (a.s.length <= 7 ? 9 : a.native ? 17 : 2 + a.s.length) : a.t === 3 ? 3 : 5);
@@ -30,13 +32,14 @@ export class Asm {
         labels.set(it.label, pos);
         continue;
       }
-      pos += 2 + it.args.reduce((n, a) => n + size(a), 0);
+      pos += it.raw ? it.raw.length : 2 + it.args.reduce((n, a) => n + size(a), 0);
     }
     const out = new Uint8Array(pos);
     const dv = new DataView(out.buffer);
     let at = 0;
     for (const it of this.items) {
       if (it.label) continue;
+      if (it.raw) { out.set(it.raw, at); at += it.raw.length; continue; }
       dv.setUint16(at, it.code, true); at += 2;
       for (const a of it.args) {
         if (a.end) {
@@ -68,6 +71,9 @@ export class Asm {
 const PLAYER = 31, T0 = 30, T1 = 29, T2 = 28, T3 = 27, T4 = 26, T5 = 25, T6 = 24;
 const T7 = 23, T8 = 22, T9 = 21, T10 = 20; // only the actors scripts use these (their NPCs keep the variables below 20)
 export const LOCALS_BUDGET = 24;
+// The objects attached to one car or to one object that moves: each keeps its handle in a variable of its own, next to the few of what
+// it is attached to (a gate keeps 4), so they all fit one script
+export const ATTACH_MAX = 20;
 // What the scripts that keep things in the world need to leave a saved game clean (CLEO+, see saveGuard): T5 receives the slot of the save,
 // T4 tells the loop that a save happened
 const SLOT = 25, FLAG = 26;
@@ -125,7 +131,7 @@ const OWNER_VAR = 1011, OWNER_TIME = 1012;
 export function taskGuardScript(tag = 1) {
   tag = (tag | 0) || 1;
   const a = new Asm();
-  a.op(0x0000);
+  scriptStart(a);
   waitPlayer(a);
   for (let k = 0; k <= IGN_IDX; k++) a.op(0x0AB3, int(k), int(0));
   // CLEO+ runs this piece when a bullet hits anything. Its events for a character hurt and a vehicle hit by a weapon brought the game down
@@ -344,6 +350,22 @@ export function cutText(s, max = MSG_MAX) {
   return out;
 }
 
+// Every script of the mod starts here. The mod is for the Singleplayer, but CLEO also runs it inside SA-MP when the mod is in the folder of a
+// multiplayer game: there the script went wrong and CLEO stopped it with an error window that pauses the game (seen when a race of the server
+// put the player on the start of a race of the mod). So the script ends at once when samp.dll is loaded. GetModuleHandleA only looks for the
+// library, it never loads it. Uses the variables 0 and 1 and gives them back as 0
+export function scriptStart(a) {
+  a.op(0x0000);
+  a.op(0x0AA2, str('kernel32.dll'), lv(0));
+  a.op(0x0AA4, str('GetModuleHandleA'), lv(0), lv(1));
+  a.op(0x0AA7, lv(1), int(1), int(0), str('samp.dll'), lv(1), { end: true }); // (without the end, CLEO skips what comes after it up to a zero)
+  a.op(0x0AA3, lv(0));
+  a.op(0x00D6, int(0)).op(0x0039, lv(1), int(0)).op(0x004D, ref('samp_end'));
+  a.jump('samp_no');
+  a.label('samp_end').op(0x004E);
+  a.label('samp_no').op(0x0006, lv(0), int(0)).op(0x0006, lv(1), int(0));
+}
+
 // Waits until the game has a player to talk about (before that its handle means nothing)
 function waitPlayer(a) {
   a.label('wp').op(0x0001, int(250));
@@ -366,10 +388,33 @@ export function loadModel(a, model, tag) {
   a.op(0x00D6, int(0)).op(0x0248, int(model)).op(0x004D, ref('lm' + tag));
 }
 
+// The objects attached to what the script made (a car, an object that moves, a gate): each one is made where the editor shows it and attached
+// at its offsets, with its handle in the variable `first` + its index. On a car they have no collision (a solid one would push the car around).
+// kids: { model, x, y, z, ox, oy, oz, rx, ry, rz }. `tag` makes the labels unique.
+export function attachKids(a, kids, host, car, first, tag) {
+  kids.forEach((k, j) => {
+    const h = lv(first + j);
+    loadModel(a, k.model, `${tag}_${j}`);
+    a.op(0x0107, int(k.model), flt(k.x), flt(k.y), flt(k.z), h);
+    a.op(0x0249, int(k.model));
+    a.op(car ? 0x0681 : 0x069B, h, lv(host), flt(k.ox), flt(k.oy), flt(k.oz), flt(k.rx), flt(k.ry), flt(k.rz));
+    if (car) a.op(0x0382, h, int(0));
+  });
+}
+// Takes them away (the ones that still exist)
+export function dropKids(a, kids, first, tag) {
+  kids.forEach((k, j) => {
+    a.op(0x00D6, int(0)).op(0x03CA, lv(first + j)).op(0x004D, ref(`${tag}_${j}`));
+    a.op(0x0108, lv(first + j));
+    a.label(`${tag}_${j}`);
+  });
+}
+
 // items: each one has x, y, z and `vars` (variables kept). spawn(a, e, i, base) creates it; manage(a, e, i, base) runs while it exists.
-export function nearScript(items, { radius, wait, spawn, manage, init, pre, save }) {
+// spawn may jump to the label 'n' + i to make it at a later turn. subs(a) writes the subroutines of the script (after the loop)
+export function nearScript(items, { radius, wait, spawn, manage, init, pre, save, subs }) {
   const a = new Asm();
-  a.op(0x0000);
+  scriptStart(a);
   waitPlayer(a);
   let next = 0;
   for (const e of items) { e.base = next; next += e.vars; for (let k = 0; k < e.vars; k++) a.op(0x0006, lv(e.base + k), int(0)); }
@@ -390,6 +435,7 @@ export function nearScript(items, { radius, wait, spawn, manage, init, pre, save
     a.label('n' + i);
   });
   a.jump('loop');
+  subs?.(a);
   if (save) {
     a.label('sv');
     items.forEach((e, i) => save(a, e, i, e.base));
@@ -708,7 +754,7 @@ export function pickupsScript(items) {
 const SPHERES = 0xA91268, SPHERE_SIZE = 0x18, SPHERE_COUNT = 16, SPHERES_MAX = 12;
 export function checkpointsScript(items) {
   const a = new Asm();
-  a.op(0x0000);
+  scriptStart(a);
   waitPlayer(a);
   let next = 0;
   items.forEach((e) => {
@@ -873,7 +919,7 @@ export function checkpointsScript(items) {
 // items: { sprite, x, y, z }. One variable each (the icon)
 export function blipsScript(items) {
   const a = new Asm();
-  a.op(0x0000);
+  scriptStart(a);
   waitPlayer(a);
   const make = () => items.forEach((b, i) => a.op(0x02A8, flt(b.x), flt(b.y), flt(b.z), int(b.sprite), lv(i)));
   make();
@@ -995,9 +1041,87 @@ function playAnim(a, e, h, tag) {
   if (!permanent) a.op(0x04EF, strn(e.anim.lib));
 }
 
-// A skin the singleplayer game has as a ped (the story characters and the SA-MP ones are not there: asking for the model waited for ever, or the
-// game fell), and an animation whose names fit the game's own text (15 letters: a longer one cannot be written for 0605)
-export const npcSkinOk = (e) => spSkinOk(e.skin);
+// ---------------------------------------------------------------------------  the story characters as NPCs
+// The story characters (Sweet, Big Smoke, The Truth...) are no ped of the game's peds.ide: asking for their number as a model waited for ever, or
+// the game fell. The missions load them into the special slots (LOAD_SPECIAL_CHARACTER, 023C: slot 1 to 10 = the models 290 to 299) and make the
+// character with the model of the slot. The editor numbers them as SA-MP does: here each one has the name of its model in gta3.img
+export const STORY_SKINS = {
+  1: 'truth', 2: 'maccer', 3: 'andre', 4: 'bbthin', 5: 'bb', 6: 'emmet', 8: 'janitor', 42: 'jethro', 65: 'kendl', 74: 'dwayne', 86: 'ryder2',
+  119: 'sindaco', 149: 'smokev', 208: 'suzie', 265: 'tenpen', 266: 'pulaski', 267: 'hern', 268: 'dwayne', 269: 'smoke', 270: 'sweet', 271: 'ryder',
+  272: 'forelli', 273: 'tbone', 289: 'zero', 290: 'rose', 291: 'paul', 292: 'cesar', 293: 'ogloc', 294: 'wuzimu', 295: 'torino', 296: 'jizzy',
+  297: 'maddogg', 298: 'cat', 299: 'claude',
+};
+export const storySkin = (id) => (Object.hasOwn(STORY_SKINS, id) ? STORY_SKINS[id] : null);
+// The mod takes only the slots the story never uses (the missions of main.scm load characters only in 1 to 5 and in 10): 6 to 9. A slot that
+// already has the character is shared (any number of NPCs of the same character); otherwise one that no character in the world uses takes it
+// (the game counts the characters made with each model). With 4 different characters near at once, the next one waits until a slot is free
+const STORY_SLOTS = [9, 8, 7, 6], SLOT_MODEL = 289;   // the model of a slot: 289 + the slot
+// CModelInfo::ms_modelInfoPtrs: the info of each model, with the key of its name at +4 and how many entities use it at +8 (16 bits)
+const MODEL_INFOS = 0xA9B0C8, MI_KEY = 4, MI_REFS = 8;
+const CRC_TABLE = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
+// The key the game keeps for the name of a model (CKeyGen::GetUppercaseKey: the CRC-32 of the name in capitals, without the last inversion)
+export function modelKey(name) {
+  let k = 0xFFFFFFFF;
+  for (const ch of String(name).toUpperCase()) k = (CRC_TABLE[(k ^ ch.charCodeAt(0)) & 0xFF] ^ (k >>> 8)) >>> 0;
+  return k | 0;
+}
+// The subroutine 'stk' (once in a script that makes story characters): finds the slot for the character whose key is in `v.key` and leaves it in
+// `v.slot` (0 when every slot has another character in use). `v`: the local variables of loadStory (`tmp` and `model` are only work here)
+export function storySlotSub(a, v) {
+  a.label('stk');
+  STORY_SLOTS.forEach((k) => {
+    a.op(0x0A8D, int(MODEL_INFOS + 4 * (SLOT_MODEL + k)), int(4), int(0), lv(v.tmp));
+    a.op(0x00D6, int(0)).op(0x0019, lv(v.tmp), int(0xFFFF)).op(0x004D, ref('stk' + k));       // (an address is read only when it is one)
+    a.op(0x000A, lv(v.tmp), int(MI_KEY)).op(0x0A8D, lv(v.tmp), int(4), int(0), lv(v.model));
+    a.op(0x00D6, int(0)).op(0x003B, lv(v.model), lv(v.key)).op(0x004D, ref('stk' + k));
+    a.op(0x0006, lv(v.slot), int(k)).op(0x0051);
+    a.label('stk' + k);
+  });
+  STORY_SLOTS.forEach((k) => {
+    a.op(0x0A8D, int(MODEL_INFOS + 4 * (SLOT_MODEL + k)), int(4), int(0), lv(v.tmp));
+    a.op(0x00D6, int(0)).op(0x0019, lv(v.tmp), int(0xFFFF)).op(0x004D, ref('stf' + k));
+    a.op(0x000A, lv(v.tmp), int(MI_REFS)).op(0x0A8D, lv(v.tmp), int(2), int(0), lv(v.model));
+    a.op(0x00D6, int(0)).op(0x0039, lv(v.model), int(0)).op(0x004D, ref('stf' + k));
+    a.op(0x0006, lv(v.slot), int(k)).op(0x0051);
+    a.label('stf' + k);
+  });
+  a.op(0x0006, lv(v.slot), int(0)).op(0x0051);
+}
+// Loads the story character `name` into its slot (see storySlotSub, which must be in the same script) and leaves its model in `v.model`, to make
+// the character with it; then a.op(0x0296, lv(v.slot)) lets the model go, as the missions do (the character holds it while it lives). Jumps to `fail`
+// when no slot is free now, when the model did not load in about 5 seconds, or when another character took the slot meanwhile (try again later).
+// `v`: local variables { slot, model, key, tmp }; `tag` makes the labels unique
+export function loadStory(a, name, v, tag, fail) {
+  a.op(0x0006, lv(v.key), int(modelKey(name)));
+  a.op(0x0050, ref('stk'));
+  a.op(0x00D6, int(0)).op(0x0039, lv(v.slot), int(0)).op(0x004D, ref('sl' + tag));
+  a.jump(fail);
+  a.label('sl' + tag);
+  a.op(0x023C, lv(v.slot), str(name));
+  a.op(0x0006, lv(v.tmp), int(0));
+  a.label('sw' + tag).op(0x0001, int(0));
+  a.op(0x00D6, int(0)).op(0x023D, lv(v.slot)).op(0x004D, ref('sn' + tag));
+  a.jump('sk' + tag);
+  a.label('sn' + tag);
+  a.op(0x000A, lv(v.tmp), int(1));
+  a.op(0x00D6, int(0)).op(0x0019, lv(v.tmp), int(300)).op(0x004D, ref('sw' + tag));
+  a.op(0x0296, lv(v.slot));
+  a.jump(fail);
+  // the slot still has this character (another mod or script may have put another one in it while it loaded)
+  a.label('sk' + tag);
+  a.op(0x0085, lv(v.model), lv(v.slot)).op(0x000A, lv(v.model), int(SLOT_MODEL));
+  a.op(0x0085, lv(v.tmp), lv(v.model)).op(0x0012, lv(v.tmp), int(4)).op(0x000A, lv(v.tmp), int(MODEL_INFOS));
+  a.op(0x0A8D, lv(v.tmp), int(4), int(0), lv(v.tmp));
+  a.op(0x00D6, int(0)).op(0x0019, lv(v.tmp), int(0xFFFF)).op(0x004D, ref(fail));
+  a.op(0x000A, lv(v.tmp), int(MI_KEY)).op(0x0A8D, lv(v.tmp), int(4), int(0), lv(v.tmp));
+  a.op(0x00D6, int(0)).op(0x003B, lv(v.tmp), lv(v.key)).op(0x004D, ref(fail));
+}
+
+// A skin the singleplayer game has as a ped or as a story character (the SA-MP-only ones, 300 to 311, are not in the game), and an animation
+// whose names fit the game's own text (15 letters: a longer one cannot be written for 0605)
+export const npcSkinOk = (e) => spSkinOk(e.skin) || !!storySkin(e.skin);
+// the variables of the actors scripts for loadStory (only while a NPC is made)
+const STORY_VARS = { slot: T7, model: T8, key: T9, tmp: T10 };
 export const npcAnimOk = (anim) => !anim || (String(anim.lib || '').length <= 15 && String(anim.name || '').length <= 15);
 
 export function actorsScript(items) {
@@ -1008,6 +1132,7 @@ export function actorsScript(items) {
   const guards = list.filter(e => e.role === 'guard');
   return nearScript(list, {
     radius: 120, wait: 125,
+    subs: list.some(e => storySkin(e.skin)) ? (a) => storySlotSub(a, STORY_VARS) : null,
     // CJ NPCs come out see-through when they are made while a new game is still starting (the clothes of the player are not built yet): the script
     // that has them waits a few seconds before it makes any NPC
     init: (a) => { if (list.some(e => e.skin === 0)) a.op(0x0001, int(3000)); },
@@ -1019,9 +1144,17 @@ export function actorsScript(items) {
       const h = base + 1, gb = e.gbase | 0, eb = e.ebase | 0;
       // CJ (skin 0) is the player's own model: it is always in memory (asking for it and letting it go would take it away from the player)
       // (BUILD_PLAYER_MODEL takes the number of the player, 0, not the handle of his character: with the handle it took the game down)
-      if (e.skin !== 0) loadModel(a, e.skin, 'a' + i);
-      a.op(0x009A, int(e.role === 'enemy' ? ENEMY_TYPE : NPC_TYPE), int(e.skin), flt(e.x), flt(e.y), flt(e.z), lv(h));   // a gang member of that skin
-      if (e.skin !== 0) a.op(0x0249, int(e.skin));                                              // the model is not kept in memory (the NPC holds it while it lives)
+      const story = storySkin(e.skin);
+      if (story) {
+        // a story character: its model is loaded into a special slot (see loadStory); with no slot free now it is made at a later turn
+        loadStory(a, story, STORY_VARS, 'st' + i, 'n' + i);
+        a.op(0x009A, int(e.role === 'enemy' ? ENEMY_TYPE : NPC_TYPE), lv(STORY_VARS.model), flt(e.x), flt(e.y), flt(e.z), lv(h));
+        a.op(0x0296, lv(STORY_VARS.slot));
+      } else {
+        if (e.skin !== 0) loadModel(a, e.skin, 'a' + i);
+        a.op(0x009A, int(e.role === 'enemy' ? ENEMY_TYPE : NPC_TYPE), int(e.skin), flt(e.x), flt(e.y), flt(e.z), lv(h));   // a gang member of that skin
+        if (e.skin !== 0) a.op(0x0249, int(e.skin));                                            // the model is not kept in memory (the NPC holds it while it lives)
+      }
       a.op(0x0173, lv(h), flt(e.rz));
       if (e.invulnerable) a.op(0x02AB, lv(h), int(1), int(1), int(1), int(1), int(1));
       else a.op(0x02AB, lv(h), int(0), int(0), int(0), int(1), int(0));                        // a car does not hurt it: running it over is not a crime
@@ -2232,8 +2365,9 @@ function goBack(a, e, i, base, guard) {
 // movers: objects that go back and forth between their place and a target: { model, x, y, z, rx, ry, rz, tx, ty, tz, speed (m/s) }
 // The game moves a sliding object a little at every call and takes the speed per game step (50 a second): so the script
 // calls it at every frame, and the speed is the one in meters per second divided by 50.
+// items: { model, x, y, z, rx, ry, rz, tx, ty, tz, speed, kids } (kids: what is attached to it, see attachKids)
 export function moversScript(items) {
-  const list = items.map(e => ({ ...e, vars: 3 }));
+  const list = items.map(e => ({ ...e, kids: e.kids || [], vars: 3 + (e.kids?.length || 0) }));
   return nearScript(list, {
     radius: 150, wait: 0,
     save: (a, e, i, base) => {
@@ -2241,6 +2375,7 @@ export function moversScript(items) {
       a.op(0x00D6, int(0)).op(0x03CA, lv(base + 2)).op(0x004D, ref('sj' + i));
       a.op(0x0108, lv(base + 2));
       a.label('sj' + i);
+      dropKids(a, e.kids, base + 3, 'kc' + i);
       a.op(0x0006, lv(base), int(0)).op(0x0006, lv(base + 1), int(0));                         // it is made again when the save is done
       a.label('sk' + i);
     },
@@ -2249,6 +2384,7 @@ export function moversScript(items) {
       a.op(0x0107, int(e.model), flt(e.x), flt(e.y), flt(e.z), lv(base + 2));
       a.op(0x0453, lv(base + 2), flt(e.rx), flt(e.ry), flt(e.rz));
       a.op(0x0249, int(e.model));
+      attachKids(a, e.kids, base + 2, false, base + 3, 'ka' + i);
       // It stays an object of a mission (the game keeps it where it is and moving while the player is far). What a saved game would keep of it is
       // taken away by the script just before a save (see saveGuard)
     },
@@ -2256,6 +2392,7 @@ export function moversScript(items) {
       a.op(0x00D6, int(0)).op(0x03CA, lv(base + 2)).op(0x004D, ref('mz' + i));
       a.jump('mo' + i);
       a.label('mz' + i);
+      dropKids(a, e.kids, base + 3, 'kd' + i);
       a.op(0x0006, lv(base), int(0));                                                             // gone: it is made again when the player is near
       a.jump('n' + i);
       a.label('mo' + i);
@@ -2272,9 +2409,12 @@ export function moversScript(items) {
 
 // The rest of the world: radar icons, where the player appears, fixed weather and time.
 // world: { spawn: { x, y, z, rot } | null, weather: -1.., hour: -1.., minute }
+// The camera goes behind the player, looking where he looks, at once (no sweep from where it was): after each time he is taken to the spawn point
+const behind = (a) => a.op(0x0373).op(0x02EB);
+const CUTSCENE_RUNNING = 0xB5F851; // CCutsceneMgr::ms_running (a byte): 1 while a cutscene plays
 export function worldScript(world) {
   const a = new Asm();
-  a.op(0x0000);
+  scriptStart(a);
   // A new game or a saved game? The game clock is kept in the save and counts from zero in a new game, so a script that starts with the clock below
   // 30 seconds is in a new game (the intro is on). Read before anything else: waiting for the player could take long in a new game
   a.op(0x01BD, lv(13));
@@ -2289,6 +2429,7 @@ export function worldScript(world) {
     a.op(0x0860, lv(PLAYER), int(0));
     a.op(0x00A1, lv(PLAYER), flt(s.x), flt(s.y), flt(s.z));
     a.op(0x0173, lv(PLAYER), flt(s.rot));
+    behind(a);
   }
   if (world.weather >= 0 || world.hour >= 0 || world.spawn) {
     a.label('loop').op(0x0001, int(500));
@@ -2306,20 +2447,33 @@ export function worldScript(world) {
       a.op(0x0860, lv(PLAYER), int(0));
       a.op(0x00A1, lv(PLAYER), flt(s.x), flt(s.y), flt(s.z));
       a.op(0x0173, lv(PLAYER), flt(s.rot));
+      behind(a);
       a.jump('alive');
       a.label('pd');
       a.op(0x0006, lv(10), int(1));
       a.label('alive');
-      // New game: the intro (cutscenes, with the player's control off) ends and the game puts the player at its own place. The first time the player gets
-      // his control back after having it off, he is taken to the spawn point (once). Only in a new game (the clock was near zero when the script
-      // started): in a saved game no cutscene ever takes him there. lv(12) is 1 when this is over or does not apply
+      // New game: the intro ends and the game puts the player at its own place (the alley with the bike); then he is taken to the spawn point
+      // (once). Only in a new game (the clock was near zero when the script started): in a saved game no cutscene ever takes him there.
+      // The intro is several scenes, with moments of control between them (the first cutscene ends and the player sits in Tenpenny's car for a
+      // minute before he is left in the alley): taking him at the first moment of control did it while he was still at the airport, and the
+      // intro then took him away (found in the game, watching the whole intro; skipping it with Enter went straight to the end). So the intro
+      // is over only after it was seen (lv(11) > 0) and the player has had his control, outside a cutscene and on foot, for 3 seconds in a row
+      // (lv(11) counts the turns of 500 ms). lv(12) is 1 when this is over or does not apply; lv(14) is work
       a.op(0x00D6, int(0)).op(0x0039, lv(12), int(0)).op(0x004D, ref('ngd'));
       a.op(0x00D6, int(0)).op(0x0019, lv(13), int(30000)).op(0x004D, ref('ngw'));
       a.op(0x0006, lv(12), int(1));                                                              // started with the clock high: a saved game
       a.jump('ngd');
       a.label('ngw');
-      a.op(0x00D6, int(0)).op(0x09E7, int(0)).op(0x004D, ref('ngo'));
-      a.op(0x00D6, int(0)).op(0x0039, lv(11), int(1)).op(0x004D, ref('ngd'));
+      a.op(0x0A8D, int(CUTSCENE_RUNNING), int(1), int(0), lv(14));
+      a.op(0x00D6, int(22)).op(0x89E7, int(0)).op(0x8039, lv(14), int(0)).op(0x00DF, lv(PLAYER)).op(0x004D, ref('ngc'));
+      a.op(0x0006, lv(11), int(1));                                                              // still in the intro
+      a.jump('ngd');
+      a.label('ngc');
+      a.op(0x00D6, int(0)).op(0x0039, lv(11), int(0)).op(0x004D, ref('ngk'));
+      a.jump('ngd');                                                                             // the intro has not been seen yet
+      a.label('ngk');
+      a.op(0x000A, lv(11), int(1));
+      a.op(0x00D6, int(0)).op(0x0019, lv(11), int(6)).op(0x004D, ref('ngd'));
       a.op(0x0006, lv(12), int(1));
       a.op(0x04E4, flt(world.spawn.x), flt(world.spawn.y));
       a.op(0x03CB, flt(world.spawn.x), flt(world.spawn.y), flt(world.spawn.z));
@@ -2327,9 +2481,7 @@ export function worldScript(world) {
       a.op(0x0860, lv(PLAYER), int(0));
       a.op(0x00A1, lv(PLAYER), flt(world.spawn.x), flt(world.spawn.y), flt(world.spawn.z));
       a.op(0x0173, lv(PLAYER), flt(world.spawn.rot));
-      a.jump('ngd');
-      a.label('ngo');
-      a.op(0x0006, lv(11), int(1));
+      behind(a);
       a.label('ngd');
     }
     if (world.weather >= 0) a.op(0x01B5, int(world.weather));
@@ -2343,13 +2495,39 @@ export function worldScript(world) {
 
 // The project's vehicles: each one is made by the script when the player comes near, and it is unique: it stays where the player leaves it
 // (no other one appears at the place) and, when it is destroyed, it comes back at its place after `respawn` seconds.
-// items: { model, x, y, z, rz, color1, color2, comps: [], paintjob, indestructible, npcLock, respawn }
+// The objects attached to a car (kids, see attachKids) go with it: they are taken away just before a save and made again on it afterwards (its
+// state is 2 until then), and they go away when the car is made again.
+// items: { model, x, y, z, rz, color1, color2, comps: [], paintjob, indestructible, npcLock, respawn, kids }
 export function vehiclesScript(items) {
-  const list = items.map(e => ({ ...e, vars: 3 }));
+  const list = items.map(e => ({ ...e, kids: e.kids || [], vars: 3 + (e.kids?.length || 0) }));
   return nearScript(list, {
     radius: 200, wait: 500,
+    save: list.some(e => e.kids.length) ? (a, e, i, base) => {
+      if (!e.kids.length) return;
+      dropKids(a, e.kids, base + 3, 'kc' + i);
+      a.op(0x00D6, int(0)).op(0x0039, lv(base), int(1)).op(0x004D, ref('sk' + i));
+      a.op(0x0006, lv(base), int(2));
+      a.label('sk' + i);
+    } : null,
     spawn: (a, e, i, base) => {
       const h = base + 1;
+      if (e.train) {
+        // A train of the game's table (the engine and its carriages, see editor/trains.js) on the rail of the editor, facing the way the
+        // editor shows it (direction 1: the way the points of the rail are numbered). It stands still until someone drives it.
+        // The game takes the rail of the point nearest to where 06D8 makes it: when that is another rail, it is made on a point of its
+        // own rail (train.at) and 07C7 moves it along that rail to its place (train.put)
+        const models = [...new Set([e.model, ...e.train.cars])];
+        models.forEach((m, k) => loadModel(a, m, `v${i}t${k}`));
+        const at = e.train.at || e;
+        a.op(0x06D8, int(e.train.type), flt(at.x), flt(at.y), flt(at.z), int(e.train.dir), lv(h));
+        if (e.train.put) a.op(0x07C7, lv(h), flt(e.train.put.x), flt(e.train.put.y), flt(e.train.put.z));
+        if (e.color1 >= 0 || e.color2 >= 0) a.op(0x0229, lv(h), int(e.color1 >= 0 ? e.color1 : 0), int(e.color2 >= 0 ? e.color2 : Math.max(0, e.color1)));
+        if (e.indestructible) a.op(0x02AC, lv(h), int(1), int(1), int(1), int(1), int(1)).op(0x0224, lv(h), int(1000));
+        if (e.npcLock) a.op(0x020A, lv(h), int(2));
+        for (const m of models) a.op(0x0249, int(m));
+        attachKids(a, e.kids, h, true, base + 3, 'ka' + i);
+        return;
+      }
       loadModel(a, e.model, 'v' + i);
       a.op(0x00A5, int(e.model), flt(e.x), flt(e.y), flt(e.z), lv(h));
       a.op(0x0175, lv(h), flt(e.rz));
@@ -2374,9 +2552,17 @@ export function vehiclesScript(items) {
       if (e.npcLock) a.op(0x020A, lv(h), int(2));                                   // locked until the player comes
       a.op(0x0587, lv(h), int(1));                                                  // the ground stays loaded under it, wherever it is left
       a.op(0x0249, int(e.model));                                                   // the model is not kept in memory
+      attachKids(a, e.kids, h, true, base + 3, 'ka' + i);
     },
     manage: (a, e, i, base) => {
       const st = base, h = base + 1, cnt = base + 2, done = 'n' + i;
+      if (e.kids.length) {                                                          // a save took its objects away: they go back on it
+        a.op(0x00D6, int(0)).op(0x0039, lv(st), int(2)).op(0x004D, ref('kr' + i));
+        a.op(0x00D6, int(0)).op(0x056E, lv(h)).op(0x004D, ref('kr' + i));
+        attachKids(a, e.kids, h, true, base + 3, 'kb' + i);
+        a.op(0x0006, lv(st), int(1));
+        a.label('kr' + i);
+      }
       a.op(0x00D6, int(0)).op(0x056E, lv(h)).op(0x004D, ref('gn' + i));            // is the car gone...
       a.op(0x00D6, int(0)).op(0x0119, lv(h)).op(0x004D, ref('ok' + i));            // ...or wrecked?
       a.label('gn' + i);
@@ -2385,6 +2571,7 @@ export function vehiclesScript(items) {
       a.op(0x00D6, int(0)).op(0x056E, lv(h)).op(0x004D, ref('rs' + i));
       a.op(0x01C3, lv(h));                                                         // the wreck is left to the game to clear
       a.label('rs' + i);
+      dropKids(a, e.kids, base + 3, 'kd' + i);
       a.op(0x0006, lv(st), int(0)).op(0x0006, lv(cnt), int(0));                    // made again (when the player is near its place)
       a.jump(done);
       a.label('ok' + i);

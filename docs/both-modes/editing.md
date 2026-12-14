@@ -12,7 +12,10 @@ Placing, selecting, moving, rotating and measuring. Everything here works the sa
 - [Object panel](#object-panel)
 - [Several items selected](#several-items-selected)
 - [Duplicate, drop, raise and lower](#duplicate-drop-raise-and-lower)
+- [Items on the water](#items-on-the-water)
+- [Duplicate in series](#duplicate-in-series)
 - [Turning point](#turning-point)
+- [Align, distribute and push](#align-distribute-and-push)
 - [Rotation fields and turning to the other side](#rotation-fields-and-turning-to-the-other-side)
 - [Changing the ID](#changing-the-id)
 - [Size of the selected item](#size-of-the-selected-item)
@@ -48,7 +51,8 @@ Gizmo to move and rotate, on the world or the object axes, with movement and rot
 
 **Path:** Top menu > Move\
 **Path:** Top menu > Rotate\
-**Path:** Top menu > World\
+**Path:** Top menu > Axis > World: the axes of the map\
+**Path:** Top menu > Axis > Object: the axes of the item, which turn with it\
 **Shortcut:** `G` or `1` (move), `R` or `2` (rotate), `L` (world or object axes)\
 **Modes:** `MP` `SP`\
 **Since:** 1.0.0
@@ -56,7 +60,7 @@ Gizmo to move and rotate, on the world or the object axes, with movement and rot
 | Option | What it does | Default |
 |---|---|---|
 | Move / Rotate | Tool of the gizmo | Move |
-| World / Object | Axes of the gizmo: the global X/Y/Z or the local axes of the object's rotation (`L`); the button shows the axes in use | World |
+| Axis > World / Object | Axes of the arrows: the ones of the map (global X/Y/Z) or the ones of the item, which turn with it (`L`); the icon of the button shows the axes in use, a globe or a cube | Object |
 | Speed (right panel) | Movement and rotation speeds, from 0.001x to 10x (see [Object panel](#object-panel)) | 1.0 |
 
 **Notes:**
@@ -65,7 +69,7 @@ Gizmo to move and rotate, on the world or the object axes, with movement and rot
 - With several items selected they move together and turn around the common center (or the
   [turning point](#turning-point)).
 - The third tool of the group, Texture (`T` or `3`), is in [Textures and materials](textures-and-materials.md).
-- The axes and the turning point buttons can be hidden (see [Interface](interface.md#top-bar)).
+- The Axis button can be hidden (see [Interface](interface.md#arrange-the-top-bar)).
 
 ## Snapping
 
@@ -102,6 +106,7 @@ the selection)\
 **Notes:** a click on a piece of a group selects the whole group (`Alt` + click a single piece), see
 [Groups and prefabs](groups-and-prefabs.md). Selecting an item in the project list turns on the gizmo and takes the
 camera to it (see [Projects](projects.md#project-tab)). The items of a project that is not editable can not be selected.
+The items hidden or locked in the map list are not taken by a click, by the loop or by `Ctrl+A`.
 
 ## Free-hand selection loop
 
@@ -131,19 +136,19 @@ What the right panel shows for a selected object, from top to bottom.
 | Name, ID and category | The picture, the name and the size of the model (see [Size of the selected item](#size-of-the-selected-item)) | |
 | Change ID: | See [Changing the ID](#changing-the-id) | |
 | Delete object | Deletes the selected object (`Delete`) | |
-| Move or rotate several items | Selected / Project (N): the second one selects every item of the project, to move or rotate the whole map | Selected |
+| Move or rotate several items | Selected / Project (N): the second one selects every item of the project, to move or rotate the whole map. The entrances and exits go along (the inside side only when it is near the objects of the project), and in `MP` also the cameras, the gangzones and the paths of the open.mp NPCs; the panel says which | Selected |
 | Position | X, Y and Z: type a value, drag the letter (`Shift`: fine) or use the arrows (`Shift`: fine, `Ctrl`: fast) | |
 | Rotation (degrees) | X, Y and Z, the same way, with a button to [turn to the other side](#rotation-fields-and-turning-to-the-other-side) | |
 | Speed | Movement and Rotation of the gizmo, from 0.001 to 10 (the arrows change it by 0.1); remembered | 1.0 |
 | Reset rotation | Sets the rotation to X: 0°, Y: 0°, Z: 0° | |
-| Surface | Places it on top of the surface or object right below (`End`) | |
+| Surface | Places it on top of the surface or object right below, or on the [water](#items-on-the-water) (`End`) | |
 | Duplicate | Creates a copy in the same place, with the move gizmo ready (`Ctrl+D`) | |
 | Focus | Takes the camera to it (`F`) | |
 | Faces on the same plane | See [Faces on the same plane](#faces-on-the-same-plane) | |
 | Group | See [Groups and prefabs](groups-and-prefabs.md#groups) | |
 | Similar in the catalog | See [Similar in the catalog](catalog.md#similar-in-the-catalog) | |
 | Movement | See [Moving objects and gates](moving-objects-and-gates.md#movement) | |
-| Attach | `MP` See [Moving objects and gates](moving-objects-and-gates.md#attach) | |
+| Attach | See [Moving objects and gates](moving-objects-and-gates.md#attach) | |
 | Where it appears | Interior (and Virtual world `MP`) where the object shows; -1 means all | -1 |
 | Distances (0 = default) | `MP` Stream distance and Draw distance of the object | 0 |
 | Comment / Note (Pawn) | `MP` A note written after the line of the object in the exported code | |
@@ -172,7 +177,10 @@ With two or more items selected, the right panel moves and rotates them together
 | Faces on the same plane, Group | As in the [Object panel](#object-panel) (when objects are selected) | |
 | Materials | When every selected item is an object (see [Textures and materials](textures-and-materials.md)) | |
 
-**Notes:** when everything is selected the title says *Whole project*.
+**Notes:** when everything is selected the title says *Whole project*, the delete button becomes **Delete all** (the
+same as in the [Project tab](projects.md#project-tab): every kind of item, with a confirmation, and one `Ctrl+Z` brings
+it all back), and moving or rotating it is one undo step together with what goes along. Deleting a vehicle or an object
+also deletes the objects attached to it, in the same undo step (since 4.5.0).
 
 ## Duplicate, drop, raise and lower
 
@@ -187,16 +195,65 @@ gizmo.
 | Key | What it does |
 |---|---|
 | `Ctrl+D` or `Ctrl+C` | Duplicates the selection |
-| `End` | Puts the selection on the surface or object right below (the **Surface** button) |
+| `End` | Puts the selection on the surface or object right below, or on the [water](#items-on-the-water) (the **Surface** button) |
 | `X` | Turns the selection 90° around Z |
 | `Page Up` / `Page Down` | Raises / lowers the selection by the position step of the grid (0.25 m with the grid off; `Shift`: 0.05 m) |
+
+**Notes:** a copy of an item attached to another copied item stays attached to that copy (fixed in 4.5.0; before, it
+stayed on the original).
+
+## Items on the water
+
+The water (the sea, the rivers, the lakes, the pools and the water of the interiors, each at its own level) is a surface
+like the ground: what is placed or dropped over it stays on it, and not on its floor. It holds for the checkpoints, the
+pickups, the objects, the vehicles, the actors, the 3D texts, the map icons, the entrances, the spawn point, the prefabs
+and the pieces of *Build*. A pier, a bridge or a boat over the water is still the surface where there is one.
+
+**Path:** Select an item > Right panel > Surface\
+**Shortcut:** `End`\
+**Modes:** `MP` `SP`\
+**Since:** 4.5.0
+
+- A boat is put with part of its hull in the water.
+- To put an item on the floor of the water: with **Surface**, move the item under the water first (more than 1 m); when
+  placing, take the camera under the water. Or turn off **Show water** in the [View menu](map-and-camera.md).
+- An object that stands 2 m or more into the water (a pillar) goes to the floor with **Surface**.
+- A checkpoint that is under the water comes up to its surface with **Surface**, from any depth.
+
+## Duplicate in series
+
+After `Ctrl+D`, move or rotate the copy and press `Ctrl+D` again: the new copy gets the same move and the same turn from
+the one before. A row of posts or a ring of chairs is a few key presses.
+
+**Path:** Select an object > Right panel > Duplicate in series (Ctrl+D)\
+**Shortcut:** `Ctrl+D`\
+**Modes:** `MP` `SP`\
+**Since:** 4.5.0
+
+| Option | What it does | Default |
+|---|---|---|
+| Repeat the step of the last copy | The next `Ctrl+D` repeats the step while the last copies are still selected | On |
+| Random variation | Each copy gets a little random move and turn, within the ranges | Off |
+| Move ± (m) | Range of the random move on X, Y and Z | 0 |
+| Rotate ± (°) | Range of the random turn on X, Y and Z | 0 |
+| Seed | The same seed gives the same series | 1 |
+| Draw | Draws another seed | |
+
+**Notes:**
+- With the [turning point](#turning-point) on Origin, the step is the same offset plus the same turn in place (a
+  straight row). With Center, Base or a picked point, the step is the whole turn around that point (rings and spirals:
+  pick the middle of the ring as turning point and rotate the first copy).
+- Untouched copies go on with the same step; moving or rotating the last copy makes a new step. The variation does not
+  pile up: each copy varies around its exact place in the series.
+- Each `Ctrl+D` is one undo step. Checkpoints keep their own copy along the race, and attached items are copied in the
+  same spot.
 
 ## Turning point
 
 Where the selection turns: its origin, the middle of its box, the middle of its base or a point picked on the map. The
 gizmo and the rotations turn the selection around it.
 
-**Path:** Top menu > Origin\
+**Path:** Top menu > Axis > Turning point\
 **Shortcut:** `P` (next turning point)\
 **Modes:** `MP` `SP`\
 **Since:** 4.4.0
@@ -208,11 +265,35 @@ gizmo and the rotations turn the selection around it.
 | Base: center of the bottom of the box | Center of the bottom of the box | |
 | A point picked on the map | A point clicked on the map | |
 | Pick a point on the map | Asks for a click on the map to pick the point (`Esc` gives up) | |
+| Reference points | One button per [reference point](map-and-camera.md#reference-points): it becomes the picked point | |
 
-**Notes:** the button shows the current turning point (Origin, Center, Base or Point). A blue diamond marks the point
-when it is not the origin. `P` skips the picked point while none was picked. The choice is remembered, except the picked
+**Notes:** the Axis button turns blue when the turning point is not the origin, and its tip says which one it is. A blue
+diamond marks the point on the map. `P` skips the picked point while none was picked, and when the picked point is a reference point. The choice is remembered, except the picked
 point, which lasts until another project is opened. In the [Build panel](build-and-auto-create.md#build-panel), a picked
 point is the center of the ring and of the spiral.
+
+## Align, distribute and push
+
+Lines the selected items up by the real edges of their boxes, spaces them out, or pushes them until they touch the
+nearest item of the project.
+
+**Path:** Select several items > Right panel > Align and distribute\
+**Modes:** `MP` `SP`\
+**Since:** 4.5.0
+
+| Option | What it does | Default |
+|---|---|---|
+| Align | The target: To the first selected, To the selection box, or a [reference point](map-and-camera.md#reference-points) | To the first selected |
+| X / Y / Z: Min. / Center / Max. | Aligns the lower side, the center or the upper side of each item on that axis | |
+| Distribute X / Y / Z | Distributes the items on that axis, in the order they are along it | |
+| How to distribute | Equal space: the first and the last stay where they are. Fixed space: the first stays, the others come one after the other, with the Space between the items | Equal space |
+| Push −X / +X / −Y / +Y / −Z / +Z | Moves each item until it touches the nearest project item in that direction | |
+
+**Notes:**
+- The axes are the world axes, or the axes of the first selected item when the gizmo is on Object axes (the tag on the
+  title says which).
+- The objects of a group move together, as one block; attached items follow their vehicle or object.
+- Each button is one undo step. Push needs an item of the project in front; map buildings do not count.
 
 ## Rotation fields and turning to the other side
 
@@ -273,9 +354,10 @@ can be removed from the original map (together with its LOD) or **made editable*
 | Make editable | Removes the original and puts a copy in the project | |
 | Copy code | `MP` Copies the `RemoveBuildingForPlayer` line | |
 | Similar in the catalog | See [Similar in the catalog](catalog.md#similar-in-the-catalog) | |
+| Focus | Takes the camera to it (`F`), as in the [Object panel](#object-panel) | |
 
 With several map buildings selected (`Shift` or `Ctrl` + click) the panel has **Remove N objects**, **Duplicate (N)**,
-**Make editable (N)** and **Copy code of all** (`MP`).
+**Make editable (N)**, **Copy code of all** (`MP`) and **Focus** (the camera sees all of them).
 
 **Export:** `MP` `RemoveBuildingForPlayer` (together with the LOD). `SP` original buildings are removed by burying them in a
 copy of the IPL that holds them (see [The Modloader mod](../singleplayer/modloader-mod.md#what-goes-into-the-mod)).
@@ -319,16 +401,20 @@ each part. Each part shows its length on the map.
 | Copy | Copies the points (`1: x, y, z` per line) and the total |
 | Clear | Takes away every point |
 | Close (Esc) | Ends the measure |
+| Snap to corners, edge middles and face centers | Near a corner, the middle of an edge or the center of a face of the box of the item under the mouse, the point snaps to it: a green mark with the name (Corner, Middle of the edge, Center of the face) shows where. Away from them, or with the option off, a white dot shows the free point, on the surface under the mouse. Since 4.5.0 |
 
 | Key | What it does |
 |---|---|
+| `Alt` held | No snapping to the box of the item (the mark turns into the white dot at once) |
 | `Shift` + click | Keeps the height of the point before |
 | `Backspace` | Removes the last point |
 | Click on a marked point | Stops the line; the next click goes on from the last point |
 | Drag a marked point | Moves it (one undo step of the panel) |
 | `Esc` or `M` | Ends |
 
-**Notes:** the panel has undo and redo of its own.
+**Notes:** the panel has undo and redo of its own. The snapping is on by default and remembered. While measuring, the
+clicks are only for the tape: the gizmo goes away (and comes back at the end), a click and drag on an item does not move
+it and a double click does not take the camera to the selection.
 
 ## Undo and redo
 
@@ -339,6 +425,13 @@ Undo and redo for every change.
 **Shortcut:** `Ctrl+Z` / `Ctrl+Y`\
 **Modes:** `MP` `SP`
 
-**Notes:** an import is a single step. Each project keeps its last 200 steps. In the window of the custom models
+**Notes:** an import is a single step. Besides the items, the cameras, the server (open.mp or SA-MP), the map list
+(hidden, locked, names, layers), the recordings of the NPCs and the marks of the diagnosis are steps too (a field typed
+in is one step until a pause). Undoing a deletion puts the items back in the same place of their lists, so the order
+of the TextDraws on the screen and of the exported code does not change (since 4.5.0). The changes made in the editors
+of [MapIcons](map-icons.md), [GangZones](../multiplayer/gangzones.md) and [TextDraws](../multiplayer/textdraws.md) are
+steps of the project too: after the window closes, `Ctrl+Z` on the map undoes them (since 4.5.0). Each project keeps its last 200 steps. Undoing or redoing the same kind of step
+again and again shows a single notice with the count (`Undone: Distribute 7x`), and its time starts again; any notice
+repeated while it is on the screen does the same. In the window of the custom models
 `Ctrl+Z` / `Ctrl+Y` undo the changes to the models (see
 [The folders of the custom models](../getting-started.md#the-folders-of-the-custom-models)).

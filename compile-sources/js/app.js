@@ -6,15 +6,18 @@ import { GameData, GameFS } from './world/gamedata.js';
 import { ModelCache } from './world/models.js';
 import { WorldStreamer } from './world/streamer.js';
 import { ProceduralVegetation } from './world/vegetation.js';
-import { Viewport, buildWater, isTyping } from './editor/viewport.js';
+import { Viewport, isTyping, MODAL } from './editor/viewport.js';
+import { GameWater } from './world/water.js';
 import { Editor } from './editor/editor.js';
 import { Project } from './editor/project.js';
 import { Thumbnails } from './editor/thumbs.js';
 import { prepareGameAssets } from './editor/gameAssets.js';
 import { TextureLibrary } from './editor/textures.js';
-import { WORLD_PLACES, INTERIOR_PLACES, PLACES, regionOf } from './editor/places.js';
+import { WORLD_PLACES, INTERIOR_PLACES } from './editor/places.js';
+import { zoneOf, loadZones } from './editor/zones.js';
+import { createDoorFor, cameraSpot, teleportPawn, interiorAt } from './ui/doorDialog.js';
 import { isText } from './editor/materials.js';
-import { app, $, $$, esc, fmt, plural, store, toast, copyText, modelLabel, parseCoords, postJSON, showConfirm, installLimitClamp } from './ui/common.js';
+import { app, $, $$, esc, fmt, plural, store, toast, copyText, modelLabel, parseCoords, postJSON, showConfirm, installLimitClamp, weatherOf } from './ui/common.js';
 import { setupProjects, openInitialProject, saveNow, saveToLeave, autosaveOnClose } from './ui/projects.js';
 import { setupCatalog, renderCatalogRows } from './ui/catalog.js';
 import { setupTexturesTab, renderTexRows, updateTarget } from './ui/texturesTab.js';
@@ -22,6 +25,7 @@ import { setupInspector, openCreate3DTextPanel, openCreateCheckpointPanel, rende
 import { setupCameras, stopPreview } from './ui/cameras.js';
 import { setupExport, setupImport, setupTest } from './ui/dialogs.js';
 import { initNpcOverlay } from './editor/npcOverlay.js';
+import { initTrainCars } from './editor/trains.js';
 import { setupAbout, AUTHORS, showNewsAfterUpdate } from './ui/about.js';
 import { initUpdateCheck } from './ui/updateCheck.js';
 import { setupLogsDialog } from './ui/logger.js';
@@ -30,20 +34,29 @@ import { setupSkinPicker } from './ui/skinPicker.js';
 import { setupSpritePicker } from './ui/spritePicker.js';
 import { initGangZoneDialog, openGangZoneDialog } from './ui/gangzoneDialog.js';
 import { initAutoCreate } from './ui/autoCreate.js';
-import { setupEditTools } from './ui/editTools.js';
+import { setupEditTools, showAxis } from './ui/editTools.js';
+import { setupMapList, renderMapList, hideSelection, isolateSelection, showAll } from './ui/mapList.js';
+import { setupKeymap, openShortcuts, matches as keyIs, withKey } from './ui/keymap.js';
 import { setupBuilder } from './ui/builder.js';
-import { applyTopbarLayout, openTopbarLayout } from './ui/topbarLayout.js';
+import { setupMapBars } from './ui/mapBars.js';
+import { openTopbarLayout } from './ui/topbarLayout.js';
+import { setupTopbar, setupPopover, closePopovers } from './ui/topbar.js';
+import { setupPanelFit } from './ui/panelFit.js';
 import { tickParticles, showEffectNames } from './world/particlePreview.js';
 import { startAttachLines } from './editor/attachLines.js';
 import { objectAnims, tickObjectAnims } from './world/objectAnim.js';
+import { pedAnims, tickPedAnims, pedPreviewing, restartPed } from './world/pedAnim.js';
 import { startObjectLights } from './world/objectLights.js';
 import { startObjectEffects } from './world/objectEffects.js';
 import { initTextDrawEditor, openTextDrawEditor } from './ui/textdrawEditor.js';
 import { initMapIconDialog, openMapIconDialog } from './ui/mapiconDialog.js';
 import { initSoundDialog, openSoundDialog } from './ui/soundDialog.js';
+import { initGotoMap, openGotoMap } from './ui/gotoMap.js';
+import { setupRefPanel, renderRefPanel } from './ui/refPoints.js';
 import { initColorDialog, openColorDialog } from './ui/colorDialog.js';
 import { installColorPicker } from './ui/colorPicker.js';
 import { chooseMode, setupMode } from './ui/singleplayer.js';
+import { setupDiagnosis, openDiagnosisPanel } from './ui/diagnosis.js';
 import { startLibrary } from './ui/customModels.js';
 import { t, translateText, initI18n, setLanguage, getLanguage, getLanguages, onLanguageChange, uiLocale } from './ui/i18n.js';
 
@@ -51,47 +64,13 @@ import { t, translateText, initI18n, setLanguage, getLanguage, getLanguages, onL
 document.documentElement.dataset.theme = store.get('theme', 'dark') === 'light' ? 'light' : 'dark';
 
 let water = null;
+// The interior the camera went to by Go to or a teleport (its place, or where it landed and its number)
+let gotoInterior = null;
+// The interior where the camera is (that place, or true when it is up where the game keeps its interiors), or null: there a new
+// entrance does not put its outside marker by itself (interiorAt in ui/doorDialog.js)
+app.interiorAtCamera = () => interiorAt(app.vp.camera.position, gotoInterior);
+const cameraInInterior = () => !!app.interiorAtCamera();
 let hintDismissed = false;
-
-// Top bar: shows every label that fits; when space runs out, first tightens the
-// spacing and then hides the least important labels, one at a time (the icons stay)
-const TOPBAR_HIDE_ORDER = [
-  '.brand', '.seg-btn[data-mode="texture"]', '.seg-btn[data-mode="rotate"]', '.seg-btn[data-mode="translate"]',
-  '#btnSpace', '#btnPivot', '#btnSnap', '#btnProjects', '#btnMeasure', '#btnBuilder', '#btnSounds', '#btnColors', '#btn3DText', '#btnGangZones', '#btnTextDraws',
-  '#btnMapIcons', '#btnCheckpoints', '#btnImport', '#btnView', '#btnGoto', '#btnExport', '#btnTest',
-];
-
-export function fitTopbar() {
-  const bar = $('.topbar');
-  if (!bar || !bar.clientWidth) return;
-  const els = TOPBAR_HIDE_ORDER.map(s => bar.querySelector(s)).filter(Boolean);
-  bar.classList.remove('tight');
-  els.forEach(el => el.classList.remove('no-lbl'));
-  const fits = () => bar.scrollWidth <= bar.clientWidth + 1;
-  if (fits()) return;
-  bar.classList.add('tight');
-  for (const el of els) {
-    if (fits()) return;
-    el.classList.add('no-lbl');
-  }
-}
-
-function setupTopbarFit() {
-  // Readjusts only when the window stops changing size (measuring the bar recalculates the page layout)
-  let timer = 0;
-  const schedule = () => {
-    clearTimeout(timer);
-    timer = setTimeout(fitTopbar, 120);
-  };
-  window.addEventListener('resize', schedule);
-  document.fonts?.ready?.then(schedule);
-  // Any label in the bar changes its text (World/Object, language switch): readjusts so the button spacing is kept
-  // (not the whole bar: the project's card keeps its width whatever its save state says)
-  const observer = new MutationObserver(schedule);
-  document.querySelectorAll('.topbar .tools, .topbar .actions').forEach(el => observer.observe(el, { childList: true, subtree: true, characterData: true }));
-  onLanguageChange(schedule);
-  schedule();
-}
 
 // Top bar button that switches between the dark and the light theme
 function setupTheme() {
@@ -220,6 +199,7 @@ function showSetup(path, problem, needsSetup) {
 async function start(cfg) {
   const status = $('#bootStatus'), bar = $('#bootBar');
   const gd = new GameData(new GameFS('/gta/'));
+  loadZones();                                         // names of the regions and places for the sign (from the GTA folder)
   try {
     await gd.load((msg, p) => {
       status.textContent = msg;
@@ -247,8 +227,11 @@ async function start(cfg) {
   Object.assign(app, { gd, vp, models, streamer, vegetation, thumbs, cfg });
   vp.onFrame(() => vegetation.update(vp.camera));
   try {
-    water = buildWater(await gd.fs.text('data/water.dat'));
+    water = new GameWater(await gd.fs.text('data/water.dat'));
     vp.scene.add(water);
+    vp.water = water;                        // a surface for the items too (editor.surfacePoint, dropToGround...)
+    water.load(models, gd);
+    vp.onFrame((dt) => water.update(dt, vp.camera));
   } catch { /* no water */ }
   app.project = new Project('Meu mapa');
   const editor = new Editor({ viewport: vp, streamer, models, gamedata: gd, project: app.project, vegetation });
@@ -277,7 +260,9 @@ async function start(cfg) {
   setupMode();
   setupImport();
   setupTest();
+  setupDiagnosis();
   initNpcOverlay();
+  initTrainCars();
   setupKeys();
   setupAbout();
   // The logo opens the project page in the user's browser (the program window must not navigate away from the editor)
@@ -295,12 +280,13 @@ async function start(cfg) {
   initTextDrawEditor(app);
   initMapIconDialog();
   initSoundDialog();
+  initGotoMap();
   initColorDialog();
   autosaveOnClose($('#dlgTextDraw'), 'textDraws');
   autosaveOnClose($('#dlgMapIcons'), 'mapIcons');
   autosaveOnClose($('#dlgGangZones'), 'gangZones');
   // The project summary on the right (and the selected item) shows what the edit windows changed, and the new name of a renamed project
-  app.on('project-change', (ch) => { if (ch?.type === 'edit') renderInspector(); });
+  app.on('project-change', (ch) => { if (ch?.type === 'edit' || ch?.states === 'server') renderInspector(); });
   app.on('project-renamed', () => renderInspector());
   await startLibrary();                                  // the own models, before the objects that use them
   app.on('own-models', () => renderInspector());
@@ -308,6 +294,7 @@ async function start(cfg) {
   $('#overlay').hidden = true;
   showNewsAfterUpdate().finally(() => initUpdateCheck());                                         // in the background, never delays the editor
   for (const w of gd.warnings) toast(w, 'warn', 6000);
+  setupPerfHud();
   setInterval(updateHud, 250);
 
   // Heartbeat to the server done in a Worker: keeps going even if the screen is busy
@@ -325,14 +312,13 @@ async function start(cfg) {
 function setupToolbar(cfg) {
   const ed = app.editor, vp = app.vp, streamer = app.streamer;
   $$('[data-mode]').forEach(b => b.onclick = () => ed.setMode(b.dataset.mode));
-  $('#btnSpace').onclick = () => ed.setSpace(ed.space === 'world' ? 'local' : 'world');
   ed.addEventListener('mode', updateToolButtons);
   updateToolButtons();
   setupPopover('#btnSnap', '#popSnap');
   setupPopover('#btnGoto', '#popGoto', () => setTimeout(() => $('#gotoInput')?.focus({ preventScroll: true }), 0));
   setupPopover('#btnView', '#popView');
-  setupPopover('#btnPivot', '#popPivot');
-  applyTopbarLayout();
+  setupPopover('#btnAxis', '#popAxis', showAxis);
+  setupPopover('#btnDiagnosis', '#popDiagnosis', openDiagnosisPanel);
   $('#btnTopbarLayout')?.addEventListener('click', () => { closePopovers(); openTopbarLayout(); });
   const snap = store.get('snap', { enabled: true, move: 0.1, rotate: 0.1, magnetic: true, magDist: 0.1, roads: true, roadDist: 8 });
   $('#snapOn').checked = snap.enabled ?? true; $('#snapMove').value = snap.move; $('#snapRot').value = snap.rotate;
@@ -382,27 +368,36 @@ function setupToolbar(cfg) {
   const updateCrosshair = () => {
     const el = $('#crosshair');
     if (!el) return;
-    const show = crosshairOn && !document.querySelector('dialog[open]') && !$('#app').hidden;
+    const show = crosshairOn && !document.querySelector(MODAL) && !$('#app').hidden;
     if (el.hidden === show) el.hidden = !show;
   };
   vp.onFrame(updateCrosshair);
   vp.onFrame(() => tickParticles(performance.now() / 1000, vp.renderer.domElement.height));          // the clouds of the effect markers
   const attachLines = startAttachLines(ed, vp);
   vp.onFrame(() => tickObjectAnims(performance.now() / 1000, ed.models));                                 // what the game moves by itself
+  vp.onFrame((dt) => tickPedAnims(dt, vp.camera));                                                         // the actors and NPCs (their animations)
+  vp.liveModal = pedPreviewing;                                  // (the animation picker plays the animation on the actor behind it at the full rate)
+  let pickedBefore = new Set();
+  ed.on('selection', () => {                                     // a click on an actor plays again an animation that plays once
+    const now = new Set(ed.selection);
+    for (const uid of now) if (!pickedBefore.has(uid)) restartPed(ed.nodes.get(uid));
+    pickedBefore = now;
+  });
   const objectLights = startObjectLights(vp, ed.models, streamer, ed);
   const objectEffects = startObjectEffects(vp, ed.models, streamer, ed);
   vp.isBusy = () => ed.dragging || ed.directDragging || !!ed.placing;                                    // an item in the mouse moves at the full frame rate
   const view = store.get(
-'view', { dist: 500, speed: 25, lod: true, water: true, vegetation: true, interiors: false, showSelectionBox: false, removeLod: true, autoCollapseSidebars: false, weather: 10, time: '10:00' });
+'view', { dist: 500, speed: 25, lod: true, water: true, vegetation: true, sign: true, showSelectionBox: false, removeLod: true, autoCollapseSidebars: false, weather: 10, time: '10:00' });
   if (view.dist === 600 && !store.get('viewDist500', false)) { view.dist = 500; store.set('viewDist500', true); }
   const applyView = () => {
     const v = {
       dist: +$('#viewDist').value,
-      speed: +$('#camSpeed').value,
+      speed: Math.min(300, vp.fly.speed) === +$('#camSpeed').value ? vp.fly.speed : +$('#camSpeed').value,   // (the wheel goes past the end of the slider)
       lod: $('#showLod').checked,
       water: $('#showWater').checked,
+      waterMotion: $('#waterMotion')?.checked ?? true,
       vegetation: $('#showVegetation')?.checked ?? true,
-      interiors: $('#showInteriors').checked,
+      sign: $('#showRegionSign')?.checked ?? true,
       showSelectionBox: $('#showSelectionBox')?.checked ?? false,
       gizmoToCamera: $('#gizmoToCamera')?.checked ?? true,
       crosshair: $('#showCrosshair')?.checked ?? false,
@@ -410,9 +405,10 @@ function setupToolbar(cfg) {
       fxNames: $('#showFxNames')?.checked ?? true,
       attachLines: $('#showAttachLines')?.checked ?? true,
       objectAnims: $('#showObjectAnims')?.checked ?? true,
+      pedAnims: $('#showPedAnims')?.checked ?? true,
       removeLod: $('#removeLod').checked,
       autoCollapseSidebars: $('#autoCollapseSidebars')?.checked ?? false,
-      weather: Math.max(0, Math.min(45, +($('#viewWeather')?.value ?? 10) || 10)),
+      weather: weatherOf($('#viewWeather')?.value),
       time: $('#viewTime')?.value || '10:00',
     };
     $('#viewDistOut').textContent = v.dist + ' m';
@@ -420,14 +416,14 @@ function setupToolbar(cfg) {
     if (v.dist < streamer.settings.maxDistance || (!v.lod && streamer.settings.showLod)) streamer.trimNext = true;
     streamer.settings.maxDistance = v.dist;
     streamer.settings.showLod = v.lod;
-    streamer.settings.interiors = v.interiors;
     streamer.invalidate();
     vp.setFogDistance(v.lod ? Math.max(v.dist * 2.5, 2500) : v.dist);
     vp.fly.speed = v.speed;
-    if (water) water.visible = v.water && !v.interiors;
+    if (water) { water.visible = v.water; water.motion = v.waterMotion; water.reach = v.dist; }
+    $('#sign').hidden = !v.sign;
     if (app.vegetation) {
       // the SA-MP client (also used by open.mp) turns the game's ground vegetation off, so it is drawn only in Singleplayer
-      const vegOn = v.vegetation && !v.interiors && app.project?.mode === 'sp';
+      const vegOn = v.vegetation && app.project?.mode === 'sp';
       app.vegetation.setEnabled(vegOn);
       if (!vegOn && ed.vegSelection?.length) ed.clearSelection();
     }
@@ -437,6 +433,7 @@ function setupToolbar(cfg) {
     showEffectNames(v.fxNames);
     attachLines.on = v.attachLines;
     objectAnims.on = objectLights.on = objectEffects.on = v.objectAnims;
+    pedAnims.on = v.pedAnims;
     crosshairOn = v.crosshair;
     updateCrosshair();
 
@@ -448,8 +445,10 @@ function setupToolbar(cfg) {
     const timeParts = v.time.split(':').map(Number);
     const hour = isNaN(timeParts[0]) ? 10 : Math.max(0, Math.min(23, timeParts[0]));
     const minute = isNaN(timeParts[1]) ? 0 : Math.max(0, Math.min(59, timeParts[1]));
-    vp.setEnvironment(v.weather, hour, minute, v.interiors);
+    vp.setEnvironment(v.weather, hour, minute);
+    water?.setEnvironment(v.weather, hour, minute);
     objectLights.hour = hour + minute / 60;
+    streamer.setHour(hour);                                  // (the models of the game with hours)
 
     // Syncs with the map test options
     const testSaved = store.get('test', {});
@@ -462,7 +461,8 @@ function setupToolbar(cfg) {
     store.set('view', v);
   };
   $('#viewDist').value = view.dist; $('#camSpeed').value = view.speed; $('#showLod').checked = view.lod;
-  $('#showWater').checked = view.water; if ($('#showVegetation')) $('#showVegetation').checked = !store.get('vegetationChosen', false) || view.vegetation !== false; $('#showInteriors').checked = view.interiors; $('#removeLod').checked = view.removeLod;
+  $('#showWater').checked = view.water; if ($('#showVegetation')) $('#showVegetation').checked = !store.get('vegetationChosen', false) || view.vegetation !== false; if ($('#showRegionSign')) $('#showRegionSign').checked = view.sign !== false; $('#removeLod').checked = view.removeLod;
+  if ($('#waterMotion')) $('#waterMotion').checked = view.waterMotion !== false;
   if ($('#showSelectionBox')) $('#showSelectionBox').checked = view.showSelectionBox === true;
   if ($('#gizmoToCamera')) $('#gizmoToCamera').checked = view.gizmoToCamera !== false;
   if ($('#showCrosshair')) $('#showCrosshair').checked = view.crosshair === true;
@@ -470,10 +470,11 @@ function setupToolbar(cfg) {
   if ($('#showFxNames')) $('#showFxNames').checked = view.fxNames !== false;
   if ($('#showAttachLines')) $('#showAttachLines').checked = view.attachLines !== false;
   if ($('#showObjectAnims')) $('#showObjectAnims').checked = view.objectAnims !== false;
+  if ($('#showPedAnims')) $('#showPedAnims').checked = view.pedAnims !== false;
   if ($('#autoCollapseSidebars')) $('#autoCollapseSidebars').checked = view.autoCollapseSidebars ?? false;
   if ($('#viewWeather')) $('#viewWeather').value = view.weather !== undefined ? view.weather : 10;
   if ($('#viewTime')) $('#viewTime').value = view.time || '10:00';
-  ['#viewDist', '#camSpeed', '#showLod', '#showWater', '#showVegetation', '#showInteriors', '#showSelectionBox', '#gizmoToCamera', '#showCrosshair', '#showClickMark', '#showFxNames', '#showAttachLines', '#showObjectAnims', '#removeLod', '#autoCollapseSidebars', '#viewWeather', '#viewTime'].forEach(s => {
+  ['#viewDist', '#camSpeed', '#showLod', '#showWater', '#waterMotion', '#showVegetation', '#showRegionSign', '#showSelectionBox', '#gizmoToCamera', '#showCrosshair', '#showClickMark', '#showFxNames', '#showAttachLines', '#showObjectAnims', '#showPedAnims', '#removeLod', '#autoCollapseSidebars', '#viewWeather', '#viewTime'].forEach(s => {
     const el = $(s);
     if (el) el.addEventListener('input', applyView);
     if (el) el.addEventListener('change', applyView);
@@ -493,10 +494,9 @@ function setupToolbar(cfg) {
     }
   });
   applyView();
-  app.on('view-interiors', (on) => { if ($('#showInteriors').checked !== on) { $('#showInteriors').checked = on; applyView(); } });
   // The ground vegetation follows the mode of the open project: it is drawn only in Singleplayer
   app.on('project', () => {
-    const on = !!$('#showVegetation')?.checked && !$('#showInteriors').checked && app.project?.mode === 'sp';
+    const on = !!$('#showVegetation')?.checked && app.project?.mode === 'sp';
     if (app.vegetation && app.vegetation.enabled !== on) applyView();
   });
   vp.fly.onSpeed = (s) => { $('#camSpeed').value = Math.round(Math.min(300, s)); $('#camSpeedOut').textContent = Math.round(s); };
@@ -541,14 +541,16 @@ function setupToolbar(cfg) {
     vp.resize();
   };
 
-  setupTopbarFit();
+  setupTopbar();
+  setupMapBars();
+  setupPanelFit();
 
   $('#btnToggleLeftSidebar')?.addEventListener('click', () => setLeftCollapsed(!leftCollapsed));
   app.on('expand-sidebar', (side) => { if (side === 'left') setLeftCollapsed(false); else setRightCollapsed(false); });
   $('#btnToggleRightSidebar')?.addEventListener('click', () => setRightCollapsed(!rightCollapsed));
 
   window.addEventListener('keydown', (e) => {
-    if (e.code === 'F10' && !isTyping(e)) {
+    if (keyIs('sidebars', e) && !isTyping(e) && !document.querySelector(MODAL)) {
       e.preventDefault();
       const shouldCollapse = !(leftCollapsed && rightCollapsed);
       setLeftCollapsed(shouldCollapse);
@@ -625,6 +627,8 @@ function setupToolbar(cfg) {
   const searchEl = $('#gotoSearch');
   const tabWorld = $('#gotoTabWorld');
   const tabInteriors = $('#gotoTabInteriors');
+  const tabRefs = $('#gotoTabRefs');
+  const refPanel = $('#refPanel');
 
   const getSourceList = () => activeGotoTab === 'interiors' ? INTERIOR_PLACES : WORLD_PLACES;
 
@@ -659,21 +663,38 @@ function setupToolbar(cfg) {
       return;
     }
 
+    // An interior has two buttons of its own: copy the Pawn that takes a player there (Multiplayer) and create an entrance
+    const mp = app.project?.mode !== 'sp';
     placesEl.innerHTML = filtered.map(({ p, i }) => {
       const isInt = p.interior !== undefined;
-      return `<button type="button" class="place" data-tab="${activeGotoTab}" data-i="${i}" title="${esc(p.name)}">
+      const go = `<button type="button" class="${isInt ? 'place-go' : 'place'}" data-tab="${activeGotoTab}" data-i="${i}" title="${esc(p.name)}">
         <span class="place-name">${esc(p.name)}</span>
         <div class="place-meta">
           <small>${esc(p.area)}</small>
           ${isInt ? `<span class="badge-int">Int ${p.interior}</span>` : ''}
         </div>
       </button>`;
+      if (!isInt) return go;
+      return `<div class="place place-int">${go}<div class="place-acts">
+        ${mp ? `<button type="button" class="btn icon small" data-int-copy="${i}" title="Copiar código de teleporte" aria-label="Copiar código de teleporte"><svg><use href="#i-copy"/></svg></button>` : ''}
+        <button type="button" class="btn icon small" data-int-door="${i}" title="Criar entrada para este interior" aria-label="Criar entrada para este interior"><svg><use href="#i-in"/></svg></button>
+      </div></div>`;
     }).join('');
   };
 
   const updateGotoUI = () => {
     tabWorld?.classList.toggle('active', activeGotoTab === 'world');
     tabInteriors?.classList.toggle('active', activeGotoTab === 'interiors');
+    tabRefs?.classList.toggle('active', activeGotoTab === 'refs');
+    // Reference points: the panel of ui/refPoints.js in place of the categories and the list of places
+    const refs = activeGotoTab === 'refs';
+    if (catEl) catEl.hidden = refs;
+    if (placesEl) placesEl.hidden = refs;
+    if (refPanel) refPanel.hidden = !refs;
+    // (the map of the panel makes a point there: the button that only goes to the map is left out)
+    if ($('#gotoMapBtn')) $('#gotoMapBtn').hidden = refs;
+    if (searchEl) searchEl.placeholder = refs ? 'Pesquisar ponto de referência' : 'Pesquisar local ou interior';
+    if (refs) { renderRefPanel(searchEl?.value || ''); return; }
     renderGotoCategories();
     renderGotoList();
   };
@@ -690,6 +711,12 @@ function setupToolbar(cfg) {
     store.set('gotoTab', 'interiors');
     updateGotoUI();
   });
+  tabRefs?.addEventListener('click', () => {
+    activeGotoTab = 'refs';
+    store.set('gotoTab', 'refs');
+    updateGotoUI();
+  });
+  if (refPanel) setupRefPanel(refPanel, { close: closePopovers, reopen: () => { if ($('#popGoto').hidden) $('#btnGoto').click(); } });
   catEl?.addEventListener('click', (e) => {
     const btn = e.target.closest('.goto-cat-btn');
     if (!btn) return;
@@ -698,11 +725,21 @@ function setupToolbar(cfg) {
     renderGotoList();
   });
   searchEl?.addEventListener('input', () => {
-    renderGotoList();
+    if (activeGotoTab === 'refs') renderRefPanel(searchEl.value); else renderGotoList();
   });
 
-  placesEl?.addEventListener('click', (e) => {
-    const b = e.target.closest('.place');
+  placesEl?.addEventListener('click', async (e) => {
+    const copy = e.target.closest('[data-int-copy]'), door = e.target.closest('[data-int-door]');
+    if (copy || door) {
+      const p = INTERIOR_PLACES[+(copy || door).dataset[copy ? 'intCopy' : 'intDoor']];
+      if (!p) return;
+      if (copy) { await copyText(teleportPawn(p)); toast('Código de teleporte copiado', 'ok'); return; }
+      // the outside marker goes where the camera looks; from inside an interior it is left to be set in the window
+      closePopovers();
+      createDoorFor(p, cameraInInterior() ? null : cameraSpot());
+      return;
+    }
+    const b = e.target.closest('.place, .place-go');
     if (!b) return;
     const tab = b.dataset.tab;
     const idx = +b.dataset.i;
@@ -710,11 +747,12 @@ function setupToolbar(cfg) {
     const p = list[idx];
     if (!p) return;
     if (tab === 'interiors') {
-      app.emit('view-interiors', true);
-      ed.goTo(p.x, p.y, p.z, p.yaw || 0);
+      gotoInterior = p;
+      // at the point where the game puts the player coming in, looking the way the player faces (angle: 0 = north)
+      ed.goTo(p.x, p.y, p.z, Number.isFinite(p.angle) ? (p.angle + 90) * Math.PI / 180 : p.yaw || 0);
       toast(`Teleportado para: ${p.name} (Interior ${p.interior})`, 'ok');
     } else {
-      app.emit('view-interiors', false);
+      gotoInterior = null;
       ed.goTo(p.x, p.y, p.z, p.yaw || 0);
       toast(`Teleportado para: ${p.name}`, 'ok');
     }
@@ -733,6 +771,12 @@ function setupToolbar(cfg) {
     closePopovers();
   };
   $('#gotoInput').value = store.get('lastGoto', '');
+  // Pick on the map: the camera goes to the clicked point, outside the interiors, and lands on its ground (or on the water)
+  $('#gotoMapBtn').onclick = () => {
+    closePopovers();
+    openGotoMap(({ x, y, z = null }) => teleport({ x, y, z, interior: 0, water: z === null }),
+      () => { if ($('#popGoto').hidden) $('#btnGoto').click(); });
+  };
   // Sign: click opens the teleport, right click copies the position
   const sign = $('#sign');
   sign.style.pointerEvents = 'auto';
@@ -784,20 +828,29 @@ function showMarker(p) {
   marker.position.set(p.x, p.y, p.z);
   marker.visible = true;
   clearTimeout(markerTimer);
-  markerTimer = setTimeout(() => { marker.visible = false; }, 15000);
+  markerTimer = setTimeout(() => { marker.visible = false; }, 3000);
 }
 
-function groundAt(x, y, fromZ = 1200) {
-  const rc = new THREE.Raycaster(new THREE.Vector3(x, y, fromZ), new THREE.Vector3(0, 0, -1), 0, fromZ + 200);
-  if (app?.vp?.camera) rc.camera = app.vp.camera;
-  const hit = rc.intersectObjects([app.editor.root, ...app.streamer.pickables()], true)
-    .find(h => !h.object.userData.noPick && !h.object.isSprite && !h.object.userData?.isLabel && !h.object.userData?.isPickup && h.object.visible);
-  return hit ? hit.point.z : null;
+// Over the sea or a lake, the surface of the water instead of its floor (the water of water.dat)
+function waterAbove(x, y, ground) {
+  if (water) {
+    const hit = new THREE.Raycaster(new THREE.Vector3(x, y, 1200), new THREE.Vector3(0, 0, -1), 0, 1400).intersectObject(water, false)[0];
+    if (hit && (ground === null || hit.point.z > ground)) return hit.point.z;
+  }
+  return ground ?? 20;
 }
 
-function teleport({ x, y, z, interior }) {
+// (from 900 m by default: nothing of the world is higher, and the interiors of the game are above that)
+function groundAt(x, y, fromZ = 900) {
+  return app.editor.getSurfaceZAt(x, y, fromZ);
+}
+
+// done(z): called when the camera has landed (z is the height it landed on)
+let teleports = 0;
+function teleport({ x, y, z, interior, water: onWater = false, done = null }) {
   stopPreview();
-  if (interior !== null && interior !== undefined) app.emit('view-interiors', interior > 0);
+  const turn = ++teleports;
+  gotoInterior = interior > 0 && Number.isFinite(z) ? { x, y, z, interior } : null;
   const fly = app.vp.fly;
   const finish = (zz) => {
     const p = new THREE.Vector3(x, y, zz);
@@ -811,16 +864,18 @@ function teleport({ x, y, z, interior }) {
       fly.setPose(new THREE.Vector3(x, y, zz + 1.7), fly.yaw, -0.1);
     }
     app.streamer.invalidate();
-    toast(`Teleportado para ${fmt(x, 2)}, ${fmt(y, 2)}, ${fmt(zz, 2)}`);
+    if (done) done(zz); else toast(`Teleportado para ${fmt(x, 2)}, ${fmt(y, 2)}, ${fmt(zz, 2)}`);
   };
   if (z !== null && z !== undefined) { finish(z); return; }
   // No z: goes above the point, waits for the map to load and drops to the ground
   fly.setPose(new THREE.Vector3(x, y, 150), fly.yaw, -0.6);
   app.streamer.update(app.vp.camera, true);
   let tries = 0;
+  const from = app.vp.camera.position.clone();
   const wait = () => {
+    if (turn !== teleports || app.vp.camera.position.distanceTo(from) > 1) return;   // another place was picked, or the camera was moved, meanwhile
     const g = groundAt(x, y);
-    if (g !== null || tries++ > 20) finish(g ?? 20);
+    if (g !== null || tries++ > 20) finish(onWater ? waterAbove(x, y, g) : (g ?? 20));
     else setTimeout(wait, 250);
   };
   setTimeout(wait, 300);
@@ -829,12 +884,7 @@ function teleport({ x, y, z, interior }) {
 function updateToolButtons() {
   const ed = app.editor;
   $$('[data-mode]').forEach(b => b.classList.toggle('active', b.dataset.mode === ed.mode));
-  const isWorld = ed.space === 'world';
-  $('#btnSpace span').textContent = isWorld ? 'Mundo' : 'Objeto';
-  $('#btnSpace use').setAttribute('href', isWorld ? '#i-globe' : '#i-cube');
-  $('#btnSpace').title = isWorld
-    ? 'Eixos do Manipulador: Mundo (Global) — As setas seguem os eixos globais do mapa (Norte/Sul/Leste/Oeste) [Tecla L]'
-    : 'Eixos do Manipulador: Objeto (Local) — As setas acompanham a rotação e inclinação própria do objeto [Tecla L]';
+  showAxis();
   $('#btnSnap').setAttribute('aria-pressed', ed.snap.enabled);
   updatePlacingHint();
 }
@@ -887,8 +937,8 @@ function updateUndoButtons() {
   const uSuffix = (uProj && uProj !== app.project) ? ` [${uProj.name}]` : '';
   const rSuffix = (rProj && rProj !== app.project) ? ` [${rProj.name}]` : '';
   // The step's name is translated on its own: the page translation cannot tell where {0} ends and {1} starts
-  $('#btnUndo').title = u ? t('Desfazer: {0}{1} (Ctrl+Z)', translateText(u.label), uSuffix) : 'Nada para desfazer';
-  $('#btnRedo').title = r ? t('Refazer: {0}{1} (Ctrl+Y)', translateText(r.label), rSuffix) : 'Nada para refazer';
+  $('#btnUndo').title = u ? withKey(t('Desfazer: {0}{1} (Ctrl+Z)', translateText(u.label), uSuffix), 'undo') : 'Nada para desfazer';
+  $('#btnRedo').title = r ? withKey(t('Refazer: {0}{1} (Ctrl+Y)', translateText(r.label), rSuffix), 'redo') : 'Nada para refazer';
 }
 
 function doUndo() {
@@ -915,17 +965,6 @@ function doRedo() {
   }
 }
 
-let openPop = null;
-function setupPopover(btnSel, popSel, onOpen) {
-  const btn = $(btnSel), pop = $(popSel);
-  btn.addEventListener('click', (e) => {
-    e.stopPropagation();
-    const willOpen = pop.hidden;
-    closePopovers();
-    if (willOpen) { pop.hidden = false; openPop = pop; btn.setAttribute('aria-expanded', 'true'); onOpen?.(); }
-  });
-  pop.addEventListener('click', e => e.stopPropagation());
-}
 // Language button: list with each language's name in its own language; switches instantly and is saved
 function setupLanguageMenu() {
   const list = $('#languageList');
@@ -946,13 +985,6 @@ function setupLanguageMenu() {
   setupPopover('#btnLanguage', '#popLanguage');
 }
 
-function closePopovers() {
-  if (openPop) openPop.hidden = true;
-  openPop = null;
-  $$('[aria-expanded="true"]').forEach(b => { if (!b.closest('.cam-panel')) b.setAttribute('aria-expanded', 'false'); });
-}
-document.addEventListener('click', closePopovers);
-
 function updatePlacingHint() {
   const ed = app.editor, h = $('#placingHint');
   if (!ed.placing && ed.mode === 'texture') {
@@ -969,13 +1001,43 @@ function updatePlacingHint() {
   h.hidden = false;
 }
 
+// The performance counter in the corner of the map: how fast the 3D map is drawn and how much of the game's map is
+// loaded around the camera. Built once, so the tooltip of each number stays while the numbers change. Turned on and off
+// in the View menu (kept between openings)
+function setupPerfHud() {
+  const hud = $('#hud'), box = $('#showPerfHud');
+  hud.innerHTML = `<span class="hud-name" title="Contador de desempenho do editor. Para esconder: menu Visão, Mostrar o contador de desempenho">Desempenho</span>
+    <span title="Quadros por segundo: quantas vezes por segundo o mapa 3D é desenhado. Quanto maior, mais lisa a câmera anda"><b data-hud="fps">0</b> fps</span>
+    <span title="Objetos do mapa do jogo carregados agora em volta da câmera, até a distância de visão (os LODs ao longe também contam). Os itens do projeto não entram nesta conta"><b data-hud="shown">0</b> objetos do jogo</span>
+    <span data-hud="pend" title="Objetos do jogo que ainda estão sendo lidos para aparecer no mapa" hidden></span>
+    <span data-hud="tex" title="Quanto das texturas do jogo já foi lido" hidden></span>`;
+  const apply = () => { hud.hidden = !box?.checked; store.set('perfHud', !!box?.checked); };
+  if (box) { box.checked = store.get('perfHud', true) !== false; box.addEventListener('change', apply); }
+  apply();
+}
+
+function updatePerfHud() {
+  const hud = $('#hud');
+  if (hud.hidden) return;
+  const { vp, streamer, texlib } = app, part = (k) => hud.querySelector(`[data-hud="${k}"]`);
+  part('fps').textContent = vp.fps;
+  part('shown').textContent = streamer.stats.shown.toLocaleString(uiLocale());
+  const pend = streamer.stats.pending, pe = part('pend');
+  pe.hidden = !pend;
+  if (pend) pe.innerHTML = t('{0} para carregar', `<b>${pend.toLocaleString(uiLocale())}</b>`);
+  const loading = texlib.state === 'loading', te = part('tex');
+  te.hidden = !loading;
+  if (loading) te.innerHTML = t('texturas {0}', `<b>${Math.round(100 * texlib.progress.done / Math.max(1, texlib.progress.total))}%</b>`);
+}
+
 function updateHud() {
   const vp = app.vp, streamer = app.streamer, texlib = app.texlib, p = vp.camera.position;
-  $('#signArea').textContent = streamer.settings.interiors ? 'Interiores' : regionOf(p.x, p.y, p.z);
+  const zone = zoneOf(p.x, p.y, p.z);
+  $('#signArea').textContent = zone.main;
+  $('#signSub').textContent = zone.sub;
+  $('#signSub').hidden = !zone.sub;
   $('#signCoords').textContent = `${p.x.toFixed(1)}   ${p.y.toFixed(1)}   ${p.z.toFixed(1)}`;
-  const pend = streamer.stats.pending;
-  const texPend = texlib.state === 'loading' ? `<span>${t('texturas {0}', `<b>${Math.round(100 * texlib.progress.done / Math.max(1, texlib.progress.total))}%</b>`)}</span>` : '';
-  $('#hud').innerHTML = `<span><b>${vp.fps}</b> fps</span><span><b>${streamer.stats.shown.toLocaleString(uiLocale())}</b> no mapa</span>${pend ? `<span>${t('carregando {0}', `<b>${pend}</b>`)}</span>` : ''}${texPend}`;
+  updatePerfHud();
   const pr = app.project;
   $('#emptyHint').hidden = hintDismissed || !(pr.objects.length + pr.vehicles.length + pr.removed.length === 0 && !app.editor.placing && !app.editor.worldSel);
 }
@@ -1000,157 +1062,39 @@ function setupTabs() {
 }
 
 // =====================================================================  project list
+// "Apagar tudo": every item of the project and what has a place on the map without being an item (doors, camera points, streets of the
+// NPCs), in one undo step. The question says what goes, kind by kind
+async function clearWholeProject() {
+  const p = app.project, n = p.everythingCount(), sp = p.mode === 'sp';
+  // (each count is written out as plural(c, '…', '…'), so that every "{0} …" of it is in the translations)
+  const KINDS = [
+    ['objects', c => plural(c, 'objeto', 'objetos')], ['vehicles', c => plural(c, 'veículo', 'veículos')], ['actors', c => (sp ? plural(c, 'NPC', 'NPCs') : plural(c, 'actor', 'actors'))],
+    ['npcs', c => plural(c, 'NPC do open.mp', 'NPCs do open.mp')], ['labels', c => plural(c, 'texto 3D', 'textos 3D')], ['pickups', c => plural(c, 'pickup', 'pickups')],
+    ['checkpoints', c => plural(c, 'checkpoint', 'checkpoints')], ['races', c => plural(c, 'corrida', 'corridas')], ['mapIcons', c => plural(c, 'mapicon', 'mapicons')],
+    ['spawns', c => plural(c, 'local de spawn', 'locais de spawn')], ['gangZones', c => plural(c, 'gangzone', 'gangzones')], ['textDraws', c => plural(c, 'textdraw', 'textdraws')],
+    ['doors', c => plural(c, 'entrada e saída', 'entradas e saídas')], ['cameras', c => plural(c, 'câmera', 'câmeras')],
+    ['removed', c => plural(c, 'objeto removido', 'objetos removidos')],
+    ['vegRemoved', c => plural(c, 'trecho de vegetação removido', 'trechos de vegetação removidos')],
+  ];
+  const keep = sp ? ['labels', 'gangZones', 'textDraws', 'cameras'] : ['vegRemoved'];      // (kept by the project, but not of this mode: they stay)
+  for (const k of keep) n[k] = 0;
+  const parts = KINDS.filter(([k]) => n[k] > 0).map(([k, count]) => count(n[k]));
+  if (!parts.length) { toast('O projeto já está vazio', 'warn'); return; }
+  if (!await showConfirm(`Apagar do projeto "${p.name}": ${parts.join(', ')}? O Ctrl+Z traz tudo de volta.`, { danger: true, confirmText: 'Apagar tudo' })) return;
+  app.editor.clearSelection();
+  p.clearEverything('Apagar tudo', keep);
+  app.editor.syncAll();
+  app.editor.updateHiddenWorld();
+  toast('Todos os elementos do projeto foram apagados');
+  renderMapList();
+}
+
 function setupOutline() {
   app.outlineInverted = store.get('outlineInverted', false);
-  let lastHtml = null;
+  // the list itself (tree, eye, lock, layers, names, models) lives in ui/mapList.js
+  const render = () => renderMapList();
 
-  const render = () => {
-    const project = app.project, ed = app.editor;
-    const q = $('#outlineSearch').value.trim().toLowerCase();
-    const sel = new Set(ed.selection);
-    const match = (o) => {
-      const idStr = String(o.model ?? o.skin ?? '');
-      const lbl = o.kind === 'actors' || o.skin !== undefined
-        ? `Skin ${o.skin}`
-        : (o.text || o.name || modelLabel(o.model));
-      const cmt = o.comment || '';
-      return !q || idStr.startsWith(q) || lbl.toLowerCase().includes(q) || cmt.toLowerCase().includes(q);
-    };
-
-    // Applies order reversal if configured
-    const order = (arr) => app.outlineInverted ? [...(arr || [])].reverse() : (arr || []);
-
-    const allObjs = order(project.objects);
-    const textObjs = allObjs.filter(o => o.materials?.some(isText));
-    const texObjs = allObjs.filter(o => o.materials?.some(m => !isText(m)) && !o.materials?.some(isText));
-    const regularObjs = allObjs.filter(o => !o.materials?.length);
-
-    const group = (title, kind, items, icon, emptyMsg) => {
-      const filtered = items.filter(match);
-      const rows = filtered.map(o => {
-        const extra = kind === 'removed'
-          ? `<button type="button" class="btn icon" data-restore="${o.uid}" title="Restaurar objeto" aria-label="Restaurar"><svg><use href="#i-restore"/></svg></button>`
-          : `<button type="button" class="btn icon" data-del="${o.uid}" data-del-kind="${kind}" title="Apagar" aria-label="Apagar"><svg><use href="#i-trash"/></svg></button>`;
-        const mats = (kind === 'objects') && o.materials?.length ? `<span class="ol-tag" title="${o.materials.length} trocas de material">${o.materials.some(isText) ? 'Aa' : '◧'} ${o.materials.length}</span>` : '';
-        let nameStr = modelLabel(o.model);
-        let idVal = o.model;
-        if (kind === 'actors') { nameStr = `Skin ${o.skin}`; idVal = o.skin; }
-        else if (kind === 'labels') { nameStr = o.text || 'Texto 3D'; idVal = (o.drawDist || 50) + 'm'; }
-        else if (kind === 'pickups') { nameStr = `Pickup #${o.model}`; idVal = `Tipo ${o.type || 1}`; }
-        else if (kind === 'checkpoints') { nameStr = o.cpKind === 'race' ? `Race CP (Tipo ${o.type ?? 0})` : 'Checkpoint'; idVal = `R ${o.size ?? 4}`; }
-        else if (kind === 'mapIcons') { nameStr = `MapIcon #${o.type ?? 0}`; idVal = `Estilo ${o.style ?? 0}`; }
-        else if (kind === 'spawns') { nameStr = 'Local de spawn'; idVal = `${Math.round(o.rz || 0)}°`; }
-        else if (kind === 'gangZones') { nameStr = o.name || 'GangZone'; idVal = `${o.minx},${o.miny}`; }
-        else if (kind === 'textDraws') { nameStr = o.text || 'TextDraw'; idVal = `Font ${o.font ?? 1}`; }
-        const cmtStr = o.comment ? `<span class="ol-comment" style="color:var(--text-dim); font-size:11px; margin-left:4px; max-width:130px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="${esc(o.comment)}">// ${esc(o.comment)}</span>` : '';
-        return `<div class="ol-item${sel.has(o.uid) ? ' active' : ''}" data-uid="${o.uid}" data-kind="${kind}"><span class="ol-name">${esc(nameStr)}</span>${cmtStr}${mats}<span class="ol-id">${idVal}</span>${extra}</div>`;
-      }).join('');
-      const empty = filtered.length ? '' : `<div class="ol-empty">${emptyMsg || 'Nenhum item.'}</div>`;
-      return `<div class="ol-group"><div class="ol-head"><svg><use href="#${icon}"/></svg>${title} <span class="count">${items.length}</span></div>${rows}${empty}</div>`;
-    };
-
-    // Singleplayer doors: they are not selectable items like the rest, so the group has its own rows
-    const doorsGroup = () => {
-      const all = project.doors || [];
-      const list = all.filter(d => !q || d.name.toLowerCase().includes(q));
-      const rows = list.map(d => `<div class="ol-item" data-door="${d.uid}"><span class="ol-name">${esc(d.name)}</span><span class="ol-id">${d.interior}</span><button type="button" class="btn icon" data-door-del="${d.uid}" title="Apagar" aria-label="Apagar"><svg><use href="#i-trash"/></svg></button></div>`).join('');
-      const empty = list.length ? '' : '<div class="ol-empty">Nenhuma entrada criada ainda.</div>';
-      return `<div class="ol-group"><div class="ol-head"><svg><use href="#i-pin"/></svg>Entradas e saídas <span class="count">${all.length}</span></div>${rows}${empty}</div>`;
-    };
-
-    // Removed ground vegetation (Singleplayer): one row per terrain model, with its COL file and how many patches
-    const vegRemovedGroup = () => {
-      const all = project.vegRemoved || [];
-      const rows = all.filter(r => !q || r.model.includes(q) || r.colFile.includes(q)).map(r =>
-        `<div class="ol-item" data-uid="${r.uid}" data-kind="vegRemoved"><span class="ol-name">${esc(r.model)}</span><span class="ol-veg-col" title="${esc(r.colFile)}">${esc(r.colFile)}</span><span class="ol-id">${r.faces.length}x</span><button type="button" class="btn icon" data-restore-veg="${r.uid}" title="Restaurar vegetação" aria-label="Restaurar"><svg><use href="#i-restore"/></svg></button></div>`).join('');
-      const empty = rows ? '' : '<div class="ol-empty">Ligue Mostrar vegetação do terreno e clique num arbusto (na grama, com Alt).</div>';
-      return `<div class="ol-group"><div class="ol-head"><svg><use href="#i-map"/></svg>Vegetação removida <span class="count">${all.length}</span></div>${rows}${empty}</div>`;
-    };
-
-    // Singleplayer: only map objects (new, textured), cars, doors and removed ones; the rest has no equivalent in the game
-    const sp = Project.defaultMode === 'sp';
-    const mp = (html) => (sp ? '' : html);
-    const html = group('Veículos', 'vehicles', order(project.vehicles), 'i-car', 'Nenhum veículo.') + (sp ? doorsGroup() : '') +
-      (sp ? group('Local de spawn', 'spawns', order(project.spawns || []), 'i-flag', 'Crie um em Mundo.') : '') +
-      group('Actors', 'actors', order(project.actors || []), 'i-actor', 'Nenhum actor criado.') +
-      mp(group('Textos 3D', 'labels', order(project.labels || []), 'i-text3d', 'Nenhum texto 3D criado.')) +
-      group('Pickups', 'pickups', order(project.pickups || []), 'i-diamond', 'Nenhum pickup criado.') +
-      group('Checkpoints', 'checkpoints', order(project.checkpoints || []), 'i-flag', 'Nenhum checkpoint criado.') +
-      group('MapIcons', 'mapIcons', order(project.mapIcons || []), 'i-pin', 'Nenhum mapicon criado.') + mp(
-      group('GangZones', 'gangZones', order(project.gangZones || []), 'i-map', 'Nenhuma gangzone criada.') +
-      group('TextDraws', 'textDraws', order(project.textDraws || []), 'i-text', 'Nenhum textdraw criado.')) +
-      group('Objetos', 'objects', regularObjs, 'i-cube', 'Nenhum objeto padrão.') +
-      group('Texturizações', 'objects', texObjs, 'i-image', 'Nenhum objeto texturizado.') +
-      mp(group('Texto em objetos', 'objects', textObjs, 'i-text', 'Nenhum objeto com texto.')) +
-      group('Objetos removidos', 'removed', order(project.removed), 'i-demolish', 'Clique num objeto do mapa e use "Remover objeto".') +
-      (sp ? vegRemovedGroup() : '');
-    // Most changes (a move, a turn) do not change the list: the page is only rebuilt when it does
-    if (html !== lastHtml) { $('#outline').innerHTML = html; lastHtml = html; }
-
-    $('#outlineCount').textContent =
-      project.objects.length +
-      project.vehicles.length +
-      (project.actors?.length || 0) +
-      (project.labels?.length || 0) +
-      (project.pickups?.length || 0) +
-      (project.checkpoints?.length || 0) +
-      (project.mapIcons?.length || 0) +
-      (project.spawns?.length || 0) +
-      (project.gangZones?.length || 0) +
-      (project.textDraws?.length || 0) +
-      (project.doors?.length || 0) +
-      project.removed.length +
-      (sp ? project.vegRemoved?.length || 0 : 0);
-  };
-
-  const getSpawnTargetPoint = (offsetZ = 0.5) => {
-    const vp = app.vp;
-    if (!vp || !vp.camera) return { x: 0, y: 0, z: 10 };
-    const cam = vp.camera;
-    const dir = new THREE.Vector3();
-    cam.getWorldDirection(dir);
-    const target = cam.position.clone().add(dir.multiplyScalar(4.0));
-    const groundZ = groundAt(target.x, target.y, Math.max(target.z + 5.0, cam.position.z + 5.0));
-    const finalZ = groundZ !== null ? (groundZ + offsetZ) : target.z;
-    return {
-      x: Math.round(target.x * 100) / 100,
-      y: Math.round(target.y * 100) / 100,
-      z: Math.round(finalZ * 100) / 100,
-    };
-  };
-
-  const btnAdd3DText = $('#btnAdd3DText');
-  const create3DTextAction = () => {
-    openCreate3DTextPanel();
-  };
-
-  if (btnAdd3DText) {
-    btnAdd3DText.onclick = create3DTextAction;
-  }
-  const btn3DTextTop = $('#btn3DText');
-  if (btn3DTextTop) {
-    btn3DTextTop.onclick = create3DTextAction;
-  }
-
-  const btnAddPickup = $('#btnAddPickup');
-  if (btnAddPickup) {
-    btnAddPickup.onclick = () => {
-      const ed = app.editor;
-      const pt = getSpawnTargetPoint(0.98);
-      const pk = {
-        uid: null,
-        model: 1240, // Health (Health / Heart)
-        type: 1,
-        x: pt.x, y: pt.y, z: pt.z,
-        world: -1,
-      };
-      if (!app.project.pickups) app.project.pickups = [];
-      const item = app.project.add('pickups', pk, 'Criar Pickup');
-      ed.syncAll();
-      ed.select([item.uid]);
-      toast('Pickup criado no mapa!', 'ok');
-    };
-  }
+  $('#btn3DText').onclick = () => openCreate3DTextPanel();
 
   const btnInvert = $('#btnInvertOutline');
   if (btnInvert) {
@@ -1166,79 +1110,32 @@ function setupOutline() {
 
   const btnClear = $('#btnClearProject');
   if (btnClear) {
-    btnClear.onclick = async () => {
-      const total = (app.project.objects?.length || 0) + (app.project.vehicles?.length || 0) + (app.project.actors?.length || 0) +
-        (app.project.labels?.length || 0) + (app.project.pickups?.length || 0) + (app.project.gangZones?.length || 0) +
-        (app.project.textDraws?.length || 0) + (app.project.checkpoints?.length || 0) + (app.project.mapIcons?.length || 0) +
-        (app.project.removed?.length || 0) + (app.project.mode === 'sp' ? app.project.vegRemoved?.length || 0 : 0);
-      if (!total) { toast('O projeto já está vazio', 'warn'); return; }
-      const question = app.project.mode === 'sp'
-        ? `Tem certeza que deseja apagar ${plural(total, 'elemento', 'elementos')} do projeto "${app.project.name}"?\nEsta ação limpará todos os objetos, veículos, NPCs, pickups, checkpoints, mapicons e remoções.`
-        : `Tem certeza que deseja apagar ${plural(total, 'elemento', 'elementos')} do projeto "${app.project.name}"?\nEsta ação limpará todos os objetos, veículos, actors, textos 3D, checkpoints, mapicons e remoções.`;
-      if (!await showConfirm(question, { danger: true, confirmText: 'Apagar tudo' })) return;
-      const before = app.project.snapshotAll();
-      app.editor.clearSelection();
-      app.project.clearAll();
-      app.editor.syncAll();
-      app.editor.updateHiddenWorld();
-      app.project.record('Apagar tudo', before, []);
-      toast('Todos os elementos do projeto foram apagados');
-      render();
-    };
+    btnClear.onclick = clearWholeProject;
   }
+  // The whole project selected and deleted (Delete, or the button of the inspector) is the same as "Apagar tudo"
+  app.editor.on('clear-project', clearWholeProject);
 
-  let t = null;
-  const later = () => { clearTimeout(t); t = setTimeout(render, 60); };
-  $('#outlineSearch').addEventListener('input', render);
-  app.editor.addEventListener('selection', later);
-  app.on('project-change', later);
-  app.on('project', render);
-  $('#outline').addEventListener('click', (e) => {
-    const project = app.project, ed = app.editor;
-    const doorDel = e.target.closest('[data-door-del]'), doorRow = e.target.closest('[data-door]');
-    if (doorDel) { app.emit('door-delete', doorDel.dataset.doorDel); return; }
-    if (doorRow) { app.emit('door-select', doorRow.dataset.door); return; }
-    const del = e.target.closest('[data-del]'), res = e.target.closest('[data-restore]'), resVeg = e.target.closest('[data-restore-veg]');
-    // Any kind (labels, pickups, zones...) is deleted the same way: one undo step, and the project is saved
-    if (del) { project.deleteItems('Apagar', [del.dataset.del]); return; }
-    if (res) { ed.restoreRemoved([res.dataset.restore]); toast('Objeto restaurado'); return; }
-    if (resVeg) { ed.restoreVegRemoved([resVeg.dataset.restoreVeg]); toast('Vegetação restaurada'); return; }
-    const it = e.target.closest('.ol-item'); if (!it) return;
-    if (it.dataset.kind === 'gangZones') {
-      openGangZoneDialog();
-      return;
-    }
-    if (it.dataset.kind === 'textDraws') {
-      openTextDrawEditor();
-      return;
-    }
-    if (it.dataset.kind === 'removed' || it.dataset.kind === 'vegRemoved') {
-      const r = project.find(it.dataset.uid);
-      if (r) ed.goTo(r.x - 30, r.y - 30, r.z + 25, Math.PI / 4);
-      return;
-    }
-    ed.select([it.dataset.uid], e.shiftKey || e.ctrlKey);
-    // An item that exists in the world: besides the gizmo, the camera goes to it
-    if (ed.nodes.has(it.dataset.uid)) ed.focusSelection();
-  });
-  $('#outline').addEventListener('dblclick', (e) => { if (e.target.closest('.ol-item')) app.editor.focusSelection(); });
+  setupMapList();
+  app.on('teleport', teleport);
 }
 
 // =====================================================================  teclado
+// Every key asks the table of shortcuts (ui/keymap.js): the user can change them in the Shortcuts window
 function setupKeys() {
-  $('#btnHelp').onclick = () => $('#dlgHelp').showModal();
+  setupKeymap();
   window.addEventListener('keydown', (e) => {
-    const ctrl = e.ctrlKey || e.metaKey;
     if (!e.key) return; // autofill and some inputs send key events without a key
-    const k = e.key.toLowerCase();
-    if (ctrl && k === 's') { e.preventDefault(); saveNow({ ask: true }).then((r) => { if (r[0] !== false) toast('Projeto salvo'); }); return; }
-    if (ctrl && k === 'g') { e.preventDefault(); openGoto(); return; }
+    if (keyIs('save', e)) { e.preventDefault(); saveNow({ ask: true }).then((r) => { if (r[0] !== false) toast('Projeto salvo'); }); return; }
+    if (keyIs('goto', e)) { e.preventDefault(); if (!document.querySelector(MODAL)) openGoto(); return; }   // (not behind a window)
     if (e.key === 'Escape') closePopovers();
-    if (isTyping(e) || document.querySelector('dialog[open]')) return;
-    if (ctrl && k === 'z' && !e.shiftKey) { e.preventDefault(); doUndo(); return; }
-    if (ctrl && (k === 'y' || (k === 'z' && e.shiftKey))) { e.preventDefault(); doRedo(); return; }
-    if (e.key === '?' || (e.key === '/' && e.shiftKey)) { $('#dlgHelp').showModal(); return; }
-    if (app.editor.handleKey(e)) e.preventDefault();
+    if (isTyping(e) || document.querySelector(MODAL)) return;
+    if (keyIs('undo', e)) { e.preventDefault(); doUndo(); return; }
+    if (keyIs('redo', e)) { e.preventDefault(); doRedo(); return; }
+    if (keyIs('help', e)) { e.preventDefault(); openShortcuts(); return; }
+    if (keyIs('list.hide', e)) { e.preventDefault(); hideSelection(); return; }
+    if (keyIs('list.isolate', e)) { e.preventDefault(); isolateSelection(); return; }
+    if (keyIs('list.showAll', e)) { e.preventDefault(); showAll(); return; }
+    if (app.editor.handleKey(e, keyIs)) e.preventDefault();
   });
 }
 

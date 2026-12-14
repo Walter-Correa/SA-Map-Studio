@@ -154,11 +154,12 @@ export function createLabelNode(label) {
   const mat = new THREE.SpriteMaterial({
     map: texture,
     transparent: true,
-    depthTest: !label.testLOS,
+    depthTest: Boolean(label.testLOS), // with testLOS the walls hide it; without, it is seen through them, as in the game
     depthWrite: false,
   });
 
   const sprite = new THREE.Sprite(mat);
+  sprite.renderOrder = 3; // after the water (2): over the sea the water does not cover it
   const userScale = (label.scale !== undefined && !isNaN(label.scale)) ? Math.max(0.2, Math.min(5.0, +label.scale)) : 1.0;
   const scaleMul = 0.0075 * userScale;
   sprite.scale.set(width * scaleMul, height * scaleMul, 1);

@@ -11,21 +11,23 @@ import {
 } from '../editor/materials.js';
 import { colorPalette, openVehicleColorPicker } from './palette.js';
 import { t, tGame, uiLocale, onLanguageChange } from './i18n.js';
-import { vehicleLine, EXPORT_DEFAULTS } from '../editor/pwn.js';
-import { app, $, $$, esc, fmt, plural, store, toast, copyText, modelLabel, bindScrub, showPrompt, modelSizeText, wrapSelect } from './common.js';
-import { CAR_COLORS, carColorHex, COMPONENT_TYPES, VEHICLE_COMPONENTS, supportsPaintjob, isVehicleValidForColor, isVehicleValidForModding, isPaintjobValidForVehicle, isModValidForVehicle, getCompatiblePaintjobs } from '../world/vehicleMods.js';
-import { POPULAR_ANIMATIONS, ALL_ANIMATIONS, POPULAR_SKINS, ALL_SKINS, getSkinLabel, findSkin } from '../world/actors.js';
+import { vehicleLine, EXPORT_DEFAULTS, carriageAlone, carriageNote } from '../editor/pwn.js';
+import { isCarriage } from '../editor/trains.js';
+import { app, $, $$, esc, fmt, plural, store, toast, copyText, modelLabel, bindScrub, modelSizeText, wrapSelect } from './common.js';
+import { carColorHex, COMPONENT_TYPES, VEHICLE_COMPONENTS, supportsPaintjob, isVehicleValidForColor, isVehicleValidForModding, isPaintjobValidForVehicle, isModValidForVehicle, getCompatiblePaintjobs } from '../world/vehicleMods.js';
+import { POPULAR_ANIMATIONS, ALL_SKINS, getSkinLabel } from '../world/actors.js';
 import { openAnimPicker } from './animPicker.js';
 import { openSkinPicker } from './skinPicker.js';
 import { STANDARD_LABEL_COLORS, labelColorToHex, hexToLabelColor, labelColorToPawnHex } from '../world/labels.js';
 import { PREDEFINED_PICKUPS, PICKUP_TYPES, getPickupLabel } from '../world/pickups.js';
-import { DEFAULT_GANGZONE_COLORS, gzColorToRgba, gzColorToHexAndAlpha, hexAndAlphaToGzColor } from '../world/gangzones.js';
+import { DEFAULT_GANGZONE_COLORS, gzColorToHexAndAlpha, hexAndAlphaToGzColor } from '../world/gangzones.js';
 import { RACE_CHECKPOINT_TYPES } from '../world/checkpoints.js';
-import { MAP_ICONS, MAPICON_STYLES, getMapIconInfo, getMapIconUrl } from '../world/mapicons.js';
+import { MAPICON_STYLES, getMapIconInfo, getMapIconUrl } from '../world/mapicons.js';
 import { openMapIconPickerModal } from './mapiconDialog.js';
 import { editToolsSection, bindEditTools } from './editTools.js';
 import { showSimilarInCatalog } from './catalog.js';
 import { makeCheckpoint } from '../editor/project.js';
+import { ATTACH_MAX } from '../formats/cleo.js';
 import { idOf, moveToId, backToFirst } from '../editor/idChange.js';
 
 const round = (v, d = 4) => Math.round((+v || 0) * 10 ** d) / 10 ** d;
@@ -34,12 +36,25 @@ export function getTotalProjectItems() {
   const p = app.project;
   return (p.objects?.length || 0) + (p.vehicles?.length || 0) + (p.actors?.length || 0) + (p.labels?.length || 0) + (p.pickups?.length || 0) + (p.checkpoints?.length || 0) + (p.mapIcons?.length || 0) + (p.spawns?.length || 0);
 }
+// What "Mover todo o projeto" takes: the items and what goes with them (doors; in Multiplayer the gang zones and the camera points too)
+export function wholeProjectCount(p = app.project) {
+  const mp = p.mode !== 'sp', c = p.cameras || { shots: [], paths: [] };
+  return getTotalProjectItems() + (p.doors?.length || 0) + (mp ? (p.gangZones?.length || 0) + c.shots.length + c.paths.length : 0);
+}
 
 export function getVehicleAttachedObjects(vehicleUid, project = app.project) {
   if (!project || !project.objects) return [];
   return project.objects.filter(o => o.attach && o.attach.to === vehicleUid);
 }
 export const MAX_VEHICLE_ATTACHED_OBJECTS = 25;
+// In Singleplayer each car or object takes up to ATTACH_MAX (the script keeps every attached object in a variable of its own) and an attached
+// object takes none (the game does not keep a chain of them together)
+const spProject = (project = app.project) => project?.mode === 'sp';
+export const attachLimit = (project = app.project) => (spProject(project) ? ATTACH_MAX : MAX_VEHICLE_ATTACHED_OBJECTS);
+const canTakeVehicle = (v, uid, project = app.project) => getVehicleAttachedObjects(v.uid, project).filter(x => x.uid !== uid).length < attachLimit(project);
+// Whether the object `x` can take the object `uid` (never itself nor what is attached to that one)
+const canTakeObject = (x, uid, project = app.project) => x.uid !== uid && x.attach?.to !== uid
+  && (!spProject(project) || (!x.attach?.to && getVehicleAttachedObjects(x.uid, project).filter(k => k.uid !== uid).length < ATTACH_MAX));
 
 export function get3DTextCleanLength(text) {
   if (!text) return 0;
@@ -124,10 +139,7 @@ export function openCreate3DTextPanel() {
     testLOS: 0,
     comment: ''
   };
-  const rightSb = $('#rightSidebar') || document.querySelector('.right-sidebar');
-  if (rightSb && rightSb.classList.contains('collapsed')) {
-    $('#btnToggleRightSidebar')?.click();
-  }
+  app.emit('expand-sidebar', 'right');
   renderInspector();
   setTimeout(() => {
     const txt = $('#lblDraftText');
@@ -147,10 +159,7 @@ export function openCreateCheckpointPanel() {
     size: 4.0,
     comment: ''
   };
-  const rightSb = $('#rightSidebar') || document.querySelector('.right-sidebar');
-  if (rightSb && rightSb.classList.contains('collapsed')) {
-    $('#btnToggleRightSidebar')?.click();
-  }
+  app.emit('expand-sidebar', 'right');
   renderInspector();
 }
 
@@ -330,7 +339,7 @@ function titleSize(model) {
 const idLists = new Map();                                           // kind -> { size, ids }
 const isObjectModel = (id) => { const d = app.gd.models.get(id); return !!d && d.type !== 'peds' && d.type !== 'cars'; };
 const isSkin = new Set(ALL_SKINS.map(s => s.id));
-const idFits = (kind, id) => (kind === 'vehicles' ? app.gd.models.get(id)?.type === 'cars' : kind === 'actors' ? isSkin.has(id) && app.gd.models.has(id) : isObjectModel(id));
+const idFits = (kind, id) => (kind === 'vehicles' ? app.gd.models.get(id)?.type === 'cars' && !isCarriage(id) : kind === 'actors' ? isSkin.has(id) && app.gd.models.has(id) : isObjectModel(id));
 function nextId(kind, cur, dir) {
   let list = idLists.get(kind);
   if (!list || list.size !== app.gd.models.size) {
@@ -400,7 +409,7 @@ function emptyInspector() {
   const p = app.project;
   const c = p.cameras || { shots: [], paths: [] };
   const sp = p.mode === 'sp';
-  const total = sp ? (p.objects?.length || 0) + (p.vehicles?.length || 0) + (p.actors?.length || 0) + (p.pickups?.length || 0) + (p.checkpoints?.length || 0) + (p.mapIcons?.length || 0) + (p.spawns?.length || 0) : getTotalProjectItems() + (p.gangZones?.length || 0);
+  const total = getTotalProjectItems() ? wholeProjectCount(p) : 0;         // (the button selects the items: without one there is nothing to hold)
   return `<div class="insp-empty"><h3>${esc(p.name)}</h3>
     <div class="stat-line"><span>Objetos</span><b>${p.objects?.length || 0}</b></div>
     <div class="stat-line"><span>Veículos</span><b>${p.vehicles?.length || 0}</b></div>
@@ -410,6 +419,7 @@ function emptyInspector() {
     <div class="stat-line"><span>Pickups</span><b>${p.pickups?.length || 0}</b></div>
     <div class="stat-line"><span>Checkpoints</span><b>${p.checkpoints?.length || 0}</b></div>
     <div class="stat-line"><span>MapIcons</span><b>${p.mapIcons?.length || 0}</b></div>
+    <div class="stat-line"><span>Entradas e saídas</span><b>${p.doors?.length || 0}</b></div>
     ${sp ? '' : `<div class="stat-line"><span>GangZones</span><b>${p.gangZones?.length || 0}</b></div>
     <div class="stat-line"><span>TextDraws</span><b>${p.textDraws?.length || 0}</b></div>`}
     <div class="stat-line"><span>Objetos removidos</span><b>${p.removed?.length || 0}</b></div>
@@ -479,7 +489,7 @@ function speedSection() {
 }
 
 function scopeSection() {
-  const total = getTotalProjectItems();
+  const total = wholeProjectCount();
   return `
     <div class="insp-section" style="margin-bottom: 8px;">
       <div class="insp-label">Mover ou rotacionar vários itens</div>
@@ -496,6 +506,7 @@ function objectInspector(o) {
   const first = app.editor.mode === 'texture';
   const attachType = o.attach ? (o.attach.type === 'vehicle' || (app.project.vehicles || []).some(v => v.uid === o.attach.to) ? 'vehicle' : 'object') : 'vehicle';
   const hasChildren = (app.project.objects || []).some(x => x.attach && x.attach.to === o.uid);
+  const sp = spProject();
   // (an own model goes by the catalog's category, not by the one its name would give)
   const category = def ? (def.source === 'samsp-custom' ? 'Modelos próprios' : categoryOf(def)) : lostModel(o.model) ? 'Modelo removido' : 'Não existe no jogo';
   return `${titleBlock(o.model, `ID ${o.model} <span class="tag">${esc(category)}</span>`)}
@@ -514,7 +525,7 @@ function objectInspector(o) {
     <div class="insp-section">
       <div class="insp-label">${app.project?.mode === 'sp' ? 'Movimento' : 'Movimento (MoveObject)'}</div>
       <label class="check" style="margin: 4px 0 8px;"><input type="checkbox" id="chkMoveObj" ${o.move ? 'checked' : ''} ${o.attach ? 'disabled' : ''}> Ativar movimento</label>
-      ${o.attach ? '<div class="insp-note" style="color: var(--gold-400);">Objetos acoplados não podem se mover de forma independente. Somente o objeto ou veículo pai pode ter movimento.</div>' : (o.move ? `
+      ${o.attach ? '<div class="insp-note" style="color: var(--sodium);">Objetos acoplados não podem se mover de forma independente. Somente o objeto ou veículo pai pode ter movimento.</div>' : (o.move ? `
         <button type="button" class="btn small block" data-move-act="settarg" title="Usar coordenadas atuais do objeto como alvo" style="margin-bottom:6px;"><svg><use href="#i-pin"/></svg>Usar posição atual como alvo</button>
         <div class="pair">
           <label>Alvo X<input type="number" step="0.1" data-move="targetX" value="${fmt(o.move.targetX)}"></label>
@@ -538,15 +549,15 @@ function objectInspector(o) {
     </div>
     ${gateSection(o)}
 
-    <!-- AttachObjectToVehicle / AttachObjectToObject -->
-    <div class="insp-section" data-mp>
-      <div class="insp-label">Acoplar (AttachObject)</div>
+    <!-- AttachObjectToVehicle / AttachObjectToObject (in Singleplayer the mod's scripts attach them: see attachPlan) -->
+    <div class="insp-section">
+      <div class="insp-label">${sp ? 'Acoplar' : 'Acoplar (AttachObject)'}</div>
       <label class="check" style="margin: 4px 0 8px;"><input type="checkbox" id="chkAttach" ${o.attach ? 'checked' : ''} ${hasChildren ? 'disabled' : ''}> Ativar acoplamento</label>
-      ${hasChildren ? '<div class="insp-note" style="color: var(--gold-400);">Este objeto é pai de outros objetos acoplados nele e não pode ser acoplado a nenhum outro elemento.</div>' : (o.attach ? `
+      ${hasChildren ? '<div class="insp-note" style="color: var(--sodium);">Este objeto é pai de outros objetos acoplados nele e não pode ser acoplado a nenhum outro elemento.</div>' : (o.attach ? `
         <label style="margin-bottom:6px; display:block;">Acoplar em
           <select id="selAttachType" style="width:100%;">
-            <option value="vehicle" ${attachType === 'vehicle' ? 'selected' : ''}>Veículo (AttachObjectToVehicle - máx. 25)</option>
-            <option value="object" ${attachType === 'object' ? 'selected' : ''}>Objeto (AttachObjectToObject)</option>
+            <option value="vehicle" ${attachType === 'vehicle' ? 'selected' : ''}>${sp ? `Veículo (máx. ${ATTACH_MAX})` : 'Veículo (AttachObjectToVehicle - máx. 25)'}</option>
+            <option value="object" ${attachType === 'object' ? 'selected' : ''}>${sp ? `Objeto (máx. ${ATTACH_MAX})` : 'Objeto (AttachObjectToObject)'}</option>
           </select>
         </label>
         <label style="margin-bottom:6px; display:block;">${attachType === 'vehicle' ? 'Veículo Alvo' : 'Objeto Pai (Parent)'}
@@ -555,11 +566,11 @@ function objectInspector(o) {
             ${attachType === 'vehicle'
               ? (app.project.vehicles || []).map(v => {
                   const cnt = getVehicleAttachedObjects(v.uid).filter(x => x.uid !== o.uid).length;
-                  const isFull = cnt >= MAX_VEHICLE_ATTACHED_OBJECTS && o.attach.to !== v.uid;
+                  const isFull = !canTakeVehicle(v, o.uid) && o.attach.to !== v.uid;
                   const curCnt = o.attach.to === v.uid ? cnt + 1 : cnt;
-                  return `<option value="${v.uid}" ${o.attach.to === v.uid ? 'selected' : ''} ${isFull ? 'disabled' : ''}>${esc(modelLabel(v.model))} (ID ${v.model}) [${curCnt}/${MAX_VEHICLE_ATTACHED_OBJECTS}]${isFull ? ' — CHEIO' : ''}</option>`;
+                  return `<option value="${v.uid}" ${o.attach.to === v.uid ? 'selected' : ''} ${isFull ? 'disabled' : ''}>${esc(modelLabel(v.model))} (ID ${v.model}) [${curCnt}/${attachLimit()}]${isFull ? ' — CHEIO' : ''}</option>`;
                 }).join('')
-              : (app.project.objects || []).filter(x => x.uid !== o.uid && (!x.attach || x.attach.to !== o.uid)).map(x => `<option value="${x.uid}" ${o.attach.to === x.uid ? 'selected' : ''}>${esc(modelLabel(x.model))} (ID ${x.model}) - ${x.uid.slice(0, 8)}</option>`).join('')
+              : (app.project.objects || []).filter(x => canTakeObject(x, o.uid) || x.uid === o.attach.to).map(x => `<option value="${x.uid}" ${o.attach.to === x.uid ? 'selected' : ''}>${esc(modelLabel(x.model))} (ID ${x.model}) - ${x.uid.slice(0, 8)}</option>`).join('')
             }
           </select>
         </label>
@@ -573,13 +584,14 @@ function objectInspector(o) {
           <label>Rot Y<input type="number" step="1" data-attach="ry" value="${fmt(o.attach.ry, 2)}"></label>
           <label>Rot Z<input type="number" step="1" data-attach="rz" value="${fmt(o.attach.rz, 2)}"></label>
         </div>
-        ${attachType === 'object' ? `<label class="check" style="margin-top:6px;"><input type="checkbox" id="chkSyncRot" ${o.attach.syncRot !== 0 ? 'checked' : ''}> Sincronizar rotação (SyncRotation)</label>` : ''}
+        ${attachType === 'object' ? `<label class="check" data-mp style="margin-top:6px;"><input type="checkbox" id="chkSyncRot" ${o.attach.syncRot !== 0 ? 'checked' : ''}> Sincronizar rotação (SyncRotation)</label>` : ''}
         <div class="mini-actions" style="margin-top:8px;">
           <button type="button" class="btn small" data-attach-act="calc" title="Calcula os offsets relativos da posição atual no mundo 3D"><svg><use href="#i-focus"/></svg>Calcular posição</button>
           <button type="button" class="btn danger small" data-attach-act="detach"><svg><use href="#i-trash"/></svg>Desacoplar</button>
         </div>
         <div class="insp-note" style="margin-top:6px;">Dica: você pode mover e girar o objeto diretamente no mapa com as setas para ajustar o acoplamento em tempo real.</div>
-      ` : '<div class="insp-note">Acopla este objeto em um veículo (AttachObjectToVehicle, até 25 por veículo) ou em outro objeto (AttachObjectToObject).</div>')}
+      ` : sp ? `<div class="insp-note">Acopla este objeto em um veículo ou em outro objeto (até ${ATTACH_MAX} em cada um).</div>`
+        : '<div class="insp-note">Acopla este objeto em um veículo (AttachObjectToVehicle, até 25 por veículo) ou em outro objeto (AttachObjectToObject).</div>')}
     </div>
 
     <div class="insp-section"><div class="insp-label">Onde aparece</div>
@@ -709,13 +721,13 @@ function vehicleInspector(v) {
     ${v.spare ? `<div class="insp-note">${esc(t('Guardado, porque não serve neste veículo: {0}. Volta num ID em que sirva.',
       [v.spare.paintjob >= 0 ? ['Paintjob', v.spare.paintjob + 1].join(' ') : '', ...(v.spare.components || []).map(c => `#${c} ${VEHICLE_COMPONENTS[c]?.name || ''}`.trim())].filter(Boolean).join(', ')))}</div>` : ''}
 
-    <!-- Objects attached to the vehicle (AttachObjectToVehicle) -->
-    <div class="insp-section" data-mp>
-      <div class="insp-label">Objetos Acoplados <span class="tag">${attachedObjs.length} / ${MAX_VEHICLE_ATTACHED_OBJECTS}</span></div>
+    <!-- Objects attached to the vehicle (AttachObjectToVehicle; in Singleplayer the vehicle's script attaches them) -->
+    <div class="insp-section">
+      <div class="insp-label">Objetos Acoplados <span class="tag">${attachedObjs.length} / ${attachLimit()}</span></div>
       <div class="slots" style="max-height:160px; overflow-y:auto;">
         ${attachedObjs.map(obj => `
           <div class="slot changed" style="display:flex; justify-content:space-between; align-items:center; padding: 4px 8px; gap:4px;">
-            <div style="font-size:12px; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; cursor:pointer;" data-sel-attached="${obj.uid}" title="Clique para selecionar e mover o objeto">
+            <div style="font-size:12px; min-width:0; overflow-wrap:anywhere; cursor:pointer;" data-sel-attached="${obj.uid}" title="Clique para selecionar e mover o objeto">
               <b>${esc(modelLabel(obj.model))}</b> <small style="color:var(--text-dim);">[ID ${obj.model}] (${fmt(obj.attach.ox, 2)}, ${fmt(obj.attach.oy, 2)}, ${fmt(obj.attach.oz, 2)})</small>
             </div>
             <div style="display:flex; gap:3px;">
@@ -723,25 +735,26 @@ function vehicleInspector(v) {
               <button type="button" class="btn icon tiny danger" data-detach-obj="${obj.uid}" title="Desacoplar do veículo"><svg><use href="#i-x"/></svg></button>
             </div>
           </div>
-        `).join('') || '<div class="insp-note">Nenhum objeto acoplado a este veículo (AttachObjectToVehicle).</div>'}
+        `).join('') || (spProject() ? '<div class="insp-note">Nenhum objeto acoplado a este veículo.</div>' : '<div class="insp-note">Nenhum objeto acoplado a este veículo (AttachObjectToVehicle).</div>')}
       </div>
-      ${attachedObjs.length < MAX_VEHICLE_ATTACHED_OBJECTS ? `
+      ${attachedObjs.length < attachLimit() ? `
         ${unattachedObjs.length > 0 ? `
         <div style="margin-top:8px;">
-          <label>Acoplar objeto existente (${attachedObjs.length}/${MAX_VEHICLE_ATTACHED_OBJECTS})
+          <label>Acoplar objeto existente (${attachedObjs.length}/${attachLimit()})
             <select id="selAttachObjToVeh" style="width:100%;">
               <option value="">Escolha um objeto do projeto</option>
               ${unattachedObjs.map(obj => `<option value="${obj.uid}">${esc(modelLabel(obj.model))} (ID ${obj.model}) - ${obj.uid.slice(0, 6)}</option>`).join('')}
             </select>
           </label>
         </div>` : '<div class="insp-note" style="margin-top:6px;">Adicione objetos no mapa para acoplá-los a este veículo.</div>'}
-      ` : `<div class="insp-note warn" style="margin-top:6px;">Limite máximo de ${MAX_VEHICLE_ATTACHED_OBJECTS} objetos acoplados atingido neste veículo.</div>`}
+      ` : `<div class="insp-note warn" style="margin-top:6px;">Limite máximo de ${attachLimit()} objetos acoplados atingido neste veículo.</div>`}
       <details class="pawn-preview" style="margin-top:8px;"><summary>Código Pawn deste veículo</summary><pre class="code small" id="vehCode"></pre>
         <button type="button" class="btn small" data-vehcopy><svg><use href="#i-copy"/></svg>Copiar</button></details>
     </div>`;
 }
 
 import { npcSection, bindNpc, actionSection, bindAction, menuSection, bindMenu } from './spInspector.js';
+import { routeSection, bindRouteSection, pointKindName } from './raceDialog.js';
 import { gateSection, bindGate } from './gateInspector.js';
 import { ompNpcSection, bindOmpNpc } from './ompNpcInspector.js';
 
@@ -825,7 +838,7 @@ function actorInspector(a) {
         <button type="button" class="btn small block" id="btnOpenAnimPicker" style="margin: 6px 0 8px;"><svg><use href="#i-search"/></svg> Abrir Galeria de Animações</button>
         <div style="padding: 7px 10px; background: var(--asphalt-800); border: 1px solid var(--line); border-radius: var(--radius-s); margin-bottom: 8px; display: flex; align-items: center; justify-content: space-between;">
           <div style="min-width: 0;">
-            <div style="font-weight: 600; font-size: 12px; color: var(--gold-400); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${esc(currentAnimTitle)}</div>
+            <div style="font-weight: 600; font-size: 12px; color: var(--sodium); overflow-wrap: anywhere;">${esc(currentAnimTitle)}</div>
             <div style="font-size: 11px; color: var(--paper-dim); font-family: monospace;">${esc(a.anim.lib || 'PED')} / ${esc(a.anim.name || 'IDLE_chat')}</div>
           </div>
           <button type="button" class="btn icon tiny ghost danger" id="btnClearAnimInline" title="Remover animação"><svg><use href="#i-trash"/></svg></button>
@@ -856,10 +869,23 @@ function actorInspector(a) {
 }
 
 const MULTI_INVERT = 'Virar cada item para o lado contrário: soma 180°, o clique seguinte tira 180°';
+// What moves with the items when the whole project is selected (Editor.carryFrame)
+function allCarried() {
+  const p = app.project, mp = p.mode !== 'sp', c = p.cameras || { shots: [], paths: [] };
+  const parts = [];
+  if (p.doors?.length) parts.push(plural(p.doors.length, 'entrada e saída', 'entradas e saídas'));
+  if (mp && p.gangZones?.length) parts.push(plural(p.gangZones.length, 'gangzone', 'gangzones'));
+  const cams = mp ? c.shots.length + c.paths.length : 0;
+  if (cams) parts.push(plural(cams, 'câmera', 'câmeras'));
+  const paths = (p.actors || []).filter(a => a.npc?.points?.length).length;
+  if (paths) parts.push(plural(paths, 'caminho de NPC', 'caminhos de NPC'));
+  return parts.length ? `Vão junto com os itens: ${parts.join(', ')}.` : '';
+}
+
 function multiInspector(items, objs) {
   const sameModel = objs.length === items.length && objs.every(o => o.model === objs[0].model);
-  const total = getTotalProjectItems();
-  const isAll = items.length >= total && total > 0;
+  const total = wholeProjectCount();
+  const isAll = !!app.editor.wholeProject;
   const c = { x: 0, y: 0, z: 0 };
   for (const s of items) { c.x += s.item.x; c.y += s.item.y; c.z += s.item.z; }
   c.x = round(c.x / items.length, 3);
@@ -868,11 +894,12 @@ function multiInspector(items, objs) {
 
   return `<div class="insp-empty">
     <h3>${isAll ? 'Todo o projeto' : `${items.length} itens selecionados`}</h3>
-    <button type="button" class="btn danger block" data-act="del" style="margin: 8px 0 10px;"><svg><use href="#i-trash"/></svg>Apagar ${items.length} itens</button>
+    ${isAll && allCarried() ? `<p class="insp-note">${allCarried()}</p>` : ''}
+    <button type="button" class="btn danger block" data-act="del" style="margin: 8px 0 10px;"><svg><use href="#i-trash"/></svg>${isAll ? 'Apagar tudo' : `Apagar ${items.length} itens`}</button>
     <div class="insp-section" style="margin-bottom: 8px;">
       <div class="insp-label">Mover ou rotacionar vários itens</div>
       <div class="scope-toggle" style="margin: 0;">
-        <button type="button" class="btn small ${isAll ? '' : 'active'}" data-scope="sel">Selecionados (${items.length})</button>
+        <button type="button" class="btn small ${isAll ? '' : 'active'}" data-scope="sel">Selecionados (${isAll ? total : items.length})</button>
         <button type="button" class="btn small ${isAll ? 'active' : ''}" data-scope="all">Projeto (${total})</button>
       </div>
     </div>
@@ -941,6 +968,7 @@ function worldInspector(inst) {
     <button type="button" class="btn block" data-act="wconvert"><svg><use href="#i-edit"/></svg>Tornar editável</button>
     <button type="button" class="btn block" data-act="wcopy"><svg><use href="#i-copy"/></svg>Copiar código</button>
     <button type="button" class="btn block" data-act="wsimilar" title="Mostra no catálogo os modelos do mesmo TXD (a mesma família de objetos)"><svg><use href="#i-search"/></svg>Parecidos no catálogo</button>
+    <button type="button" class="btn block" data-act="focus"><svg><use href="#i-focus"/></svg>Focar</button>
     <div class="insp-note">"Tornar editável" remove o original e coloca uma cópia no projeto. "Posicionar cópia" deixa o original e cria a cópia no mesmo lugar.</div>`;
 }
 
@@ -964,6 +992,7 @@ function worldMultiInspector(insts) {
     <button type="button" class="btn primary block" data-act="wadd" title="Cria cópias em cima dos originais, já com o gizmo de mover"><svg><use href="#i-plus"/></svg>Duplicar (${insts.length})</button>
     <button type="button" class="btn block" data-act="wconvert"><svg><use href="#i-edit"/></svg>Tornar editáveis (${insts.length})</button>
     <button type="button" class="btn block" data-act="wcopy"><svg><use href="#i-copy"/></svg>Copiar código de todos</button>
+    <button type="button" class="btn block" data-act="focus"><svg><use href="#i-focus"/></svg>Focar</button>
     <div class="insp-note">Segure Shift ou Ctrl e clique no mapa para selecionar múltiplos objetos. Aperte Delete para remover todos juntos.</div>`;
 }
 
@@ -1012,6 +1041,7 @@ function vegInspector(v) {
     </div>
     ${isProc ? '<button type="button" class="btn primary block" data-act="vegadd" title="Cria uma cópia em cima do original, já com o gizmo de mover"><svg><use href="#i-plus"/></svg>Posicionar cópia</button>' : ''}
     ${isProc ? '<button type="button" class="btn block" data-act="vegconvert"><svg><use href="#i-edit"/></svg>Tornar editável</button>' : ''}
+    <button type="button" class="btn block" data-act="focus"><svg><use href="#i-focus"/></svg>Focar</button>
     <div class="insp-note">${VEG_SP_NOTE}</div>`;
 }
 
@@ -1041,6 +1071,7 @@ function vegMultiInspector(list) {
     ${vegGroupButtons(terrainCount > tris.size ? terrainCount : 0, colCount > tris.size ? colCount : 0, first.modelName, first.colFile)}
     ${procs.length ? `<button type="button" class="btn primary block" data-act="vegadd" title="Cria cópias em cima dos originais, já com o gizmo de mover"><svg><use href="#i-plus"/></svg>Duplicar (${procs.length})</button>` : ''}
     ${procs.length ? `<button type="button" class="btn block" data-act="vegconvert"><svg><use href="#i-edit"/></svg>Tornar editáveis (${procs.length})</button>` : ''}
+    <button type="button" class="btn block" data-act="focus"><svg><use href="#i-focus"/></svg>Focar</button>
     <div class="insp-note">${VEG_SP_NOTE}</div>`;
 }
 
@@ -1353,8 +1384,8 @@ function bindItem(item) {
           app.editor.stopMoveObject(uid);
           o.move = null;
           o.gate = null;
-          const otherObjs = (project.objects || []).filter(x => x.uid !== uid && (!x.attach || x.attach.to !== uid));
-          const availVehs = (project.vehicles || []).filter(v => getVehicleAttachedObjects(v.uid, project).filter(x => x.uid !== uid).length < MAX_VEHICLE_ATTACHED_OBJECTS);
+          const otherObjs = (project.objects || []).filter(x => canTakeObject(x, uid, project));
+          const availVehs = (project.vehicles || []).filter(v => canTakeVehicle(v, uid, project));
 
           let bestCand = null;
           let bestDist = Infinity;
@@ -1414,7 +1445,7 @@ function bindItem(item) {
       let bestCand = null;
       let bestDist = Infinity;
       if (nextType === 'vehicle') {
-        const availVehs = (project.vehicles || []).filter(v => getVehicleAttachedObjects(v.uid, project).filter(x => x.uid !== uid).length < MAX_VEHICLE_ATTACHED_OBJECTS);
+        const availVehs = (project.vehicles || []).filter(v => canTakeVehicle(v, uid, project));
         for (const cand of availVehs) {
           const d = Math.hypot(cand.x - cur.x, cand.y - cur.y, cand.z - cur.z);
           if (d < bestDist) {
@@ -1423,7 +1454,7 @@ function bindItem(item) {
           }
         }
       } else {
-        const otherObjs = (project.objects || []).filter(x => x.uid !== uid);
+        const otherObjs = (project.objects || []).filter(x => canTakeObject(x, uid, project));  // (not what is attached to this one: they would go round)
         for (const cand of otherObjs) {
           const d = Math.hypot(cand.x - cur.x, cand.y - cur.y, cand.z - cur.z);
           if (d < bestDist) {
@@ -1467,8 +1498,8 @@ function bindItem(item) {
       const isVeh = cur.attach.type === 'vehicle' || (project.vehicles || []).some(v => v.uid === targetUid);
       if (isVeh) {
         const cnt = getVehicleAttachedObjects(targetUid, project).filter(x => x.uid !== uid).length;
-        if (cnt >= MAX_VEHICLE_ATTACHED_OBJECTS) {
-          toast(`Este veículo já atingiu o limite máximo de ${MAX_VEHICLE_ATTACHED_OBJECTS} objetos acoplados!`, 'warn');
+        if (cnt >= attachLimit(project)) {
+          toast(`Este veículo já atingiu o limite máximo de ${attachLimit(project)} objetos acoplados!`, 'warn');
           renderInspector();
           return;
         }
@@ -1674,12 +1705,15 @@ function bindVehicle(v) {
       const objUid = selAttachObj.value;
       if (!objUid) return;
       const currentAttached = getVehicleAttachedObjects(uid, project);
-      if (currentAttached.length >= MAX_VEHICLE_ATTACHED_OBJECTS) {
-        toast(`Limite máximo de ${MAX_VEHICLE_ATTACHED_OBJECTS} objetos por veículo atingido!`, 'warn');
+      if (currentAttached.length >= attachLimit(project)) {
+        toast(`Limite máximo de ${attachLimit(project)} objetos por veículo atingido!`, 'warn');
         return;
       }
       const rel = app.editor.calculateRelativeAttachOffset(objUid, uid);
+      app.editor.stopMoveObject(objUid);
       project.updateItems('Acoplar Objeto ao Veículo', [objUid], (o) => {
+        o.move = null;                                     // (an attached object does not move nor open on its own)
+        o.gate = null;
         o.attach = {
           type: 'vehicle',
           to: uid,
@@ -1727,7 +1761,8 @@ function updateVehCode(v) {
   const code = $('#vehCode');
   if (!code || !v) return;
   const lines = [
-    `new vehicleid = ${vehicleLine(v, EXPORT_DEFAULTS, { x: 0, y: 0, z: 0 })}`   // the line the export writes
+    // the line the export writes (a carriage alone: the note that takes its place)
+    carriageAlone(v) ? carriageNote(v) : `new vehicleid = ${vehicleLine(v, EXPORT_DEFAULTS, { x: 0, y: 0, z: 0 })}`
   ];
   if (v.paintjob !== undefined && v.paintjob >= 0) lines.push(`ChangeVehiclePaintjob(vehicleid, ${v.paintjob});`);
   for (const c of (v.components || [])) {
@@ -1804,7 +1839,7 @@ function bindActor(a) {
     };
   }
 
-  const btnOpenSkin = $('#btnOpenSkinPicker') || $('#btnBrowseSkin');
+  const btnOpenSkin = $('#btnOpenSkinPicker');
   if (btnOpenSkin) {
     btnOpenSkin.onclick = () => {
       openSkinPicker({
@@ -1939,8 +1974,7 @@ function bindMulti(items) {
   bindSpeedControls();
   const project = app.project;
   bindVecArrows(items.map(x => x.item.uid), project, true);
-  const total = getTotalProjectItems();
-  const isAll = items.length >= total && total > 0;
+  const isAll = !!app.editor.wholeProject;
 
   $$('#inspector [data-scope]').forEach(b => b.onclick = () => {
     if (b.dataset.scope === 'all') app.editor.selectAll(true);
@@ -1967,6 +2001,7 @@ function bindMulti(items) {
       const before = items.map(s => s.project.snapshot(s.uid));
       for (const s of items) {
         s.item[field] = round(s.item[field] + delta);
+        app.editor.keepAttached(s.item);
         const node = app.editor.nodes.get(s.uid);
         if (node) { node.position[field] = s.item[field]; node.updateMatrixWorld(true); }
       }
@@ -1995,6 +2030,7 @@ function bindMulti(items) {
         const delta = v - startCenter;
         for (const s of items) {
           s.item[field] = round(startPositions.get(s.uid) + delta);
+          app.editor.keepAttached(s.item);
           const node = app.editor.nodes.get(s.uid);
           if (node) { node.position[field] = s.item[field]; node.updateMatrixWorld(true); }
         }
@@ -2092,6 +2128,7 @@ function bindWorld() {
       await copyText(`RemoveBuildingForPlayer(playerid, ${inst.id}, ${inst.x.toFixed(4)}, ${inst.y.toFixed(4)}, ${inst.z.toFixed(4)}, 0.25);`);
       toast('Linha copiada');
     } else if (a === 'wadd') ed.copyWorldSelection();
+    else if (a === 'focus') ed.focusSelection();
     else if (a === 'wsimilar' && !showSimilarInCatalog(inst.id)) toast('Esse modelo não tem um TXD conhecido', 'warn');
   });
 }
@@ -2114,7 +2151,7 @@ function bindWorldMulti() {
       toast(`${insts.length} linhas copiadas`);
     } else if (a === 'wadd') {
       ed.copyWorldSelection();
-    }
+    } else if (a === 'focus') ed.focusSelection();
   });
 }
 
@@ -2135,6 +2172,7 @@ function bindVegButtons() {
       if (count > 0) removed(count);
       else toast('Nenhum trecho de vegetação encontrado neste raio', 'warn');
     } else if (a === 'vegadd') ed.copyVegSelection();
+    else if (a === 'focus') ed.focusSelection();
     else if (a === 'vegconvert') {
       const created = ed.convertVegSelection();
       if (created.length) toast(plural(created.length, 'vegetação convertida em objeto editável', 'vegetações convertidas em objetos editáveis'));
@@ -2667,42 +2705,12 @@ function updateLabelCode(l) {
 }
 
 export function getCameraLookSurfacePoint(offsetZ = 0.5) {
-  const vp = app.vp;
-  if (!vp || !vp.camera) return { x: 0, y: 0, z: 10 };
-  const cam = vp.camera;
-  const rc = new THREE.Raycaster();
-  rc.setFromCamera(new THREE.Vector2(0, 0), cam);
-  rc.far = Math.max(3500, cam.far);
-  const targets = app.editor.pickTargets ? app.editor.pickTargets() : [];
-  const hits = rc.intersectObjects(targets, true)
-    .filter(h => !h.object.userData.noPick && !h.object.isSprite && !h.object.userData?.isLabel && !h.object.userData?.isPickup && h.object.visible);
-
-  if (hits.length > 0 && hits[0].distance < 300) {
-    const p = hits[0].point;
-    return {
-      x: Math.round(p.x * 100) / 100,
-      y: Math.round(p.y * 100) / 100,
-      z: Math.round((p.z + offsetZ) * 100) / 100,
-    };
-  }
-
-  const dir = new THREE.Vector3();
-  cam.getWorldDirection(dir);
-  const target = cam.position.clone().add(dir.multiplyScalar(8.0));
-  const downRc = new THREE.Raycaster(
-    new THREE.Vector3(target.x, target.y, Math.max(target.z + 50, cam.position.z + 50)),
-    new THREE.Vector3(0, 0, -1),
-    0,
-    1500
-  );
-  const downHits = downRc.intersectObjects(targets, true)
-    .filter(h => !h.object.userData.noPick && !h.object.isSprite && !h.object.userData?.isLabel && !h.object.userData?.isPickup && h.object.visible);
-  const surfaceZ = downHits.length > 0 ? downHits[0].point.z : null;
-  const finalZ = surfaceZ !== null ? (surfaceZ + offsetZ) : (target.z + offsetZ);
+  if (!app.vp?.camera) return { x: 0, y: 0, z: 10 };
+  const { point } = app.editor.surfaceAhead(8, 300);
   return {
-    x: Math.round(target.x * 100) / 100,
-    y: Math.round(target.y * 100) / 100,
-    z: Math.round(finalZ * 100) / 100,
+    x: Math.round(point.x * 100) / 100,
+    y: Math.round(point.y * 100) / 100,
+    z: Math.round((point.z + offsetZ) * 100) / 100,
   };
 }
 
@@ -3038,7 +3046,7 @@ function gangZoneInspector(gz) {
       </div>
     </div>
     <button type="button" class="btn danger block" data-act="del" style="margin: 8px 0 6px;"><svg><use href="#i-trash"/></svg>Apagar GangZone</button>
-    <button type="button" class="btn block" data-act="dup" style="margin-bottom: 10px;" title="Duplicar GangZone no espaço vazio mais próximo (Ctrl+C)"><svg><use href="#i-copy"/></svg>Duplicar GangZone</button>
+    <button type="button" class="btn block" data-act="dup" style="margin-bottom: 10px;" title="Duplicar GangZone no espaço vazio mais próximo (Ctrl+D)"><svg><use href="#i-copy"/></svg>Duplicar GangZone</button>
 
     <div class="insp-section">
       <div class="insp-label">Identificador / Nome (Pawn)</div>
@@ -3233,7 +3241,7 @@ function checkpointCreateInspector(d) {
     <div class="insp-section">
       <div class="insp-label">Tamanho (Raio / Diâmetro)</div>
       <div class="pair">
-        <label>Tamanho (size)<input type="number" step="0.5" min="1" max="100" id="cpDraftSize" value="${fmt(d.size ?? 4.0, 2)}"></label>
+        <label><span>Tamanho (size)</span>${numArrows(`<input type="number" step="0.5" min="1" max="100" id="cpDraftSize" value="${fmt(d.size ?? 4.0, 2)}">`, { cpNudge: 1 }, 'Tamanho')}</label>
         <label>Comentário<input type="text" id="cpDraftComment" placeholder="// Ex: Largada" value="${esc(d.comment || '')}"></label>
       </div>
     </div>
@@ -3257,6 +3265,7 @@ function bindCheckpointCreate(d) {
   if (selType) selType.onchange = () => { d.type = parseInt(selType.value, 10) || 0; };
   const inpSize = $('#cpDraftSize');
   if (inpSize) inpSize.onchange = () => { d.size = Math.min(100, Math.max(1, parseFloat(inpSize.value) || 4.0)); inpSize.value = fmt(d.size, 2); };
+  bindCpNudge();
   const inpComm = $('#cpDraftComment');
   if (inpComm) inpComm.onchange = () => { d.comment = inpComm.value.trim(); };
 
@@ -3289,14 +3298,7 @@ function bindCheckpointCreate(d) {
         if (e.button !== 0) return;
         e.stopPropagation();
         cleanup();
-        let pt = app.editor.groundPointFromEvent(e);
-        if (!pt) {
-          const rawPt = app.editor.pointInFront(15);
-          const gz = app.editor.getSurfaceZAt ? app.editor.getSurfaceZAt(rawPt.x, rawPt.y, Math.max(rawPt.z + 50, 100)) : null;
-          if (gz !== null) rawPt.z = gz;
-          pt = rawPt;
-        }
-        placeAt(pt);
+        placeAt(app.editor.groundPointFromEvent(e) || app.editor.surfaceAhead(15).point);
       };
       const onKeyDown = (e) => { if (e.key === 'Escape') cleanup(); };
       const cleanup = () => {
@@ -3311,13 +3313,10 @@ function bindCheckpointCreate(d) {
   const btnCam = $('#btnPlaceCpCam');
   if (btnCam) {
     btnCam.onclick = () => {
-      const pt = app.editor.pointInFront(14);
       const isAir = (d.cpKind === 'race' && (d.type === 3 || d.type === 4));
-      const groundZ = app.editor.getSurfaceZAt ? app.editor.getSurfaceZAt(pt.x, pt.y, Math.max(pt.z + 50, 100)) : null;
-      if (groundZ !== null) {
-        if (!isAir) pt.z = groundZ;
-        else pt.z = Math.max(groundZ + 12, pt.z);
-      }
+      const { point, found } = app.editor.surfaceAhead(14);
+      const pt = isAir ? app.editor.pointInFront(14) : point;
+      if (isAir && found) pt.z = Math.max(point.z + 12, pt.z);
       placeAt(pt);
     };
   }
@@ -3333,12 +3332,13 @@ function bindCheckpointCreate(d) {
 
 function checkpointInspector(cp) {
   const isRace = Boolean(cp.isRace || cp.cpKind === 'race');
+  const route = routeSection(cp); // a point of a race: its type and arrow come from the route
   return `
     <div class="insp-title">
       <div style="width:48px; height:48px; background:rgba(239,68,68,0.2); border:2px solid #ef4444; border-radius:50%; display:flex; align-items:center; justify-content:center; color:#ef4444; font-size:16px; font-weight:bold;">${isRace ? 'RCP' : 'CP'}</div>
       <div>
         <div class="insp-name">${isRace ? 'Race Checkpoint' : 'Checkpoint'}</div>
-        ${!isRace && app.project?.mode === 'sp' ? `<div class="insp-sub">Raio ${fmt(cp.size, 1)}</div>` : `<div class="insp-sub"><span class="tag">${isRace ? `Tipo ${cp.type ?? 0}` : 'SetPlayerCheckpoint'}</span> · Raio ${fmt(cp.size, 1)}</div>`}
+        ${!isRace && app.project?.mode === 'sp' ? `<div class="insp-sub">Raio ${fmt(cp.size, 1)}</div>` : `<div class="insp-sub"><span class="tag">${route ? esc(pointKindName(cp)) : isRace ? `Tipo ${cp.type ?? 0}` : 'SetPlayerCheckpoint'}</span> · Raio ${fmt(cp.size, 1)}</div>`}
       </div>
     </div>
     <div style="display:flex; gap:6px; margin: 8px 0 10px;">
@@ -3350,22 +3350,22 @@ function checkpointInspector(cp) {
     ${speedSection()}
     ${actionGrid()}
 
-    ${actionSection(cp)}
-    ${menuSection(cp)}
-    ${app.project?.mode === 'sp' ? `<div class="insp-section"><label class="check" title="Mostra no radar o ícone amarelo de objetivo, como o das missões. Desativado por padrão."><input type="checkbox" id="cpRadarIcon" ${cp.radarIcon ? 'checked' : ''}> Ícone amarelo no radar</label></div>` : ''}
+    ${route || actionSection(cp)}
+    ${route ? '' : menuSection(cp)}
+    ${!route && app.project?.mode === 'sp' ? `<div class="insp-section"><label class="check" title="Mostra no radar o ícone amarelo de objetivo, como o das missões. Desativado por padrão."><input type="checkbox" id="cpRadarIcon" ${cp.radarIcon ? 'checked' : ''}> Ícone amarelo no radar</label></div>` : ''}
     <div class="insp-section">
       <div class="insp-label">Categoria e Tamanho</div>
-      <div class="scope-toggle" style="margin-bottom:8px;" data-mp>
+      <div class="scope-toggle" style="margin-bottom:8px;${route ? 'display:none;' : ''}" data-mp>
         <button type="button" class="btn small ${!isRace ? 'active' : ''}" data-cp-kind="normal">Normal</button>
         <button type="button" class="btn small ${isRace ? 'active' : ''}" data-cp-kind="race">Race (0-4)</button>
       </div>
       <div class="pair">
-        <label>Tamanho (size)<input type="number" step="0.5" min="1" max="100" data-field="size" value="${fmt(cp.size ?? 4.0, 2)}"></label>
-        <label data-mp>Mundo virtual<input type="number" step="1" min="-1" data-field="world" value="${cp.world ?? -1}"></label>
+        <label><span>Tamanho (size)</span>${numArrows(`<input type="number" step="0.5" min="1" max="100" data-field="size" value="${fmt(cp.size ?? 4.0, 2)}">`, { cpNudge: 1 }, 'Tamanho')}</label>
+        <label data-mp ${route ? 'style="display:none"' : ''}><span>Mundo virtual</span>${numArrows(`<input type="number" step="1" min="-1" data-field="world" value="${cp.world ?? -1}">`, { cpNudge: 1 }, 'Mundo virtual')}</label>
       </div>
     </div>
 
-    ${isRace ? `
+    ${isRace && !route ? `
     <div class="insp-section">
       <div class="insp-label">Race Checkpoint (Tipo 0 a 4 e Seta)</div>
       <label style="display:block; margin-bottom:6px;">Tipo (0 a 4)
@@ -3398,13 +3398,30 @@ function checkpointInspector(cp) {
   `;
 }
 
+// The arrows of the size (and the world) of a checkpoint: one step of the field, kept between its limits, as a change of it
+function bindCpNudge() {
+  $$('#inspector [data-cp-nudge]').forEach(btn => btn.addEventListener('click', () => {
+    const inp = btn.closest('.num-step')?.querySelector('input');
+    if (!inp) return;
+    let v = (parseFloat(inp.value) || 0) + (+inp.step || 1) * (+btn.dataset.stepDir || 1);
+    if (inp.min !== '') v = Math.max(+inp.min, v);
+    if (inp.max !== '') v = Math.min(+inp.max, v);
+    inp.value = String(Math.round(v * 100) / 100);
+    inp.dispatchEvent(new Event('change'));
+  }));
+}
+
 function bindCheckpoint(cp) {
   bindCommon();
   bindSpeedControls();
+  bindCpNudge();
   bindStringFields(cp.uid);
   const uid = cp.uid, project = app.editor.findProjectOf(uid) || app.project;
-  bindAction(cp, project, renderInspector);
-  bindMenu(cp, project, renderInspector);
+  if (routeSection(cp)) bindRouteSection(cp, renderInspector);
+  else {
+    bindAction(cp, project, renderInspector);
+    bindMenu(cp, project, renderInspector);
+  }
   bindVecArrows(uid, project);
   const radarIcon = $('#cpRadarIcon');
   if (radarIcon) radarIcon.onchange = () => project.updateItems('Alterar ícone no radar', [uid], (o) => { o.radarIcon = radarIcon.checked; });
@@ -3530,7 +3547,7 @@ function mapIconInspector(mi) {
       <img src="${iconUrl}" alt="" width="44" height="44" style="image-rendering:pixelated; background:var(--asphalt-800); padding:6px; border-radius:8px; border:1px solid var(--line); cursor:pointer;" id="imgMiThumb" title="Clique para trocar o MapIcon">
       <div>
         <div class="insp-name">MapIcon #${mi.type ?? 0}</div>
-        <div class="insp-sub"><span class="tag">${esc(info.label)}</span></div>
+        <div class="insp-sub"><span class="tag">${esc(info.name)}</span></div>
       </div>
     </div>
     <button type="button" class="btn danger block" data-act="del" style="margin: 8px 0 10px;"><svg><use href="#i-trash"/></svg>Apagar MapIcon</button>
@@ -3606,11 +3623,10 @@ function bindMapIcon(mi) {
   const colInp = $('#miColorHex');
   if (colInp) {
     colInp.onchange = () => {
-      let s = colInp.value.trim().replace(/^#/, '0x');
-      if (!s.startsWith('0x') && !s.startsWith('0X')) s = '0x' + s;
-      const num = parseInt(s, 16);
-      if (Number.isFinite(num)) {
-        project.updateItems('Alterar Cor MapIcon', [uid], (o) => { o.color = num >>> 0; });
+      const res = parseAndNormalizeHexColor(colInp.value, 1);   // (#RRGGBB is an opaque color)
+      if (res) {
+        project.updateItems('Alterar Cor MapIcon', [uid], (o) => { o.color = res.num; });
+        colInp.value = res.hexPrefixed;
         app.editor.syncAll();
         updateMapIconCode(project.find(uid));
       }

@@ -3,16 +3,12 @@
 C:\Program Files (x86)\Rockstar Games\GTA San Andreas
 SA Map Studio
 San Andreas
-Shift / Alt
-Page Up / Page Down
 End
 Delete
-Ctrl+Z / Ctrl+Y
 Esc
 Escape
 Enter
 Backspace
-Del
 Space
 Arrow
 Aa
@@ -53,7 +49,6 @@ Paintjob 3 (2)
 Tuning
 SetPlayerCameraPos + LookAt
 InterpolateCameraPos + LookAt
-SAFE ZONE ({0} × {1})
 Model #{0}
 Box
 | Font: {0}
@@ -378,7 +373,6 @@ Multiplayer
 Singleplayer
 Download
 New version {0} available
-Update History - version {0} available
 You are using {0}{1}
 · released {0}
 Tab
@@ -435,6 +429,7 @@ Actor
 Spawn
 2048 px
 {0} × {1} px
+{0}× · {1} km/h
 {0}.dff · {1}.txd
 Ctrl
 Home
@@ -456,3 +451,17 @@ LCtrl / LMB
 Num1 / MMB
 2 / Num+
 Num-
+"Arial Black", "Segoe UI", Arial, sans-serif
+Georgia, "Times New Roman", serif
+Consolas, "Courier New", monospace
+Impact, "Arial Narrow", sans-serif
+Verdana, Tahoma, sans-serif
+Bahnschrift, "Segoe UI", sans-serif
+"Segoe Script", "Brush Script MT", cursive
+"Segoe Print", "Ink Free", cursive
+"Comic Sans MS", "Segoe Print", cursive
+Pricedown (Font 3)
+Bank Gothic (Font 2)
+Chalet (Font 1)
+btn small ghost
+None

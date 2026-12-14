@@ -33,7 +33,7 @@ function clearGhosts() {
 function ghostOf(model, it) {
   const o = app.models.instantiate(model);
   if (!o) return null;
-  o.traverse(m => { if (m.isMesh) { m.material = ghostMat; m.raycast = () => {}; } if (m.isPoints || m.isSprite) m.visible = false; });
+  o.traverse(m => { if (m.isMesh) { m.material = ghostMat; m.renderOrder = 3; m.raycast = () => {}; } if (m.isPoints || m.isSprite) m.visible = false; });
   o.position.set(it.x, it.y, it.z);
   o.rotation.set((it.rx || 0) * Math.PI / 180, (it.ry || 0) * Math.PI / 180, (it.rz || 0) * Math.PI / 180, 'ZXY');
   o.userData.noPick = true;
@@ -89,7 +89,8 @@ function surfaceNear(x, y, z) {
     if (u.noPick || h.object.isSprite || u.isLabel || u.isPickup || u.isCheckpoint || u.isMapIcon) continue;
     if (best === null || Math.abs(h.point.z - z) < Math.abs(best - z)) best = h.point.z;
   }
-  return best;
+  const water = ed.vp.water?.levelUnder(x, y, z + 300) ?? null;   // (points left under the water stay nearer to its floor)
+  return water !== null && (best === null || Math.abs(water - z) < Math.abs(best - z)) ? water : best;
 }
 
 async function pathOptions() {
@@ -197,7 +198,7 @@ async function curvePoints() {
     if (!routed) {
       const all = [];
       for (let i = 1; i < points.length; i++) {
-        const seg = await streetRoute(points[i - 1], points[i], mode === 'roads').catch(() => null);
+        const seg = await streetRoute(points[i - 1], points[i], mode === 'roads', 0).catch(() => null);
         if (!seg?.length) { toast('Não achei um caminho pelas ruas entre esses pontos; usei uma linha reta', 'warn'); all.push(points[i - 1], points[i]); continue; }
         for (const p of seg) all.push(new THREE.Vector3(p.x, p.y, p.z));
       }
@@ -587,4 +588,5 @@ export function setupBuilder() {
   $('#btnBuilder')?.addEventListener('click', () => (panel && !panel.hidden ? closeBuilder() : openBuilder()));
   // the project changed under the panel (undo, another project): the preview follows
   app.on('project-change', () => { if (panel && !panel.hidden && tab === 'repeat') updateRepeat(); });
+  app.on('project', () => { if (panel && !panel.hidden) setTab(tab); });
 }

@@ -1,0 +1,418 @@
+// SPDX-License-Identifier: MPL-2.0
+// The water of the map 3D (the sea, the rivers and the lakes of data/water.dat), drawn as the game draws it: two layers of the game's
+// own water picture (waterclear256 of particle.txd) one over the other, one twice as big as the other, that go round in a small
+// circle (wider in the windy weathers); the color of the water of timecyc.dat at the hour and the weather of the View menu, darkened by
+// the picture as the game does, and almost opaque; and, around the camera, the waves of the game (three waves that go up and down, as
+// high as water.dat says for each place and as the wind of the weather makes them). The motion (the waves and the pictures going round)
+// can be turned off in the View menu. Compared with the game (Sem Mods, SA-MP) in the same places, at noon, midnight and 19:00.
+//
+// The mesh made here (named 'agua') stays flat: the races on the water, the camera that lands on it and the point picked on it take
+// the level of the water from it (editor/raceAuto.js, app.js). The waves are on a second mesh, inside it, that only draws, and so is
+// the water of the interiors (the pool of Madd Dogg's mansion): it is not the level of the open world under it.
+import * as THREE from 'three';
+
+const NEAR = 48;            // m around the camera where the water has waves (the rest of it is flat, as in the game)
+const FADE = 16;            // m at the end of those where the waves go down to nothing
+const CELL = 2;             // m: the size of the squares the water with waves is made of
+const MARGIN = 8;           // m the camera goes before the water with waves is made again around it
+const HALF = NEAR + MARGIN; // half of the side of the square of water with waves
+const HIGH = 150;           // m above the water from where the waves are no longer drawn
+const EDGE = 3000;          // the edges of the map, where water.dat ends
+// m: the water this high is in an interior of the game (the interiors are high above the map; the open world has no water up there).
+// It appears as the structures of the interiors do: only within the view distance of the View menu
+const INSIDE = 500;
+
+// The hours of the rows of timecyc.dat and the wind of each weather of the game (the waves grow with it)
+const HOURS = [0, 5, 6, 7, 12, 19, 20, 22];
+const WIND = [0, 0.25, 0, 0.2, 0.7, 0.25, 0, 0.7, 1, 0, 0.2, 0, 0.4, 0, 0.3, 0.7, 1, 0, 0.3, 1.5, 0, 0, 0];
+// The color of timecyc.dat on the screen (the game takes 0.577 of it and multiplies it by the picture), how much each layer covers
+// what is below it (both together, 0.94: the alpha 240 of timecyc.dat) and the circle the pictures go round (measured in the game: one
+// turn in about 4 s, clockwise seen from above, 0.9 m of radius for each 1 of the waviness of the weather)
+const GAIN = 0.577 / 255;
+const COVER = [0.8, 0.7];
+const TURN = 4100;
+const ROUND = 0.9;
+
+// The polygons of water.dat: each corner with x, y, z, the height of the big waves and of the small ones
+export function readWaterDat(text) {
+  const polys = [];
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line || /^[a-z]/i.test(line)) continue;
+    const n = line.split(/\s+/).map(Number).filter(v => Number.isFinite(v));
+    const k = n.length >= 29 ? 4 : n.length >= 22 ? 3 : 0;
+    if (!k) continue;
+    const v = [];
+    for (let i = 0; i < k; i++) v.push({ x: n[i * 7], y: n[i * 7 + 1], z: n[i * 7 + 2], big: n[i * 7 + 5], small: n[i * 7 + 6] });
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const p of v) { x0 = Math.min(x0, p.x); y0 = Math.min(y0, p.y); x1 = Math.max(x1, p.x); y1 = Math.max(y1, p.y); }
+    const near = (cx, cy) => v.reduce((best, q) => (Math.abs(q.x - cx) + Math.abs(q.y - cy) < Math.abs(best.x - cx) + Math.abs(best.y - cy) ? q : best));
+    // the corners of a rectangle in order: (x0, y0), (x1, y0), (x0, y1), (x1, y1)
+    const c = k === 4 ? [near(x0, y0), near(x1, y0), near(x0, y1), near(x1, y1)] : null;
+    polys.push({ v, c, x0, y0, x1, y1, z: v.reduce((t, q) => t + q.z, 0) / k });
+  }
+  return polys;
+}
+
+// The water colors of timecyc.dat: for each weather, the 8 rows of the day with red, green, blue and alpha
+export function readTimecycWater(text) {
+  const rows = [];
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line || line.startsWith('//')) continue;
+    const n = line.split(/\s+/).map(Number);
+    if (n.length < 40 || n.slice(36, 40).some(v => !Number.isFinite(v))) continue;
+    rows.push(n.slice(36, 40));
+  }
+  if (rows.length < 8) return null;
+  const weathers = [];
+  for (let i = 0; i + 8 <= rows.length; i += 8) weathers.push(rows.slice(i, i + 8));
+  return weathers;
+}
+
+// The water color at an hour (0 to 24) of a weather. The weathers above the game's last one (the SA-MP ones up to 45) are read where the
+// game reads them: in its tables they fall on the row of the next hour of the weather 23 places before
+function waterColorAt(table, weather, time) {
+  const n = table.length;
+  let w = weather, shift = 0;
+  while (w >= n) { w -= n; shift++; }
+  let i = HOURS.length - 1;
+  while (i > 0 && time < HOURS[i]) i--;
+  const next = HOURS[i + 1] ?? 24;
+  const f = Math.max(0, Math.min(1, (time - HOURS[i]) / (next - HOURS[i])));
+  const a = table[w][(i + shift) % 8], b = table[w][(i + 1 + shift) % 8];
+  return a.map((v, k) => v + (b[k] - v) * f);
+}
+
+const VERT = /* glsl */`
+  attribute vec2 amp;
+  uniform vec3 phase;
+  uniform vec3 eye;
+  uniform float wavy;
+  varying vec2 vXY;
+  ${THREE.ShaderChunk.fog_pars_vertex}
+  // the waves are a little higher or lower every 2 m, as in the game (so the sea is not too even)
+  float mul(float v) {
+    float i = mod(floor(abs(v) / 2.0), 8.0);
+    return 0.82 + 0.36 * fract(sin(i * 12.9898 + 4.1) * 43758.5453);
+  }
+  void main() {
+    vec3 p = position;
+    #ifdef WAVES
+      float d = length(p.xy - eye.xy);
+      float m = mul(p.x) * mul(p.y) * wavy * clamp((${NEAR.toFixed(1)} - d) / ${FADE.toFixed(1)}, 0.0, 1.0);
+      vec2 a = abs(p.xy);
+      const float TAU = 6.2831853;
+      float s1 = phase.x + (a.x + a.y) * TAU / 64.0;
+      float s2 = phase.y + a.x * TAU / 26.0 + a.y * TAU / 52.0;
+      float s3 = phase.z + a.y * TAU / 20.0;
+      float big = amp.x * 2.0 * m, small = amp.y * m;
+      p.z += sin(s1) * big + sin(s2) * small + sin(s3) * small * 0.5;
+    #endif
+    vXY = p.xy;
+    vec4 mvPosition = modelViewMatrix * vec4(p, 1.0);
+    gl_Position = projectionMatrix * mvPosition;
+    ${THREE.ShaderChunk.fog_vertex}
+  }`;
+
+const FRAG = /* glsl */`
+  uniform sampler2D map;
+  uniform vec3 color;
+  uniform vec2 cover;
+  uniform vec4 shift;
+  uniform vec4 hole;
+  varying vec2 vXY;
+  ${THREE.ShaderChunk.fog_pars_fragment}
+  void main() {
+    if (all(greaterThan(vXY, hole.xy)) && all(lessThan(vXY, hole.zw))) discard;   // there the water with waves is drawn
+    float t0 = texture2D(map, vXY / 25.0 + shift.xy).g;
+    float t1 = texture2D(map, vXY / 12.5 + shift.zw).g;
+    // the first layer and the second one over it, as two pictures drawn one after the other
+    float a = 1.0 - (1.0 - cover.x) * (1.0 - cover.y);
+    vec3 c = color * (t0 * cover.x * (1.0 - cover.y) + t1 * cover.y) / a;
+    gl_FragColor = vec4(c, a);
+    ${THREE.ShaderChunk.fog_fragment}
+  }`;
+
+function material(waves, shared) {
+  const m = new THREE.ShaderMaterial({
+    uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, {
+      map: { value: null }, color: { value: new THREE.Color(0.08, 0.15, 0.15) }, cover: { value: new THREE.Vector2(...COVER) },
+      shift: { value: new THREE.Vector4() }, hole: { value: new THREE.Vector4(1, 1, -1, -1) },
+      phase: { value: new THREE.Vector3() }, eye: { value: new THREE.Vector3() }, wavy: { value: 0.3 },
+    }]),
+    vertexShader: VERT, fragmentShader: FRAG, fog: true, transparent: true, depthWrite: false, side: THREE.DoubleSide,
+    defines: waves ? { WAVES: '' } : {},
+  });
+  // without the picture of the game (a changed particle.txd) the water is of one color, not black
+  if (!shared) {
+    const plain = new THREE.DataTexture(new Uint8Array([200, 205, 205, 255]), 1, 1);
+    plain.needsUpdate = true;
+    m.uniforms.map.value = plain;
+  }
+  // the two meshes share the values that are not their own (the hole is only for the flat one)
+  if (shared) for (const k of ['map', 'color', 'cover', 'shift', 'phase', 'eye', 'wavy']) m.uniforms[k] = shared.uniforms[k];
+  return m;
+}
+
+// Where the triangle p covers the square (x0, y0)-(x1, y1): the corners of that piece, or null
+function clipCell(p, x0, y0, x1, y1) {
+  let pts = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+  const [A, B, C] = p.v;
+  const turn = Math.sign((B.x - A.x) * (C.y - A.y) - (B.y - A.y) * (C.x - A.x)) || 1;
+  for (const [P, Q] of [[A, B], [B, C], [C, A]]) {
+    const side = (q) => turn * ((Q.x - P.x) * (q[1] - P.y) - (Q.y - P.y) * (q[0] - P.x));
+    const out = [];
+    for (let i = 0; i < pts.length; i++) {
+      const s = pts[i], e = pts[(i + 1) % pts.length], ds = side(s), de = side(e);
+      if (ds >= 0) out.push(s);
+      if ((ds >= 0) !== (de >= 0)) { const t = ds / (ds - de); out.push([s[0] + (e[0] - s[0]) * t, s[1] + (e[1] - s[1]) * t]); }
+    }
+    pts = out;
+    if (pts.length < 3) return null;
+  }
+  return pts;
+}
+
+// The level of the water and the heights of its waves at (x, y) inside the polygon p, written in out (z, big, small)
+function valuesAt(p, x, y, out) {
+  if (p.c) {
+    const [c00, c10, c01, c11] = p.c;
+    const u = p.x1 > p.x0 ? (x - p.x0) / (p.x1 - p.x0) : 0, w = p.y1 > p.y0 ? (y - p.y0) / (p.y1 - p.y0) : 0;
+    const a = (1 - u) * (1 - w), b = u * (1 - w), c = (1 - u) * w, d = u * w;
+    out[0] = c00.z * a + c10.z * b + c01.z * c + c11.z * d;
+    out[1] = c00.big * a + c10.big * b + c01.big * c + c11.big * d;
+    out[2] = c00.small * a + c10.small * b + c01.small * c + c11.small * d;
+    return out;
+  }
+  const [A, B, C] = p.v;
+  const d = (B.y - C.y) * (A.x - C.x) + (C.x - B.x) * (A.y - C.y) || 1;
+  const a = ((B.y - C.y) * (x - C.x) + (C.x - B.x) * (y - C.y)) / d;
+  const b = ((C.y - A.y) * (x - C.x) + (A.x - C.x) * (y - C.y)) / d;
+  const c = 1 - a - b;
+  out[0] = A.z * a + B.z * b + C.z * c;
+  out[1] = A.big * a + B.big * b + C.big * c;
+  out[2] = A.small * a + B.small * b + C.small * c;
+  return out;
+}
+
+// The water: the flat mesh of every polygon of water.dat and, inside it, the water with waves around the camera
+export class GameWater extends THREE.Mesh {
+  constructor(text) {
+    const polys = readWaterDat(text);
+    const flatGeo = (list) => {
+      const pos = [];
+      for (const { v } of list) {
+        const q = v.map(p => [p.x, p.y, p.z]);
+        if (q.length === 4) pos.push(...q[0], ...q[1], ...q[2], ...q[1], ...q[3], ...q[2]);
+        else pos.push(...q[0], ...q[1], ...q[2]);
+      }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      return g;
+    };
+    // the water of each interior together (the polygons of one pool, near one another)
+    const rooms = [];
+    for (const p of polys) {
+      if (p.z < INSIDE) continue;
+      let r = rooms.find(o => p.x0 < o.x1 + 30 && p.x1 > o.x0 - 30 && p.y0 < o.y1 + 30 && p.y1 > o.y0 - 30 && Math.abs(p.z - o.z) < 30);
+      if (!r) rooms.push(r = { polys: [], x0: p.x0, y0: p.y0, x1: p.x1, y1: p.y1, z: p.z });
+      r.polys.push(p);
+      r.x0 = Math.min(r.x0, p.x0); r.y0 = Math.min(r.y0, p.y0); r.x1 = Math.max(r.x1, p.x1); r.y1 = Math.max(r.y1, p.y1);
+      p.room = r;
+    }
+    const geo = flatGeo(polys.filter(p => !p.room));
+    const flat = material(false);
+    super(geo, flat);
+    this.name = 'agua';
+    this.renderOrder = 2;
+    this.userData.noPick = true;
+    this.polys = polys;
+    this.motion = true;
+    this.table = null;
+    this.clock = 0;
+    // the water with waves around the camera (made again when the camera goes far from where it was made)
+    const nearGeo = new THREE.BufferGeometry();
+    this.nearPos = new Float32Array(0);
+    this.nearAmp = new Float32Array(0);
+    nearGeo.setAttribute('position', new THREE.BufferAttribute(this.nearPos, 3));
+    nearGeo.setAttribute('amp', new THREE.BufferAttribute(this.nearAmp, 2));
+    this.near = new THREE.Mesh(nearGeo, material(true, flat));
+    this.near.name = 'agua-ondas';
+    this.near.renderOrder = 2;
+    this.near.frustumCulled = false;
+    this.near.userData.noPick = true;
+    this.near.raycast = () => {};
+    this.near.visible = false;
+    this.add(this.near);
+    // the sea beyond the edges of the map (water.dat ends at them; the game goes on drawing the sea, at its level, up to the horizon)
+    const outGeo = new THREE.BufferGeometry();
+    const E = EDGE, F = EDGE * 4;
+    const ring = [[-F, -F, F, -E], [-F, E, F, F], [-F, -E, -E, E], [E, -E, F, E]];
+    outGeo.setAttribute('position', new THREE.Float32BufferAttribute(ring.flatMap(([a, b, c, d]) => [a, b, 0, c, b, 0, a, d, 0, c, b, 0, c, d, 0, a, d, 0]), 3));
+    this.outside = new THREE.Mesh(outGeo, material(false, flat));
+    this.outside.name = 'agua-fora';
+    this.outside.renderOrder = 2;
+    this.outside.userData.noPick = true;
+    this.outside.raycast = () => {};
+    this.add(this.outside);
+    // the water of the interiors, shown only near them (each in order with the see-through things by its own middle)
+    this.reach = 500;
+    this.rooms = rooms;
+    for (const r of rooms) {
+      const m = new THREE.Mesh(flatGeo(r.polys), material(false, flat));
+      m.material.uniforms.hole = flat.uniforms.hole;
+      m.name = 'agua-interior';
+      m.renderOrder = 2;
+      m.userData.noPick = true;
+      m.raycast = () => {};
+      m.visible = false;
+      r.mesh = m;
+      this.add(m);
+    }
+    // the three are put in order with the other see-through things of the map by the middle of the whole water, as the flat one always was
+    geo.computeBoundingSphere();
+    nearGeo.boundingSphere = outGeo.boundingSphere = geo.boundingSphere;
+    this.outside.frustumCulled = false;
+    this.nearAt = null;
+    this.setEnvironment(10, 10, 0);
+  }
+
+  // The game's water picture and the water colors of its timecyc.dat
+  async load(models, gd) {
+    try {
+      const list = await models.pool.run('txd', { img: 'models/particle.txd', offset: 0, size: 0 });
+      const t = list.find(x => x.name === 'waterclear256');
+      if (t) this.material.uniforms.map.value = models.makeTexture(t).texture;
+    } catch { /* the water stays without its picture */ }
+    try { this.table = readTimecycWater(await gd.fs.text('data/timecyc.dat')); } catch { this.table = null; }
+    this.setEnvironment(this.env.weather, this.env.hour, this.env.minute);
+  }
+
+  // The color, the see-through and the waves of the water at the weather and the hour of the View menu
+  setEnvironment(weather = 10, hour = 10, minute = 0) {
+    this.env = { weather, hour, minute };
+    const u = this.material.uniforms;
+    const time = hour + minute / 60;
+    const w = Math.max(0, Math.min(45, weather | 0));
+    const base = w % 23;
+    let rgba = [90, 170, 170, 240];
+    if (this.table) rgba = waterColorAt(this.table, w, time);
+    u.color.value.setRGB(rgba[0] * GAIN, rgba[1] * GAIN, rgba[2] * GAIN);
+    const cover = rgba[3] / 240;
+    u.cover.value.set(Math.min(1, COVER[0] * cover), Math.min(1, COVER[1] * cover));
+    u.wavy.value = Math.min(1, Math.min(1, WIND[base]) + 0.3);
+  }
+
+  // Each frame: the waves and the pictures go on (when the motion is on) and the water with waves follows the camera
+  update(dt, camera) {
+    const u = this.material.uniforms;
+    if (this.motion) {
+      this.clock += dt * 1000;
+      const t = this.clock, TAU = Math.PI * 2;
+      u.phase.value.set((t % 5000) / 5000 * TAU, (t % 3500) / 3500 * TAU, (t % 3000) / 3000 * TAU);
+      // the pictures go round, clockwise seen from above, the same width on the ground for both layers
+      const turn = -(t % TURN) / TURN * TAU, r = ROUND * u.wavy.value;
+      const x = Math.cos(turn) * r, y = Math.sin(turn) * r;
+      u.shift.value.set(x / 25, y / 25, x / 12.5, y / 12.5);
+    }
+    const eye = camera.getWorldPosition(u.eye.value);
+    // the water of an interior: within the view distance of the camera, as the structures of the interiors
+    for (const r of this.rooms) {
+      const dx = Math.max(r.x0 - eye.x, 0, eye.x - r.x1), dy = Math.max(r.y0 - eye.y, 0, eye.y - r.y1), dz = eye.z - r.z;
+      r.mesh.visible = dx * dx + dy * dy + dz * dz <= this.reach * this.reach;
+    }
+    const show = this.visible && this.motion && this.buildNear(eye);
+    this.near.visible = show;
+    const h = this.material.uniforms.hole.value;
+    if (show) h.set(this.nearAt.x0, this.nearAt.y0, this.nearAt.x1, this.nearAt.y1);
+    else h.set(1, 1, -1, -1);
+  }
+
+  // Where a ray first meets the water, as it is on the screen: { point, distance }, or null. Only a ray that goes down, from above the
+  // water: from under it the water is no surface (an item can still be put on the floor of the sea). Water turned off in the View menu,
+  // or of an interior that is not shown, is not there. (The level is the one without the waves.)
+  hit(rc) {
+    const { origin, direction } = rc.ray;
+    if (!this.visible || direction.z >= 0) return null;
+    const hits = [];
+    for (const m of [this, ...this.rooms.map(r => r.mesh)]) if (m.visible) THREE.Mesh.prototype.raycast.call(m, rc, hits);
+    let best = null;
+    for (const h of hits) if (!best || h.distance < best.distance) best = h;
+    // the sea beyond the edges of the map, at level 0
+    const d = -origin.z / direction.z;
+    if (d >= rc.near && d <= rc.far && (!best || d < best.distance)) {
+      const point = rc.ray.at(d, new THREE.Vector3());
+      if (Math.max(Math.abs(point.x), Math.abs(point.y)) > EDGE) best = { point, distance: d };
+    }
+    return best && { point: best.point, distance: best.distance };
+  }
+
+  // The level of the water at (x, y) that is at z or under it, or null where there is none
+  levelUnder(x, y, z) {
+    return this.hit(new THREE.Raycaster(new THREE.Vector3(x, y, z), new THREE.Vector3(0, 0, -1), 0, 2000))?.point.z ?? null;
+  }
+
+  // The water with waves in the square around the camera; false when there is none (no water there, or the camera is high above it,
+  // as in the interiors). The square is made again only when the camera goes more than MARGIN away from where it was made
+  buildNear(eye) {
+    let at = this.nearAt;
+    if (!at || Math.abs(eye.x - at.cx) > MARGIN || Math.abs(eye.y - at.cy) > MARGIN) {
+      const cx = Math.round(eye.x / CELL) * CELL, cy = Math.round(eye.y / CELL) * CELL;
+      const x0 = cx - HALF, x1 = cx + HALF, y0 = cy - HALF, y1 = cy + HALF;
+      const list = this.polys.filter(p => p.x1 > x0 && p.x0 < x1 && p.y1 > y0 && p.y0 < y1);
+      at = this.nearAt = { cx, cy, x0, y0, x1, y1, list, use: list, built: false, count: 0 };
+    }
+    // the water of an interior that is not shown has no waves either
+    const use = at.list.filter(p => !p.room || p.room.mesh.visible);
+    if (use.length !== at.use.length) { at.use = use; at.built = false; }
+    if (!at.use.some(p => Math.abs(eye.z - p.z) < HIGH)) return false;
+    if (!at.built) this.fillNear(at);
+    return at.count > 0;
+  }
+
+  fillNear(at) {
+    let n = 0;
+    const val = [0, 0, 0];
+    const put = (x, y) => {
+      if (n * 3 + 3 > this.nearPos.length) {
+        const pos = new Float32Array(Math.max(4096, this.nearPos.length * 2)), amp = new Float32Array(pos.length / 3 * 2);
+        pos.set(this.nearPos); amp.set(this.nearAmp);
+        this.nearPos = pos; this.nearAmp = amp;
+      }
+      valuesAt(cur, x, y, val);
+      this.nearPos[n * 3] = x; this.nearPos[n * 3 + 1] = y; this.nearPos[n * 3 + 2] = val[0];
+      this.nearAmp[n * 2] = val[1]; this.nearAmp[n * 2 + 1] = val[2];
+      n++;
+    };
+    let cur = null;
+    for (const p of at.use) {
+      cur = p;
+      const gx0 = Math.max(at.x0, Math.floor(p.x0 / CELL) * CELL), gx1 = Math.min(at.x1, Math.ceil(p.x1 / CELL) * CELL);
+      const gy0 = Math.max(at.y0, Math.floor(p.y0 / CELL) * CELL), gy1 = Math.min(at.y1, Math.ceil(p.y1 / CELL) * CELL);
+      for (let gx = gx0; gx < gx1; gx += CELL) {
+        for (let gy = gy0; gy < gy1; gy += CELL) {
+          if (p.c) {
+            const ax = Math.max(gx, p.x0), bx = Math.min(gx + CELL, p.x1), ay = Math.max(gy, p.y0), by = Math.min(gy + CELL, p.y1);
+            if (bx - ax < 1e-4 || by - ay < 1e-4) continue;
+            put(ax, ay); put(bx, ay); put(ax, by); put(bx, ay); put(bx, by); put(ax, by);
+          } else {
+            const pts = clipCell(p, gx, gy, gx + CELL, gy + CELL);
+            if (!pts) continue;
+            for (let i = 1; i + 1 < pts.length; i++) { put(pts[0][0], pts[0][1]); put(pts[i][0], pts[i][1]); put(pts[i + 1][0], pts[i + 1][1]); }
+          }
+        }
+      }
+    }
+    const geo = this.near.geometry;
+    if (geo.attributes.position.array !== this.nearPos) {
+      geo.setAttribute('position', new THREE.BufferAttribute(this.nearPos, 3));
+      geo.setAttribute('amp', new THREE.BufferAttribute(this.nearAmp, 2));
+    }
+    geo.attributes.position.needsUpdate = true;
+    geo.attributes.amp.needsUpdate = true;
+    geo.setDrawRange(0, n);
+    at.count = n;
+    at.built = true;
+  }
+}

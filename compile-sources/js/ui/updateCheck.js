@@ -15,10 +15,8 @@ function refreshBadge() {
   const btn = $('#btnAbout');
   if (!btn) return;
   const u = getUpdate();
-  const title = u ? `Update History - version ${u.version} available` : 'Update History';
   btn.classList.toggle('has-update', !!u);
-  btn.title = title;
-  btn.setAttribute('aria-label', title);
+  btn.title = u ? t('Versão {0} disponível', u.version) : 'O que mudou em cada versão';
 }
 
 async function remember(version) {

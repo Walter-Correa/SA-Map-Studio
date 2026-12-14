@@ -33,4 +33,4 @@ saved, exported or imported.
 
 Each row has a **Copy** button.
 
-**Notes:** the button is between Sounds and Import in the default top bar.
+**Notes:** with the **Categories** design of the top bar, the tool is in the **Resources** menu, beside Sounds.

@@ -2,27 +2,47 @@
 // Interface of the editing tools (editor/editTools.js): the free-hand selection loop drawn with the left button, the
 // tape measure (button and M key), the turning point of the selection (button and P key), and the inspector block
 // that pulls apart faces that share a plane.
+import * as THREE from 'three';
 import { app, $, $$, esc, store, toast, copyText } from './common.js';
-import { t, uiLocale } from './i18n.js';
+import { t, uiLocale, onLanguageChange } from './i18n.js';
+import { keysOf, showKey } from './keymap.js';
 import { PIVOT_MODES, pivotFor, PivotMarker, separateCoplanar, itemsInLasso, TapeMeasure } from '../editor/editTools.js';
 import { newGroupId } from '../editor/project.js';
 import { saveSelectionAsPrefab } from './prefabs.js';
 import { openBuilder, stopPathPicking } from './builder.js';
+import { alignSection, bindAlign, setupAlign, repeatSection, bindRepeat, loadRepeatSettings } from './align.js';
+import { setupRefPoints, refPoints, refPoint } from './refPoints.js';
+import { snapNear } from '../editor/align.js';
 
 const PIVOT_LABEL = { origin: 'Origem', center: 'Centro', base: 'Base', point: 'Ponto' };
 const PIVOT_TOAST = { origin: 'Ponto de giro: origem', center: 'Ponto de giro: centro', base: 'Ponto de giro: base', point: 'Ponto de giro: ponto escolhido' };
 const num = (v, d = 2) => Number(v).toLocaleString(uiLocale(), { minimumFractionDigits: 0, maximumFractionDigits: d });
 
-// ------------------------------------------------------------------------------------------------ pivot
+// ------------------------------------------------------------------------------------------------ axes and turning point
+
+// The Axis button: its icon tells the axes of the arrows (World or Object) and its color a turning point that is not the origin. The panel and the tip
+// of the button have the rest
+let spaceWas = '';
+export function showAxis() {
+  const ed = app.editor, btn = $('#btnAxis'), world = ed.space === 'world', pivot = ed.pivotMode || 'origin';
+  btn.querySelector('use').setAttribute('href', world ? '#i-globe' : '#i-cube');
+  btn.setAttribute('aria-pressed', String(pivot !== 'origin'));
+  btn.title = t('Eixos das setas: {0}. Ponto de giro: {1}.', t(world ? 'Mundo' : 'Objeto'), t(PIVOT_LABEL[pivot]));
+  $$('#popAxis input[name="gizmoSpace"]').forEach(r => { r.checked = r.value === ed.space; });
+  $$('#popAxis input[name="pivotMode"]').forEach(r => { r.checked = r.value === pivot; });
+  for (const [box, action] of [['#axisSpaceKey', 'space.toggle'], ['#axisPivotKey', 'tool.pivot']]) {
+    const key = keysOf(action)[0];
+    $(box).textContent = key ? showKey(key) : '';
+  }
+  if (spaceWas && spaceWas !== ed.space && $('#popAxis').hidden) toast(world ? 'Eixos do mundo' : 'Eixos do objeto', 'ok', 1500);      // changed with the key
+  spaceWas = ed.space;
+}
 
 function setPivotMode(mode, { pick = false } = {}) {
   const ed = app.editor;
   ed.pivotMode = PIVOT_MODES.includes(mode) ? mode : 'origin';
   store.set('pivotMode', ed.pivotMode === 'point' ? 'origin' : ed.pivotMode);          // a picked point is only for this session
-  const lbl = $('#btnPivot .lbl');
-  if (lbl) lbl.textContent = PIVOT_LABEL[ed.pivotMode];
-  $('#btnPivot')?.setAttribute('aria-pressed', String(ed.pivotMode !== 'origin'));
-  $$('#popPivot input[name="pivotMode"]').forEach(r => { r.checked = r.value === ed.pivotMode; });
+  showAxis();
   if (ed.pivotMode === 'point' && (pick || !ed.pivotPoint)) pickPivotPoint();
   ed.attachGizmo();
 }
@@ -37,6 +57,7 @@ function pickPivotPoint() {
   toast('Clique no mapa para escolher o ponto de giro', 'ok', 3500);
   const hook = ed.clickHook = (pt) => {
     ed.pivotPoint = pt.clone();
+    ed.pivotFromRef = false;
     ed.clickHook = prev;
     cancelPick = null;
     setPivotMode('point');
@@ -50,11 +71,42 @@ function pickPivotPoint() {
   };
 }
 
+// The reference points of the editor as turning points: only when chosen in the turning point menu
+function useRefAsPivot(r) {
+  const ed = app.editor;
+  ed.pivotPoint = new THREE.Vector3(r.x, r.y, r.z);
+  ed.pivotFromRef = true;
+  setPivotMode('point');
+  toast(t('Ponto de giro: {0}', r.name));
+}
+function installPivotRefs() {
+  const pop = $('#popAxis');
+  if (!pop) return;
+  const box = document.createElement('div');
+  box.className = 'pivot-refs';
+  pop.appendChild(box);
+  const fill = () => {
+    const refs = refPoints();
+    box.innerHTML = refs.length ? `<div class="pop-title">Pontos de referência</div>` + refs.map(r =>
+      `<button type="button" class="btn small block" data-pivot-ref="${esc(r.id)}" translate="no"><svg style="color: ${esc(r.color)}"><use href="#i-pin"/></svg>${esc(r.name)}</button>`).join('') : '';
+  };
+  box.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-pivot-ref]');
+    const r = b && refPoint(b.dataset.pivotRef);
+    if (!r) return;
+    pop.hidden = true;
+    useRefAsPivot(r);
+  });
+  app.on('ref-points', fill);
+  fill();
+}
+
 function cyclePivot() {
   const ed = app.editor;
   const i = PIVOT_MODES.indexOf(ed.pivotMode || 'origin');
   let next = PIVOT_MODES[(i + 1) % PIVOT_MODES.length];
-  if (next === 'point' && !ed.pivotPoint) next = 'origin';                                // P never stops to ask for a point
+  // P never stops to ask for a point, and never lands on a reference point by itself (that one is chosen in the menu)
+  if (next === 'point' && (!ed.pivotPoint || ed.pivotFromRef)) next = 'origin';
   setPivotMode(next);
   toast(PIVOT_TOAST[next], 'ok', 1500);
 }
@@ -98,6 +150,7 @@ function installLasso() {
 
 let tape = null, panel = null, tags = null, measuring = false, prevHook = null, ownHook = null, hoverOn = false;
 let ended = false;            // a click on a point already marked ends the line; the next click goes on from the last point
+let lastMove = null;          // the last move of the mouse over the map (Alt pressed without moving shows the free point)
 
 function ensureMeasureUi() {
   if (panel) return;
@@ -113,6 +166,7 @@ function ensureMeasureUi() {
       <button type="button" class="btn icon small" data-m="close" title="Fechar (Esc)" aria-label="Fechar"><svg><use href="#i-x"/></svg></button></div>
     <div class="mp-rows" id="measureRows"></div>
     <div class="mp-hint">Clique no mapa para marcar os pontos. Shift mantém a altura do ponto anterior; Backspace apaga o último. Arraste um ponto marcado para mudar o lugar dele. Clique num ponto já marcado para encerrar; o clique seguinte continua do último ponto.</div>
+    <label class="check" title="Perto de um canto, do meio de uma aresta ou do centro de uma face da caixa do item sob o mouse, o ponto gruda nele. Segure Alt para soltar"><input type="checkbox" id="measureSnap"> Grudar em cantos, meios de aresta e centros de face</label>
     <div class="mp-actions">
       <button type="button" class="btn icon small" data-m="undo" title="Desfazer ponto (Backspace)" aria-label="Desfazer ponto"><svg><use href="#i-undo"/></svg></button>
       <button type="button" class="btn icon small" data-m="redo" title="Refazer ponto" aria-label="Refazer ponto"><svg><use href="#i-redo"/></svg></button>
@@ -129,15 +183,30 @@ function ensureMeasureUi() {
     else if (b.dataset.m === 'redo') { if (tape.redo()) { ended = false; renderMeasure(); } }
     else if (b.dataset.m === 'copy') copyMeasure();
   });
+  const snapBox = $('#measureSnap', panel);
+  snapBox.checked = store.get('measureSnap', true);
+  snapBox.addEventListener('change', () => store.set('measureSnap', snapBox.checked));
   host.appendChild(panel);
   tape = new TapeMeasure(app.editor.vp.scene);
   const dom = app.editor.vp.renderer.domElement;
-  dom.addEventListener('pointermove', (e) => {
-    if (!measuring || ended || !tape.points.length || e.buttons) { if (hoverOn) { hoverOn = false; tape.setHover(null); renderMeasure(); } return; }
-    const p = measurePoint(app.editor.surfacePoint(e)?.point, e);
+  // Under the mouse: where the next point goes (the snap marker with its name, or the free point on the surface) and the line to it
+  const hover = (e) => {
+    if (!measuring || e.buttons) { showSnap(null); if (hoverOn) { hoverOn = false; tape.setHover(null); renderMeasure(); } return; }
+    lastMove = e;
+    const p = measureAt(e);
+    if (ended || !tape.points.length) { if (hoverOn) { hoverOn = false; tape.setHover(null); renderMeasure(); } return; }
     if (p) { hoverOn = true; tape.setHover(p); renderMeasure(); }
-  });
-  dom.addEventListener('pointerleave', () => { if (hoverOn) { hoverOn = false; tape.setHover(null); renderMeasure(); } });
+  };
+  dom.addEventListener('pointermove', hover);
+  dom.addEventListener('pointerleave', () => { lastMove = null; showSnap(null); if (hoverOn) { hoverOn = false; tape.setHover(null); renderMeasure(); } });
+  // Alt held or let go without moving the mouse: the marker shows it at once (and the browser does not take the key for its menu)
+  const altKey = (e) => {
+    if (e.key !== 'Alt' || !measuring) return;
+    e.preventDefault();
+    if (lastMove) hover({ clientX: lastMove.clientX, clientY: lastMove.clientY, altKey: e.type === 'keydown', shiftKey: e.shiftKey, buttons: 0 });
+  };
+  window.addEventListener('keydown', altKey);
+  window.addEventListener('keyup', altKey);
   // A marked point can be dragged to another place (one undo step); a click on it without moving still ends the line.
   // The press is taken before the editor sees it, so it does not drag the object under the point nor make a click.
   const onPoint = (e) => tape.pointAt(app.editor.vp.camera, dom.getBoundingClientRect(), e.clientX, e.clientY);
@@ -159,7 +228,7 @@ function ensureMeasureUi() {
     }
     e.stopImmediatePropagation();
     if (!drag.moved && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) <= 4) return;
-    const p = app.editor.surfacePoint(e)?.point;
+    const p = measureAt(e, false);
     if (!p) return;
     if (!drag.moved) { drag.moved = true; tape.keep(); hoverOn = false; tape.setHover(null); dom.style.cursor = 'grabbing'; }
     tape.movePoint(drag.i, p);
@@ -178,6 +247,42 @@ function ensureMeasureUi() {
   dom.addEventListener('pointerup', dropPoint, true);
   dom.addEventListener('pointercancel', dropPoint, true);
   app.editor.vp.onFrame(() => { if (measuring || tape.points.length) { tape.scaleTo(app.editor.vp.camera); placeTags(); } });
+}
+
+// The point under the mouse for the tape: it snaps to the corners, middles of the edges and centers of the faces of the
+// box under the mouse, when the mouse is near one of them (Alt or the option turned off: the point stays free, where the mouse is on
+// the surface); Shift keeps the height of the point before. level: false while a point is dragged. The marker shows which: the green
+// mark with the name of the snap point, or the white dot of a free point
+let snapEl = null;
+const SNAP_PX = 18;
+const SNAP_TITLE = { corner: 'Canto', edge: 'Meio da aresta', face: 'Centro da face' };
+function measureAt(e, level = true) {
+  const ed = app.editor;
+  const hit = ed.surfacePoint(e);
+  if (!hit?.point) { showSnap(null); return null; }
+  let p = hit.point.clone(), s = null;
+  if (store.get('measureSnap', true) && !e.altKey && hit.object && !hit.water) s = snapNear(ed, e, hit.object, SNAP_PX);
+  if (s) p = s.p.clone();
+  showSnap(s || { p, kind: 'free' });
+  if (level && e.shiftKey && tape.points.length) p.z = tape.points[tape.points.length - 1].z;
+  return p;
+}
+function showSnap(s) {
+  if (!snapEl) {
+    if (!s) return;
+    snapEl = document.createElement('div');
+    snapEl.className = 'measure-snap';
+    snapEl.innerHTML = '<span class="ms-name"></span>';
+    app.editor.vp.renderer.domElement.parentElement.appendChild(snapEl);
+  }
+  if (!s || !measuring) { snapEl.hidden = true; return; }
+  const r = app.editor.vp.renderer.domElement.getBoundingClientRect();
+  const v = s.p.clone().project(app.editor.vp.camera);
+  snapEl.hidden = false;
+  snapEl.dataset.kind = s.kind;
+  snapEl.firstChild.textContent = SNAP_TITLE[s.kind] ? t(SNAP_TITLE[s.kind]) : '';
+  snapEl.style.left = `${(v.x + 1) / 2 * r.width}px`;
+  snapEl.style.top = `${(-v.y + 1) / 2 * r.height}px`;
 }
 
 // Shift keeps the height of the point before (a level line)
@@ -204,11 +309,14 @@ function startMeasure() {
       return true;
     }
     ended = false;
-    tape.add(measurePoint(pt, e));
+    tape.add((e && measureAt(e)) || measurePoint(pt, e));
+    showSnap(null);
     renderMeasure();
     return true;
   };
   ed.clickHook = ownHook;
+  ed.measuring = true;
+  ed.attachGizmo();
   panel.hidden = false;
   $('#btnMeasure')?.setAttribute('aria-pressed', 'true');
   renderMeasure();
@@ -220,11 +328,14 @@ function stopMeasure() {
   const ed = app.editor;
   if (ed.clickHook === ownHook) ed.clickHook = prevHook;
   prevHook = ownHook = null;
+  ed.measuring = false;
+  ed.attachGizmo();
   tape.reset();
   ended = false;
   panel.hidden = true;
   tags.replaceChildren();
   $('#btnMeasure')?.setAttribute('aria-pressed', 'false');
+  showSnap(null);
 }
 
 function undoMeasure() {
@@ -300,6 +411,8 @@ export function editToolsSection(hasObjects = true) {
         ${[0.002, 0.005, 0.01, 0.02, 0.05].map(v => `<option value="${v}" ${v === step ? 'selected' : ''}>${num(v, 3)} m</option>`).join('')}
       </select>
     </div>` : ''}
+    ${alignSection()}
+    ${repeatSection()}
     ${groupRow()}
   </div>`;
 }
@@ -308,6 +421,8 @@ export function bindEditTools() {
   const root = $('#inspector');
   if (!root || !$('.edit-tools', root)) return;
   $('#faceStep', root)?.addEventListener('change', (e) => store.set('faceStep', +e.target.value));
+  bindAlign(root);
+  bindRepeat(root);
   $$('[data-edit-tool]', root).forEach(b => b.onclick = () => {
     const ed = app.editor;
     if (b.dataset.editTool === 'group') groupSelection(true);
@@ -336,20 +451,26 @@ export function setupEditTools() {
     marker.show(show ? (ed._gizmoHome || null) : null, ed.vp.camera);
   });
   installLasso();
+  setupRefPoints();
+  setupAlign();
+  loadRepeatSettings();
+  installPivotRefs();
 
-  const pop = $('#popPivot');
-  $$('#popPivot input[name="pivotMode"]').forEach(r => r.addEventListener('change', () => { if (r.checked) setPivotMode(r.value, { pick: r.value === 'point' }); }));
+  const pop = $('#popAxis');
+  $$('#popAxis input[name="gizmoSpace"]').forEach(r => r.addEventListener('change', () => { if (r.checked) ed.setSpace(r.value); }));
+  onLanguageChange(showAxis);
+  $$('#popAxis input[name="pivotMode"]').forEach(r => r.addEventListener('change', () => { if (r.checked) setPivotMode(r.value, { pick: r.value === 'point' }); }));
   $('#btnPivotPick')?.addEventListener('click', () => { pop.hidden = true; ed.pivotMode = 'point'; pickPivotPoint(); });
   $('#btnMeasure')?.addEventListener('click', () => (measuring ? stopMeasure() : startMeasure()));
   setPivotMode(ed.pivotMode);
 
-  ed.keyHook = (e, k, ctrl) => {
-    if (ctrl || e.altKey) return false;
-    if (measuring && k === 'escape') { stopMeasure(); return true; }
-    if (cancelPick && k === 'escape') { cancelPick(); return true; }
-    if (measuring && k === 'backspace') { undoMeasure(); return true; }
-    if (k === 'm') { measuring ? stopMeasure() : startMeasure(); return true; }
-    if (k === 'p' && !ed.placing) { cyclePivot(); return true; }
+  ed.keyHook = (e, is) => {
+    const esc = e.key === 'Escape' && !e.ctrlKey && !e.metaKey && !e.altKey;
+    if (measuring && esc) { stopMeasure(); return true; }
+    if (cancelPick && esc) { cancelPick(); return true; }
+    if (measuring && is('tool.measureUndo', e)) { undoMeasure(); return true; }
+    if (is('tool.measure', e)) { measuring ? stopMeasure() : startMeasure(); return true; }
+    if (is('tool.pivot', e) && !ed.placing) { cyclePivot(); return true; }
     return false;
   };
   // the picked point stays valid until it is changed; a new project forgets it

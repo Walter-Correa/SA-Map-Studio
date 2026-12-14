@@ -9,6 +9,7 @@
 // AddSimpleModel lines and copies the files to a models folder (artconfig.txt).
 import * as THREE from 'three';
 import { app, $, $$, esc, toast, showConfirm, plural } from './common.js';
+import { matches as keyIs } from './keymap.js';
 import { t } from './i18n.js';
 import { makeCustomModel, modelLibrary, mpFileName, addSimpleModelLine, mpModelsInUse, DEFAULT_BASE_ID } from '../editor/project.js';
 import { objectCategory, WRITING_IDS } from '../world/categories.js';
@@ -1265,9 +1266,9 @@ function undoModel(redo, show = false) {
 
 // Ctrl+Z and Ctrl+Y of the window of the models. A field being written keeps its own
 function historyKeys(e) {
-  if (!$('#dlgModels').open || !(e.ctrlKey || e.metaKey) || e.altKey || !e.key || $$('dialog[open]').length > 1) return;
-  const k = e.key.toLowerCase(), redo = k === 'y' || (k === 'z' && e.shiftKey);
-  if (k !== 'z' && !redo) return;
+  if (!$('#dlgModels').open || !e.key || $$('dialog[open]').length > 1) return;
+  const redo = keyIs('redo', e);                  // the same keys as on the map (Shortcuts window)
+  if (!redo && !keyIs('undo', e)) return;
   const inp = e.target.closest?.('input');
   if (inp && !['file', 'checkbox'].includes(inp.type) && (inp.closest('#cmLists') ? inp.dataset.typing : inp.value !== inp.defaultValue)) return;
   e.preventDefault();

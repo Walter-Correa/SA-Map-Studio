@@ -1,25 +1,42 @@
 // SPDX-License-Identifier: MPL-2.0
 // Export as a filterscript: the same lines of the Pawn export (pwn.js), put in a complete script that creates everything when it
-// loads, destroys everything when it unloads and has commands to test the items in the game.
+// loads, destroys everything when it unloads and has commands to test the items in the game. Its callbacks are in their normal form
+// (a filterscript does not hook), each with the return that lets the gamemode and the other filterscripts get it too.
 import { textDrawPawn, progressBarPawn, textDrawVar, progressBarVar } from './project.js';
 import { gateIdent } from './gates.js';
-import { t as tr, tFallback, uiLocale } from '../ui/i18n.js';
+import { tFallback } from '../ui/i18n.js';
+import { tr, pawnDate } from './pawnText.js';
+import { fsCallbacks } from './gameScripts.js';
 
-// What each creation call goes into, and how it is destroyed
+// What each creation call goes into (Fs_... in the filterscript, Map_<map>_... in the include), and how it is destroyed
 const KINDS = [
-  ['CreateDynamicObject', 'Fs_DynObj', 'STREAMER_TAG_OBJECT:', 'DestroyDynamicObject'],
-  ['CreateObject', 'Fs_Obj', '', 'DestroyObject'],
-  ['CreateVehicle', 'Fs_Veh', '', 'DestroyVehicle'],
-  ['AddStaticVehicleEx', 'Fs_Veh', '', 'DestroyVehicle'],
-  ['CreateActor', 'Fs_Actor', '', 'DestroyActor'],
-  ['CreateDynamic3DTextLabel', 'Fs_DynLabel', 'STREAMER_TAG_3D_TEXT_LABEL:', 'DestroyDynamic3DTextLabel'],
-  ['Create3DTextLabel', 'Fs_Label', 'Text3D:', 'Delete3DTextLabel'],
-  ['CreateDynamicPickup', 'Fs_DynPickup', 'STREAMER_TAG_PICKUP:', 'DestroyDynamicPickup'],
-  ['CreatePickup', 'Fs_Pickup', '', 'DestroyPickup'],
-  ['GangZoneCreate', 'Fs_Zone', '', 'GangZoneDestroy'],
-  ['CreateDynamicMapIcon', 'Fs_DynIcon', 'STREAMER_TAG_MAP_ICON:', 'DestroyDynamicMapIcon'],
+  ['CreateDynamicObject', '_DynObj', 'STREAMER_TAG_OBJECT:', 'DestroyDynamicObject'],
+  ['CreateObject', '_Obj', '', 'DestroyObject'],
+  ['CreateVehicle', '_Veh', '', 'DestroyVehicle'],
+  ['AddStaticVehicleEx', '_Veh', '', 'DestroyVehicle'],
+  ['CreateActor', '_Actor', '', 'DestroyActor'],
+  ['CreateDynamic3DTextLabel', '_DynLabel', 'STREAMER_TAG_3D_TEXT_LABEL:', 'DestroyDynamic3DTextLabel'],
+  ['Create3DTextLabel', '_Label', 'Text3D:', 'Delete3DTextLabel'],
+  ['CreateDynamicPickup', '_DynPickup', 'STREAMER_TAG_PICKUP:', 'DestroyDynamicPickup'],
+  ['CreatePickup', '_Pickup', '', 'DestroyPickup'],
+  ['GangZoneCreate', '_Zone', '', 'GangZoneDestroy'],
+  ['CreateDynamicMapIcon', '_DynIcon', 'STREAMER_TAG_MAP_ICON:', 'DestroyDynamicMapIcon'],
+  ['CreateDynamicCP', '_DynCp', 'STREAMER_TAG_CP:', 'DestroyDynamicCP'],
+  ['CreateDynamicRaceCP', '_DynCp', 'STREAMER_TAG_CP:', 'DestroyDynamicCP'],
 ];
 const CREATE_RE = new RegExp(`^(\\s*)((?:[\\w\\[\\]]+ = )*)(${KINDS.map(k => k[0]).join('|')})\\(`);
+
+// Every creation call keeps its id in the array of its kind, so the script can destroy what it created. name(kind): the array
+export function idKeeper(name) {
+  const count = new Map();
+  const take = (fn, n = 1) => { const k = KINDS.find(x => x[0] === fn)[1], at = count.get(k) || 0; count.set(k, at + n); return { arr: name(k), at }; };
+  return {
+    take,
+    track: (lines) => lines.map(l => l.replace(CREATE_RE, (m, sp, asg, fn) => { const { arr, at } = take(fn); return `${sp}${asg}${arr}[${at}] = ${fn}(`; })),
+    // The arrays in use: { arr, n, tag, destroy }
+    used: () => KINDS.filter((k, i) => count.get(k[1]) && KINDS.findIndex(x => x[1] === k[1]) === i).map(([, k, tag, destroy]) => ({ arr: name(k), n: count.get(k), tag, destroy })),
+  };
+}
 
 const pos3 = (fc, o) => `${fc(o.x)}, ${fc(o.y)}, ${fc(o.z)}`;
 // open.mp takes bool in these arguments, where the export writes 0 or 1 (it is the same value in SA-MP)
@@ -125,14 +142,7 @@ export function filterscriptPawn(ctx) {
   const chat = (key, ...args) => gameSafe(tr(key, ...args)) ?? fillArgs(tFallback(key), args);
   const mapName = gameSafe(String(project.name)) ?? ctx.fileName.replace(/_fs$/, '');
 
-  // Every creation call keeps its id in the array of its kind
-  const count = new Map();
-  const track = (lines) => lines.map(l => l.replace(CREATE_RE, (m, sp, asg, fn) => {
-    const arr = KINDS.find(k => k[0] === fn)[1];
-    const n = count.get(arr) || 0;
-    count.set(arr, n + 1);
-    return `${sp}${asg}${arr}[${n}] = ${fn}(`;
-  }));
+  const ids = idKeeper(k => `Fs_${k.slice(1)}`), track = ids.track;
   const objLines = track(ctx.objLines), vehLines = track(ctx.vehLines);
   // actorid = Fs_Actor[n] = CreateActor(...): the following lines use Fs_Actor[n] directly
   let actorVar = 'actorid';
@@ -173,18 +183,19 @@ export function filterscriptPawn(ctx) {
     ['npc', npcActors],
     ['label', project.labels || []],
     ['pickup', project.pickups || []],
-    ['cp', project.checkpoints || []],
+    ['cp', ctx.checkpoints || project.checkpoints || []], // without the points of the races (they have their own script)
     ['icon', project.mapIcons || []],
     ['gate', gateObjs],
   ].filter(([, list]) => list.length);
 
   // SAMP_COMPAT: open.mp accepts the SA-MP names the export writes (and <a_samp> does not warn there); SA-MP ignores it
   // The header always comes first, above the defines and includes
-  const date = new Date().toLocaleDateString(uiLocale());
+  const date = pawnDate();
   const L = ['// ================================================================',
     `// ${tr('Mapa: {0}', project.name)}`,
     `// ${tr('Filterscript gerado pelo SA Map Studio em {0}', date)}`,
     `// ${tr('Carregue com: loadfs {0}. Comandos no jogo: /fs', ctx.fileName)}`,
+    `// ${tr('Para carregar sempre: o nome {0} em "filterscripts" no server.cfg (SA-MP) ou no config.json (open.mp).', ctx.fileName)}`,
     ...(ctx.warnLines || []),
     '// ================================================================',
     '',
@@ -196,13 +207,13 @@ export function filterscriptPawn(ctx) {
   L.push('');
 
   // Arrays with the ids of what the script creates
-  const used = KINDS.filter(([, arr], i) => count.get(arr) && KINDS.findIndex(k => k[1] === arr) === i);
-  for (const [, arr, tag] of used) L.push(`new ${tag}${arr}[${count.get(arr)}];`);
+  const used = ids.used();
+  for (const { arr, n, tag } of used) L.push(`new ${tag}${arr}[${n}];`);
   for (const x of globalTds) L.push(`new Text:${x.v} = INVALID_TEXT_DRAW;`);
   for (const x of playerTds) L.push(`new PlayerText:${x.v}[MAX_PLAYERS];`);
   for (const x of bars) L.push(`new ${x.v}[MAX_PLAYERS];`);
   if (tds.length) L.push('new bool:Fs_TdHidden[MAX_PLAYERS];');
-  if (npcs) L.push('new Fs_NpcTimer; // the timer that brings the NPCs back after /fsnpc');
+  if (npcs) L.push('new Fs_NpcTimer;');
   for (const [k, list] of goto) {
     if (live.has(k)) continue;
     L.push(`stock const Float:Fs_Go_${k}[${list.length}][3] = {`);
@@ -215,6 +226,7 @@ export function filterscriptPawn(ctx) {
   if (npcMod.decl) L.push(npcMod.decl, '');
   if (ctx.gates.code) L.push(ctx.gates.code, '');
   if (npcMod.code) L.push(npcMod.code, '');
+  if (ctx.doorSys) L.push(ctx.doorSys.decl, '', ctx.doorSys.code, '');
   if (cams.code) L.push(cams.code, '');
 
   // ---------------------------------------------------------------- create and destroy
@@ -225,20 +237,22 @@ export function filterscriptPawn(ctx) {
   const section = (title, lines) => { if (lines.length) init.push('', `// ${title}`, ...lines); };
   section(tr('Objetos'), objLines);
   section(tr('Veículos'), vehLines);
-  section('Actors', actorLines);
+  section(tr('Actors'), actorLines);
   section(tr('Textos 3D'), labelLines);
-  section('Pickups', pickupLines);
-  section('GangZones', zoneLines);
-  section('MapIcons', iconDynLines);
-  section('TextDraws', globalTdLines);
+  section(tr('Pickups'), pickupLines);
+  section(tr('GangZones'), zoneLines);
+  section(tr('MapIcons'), iconDynLines);
+  section(tr('TextDraws'), globalTdLines);
   if (npcMod.load) section(tr('NPCs do open.mp:'), [npcMod.load]);
+  if (ctx.doorSys) section(tr('Entradas e saídas:'), ctx.doorSys.init);
   init.push('', `// ${tr('Jogadores que já estão no servidor')}`, 'for(new i = 0; i < MAX_PLAYERS; i++)', '{', '    if(IsPlayerConnected(i) && !IsPlayerNPC(i)) Fs_PlayerLoad(i);', '}');
   init.push(`print(${JSON.stringify('[SA Map Studio] ' + chat('Mapa {0} carregado.', mapName))});`, 'return 1;');
   block(L, 'public OnFilterScriptInit()', init);
 
   const exit = ['for(new i = 0; i < MAX_PLAYERS; i++)', '{', '    if(IsPlayerConnected(i) && !IsPlayerNPC(i)) Fs_PlayerUnload(i);', '}'];
   if (npcMod.load) exit.push(npcMod.load.replace(/_Load\(\);$/, '_Unload();'));
-  for (const [, arr, , destroy] of used) exit.push(`for(new i = 0; i < sizeof(${arr}); i++) ${destroy}(${arr}[i]);`);
+  if (ctx.doorSys) exit.push(...ctx.doorSys.exit);
+  for (const { arr, destroy } of used) exit.push(`for(new i = 0; i < sizeof(${arr}); i++) ${destroy}(${arr}[i]);`);
   for (const x of globalTds) exit.push(`TextDrawDestroy(${x.v});`);
   if (ctx.remLines.length) exit.push(`// ${tr('Os prédios removidos só voltam quando o jogador reconecta.')}`);
   exit.push('return 1;');
@@ -304,13 +318,6 @@ export function filterscriptPawn(ctx) {
     block(L, 'stock Fs_Goto(playerid, const type[], n)', merged);
   }
 
-  // ---------------------------------------------------------------- callbacks
-  block(L, 'public OnPlayerConnect(playerid)', ['if(!IsPlayerNPC(playerid)) Fs_PlayerLoad(playerid);', 'return 1;']);
-  if (ctx.gates.code) {
-    L.push('#if defined _INC_open_mp', 'public OnPlayerKeyStateChange(playerid, KEY:newkeys, KEY:oldkeys)', '#else', 'public OnPlayerKeyStateChange(playerid, newkeys, oldkeys)', '#endif');
-    L.push('{', `    ${G}_Key(playerid, newkeys, oldkeys);`, '    return 1;', '}', '');
-  }
-
   // ---------------------------------------------------------------- commands
   // [command and its arguments, what it does]
   const help = [[['/fs'], chat('esta lista')]];
@@ -345,7 +352,8 @@ export function filterscriptPawn(ctx) {
     cmd.push('if(!strcmp(name, "/fsnpc", true))', '{', `    ${P}_Unload();`, '    if(Fs_NpcTimer) KillTimer(Fs_NpcTimer);', '    Fs_NpcTimer = SetTimer("Fs_NpcReload", 1000, false);', `    SendClientMessage(playerid, FS_COLOR_OK, ${q(chat('NPCs recriados.'))});`, '    return 1;', '}');
   }
   cmd.push('return 0;');
-  block(L, 'public OnPlayerCommandText(playerid, cmdtext[])', cmd);
+  L.push(`// ${tr('Os comandos do filterscript: 1 quando o comando é dele')}`);
+  block(L, 'stock Fs_Command(playerid, const cmdtext[])', cmd);
   if (npcs) {
     L.push('forward Fs_NpcReload();');
     block(L, 'public Fs_NpcReload()', ['Fs_NpcTimer = 0;', `${npcMod.load}`, 'return 1;']);
@@ -355,5 +363,10 @@ export function filterscriptPawn(ctx) {
   block(L, 'stock Fs_Token(const text[], &idx, dest[], size)', [
     'new len = strlen(text), n = 0;', "while(idx < len && text[idx] == ' ') idx++;",
     "while(idx < len && text[idx] != ' ' && n < size - 1) dest[n++] = text[idx++];", 'dest[n] = EOS;', 'return n;']);
+
+  // ---------------------------------------------------------------- callbacks
+  // The filterscript's own lines and those of the gates, the doors and the NPCs (ctx.parts)
+  const own = { hooks: { OnPlayerConnect: ['if (!IsPlayerNPC(playerid)) Fs_PlayerLoad(playerid);'], OnPlayerCommandText: ['if (Fs_Command(playerid, cmdtext)) return 1;'] } };
+  L.push(...fsCallbacks([own, ...(ctx.parts || [])]));
   return { lines: L.map(l => boolArgs(spaced(l))).filter((l, i, all) => l !== '' || all[i - 1] !== ''), incAt };
 }

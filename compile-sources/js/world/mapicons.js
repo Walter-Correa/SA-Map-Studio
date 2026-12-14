@@ -172,7 +172,9 @@ export function createMapIconNode(mi) {
     cpGeo.rotateX(Math.PI / 2);
     cpGeo.translate(0, 0, 0.8);
     const cpMat = new THREE.MeshBasicMaterial({ color: 0xff2222, transparent: true, opacity: 0.45, side: THREE.DoubleSide, depthWrite: false });
-    group.add(new THREE.Mesh(cpGeo, cpMat));
+    const ground = new THREE.Mesh(cpGeo, cpMat);
+    ground.renderOrder = 3;   // after the water (2), which would cover it
+    group.add(ground);
   }
 
   // Invisible sphere for click selection in the 3D world

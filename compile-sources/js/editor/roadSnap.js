@@ -14,7 +14,7 @@ import * as THREE from 'three';
 import {
   TUBE_TYPES, TUBE_REL, TUBE_COUNTER, TUBE_COVERS, TUBE_LIGHTS, TUBE_SUPPORT_1, TUBE_SUPPORT_2, TUBE_SUPPORT_3,
 } from '../world/roadTubes.js';
-import { isRoadModel, isTubeModel, isShapeTube, roadKind, TUBE_EXTRAS, ROAD_TUNNEL_IDS as TUNNELS } from '../world/roadPieces.js';
+import { isRoadModel, isTubeModel, roadKind, TUBE_EXTRAS, ROAD_TUNNEL_IDS as TUNNELS } from '../world/roadPieces.js';
 import { computeEnds } from './roadEnds.js';
 import { MROAD_ENDS, MROAD_WIDTH, MROAD_LIGHTS, MROAD_LIGHT_MODELS } from '../world/roadMRoad.js';
 

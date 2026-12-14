@@ -112,6 +112,8 @@ function lookup(core, depth = 2) {
       if (p.hint && !core.includes(p.hint)) continue;
       const m = core.match(p.re);
       if (!m) continue;
+      // a variable part never takes a separator: "Ponto a ponto · 3 pontos" is two texts (translateJoined), not "Ponto {0}"
+      if (m.slice(1).some(v => / [·|—] /.test(v || '')) && !/ [·|—] /.test(p.value)) continue;
       const args = [];
       p.order.forEach((n, i) => { args[n] = translatePart(m[i + 1], depth - 1); });
       return fill(p.value, args, table.rules);

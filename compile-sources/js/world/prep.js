@@ -18,8 +18,8 @@ export function concatIndices(lists, numVerts) {
   return { index: all, groups };
 }
 
-export function prepDff(buf, ambient) {
-  const d = parseDff(buf);
+export function prepDff(buf, ambient, body = '') {
+  const d = parseDff(buf, body);
   const transfer = [];
   const geometries = d.geometries.map(g => {
     const { index, groups } = concatIndices(geometryGroups(g), g.numVerts);

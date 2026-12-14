@@ -51,10 +51,12 @@ export class TextureLibrary extends EventTarget {
     return out;
   }
 
+  // Only the TXDs of the catalog count: the other files of the IMGs differ between Multiplayer and Singleplayer and change
+  // with the own models of a project, and counting them made the index be read again on every load and mode switch
   signature(entries) {
     let bytes = 0;
     for (const e of entries) bytes += e.size;
-    return `v2-${this.gd.entries.size}-${entries.length}-${bytes}`;
+    return `v3-${entries.length}-${bytes}`;
   }
 
   emit(type, detail) { this.dispatchEvent(new CustomEvent(type, { detail })); }

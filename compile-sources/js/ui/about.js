@@ -1,17 +1,37 @@
 // SPDX-License-Identifier: MPL-2.0
 // "Novidades e documentação": version history, all the editor's features,
 // date and time of the last build and the license.
-import { app, $, esc } from './common.js';
+import { app, $, esc, postJSON } from './common.js';
 import { getUpdate, updateDownloadUrl, openUpdateDialog } from './updateCheck.js';
 
 export const AUTHORS = 'Walter_Correa and Rafael_Hurley';
+const REPO_URL = 'https://github.com/Walter-Correa/SA-Map-Studio';
 
 // Update History: everything in this dialog is English and never translated (no keys in the language files)
 const CHANGELOG = [
   {
-    version: '4.5.0', date: '04/12/2026', items: [
-      'Ground vegetation (Singleplayer): View > Show ground vegetation (on by default) draws the grass, bushes and rocks the game places on the terrain, and they can be removed by patch, radius, whole terrain or COL file.',
-      'Fixes: counts of a single item shown as "1 items" (move the whole project, rotate, import, merge and delete all) and the plural forms of these counts in Polish and Romanian; texts left in the previous language after switching languages (such as the model size in the inspector and the NPC wording of the Singleplayer); the Singleplayer calling its NPCs actors in the languages other than Portuguese; button, list and field texts cut or overflowing in some languages; and the letter i of buttons that looked like an l.',
+    version: '4.5.0', date: '14/12/2026', items: [
+      'Races: land, air or sea races, as a sprint or a circuit with laps. The points are placed on the map, on the radar map or automatically between the start and the finish, with a starting grid, prizes, nitro, a presentation and a preview with the camera or a vehicle.',
+      'Races in the game: in Multiplayer players join and manage them with /race, from a filterscript or an include; in Singleplayer each race is part of the mod, alone or against rivals of 5 levels, with traffic, wanted stars and records.',
+      'Entrances and exits: now also in Multiplayer, as pickups or checkpoints with interior, virtual world and 3D text. In both modes they and the spawn point are moved and turned on the map like any other item, and Go to > Interiors creates the entrance to an interior of the game.',
+      'Map diagnosis: the Diagnosis button lists errors, warnings and hints about what may go wrong in the game. A click goes to the items, safe fixes are made from the list, and a check or a single problem can be turned off.',
+      'Map list: the Project tab shows the items by kind, layer or model, with search, names, hide (H, Shift+H, Alt+H) and lock.',
+      'Streaming density (Multiplayer): View paints the map with how many objects a player has nearby against the limit.',
+      'Editing: align and distribute in the right panel, Ctrl+D repeating the move and turn of the last copy, a tape measure that snaps to corners, middles and centers, one undo step for every change in every window, and Delete all and Select all with every kind of item.',
+      'Go to: Pick on the map opens a map of San Andreas where a click takes the camera there, and Reference points keeps named and colored points for every project.',
+      'TextDraw editor: rulers, guides, a magnet, a margin with the HUD areas, locking, groups, zoom up to 3200%, wide screens stretched as in the game and resizing by any side or corner.',
+      'GangZones: Draw on the radar makes them from the selected objects, a picture or a text, and several zones can be moved and resized together.',
+      'Export: a new Include layout, standard callbacks and functions that also unload the map. The Export window has a code editor with find and replace, Compile with the errors on their lines and a link between each line and its item, and also saves Texture Studio (.db) and MTA:SA (.map) files.',
+      'Pawn import: constants, expressions, the float functions and for loops are read.',
+      'Trains: the Freight, the Brown Streak and the tram snap to the rail, with their carriages previewed, and go to the same place in the game.',
+      'Actors and NPCs: they stand and play their animations on the 3D map, holding their weapon, and the animation picker previews on the selected actor.',
+      '3D map: the water of the game with waves, weather and time, also as a surface for the items; interiors always shown, with their light and hours; the neighborhood on the region sign; and the model itself turning in the catalog preview.',
+      'Singleplayer: View > Show ground vegetation draws the grass, bushes and rocks of the terrain, which can be removed, and objects attached to vehicles, moving objects and gates go with them in the game.',
+      'Shortcuts: every key can be changed, with a conflict warning, and exported or imported.',
+      'Top bar: every button with its icon and name in two rows, dragged to change their order, or a single row with the tools in Categories (View). World / Object and the turning point are now in the Axis button, and nothing is cut in any window width or language.',
+      'Test server: Start in fly mode, /skin [id], the limits of SA-MP and open.mp for each kind of item, and the street nodes of the NPCs taken from the GTA folder, without a download.',
+      'Updating and the Singleplayer mod: an update also keeps the models and other files put in the test server, and updating, installing and uninstalling work with the folder open in File Explorer.',
+      'Fixes: texts cut, untranslated or left in the previous language; deleted items staying on the map of large projects, and undo putting them back out of order; objects left floating after their vehicle was deleted; changes in the TextDraws, GangZones and MapIcons windows without undo; details lost in the Texture Studio and MTA imports; the Lines only export not compiling with gates or NPCs; object limits off by one; Font 2 and Font 3 swapped, and TextDraw lines breaking unlike the game; trains refused by the test server, "Could not load this SA-MP version" and the game opening as administrator; /weather and /time ignoring the number typed; open.mp NPCs standing still or starting for another NPC; own models from FBX and glTF turned or inside out; missing floors and glass of the game, Carl Johnson out of shape and the map slow with a window open; interiors and World places with the wrong view; Surface putting actors and tuned vehicles at the wrong height; the testLOS of 3D texts inverted on the map; and, in Singleplayer, NPCs with story skins left out of the mod, the spawn point in the air or ignored after the intro, and the scripts of the mod stopping a multiplayer game.',
     ]
   },
   {
@@ -665,8 +685,7 @@ export async function showNewsAfterUpdate() {
 function render(since = '', unknown = false) {
   const cfg = app.cfg || {};
   const build = cfg.build || {};
-  const compileTime = build.builtAt || '14/10/2026 09:30:00';   // (only the line under the title: each version keeps its own release date)
-  const when = `Built on <b>${esc(compileTime)}</b>`;
+  const when = build.builtAt ? `Built on <b>${esc(build.builtAt)}</b>` : '';   // (only the line under the title: each version keeps its own release date)
   const year = new Date().getFullYear();
   $('#aboutBody').innerHTML = `
     <div class="about-head">
@@ -680,7 +699,12 @@ function render(since = '', unknown = false) {
       ${CHANGELOG.map(v => `<div class="cl-version${since && newerThan(v.version, since) ? ' cl-new' : ''}"><div class="cl-head"><b>${esc(v.version)}</b><span>${esc(v.date)}</span></div>
         <ul>${v.items.map(i => `<li>${esc(i)}</li>`).join('')}</ul></div>`).join('')}
     </section>`;
-  $('#aboutFoot').textContent = `© ${year} ${AUTHORS} · Mozilla Public License 2.0`;
+  // The footer opens the repository in the user's browser (the program window must not navigate away from the editor)
+  $('#aboutFoot').innerHTML = `<a href="${REPO_URL}" target="_blank" rel="noopener" title="${REPO_URL}">© ${year} ${esc(AUTHORS)} · Mozilla Public License 2.0</a>`;
+  $('#aboutFoot a').addEventListener('click', (e) => {
+    e.preventDefault();
+    postJSON('/api/open_url', { url: REPO_URL }).catch(() => window.open(REPO_URL, '_blank', 'noopener'));
+  });
 }
 
 // Highlight at the top of the history when the project has a newer release than this editor

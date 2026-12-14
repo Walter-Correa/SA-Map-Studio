@@ -1,11 +1,11 @@
 {
 	"app": "SA Map Studio",
 	"format": 1,
-	"name": "Example Project v4.4.0",
+	"name": "Example Project v4.5.0",
 	"mode": "mp",
 	"server": "omp",
 	"recordings": {},
-	"savedAt": "2026-12-03T20:19:04.647Z",
+	"savedAt": "2026-12-07T14:31:14.203Z",
 	"pwnHeader": "",
 	"rawPawn": "stock Mapa_Example_Map_Carregar()\r\n{\r\n    new objectid;\r\n    new attachtoid;\r\n    new vehicleid;\r\n    new actorid;\r\n    new gangzoneid;\r\n    attachtoid = CreateDynamicObject(19353, 2508.5, -1673.3534, 14.093, 0.0, 0.0, 0.0, 0, -1); // Moving object\r\n    SetDynamicObjectMaterialText(attachtoid, 0, \"Moving Object\", 140, \"Trebuchet MS\", 65, 1, 0xFFFFFFFF, 0xFF000000, 1);\r\n    MoveDynamicObject(attachtoid, 2473.6133, -1673.3534, 14.0932, 5.0, -1000.0, -1000.0, -1000.0);\r\n\r\n    objectid = CreateDynamicObject(19353, 2506.6604, -1673.3534, 12.4321, 0.0, 90.0, 0.0, 0, -1);\r\n    SetDynamicObjectMaterialText(objectid, 0, \"Moving Object\", 140, \"Trebuchet MS\", 65, 1, 0xFFFFFFFF, 0xFF000000, 1);\r\n    AttachDynamicObjectToObject(objectid, attachtoid, -1.8396, 0.0, -1.6609, 0.0, 90.0, 0.0, 1);\r\n\r\n    objectid = CreateDynamicObject(14467, 2506.9474, -1673.6131, 15.2553, 0.0, 0.0, 0.0, 0, -1);\r\n    AttachDynamicObjectToObject(objectid, attachtoid, -1.5526, -0.2597, 1.1623, 0.0, 0.0, 0.0, 1);\r\n    objectid = CreateDynamicObject(19475, 2505.5, -1678.6, 13.2, 0.0, 0.0, 180.0, 0, -1);\r\n    SetDynamicObjectMaterialText(objectid, 0, \"Writing Object\", 140, \"Trebuchet MS\", 65, 1, 0xFFFFFFFF, 0xFF000000, 1);\r\n    objectid = CreateDynamicObject(19476, 2505.5, -1678.6, 13.9, 0.0, 0.0, 180.0, 0, -1);\r\n    SetDynamicObjectMaterialText(objectid, 0, \"Writing Object\", 120, \"Trebuchet MS\", 65, 1, 0xFFFFFFFF, 0xFF000000, 1);\r\n    objectid = CreateDynamicObject(19477, 2505.5, -1678.6, 15.0, 0.0, 0.0, 180.0, 0, -1);\r\n    SetDynamicObjectMaterialText(objectid, 0, \"Writing Object\", 130, \"Trebuchet MS\", 65, 1, 0xFFFFFFFF, 0xFF000000, 1);\r\n    objectid = CreateDynamicObject(19479, 2505.5, -1678.6, 22.7, 0.0, 0.0, 180.0, 0, -1);\r\n    SetDynamicObjectMaterialText(objectid, 0, \"Writing Object\", 130, \"Trebuchet MS\", 65, 1, 0xFFFFFFFF, 0xFF000000, 1);\r\n    objectid = CreateDynamicObject(19480, 2505.5, -1678.6, 30.4, 0.0, 0.0, 180.0, 0, -1);\r\n    SetDynamicObjectMaterialText(objectid, 0, \"Writing Object\", 120, \"Trebuchet MS\", 65, 1, 0xFFFFFFFF, 0xFF000000, 1);\r\n    objectid = CreateDynamicObject(19481, 2505.5, -1678.6, 41.0, 0.0, 0.0, 180.0, 0, -1);\r\n    SetDynamicObjectMaterialText(objectid, 0, \"Writing Object\", 130, \"Trebuchet MS\", 65, 1, 0xFFFFFFFF, 0xFF000000, 1);\r\n    objectid = CreateDynamicObject(19482, 2505.5, -1678.6, 17.5, 0.0, 0.0, 180.0, 0, -1);\r\n    SetDynamicObjectMaterialText(objectid, 0, \"Writing Object\", 130, \"Trebuchet MS\", 65, 1, 0xFFFFFFFF, 0xFF000000, 1);\r\n\r\n    vehicleid = CreateVehicle(562, 2504.6749, -1664.6, 13.0514, 90.0, 6, -1, -1);\r\n    ChangeVehiclePaintjob(vehicleid, 0);\r\n    AddVehicleComponent(vehicleid, 1008);//Nitro 10x\r\n    AddVehicleComponent(vehicleid, 1087);//Hidráulica (Hydraulics)\r\n    AddVehicleComponent(vehicleid, 1039);//X-Flow Sideskirt (Elegy)\r\n    AddVehicleComponent(vehicleid, 1038);//Alien Roof (Elegy)\r\n    AddVehicleComponent(vehicleid, 1147);//Alien Spoiler (Elegy)\r\n    AddVehicleComponent(vehicleid, 1172);//X-Flow Front Bumper (Elegy)\r\n    AddVehicleComponent(vehicleid, 1037);//X-Flow Exhaust (Elegy)\r\n    AddVehicleComponent(vehicleid, 1148);//X-Flow Rear Bumper (Elegy)\r\n    AddVehicleComponent(vehicleid, 1080);//Switch\r\n    objectid = CreateDynamicObject(19314, 2502.1151, -1664.6, 13.0996, 0.0, 270.0, 90.0, 0, -1);\r\n    AttachDynamicObjectToVehicle(objectid, vehicleid, 0.0, 2.5598, 0.0482, 0.0, 270.0, 0.0);\r\n    objectid = CreateDynamicObject(11704, 2502.5985, -1664.5962, 13.3667, 285.2004, 0.0, 270.0, 0, -1);\r\n    AttachDynamicObjectToVehicle(objectid, vehicleid, 0.0038, 2.0764, 0.3153, 285.2004, 0.0, 180.0);\r\n    objectid = CreateDynamicObject(359, 2504.8241, -1664.0341, 13.8203, 0.0, 0.0, 180.0, 0, -1);\r\n    AttachDynamicObjectToVehicle(objectid, vehicleid, 0.5659, -0.1492, 0.7689, 0.0, 0.0, 90.0);\r\n    objectid = CreateDynamicObject(359, 2504.8241, -1665.0998, 13.8203, 0.0, 0.0, 180.0, 0, -1);\r\n    AttachDynamicObjectToVehicle(objectid, vehicleid, -0.4998, -0.1492, 0.7689, 0.0, 0.0, 90.0);\r\n    objectid = CreateDynamicObject(362, 2503.774, -1663.3593, 13.302, 0.0, 30.0, 183.8521, 0, -1);\r\n    AttachDynamicObjectToVehicle(objectid, vehicleid, 1.2407, 0.9009, 0.2506, 0.0, 30.0, 93.8521);\r\n    objectid = CreateDynamicObject(362, 2503.774, -1665.7484, 13.302, 0.0, 30.0, 183.8521, 0, -1);\r\n    AttachDynamicObjectToVehicle(objectid, vehicleid, -1.1484, 0.9009, 0.2506, 0.0, 30.0, 93.8521);\r\n    objectid = CreateDynamicObject(18692, 2506.164, -1663.4378, 8.9393, 0.0, 0.0, 90.0, 0, -1);\r\n    AttachDynamicObjectToVehicle(objectid, vehicleid, 1.1622, -1.4891, -4.1121, 0.0, 0.0, 0.0);\r\n    objectid = CreateDynamicObject(18692, 2506.164, -1665.5041, 8.972, 0.0, 0.0, 90.0, 0, -1);\r\n    AttachDynamicObjectToVehicle(objectid, vehicleid, -0.9041, -1.4891, -4.0794, 0.0, 0.0, 0.0);\r\n\r\n    actorid = CreateActor(104, 2502.683, -1681.3409, 13.5004, 43.2);\r\n    SetActorVirtualWorld(actorid, 0);\r\n    SetActorInvulnerable(actorid, 1);\r\n    ApplyActorAnimation(actorid, \"DANCING\", \"dnce_M_a\", 4.1, 1, 0, 0, 0, 0);\r\n\r\n    // Textos 3D:\r\n    CreateDynamic3DTextLabel(\"3D Text\", 0xFFCC00FF, 2507.3, -1668.7, 13.4, 50.0, INVALID_PLAYER_ID, INVALID_VEHICLE_ID, 0, 0, -1);\r\n\r\n    // Pickups:\r\n    CreateDynamicPickup(1313, 1, 2506.4, -1676.5, 13.3521, 0);\r\n\r\n    // GangZones:\r\n    gangzoneid = GangZoneCreate(2417.0, -1944.0, 2958.0, -1466.0);\r\n    GangZoneShowForAll(gangzoneid, 0x33AA3390);\r\n    gangzoneid = GangZoneCreate(-150.0, -150.0, 150.0, 150.0);\r\n    GangZoneShowForAll(gangzoneid, 0x33AA3390);\r\n    gangzoneid = GangZoneCreate(2417.0, -2254.0, 2958.0, -1944.0);\r\n    GangZoneShowForAll(gangzoneid, 0x00CCFF90);\r\n    gangzoneid = GangZoneCreate(2205.0, -1944.0, 2417.0, -1464.0);\r\n    GangZoneShowForAll(gangzoneid, 0xFF660090);\r\n    gangzoneid = GangZoneCreate(2204.0, -2255.0, 2417.0, -1944.0);\r\n    GangZoneShowForAll(gangzoneid, 0xFFCC0090);\r\n\r\n    // Checkpoints:\r\n    SetPlayerRaceCheckpoint(playerid, 0, 2466.4, -1659.1, 12.1678, 2444.7658, -1658.8, 12.3029, 4.0);\r\n    SetPlayerRaceCheckpoint(playerid, 0, 2444.7658, -1658.8, 12.3029, 2425.99, -1658.9, 12.3801, 4.0);\r\n    SetPlayerRaceCheckpoint(playerid, 0, 2425.99, -1658.9, 12.3801, 2408.5, -1658.9, 12.4072, 4.0);\r\n    SetPlayerRaceCheckpoint(playerid, 0, 2408.5, -1658.9, 12.4072, 2389.2, -1659.0, 12.38, 4.0);\r\n    SetPlayerRaceCheckpoint(playerid, 1, 2389.2, -1659.0, 12.38, 2369.9, -1659.1, 12.3528, 4.0);\r\n\r\n    // MapIcons:\r\n    SetPlayerMapIcon(playerid, 0, 2495.4, -1686.8, 12.3823, 31, 0xFF0000FF, 0);\r\n\r\n    // TextDraws:\r\n    new Text:td_0 = TextDrawCreate(614.0, 7.0, \"SA MAP STUDIO ~y~PRO\");\r\n    TextDrawFont(td_0, 1);\r\n    TextDrawLetterSize(td_0, 0.21, 0.84);\r\n    TextDrawTextSize(td_0, 817.0, 17.0);\r\n    TextDrawColor(td_0, 0xFFFFFFFF);\r\n    TextDrawSetOutline(td_0, 1);\r\n    TextDrawSetShadow(td_0, 1);\r\n    TextDrawAlignment(td_0, 3);\r\n    TextDrawUseBox(td_0, 1);\r\n    TextDrawBoxColor(td_0, 0x0000007D);\r\n    TextDrawBackgroundColor(td_0, 0x000000FF);\r\n    TextDrawSetProportional(td_0, 1);\r\n    new Text:td_1 = TextDrawCreate(501.0, 113.0, \"Preview\");\r\n    TextDrawFont(td_1, 5);\r\n    TextDrawLetterSize(td_1, 0.35, 1.4);\r\n    TextDrawTextSize(td_1, 99.0, 72.0);\r\n    TextDrawColor(td_1, 0xFFFFFFFF);\r\n    TextDrawSetOutline(td_1, 0);\r\n    TextDrawSetShadow(td_1, 0);\r\n    TextDrawAlignment(td_1, 1);\r\n    TextDrawBackgroundColor(td_1, 0x00000030);\r\n    TextDrawSetProportional(td_1, 1);\r\n    TextDrawSetPreviewModel(td_1, 562);\r\n    TextDrawSetPreviewRot(td_1, -16.0, 0.0, 45.0, 1.0);\r\n    TextDrawSetPreviewVehCol(td_1, 1, 1);\r\n    new Text:td_2 = TextDrawCreate(526.0, 192.0, \"LD_POKE:holdon\");\r\n    TextDrawFont(td_2, 4);\r\n    TextDrawLetterSize(td_2, 0.35, 1.4);\r\n    TextDrawTextSize(td_2, 53.0, 19.0);\r\n    TextDrawColor(td_2, 0xFFFFFFFF);\r\n    TextDrawSetOutline(td_2, 0);\r\n    TextDrawSetShadow(td_2, 0);\r\n    TextDrawAlignment(td_2, 1);\r\n    TextDrawBackgroundColor(td_2, 0x000000FF);\r\n    TextDrawSetProportional(td_2, 1);\r\n    return 1;\r\n}\r\nforward CameraMove_1(playerid, step);\r\npublic CameraMove_1(playerid, step)//Câmeras da Grove Street\r\n{\r\n    switch (step)\r\n    {\r\n        case 0://Ponte da Grove\r\n        {\r\n            InterpolateCameraPos(playerid, 2326.4942, -1659.2431, 33.158, 2436.2652, -1658.6864, 16.229, 10000, CAMERA_MOVE);\r\n            InterpolateCameraLookAt(playerid, 2406.8103, -1657.8389, 13.8706, 2525.2525, -1662.7397, 16.7505, 10000, CAMERA_MOVE);\r\n            SetTimerEx(\"CameraMove_1\", 10000, false, \"ii\", playerid, 1);\r\n        }\r\n        case 1://Visão da Grove\r\n        {\r\n            InterpolateCameraPos(playerid, 2436.2652, -1658.6864, 16.229, 2458.2019, -1658.7474, 24.3372, 5000, CAMERA_MOVE);\r\n            InterpolateCameraLookAt(playerid, 2525.2525, -1662.7397, 16.7505, 2505.5, -1674.8963, 21.478, 5000, CAMERA_MOVE);\r\n            SetTimerEx(\"CameraMove_1\", 5000, false, \"ii\", playerid, 2);\r\n        }\r\n        default:\r\n        {\r\n            SetCameraBehindPlayer(playerid);\r\n        }\r\n    }\r\n    return 1;\r\n}\r\n",
 	"camera":
@@ -96,7 +96,7 @@
 			"spare": null,
 			"x": 2485.2234,
 			"y": -1679.6414,
-			"z": 13.0973,
+			"z": 13.0882,
 			"rx": 0,
 			"ry": 270,
 			"rz": 0,
@@ -144,7 +144,7 @@
 			"spare": null,
 			"x": 2485.2272,
 			"y": -1680.1248,
-			"z": 13.3644,
+			"z": 13.3553,
 			"rx": 285.2004,
 			"ry": 0,
 			"rz": 180,
@@ -192,7 +192,7 @@
 			"spare": null,
 			"x": 2485.7893,
 			"y": -1682.3504,
-			"z": 13.818,
+			"z": 13.8089,
 			"rx": 0,
 			"ry": 0,
 			"rz": 90,
@@ -240,7 +240,7 @@
 			"spare": null,
 			"x": 2484.7236,
 			"y": -1682.3504,
-			"z": 13.818,
+			"z": 13.8089,
 			"rx": 0,
 			"ry": 0,
 			"rz": 90,
@@ -288,7 +288,7 @@
 			"spare": null,
 			"x": 2486.4641,
 			"y": -1681.3003,
-			"z": 13.2997,
+			"z": 13.2906,
 			"rx": 0,
 			"ry": 30,
 			"rz": 93.8521,
@@ -336,7 +336,7 @@
 			"spare": null,
 			"x": 2484.075,
 			"y": -1681.3003,
-			"z": 13.2997,
+			"z": 13.2906,
 			"rx": 0,
 			"ry": 30,
 			"rz": 93.8521,
@@ -387,7 +387,7 @@
 			"spare": null,
 			"x": 2484.1861,
 			"y": -1683.7554,
-			"z": 10.7705,
+			"z": 10.7614,
 			"rx": 0,
 			"ry": 0,
 			"rz": 0,
@@ -907,7 +907,7 @@
 			"spare": null,
 			"x": 2486.2481,
 			"y": -1683.7307,
-			"z": 10.7705,
+			"z": 10.7614,
 			"rx": 0,
 			"ry": 0,
 			"rz": 0,
@@ -972,7 +972,7 @@
 			"spare": null,
 			"x": 2492.1782,
 			"y": -1683.7666,
-			"z": 13.3694,
+			"z": 13.2774,
 			"rx": 0,
 			"ry": -85,
 			"rz": -90,
@@ -1043,7 +1043,7 @@
 			"spare": null,
 			"x": 2492.1782,
 			"y": -1684.4599,
-			"z": 12.8622,
+			"z": 12.7702,
 			"rx": 0,
 			"ry": 2.5,
 			"rz": -90,
@@ -1097,7 +1097,7 @@
 			"spare": null,
 			"x": 2493.065,
 			"y": -1684.1921,
-			"z": 13.4157,
+			"z": 13.3237,
 			"rx": 0,
 			"ry": 0,
 			"rz": -90,
@@ -1137,7 +1137,7 @@
 			"spare": null,
 			"x": 2491.3058,
 			"y": -1684.1833,
-			"z": 13.4303,
+			"z": 13.3383,
 			"rx": 0,
 			"ry": 0,
 			"rz": -90,
@@ -1168,34 +1168,6 @@
 				"syncRot": 1,
 				"comment": ""
 			}
-		},
-		{
-			"uid": "omx7du6g9p",
-			"model": 19902,
-			"firstModel": null,
-			"firstLook": null,
-			"spare": null,
-			"x": 2495.3824,
-			"y": -1691.0469,
-			"z": 13.7658,
-			"rx": 0,
-			"ry": 0,
-			"rz": 0,
-			"world": 0,
-			"interior": -1,
-			"streamDist": 0,
-			"drawDist": 0,
-			"comment": "",
-			"preComment": "",
-			"blankLinesBefore": 0,
-			"projectId": "",
-			"raw": null,
-			"origin": null,
-			"materials": [],
-			"move": null,
-			"gate": null,
-			"group": null,
-			"attach": null
 		}
 	],
 	"vehicles":
@@ -1205,7 +1177,7 @@
 			"model": 562,
 			"x": 2485.2234,
 			"y": -1682.2012,
-			"z": 13.0491,
+			"z": 13.04,
 			"rz": 0,
 			"color1": 6,
 			"color2": -1,
@@ -1246,7 +1218,7 @@
 			"model": 411,
 			"x": 2492.1753,
 			"y": -1681.8602,
-			"z": 13.1328,
+			"z": 13.0408,
 			"rz": 0,
 			"color1": 6,
 			"color2": -1,
@@ -1506,7 +1478,7 @@
 			"spare": null,
 			"x": 2493.3751,
 			"y": -1687.497,
-			"z": 13.4991,
+			"z": 13.5191,
 			"rz": 0,
 			"world": 0,
 			"invulnerable": true,
@@ -1657,6 +1629,7 @@
 		}
 	],
 	"removed": [],
+	"vegRemoved": [],
 	"labels":
 	[
 		{
@@ -1665,7 +1638,7 @@
 			"color": -3407617,
 			"x": 2499.8475,
 			"y": -1687.0682,
-			"z": 13.4942,
+			"z": 13.484,
 			"drawDist": 25,
 			"scale": 1,
 			"world": 0,
@@ -1707,7 +1680,7 @@
 			"type": 1,
 			"x": 2497.4142,
 			"y": -1687.4142,
-			"z": 13.4897,
+			"z": 13.4721,
 			"world": 0,
 			"interior": -1,
 			"action": null,
@@ -1729,6 +1702,7 @@
 			"maxx": 2958,
 			"maxy": -1466,
 			"color": 866792336,
+			"group": null,
 			"comment": "Zone 1",
 			"preComment": "",
 			"blankLinesBefore": 2,
@@ -1742,6 +1716,7 @@
 			"maxx": 2958,
 			"maxy": -1944,
 			"color": 13434768,
+			"group": null,
 			"comment": "Zone 2",
 			"preComment": "",
 			"blankLinesBefore": 1,
@@ -1755,6 +1730,7 @@
 			"maxx": 2417,
 			"maxy": -1464,
 			"color": -10092400,
+			"group": null,
 			"comment": "Zone 4",
 			"preComment": "",
 			"blankLinesBefore": 1,
@@ -1768,9 +1744,7246 @@
 			"maxx": 2417,
 			"maxy": -1944,
 			"color": -3407728,
+			"group": null,
 			"comment": "Zone 3",
 			"preComment": "",
 			"blankLinesBefore": 1,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2ny2",
+			"name": "Desenho 1 #1",
+			"minx": -813.27,
+			"miny": 376.19,
+			"maxx": -779.56,
+			"maxy": 380.16,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #1",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz3",
+			"name": "Desenho 1 #2",
+			"minx": -811.28,
+			"miny": 368.26,
+			"maxx": -777.58,
+			"maxy": 376.19,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #2",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz4",
+			"name": "Desenho 1 #3",
+			"minx": -809.3,
+			"miny": 417.83,
+			"maxx": -777.58,
+			"maxy": 427.74,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #3",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz5",
+			"name": "Desenho 1 #4",
+			"minx": -809.3,
+			"miny": 364.29,
+			"maxx": -773.61,
+			"maxy": 368.26,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #4",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz6",
+			"name": "Desenho 1 #5",
+			"minx": -807.32,
+			"miny": 427.74,
+			"maxx": -775.59,
+			"maxy": 433.69,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #5",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz7",
+			"name": "Desenho 1 #6",
+			"minx": -807.32,
+			"miny": 409.9,
+			"maxx": -763.7,
+			"maxy": 417.83,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #6",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz8",
+			"name": "Desenho 1 #7",
+			"minx": -807.32,
+			"miny": 360.33,
+			"maxx": -720.08,
+			"maxy": 364.29,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #7",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz9",
+			"name": "Desenho 1 #8",
+			"minx": -805.33,
+			"miny": 433.69,
+			"maxx": -722.06,
+			"maxy": 437.65,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #8",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nza",
+			"name": "Desenho 1 #9",
+			"minx": -805.33,
+			"miny": 405.93,
+			"maxx": -735.94,
+			"maxy": 409.9,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #9",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nzb",
+			"name": "Desenho 1 #10",
+			"minx": -805.33,
+			"miny": 356.36,
+			"maxx": -722.06,
+			"maxy": 360.33,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #10",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nzc",
+			"name": "Desenho 1 #11",
+			"minx": -803.35,
+			"miny": 437.65,
+			"maxx": -724.04,
+			"maxy": 439.64,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #11",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nzd",
+			"name": "Desenho 1 #12",
+			"minx": -803.35,
+			"miny": 403.95,
+			"maxx": -728.01,
+			"maxy": 405.93,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #12",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nze",
+			"name": "Desenho 1 #13",
+			"minx": -803.35,
+			"miny": 354.38,
+			"maxx": -724.04,
+			"maxy": 356.36,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #13",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nzf",
+			"name": "Desenho 1 #14",
+			"minx": -801.37,
+			"miny": 439.64,
+			"maxx": -726.03,
+			"maxy": 441.62,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #14",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nzg",
+			"name": "Desenho 1 #15",
+			"minx": -801.37,
+			"miny": 401.97,
+			"maxx": -726.03,
+			"maxy": 403.95,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #15",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nzh",
+			"name": "Desenho 1 #16",
+			"minx": -801.37,
+			"miny": 380.16,
+			"maxx": -779.56,
+			"maxy": 382.14,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #16",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nzi",
+			"name": "Desenho 1 #17",
+			"minx": -801.37,
+			"miny": 352.4,
+			"maxx": -726.03,
+			"maxy": 354.38,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #17",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nzj",
+			"name": "Desenho 1 #18",
+			"minx": -799.39,
+			"miny": 441.62,
+			"maxx": -728.01,
+			"maxy": 443.6,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #18",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nzk",
+			"name": "Desenho 1 #19",
+			"minx": -799.39,
+			"miny": 399.98,
+			"maxx": -724.04,
+			"maxy": 401.97,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #19",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nzl",
+			"name": "Desenho 1 #20",
+			"minx": -799.39,
+			"miny": 350.42,
+			"maxx": -728.01,
+			"maxy": 352.4,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #20",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nzm",
+			"name": "Desenho 1 #21",
+			"minx": -797.4,
+			"miny": 443.6,
+			"maxx": -729.99,
+			"maxy": 445.58,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #21",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nzn",
+			"name": "Desenho 1 #22",
+			"minx": -797.4,
+			"miny": 398,
+			"maxx": -722.06,
+			"maxy": 399.98,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #22",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nzo",
+			"name": "Desenho 1 #23",
+			"minx": -795.42,
+			"miny": 445.58,
+			"maxx": -731.98,
+			"maxy": 447.57,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #23",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nzp",
+			"name": "Desenho 1 #24",
+			"minx": -795.42,
+			"miny": 348.43,
+			"maxx": -731.98,
+			"maxy": 350.42,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #24",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nzq",
+			"name": "Desenho 1 #25",
+			"minx": -793.44,
+			"miny": 396.02,
+			"maxx": -720.08,
+			"maxy": 398,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #25",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nzr",
+			"name": "Desenho 1 #26",
+			"minx": -793.44,
+			"miny": 346.45,
+			"maxx": -733.96,
+			"maxy": 348.43,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #26",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nzs",
+			"name": "Desenho 1 #27",
+			"minx": -791.46,
+			"miny": 447.57,
+			"maxx": -735.94,
+			"maxy": 449.55,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #27",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nzt",
+			"name": "Desenho 1 #28",
+			"minx": -789.47,
+			"miny": 394.03,
+			"maxx": -718.1,
+			"maxy": 396.02,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #28",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nzu",
+			"name": "Desenho 1 #29",
+			"minx": -787.49,
+			"miny": 449.55,
+			"maxx": -739.91,
+			"maxy": 451.53,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #29",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nzv",
+			"name": "Desenho 1 #30",
+			"minx": -787.49,
+			"miny": 344.47,
+			"maxx": -739.91,
+			"maxy": 346.45,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #30",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nzw",
+			"name": "Desenho 1 #31",
+			"minx": -785.51,
+			"miny": 392.05,
+			"maxx": -718.1,
+			"maxy": 394.03,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #31",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nzx",
+			"name": "Desenho 1 #32",
+			"minx": -779.56,
+			"miny": 451.53,
+			"maxx": -747.84,
+			"maxy": 453.51,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #32",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nzy",
+			"name": "Desenho 1 #33",
+			"minx": -779.56,
+			"miny": 390.07,
+			"maxx": -716.11,
+			"maxy": 392.05,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #33",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nzz",
+			"name": "Desenho 1 #34",
+			"minx": -779.56,
+			"miny": 342.49,
+			"maxx": -745.85,
+			"maxy": 344.47,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #34",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz10",
+			"name": "Desenho 1 #35",
+			"minx": -777.58,
+			"miny": 417.83,
+			"maxx": -775.59,
+			"maxy": 423.77,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #35",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz11",
+			"name": "Desenho 1 #36",
+			"minx": -777.58,
+			"miny": 368.26,
+			"maxx": -775.59,
+			"maxy": 370.24,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #36",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz12",
+			"name": "Desenho 1 #37",
+			"minx": -775.59,
+			"miny": 429.72,
+			"maxx": -773.61,
+			"maxy": 433.69,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #37",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz13",
+			"name": "Desenho 1 #38",
+			"minx": -775.59,
+			"miny": 417.83,
+			"maxx": -771.63,
+			"maxy": 419.81,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #38",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz14",
+			"name": "Desenho 1 #39",
+			"minx": -773.61,
+			"miny": 431.71,
+			"maxx": -771.63,
+			"maxy": 433.69,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #39",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz15",
+			"name": "Desenho 1 #40",
+			"minx": -773.61,
+			"miny": 388.09,
+			"maxx": -716.11,
+			"maxy": 390.07,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #40",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz16",
+			"name": "Desenho 1 #41",
+			"minx": -773.61,
+			"miny": 364.29,
+			"maxx": -769.65,
+			"maxy": 366.28,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #41",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz17",
+			"name": "Desenho 1 #42",
+			"minx": -765.68,
+			"miny": 386.1,
+			"maxx": -716.11,
+			"maxy": 388.09,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #42",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz18",
+			"name": "Desenho 1 #43",
+			"minx": -763.7,
+			"miny": 409.9,
+			"maxx": -753.78,
+			"maxy": 415.84,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #43",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz19",
+			"name": "Desenho 1 #44",
+			"minx": -761.72,
+			"miny": 431.71,
+			"maxx": -720.08,
+			"maxy": 433.69,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #44",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz1a",
+			"name": "Desenho 1 #45",
+			"minx": -757.75,
+			"miny": 384.12,
+			"maxx": -716.11,
+			"maxy": 386.1,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #45",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz1b",
+			"name": "Desenho 1 #46",
+			"minx": -755.77,
+			"miny": 429.72,
+			"maxx": -720.08,
+			"maxy": 431.71,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #46",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz1c",
+			"name": "Desenho 1 #47",
+			"minx": -753.78,
+			"miny": 425.76,
+			"maxx": -720.08,
+			"maxy": 429.72,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #47",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz1d",
+			"name": "Desenho 1 #48",
+			"minx": -753.78,
+			"miny": 409.9,
+			"maxx": -747.84,
+			"maxy": 413.86,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #48",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz1e",
+			"name": "Desenho 1 #49",
+			"minx": -753.78,
+			"miny": 382.14,
+			"maxx": -714.13,
+			"maxy": 384.12,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #49",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz1f",
+			"name": "Desenho 1 #50",
+			"minx": -753.78,
+			"miny": 364.29,
+			"maxx": -718.1,
+			"maxy": 366.28,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #50",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz1g",
+			"name": "Desenho 1 #51",
+			"minx": -751.8,
+			"miny": 421.79,
+			"maxx": -718.1,
+			"maxy": 425.76,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #51",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz1h",
+			"name": "Desenho 1 #52",
+			"minx": -751.8,
+			"miny": 380.16,
+			"maxx": -714.13,
+			"maxy": 382.14,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #52",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz1i",
+			"name": "Desenho 1 #53",
+			"minx": -751.8,
+			"miny": 366.28,
+			"maxx": -716.11,
+			"maxy": 368.26,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #53",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz1j",
+			"name": "Desenho 1 #54",
+			"minx": -749.82,
+			"miny": 419.81,
+			"maxx": -726.03,
+			"maxy": 421.79,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #54",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz1k",
+			"name": "Desenho 1 #55",
+			"minx": -749.82,
+			"miny": 378.17,
+			"maxx": -714.13,
+			"maxy": 380.16,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #55",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz1l",
+			"name": "Desenho 1 #56",
+			"minx": -749.82,
+			"miny": 368.26,
+			"maxx": -716.11,
+			"maxy": 370.24,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #56",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz1m",
+			"name": "Desenho 1 #57",
+			"minx": -747.84,
+			"miny": 409.9,
+			"maxx": -741.89,
+			"maxy": 411.88,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #57",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz1n",
+			"name": "Desenho 1 #58",
+			"minx": -747.84,
+			"miny": 370.24,
+			"maxx": -716.11,
+			"maxy": 378.17,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #58",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz1o",
+			"name": "Desenho 1 #59",
+			"minx": -735.94,
+			"miny": 405.93,
+			"maxx": -731.98,
+			"maxy": 407.91,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #59",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz1p",
+			"name": "Desenho 1 #60",
+			"minx": -722.06,
+			"miny": 358.35,
+			"maxx": -720.08,
+			"maxy": 360.33,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #60",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz1q",
+			"name": "Desenho 1 #61",
+			"minx": -720.08,
+			"miny": 425.76,
+			"maxx": -718.1,
+			"maxy": 427.74,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #61",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz1r",
+			"name": "Desenho 1 #62",
+			"minx": -720.08,
+			"miny": 362.31,
+			"maxx": -718.1,
+			"maxy": 364.29,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #62",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz1s",
+			"name": "Desenho 1 #63",
+			"minx": -716.11,
+			"miny": 374.21,
+			"maxx": -714.13,
+			"maxy": 378.17,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #63",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz1t",
+			"name": "Desenho 1 #64",
+			"minx": -710.17,
+			"miny": 344.47,
+			"maxx": -674.48,
+			"maxy": 346.45,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #64",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz1u",
+			"name": "Desenho 1 #65",
+			"minx": -708.18,
+			"miny": 346.45,
+			"maxx": -674.48,
+			"maxy": 352.4,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #65",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz1v",
+			"name": "Desenho 1 #66",
+			"minx": -706.2,
+			"miny": 352.4,
+			"maxx": -672.5,
+			"maxy": 358.35,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #66",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz1w",
+			"name": "Desenho 1 #67",
+			"minx": -704.22,
+			"miny": 358.35,
+			"maxx": -670.51,
+			"maxy": 362.31,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #67",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz1x",
+			"name": "Desenho 1 #68",
+			"minx": -702.24,
+			"miny": 362.31,
+			"maxx": -601.12,
+			"maxy": 368.26,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #68",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz1y",
+			"name": "Desenho 1 #69",
+			"minx": -700.25,
+			"miny": 368.26,
+			"maxx": -603.1,
+			"maxy": 374.21,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #69",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz1z",
+			"name": "Desenho 1 #70",
+			"minx": -698.27,
+			"miny": 374.21,
+			"maxx": -605.08,
+			"maxy": 378.17,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #70",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz20",
+			"name": "Desenho 1 #71",
+			"minx": -696.29,
+			"miny": 378.17,
+			"maxx": -607.07,
+			"maxy": 384.12,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #71",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz21",
+			"name": "Desenho 1 #72",
+			"minx": -694.3,
+			"miny": 384.12,
+			"maxx": -662.58,
+			"maxy": 390.07,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #72",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz22",
+			"name": "Desenho 1 #73",
+			"minx": -692.32,
+			"miny": 390.07,
+			"maxx": -660.6,
+			"maxy": 396.02,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #73",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz23",
+			"name": "Desenho 1 #74",
+			"minx": -690.34,
+			"miny": 396.02,
+			"maxx": -658.62,
+			"maxy": 399.98,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #74",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz24",
+			"name": "Desenho 1 #75",
+			"minx": -688.36,
+			"miny": 399.98,
+			"maxx": -658.62,
+			"maxy": 405.93,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #75",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz25",
+			"name": "Desenho 1 #76",
+			"minx": -686.37,
+			"miny": 405.93,
+			"maxx": -656.63,
+			"maxy": 411.88,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #76",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz26",
+			"name": "Desenho 1 #77",
+			"minx": -684.39,
+			"miny": 411.88,
+			"maxx": -654.65,
+			"maxy": 415.84,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #77",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz27",
+			"name": "Desenho 1 #78",
+			"minx": -682.41,
+			"miny": 415.84,
+			"maxx": -652.67,
+			"maxy": 421.79,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #78",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz28",
+			"name": "Desenho 1 #79",
+			"minx": -680.43,
+			"miny": 421.79,
+			"maxx": -622.93,
+			"maxy": 427.74,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #79",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz29",
+			"name": "Desenho 1 #80",
+			"minx": -678.44,
+			"miny": 427.74,
+			"maxx": -624.91,
+			"maxy": 433.69,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #80",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz2a",
+			"name": "Desenho 1 #81",
+			"minx": -676.46,
+			"miny": 433.69,
+			"maxx": -626.89,
+			"maxy": 437.65,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #81",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz2b",
+			"name": "Desenho 1 #82",
+			"minx": -674.48,
+			"miny": 437.65,
+			"maxx": -628.88,
+			"maxy": 443.6,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #82",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz2c",
+			"name": "Desenho 1 #83",
+			"minx": -674.48,
+			"miny": 350.42,
+			"maxx": -672.5,
+			"maxy": 352.4,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #83",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz2d",
+			"name": "Desenho 1 #84",
+			"minx": -672.5,
+			"miny": 443.6,
+			"maxx": -630.86,
+			"maxy": 449.55,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #84",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz2e",
+			"name": "Desenho 1 #85",
+			"minx": -672.5,
+			"miny": 356.36,
+			"maxx": -670.51,
+			"maxy": 358.35,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #85",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz2f",
+			"name": "Desenho 1 #86",
+			"minx": -670.51,
+			"miny": 449.55,
+			"maxx": -630.86,
+			"maxy": 451.53,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #86",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz2g",
+			"name": "Desenho 1 #87",
+			"minx": -662.58,
+			"miny": 384.12,
+			"maxx": -609.05,
+			"maxy": 388.09,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #87",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz2h",
+			"name": "Desenho 1 #88",
+			"minx": -658.62,
+			"miny": 403.95,
+			"maxx": -656.63,
+			"maxy": 405.93,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #88",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz2i",
+			"name": "Desenho 1 #89",
+			"minx": -656.63,
+			"miny": 409.9,
+			"maxx": -654.65,
+			"maxy": 411.88,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #89",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz2j",
+			"name": "Desenho 1 #90",
+			"minx": -650.69,
+			"miny": 415.84,
+			"maxx": -620.95,
+			"maxy": 421.79,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #90",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz2k",
+			"name": "Desenho 1 #91",
+			"minx": -648.7,
+			"miny": 409.9,
+			"maxx": -618.96,
+			"maxy": 415.84,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #91",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz2l",
+			"name": "Desenho 1 #92",
+			"minx": -646.72,
+			"miny": 403.95,
+			"maxx": -616.98,
+			"maxy": 409.9,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #92",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz2m",
+			"name": "Desenho 1 #93",
+			"minx": -644.74,
+			"miny": 398,
+			"maxx": -615,
+			"maxy": 403.95,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #93",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz2n",
+			"name": "Desenho 1 #94",
+			"minx": -642.76,
+			"miny": 392.05,
+			"maxx": -613.02,
+			"maxy": 398,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #94",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz2o",
+			"name": "Desenho 1 #95",
+			"minx": -640.77,
+			"miny": 388.09,
+			"maxx": -609.05,
+			"maxy": 392.05,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #95",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz2p",
+			"name": "Desenho 1 #96",
+			"minx": -632.84,
+			"miny": 354.38,
+			"maxx": -599.14,
+			"maxy": 362.31,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #96",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz2q",
+			"name": "Desenho 1 #97",
+			"minx": -630.86,
+			"miny": 443.6,
+			"maxx": -628.88,
+			"maxy": 445.58,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #97",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz2r",
+			"name": "Desenho 1 #98",
+			"minx": -630.86,
+			"miny": 348.43,
+			"maxx": -595.17,
+			"maxy": 354.38,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #98",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz2s",
+			"name": "Desenho 1 #99",
+			"minx": -628.88,
+			"miny": 437.65,
+			"maxx": -626.89,
+			"maxy": 439.64,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #99",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz2t",
+			"name": "Desenho 1 #100",
+			"minx": -628.88,
+			"miny": 344.47,
+			"maxx": -593.19,
+			"maxy": 348.43,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #100",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz2u",
+			"name": "Desenho 1 #101",
+			"minx": -626.89,
+			"miny": 433.69,
+			"maxx": -624.91,
+			"maxy": 435.67,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #101",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz2v",
+			"name": "Desenho 1 #102",
+			"minx": -624.91,
+			"miny": 427.74,
+			"maxx": -622.93,
+			"maxy": 429.72,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #102",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz2w",
+			"name": "Desenho 1 #103",
+			"minx": -622.93,
+			"miny": 421.79,
+			"maxx": -620.95,
+			"maxy": 423.77,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #103",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz2x",
+			"name": "Desenho 1 #104",
+			"minx": -620.95,
+			"miny": 415.84,
+			"maxx": -618.96,
+			"maxy": 417.83,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #104",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz2y",
+			"name": "Desenho 1 #105",
+			"minx": -618.96,
+			"miny": 409.9,
+			"maxx": -616.98,
+			"maxy": 413.86,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #105",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz2z",
+			"name": "Desenho 1 #106",
+			"minx": -616.98,
+			"miny": 403.95,
+			"maxx": -615,
+			"maxy": 407.91,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #106",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz30",
+			"name": "Desenho 1 #107",
+			"minx": -615,
+			"miny": 398,
+			"maxx": -613.02,
+			"maxy": 401.97,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #107",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz31",
+			"name": "Desenho 1 #108",
+			"minx": -613.02,
+			"miny": 392.05,
+			"maxx": -611.03,
+			"maxy": 396.02,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #108",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz32",
+			"name": "Desenho 1 #109",
+			"minx": -609.05,
+			"miny": 384.12,
+			"maxx": -607.07,
+			"maxy": 386.1,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #109",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz33",
+			"name": "Desenho 1 #110",
+			"minx": -607.07,
+			"miny": 378.17,
+			"maxx": -605.08,
+			"maxy": 380.16,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #110",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz34",
+			"name": "Desenho 1 #111",
+			"minx": -603.1,
+			"miny": 368.26,
+			"maxx": -601.12,
+			"maxy": 370.24,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #111",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz35",
+			"name": "Desenho 1 #112",
+			"minx": -601.12,
+			"miny": 362.31,
+			"maxx": -599.14,
+			"maxy": 364.29,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #112",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz36",
+			"name": "Desenho 1 #113",
+			"minx": -599.14,
+			"miny": 354.38,
+			"maxx": -597.15,
+			"maxy": 358.35,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #113",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz37",
+			"name": "Desenho 1 #114",
+			"minx": -535.69,
+			"miny": 344.47,
+			"maxx": -505.95,
+			"maxy": 451.53,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #114",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz38",
+			"name": "Desenho 1 #115",
+			"minx": -505.95,
+			"miny": 413.86,
+			"maxx": -490.09,
+			"maxy": 451.53,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #115",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz39",
+			"name": "Desenho 1 #116",
+			"minx": -503.97,
+			"miny": 405.93,
+			"maxx": -480.18,
+			"maxy": 413.86,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #116",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz3a",
+			"name": "Desenho 1 #117",
+			"minx": -501.99,
+			"miny": 399.98,
+			"maxx": -478.19,
+			"maxy": 405.93,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #117",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz3b",
+			"name": "Desenho 1 #118",
+			"minx": -500,
+			"miny": 392.05,
+			"maxx": -476.21,
+			"maxy": 399.98,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #118",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz3c",
+			"name": "Desenho 1 #119",
+			"minx": -498.02,
+			"miny": 384.12,
+			"maxx": -450.44,
+			"maxy": 392.05,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #119",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz3d",
+			"name": "Desenho 1 #120",
+			"minx": -496.04,
+			"miny": 376.19,
+			"maxx": -452.42,
+			"maxy": 384.12,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #120",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz3e",
+			"name": "Desenho 1 #121",
+			"minx": -494.05,
+			"miny": 368.26,
+			"maxx": -454.4,
+			"maxy": 376.19,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #121",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz3f",
+			"name": "Desenho 1 #122",
+			"minx": -492.07,
+			"miny": 360.33,
+			"maxx": -456.38,
+			"maxy": 368.26,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #122",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz3g",
+			"name": "Desenho 1 #123",
+			"minx": -490.09,
+			"miny": 413.86,
+			"maxx": -488.11,
+			"maxy": 447.57,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #123",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz3h",
+			"name": "Desenho 1 #124",
+			"minx": -490.09,
+			"miny": 352.4,
+			"maxx": -458.37,
+			"maxy": 360.33,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #124",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz3i",
+			"name": "Desenho 1 #125",
+			"minx": -488.11,
+			"miny": 413.86,
+			"maxx": -486.12,
+			"maxy": 439.64,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #125",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz3j",
+			"name": "Desenho 1 #126",
+			"minx": -488.11,
+			"miny": 344.47,
+			"maxx": -460.35,
+			"maxy": 352.4,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #126",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz3k",
+			"name": "Desenho 1 #127",
+			"minx": -486.12,
+			"miny": 413.86,
+			"maxx": -484.14,
+			"maxy": 431.71,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #127",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz3l",
+			"name": "Desenho 1 #128",
+			"minx": -484.14,
+			"miny": 413.86,
+			"maxx": -482.16,
+			"maxy": 423.77,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #128",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz3m",
+			"name": "Desenho 1 #129",
+			"minx": -482.16,
+			"miny": 413.86,
+			"maxx": -480.18,
+			"maxy": 415.84,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #129",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz3n",
+			"name": "Desenho 1 #130",
+			"minx": -480.18,
+			"miny": 405.93,
+			"maxx": -478.19,
+			"maxy": 407.91,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #130",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz3o",
+			"name": "Desenho 1 #131",
+			"minx": -476.21,
+			"miny": 392.05,
+			"maxx": -474.23,
+			"maxy": 394.03,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #131",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz3p",
+			"name": "Desenho 1 #132",
+			"minx": -472.25,
+			"miny": 392.05,
+			"maxx": -448.45,
+			"maxy": 399.98,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #132",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz3q",
+			"name": "Desenho 1 #133",
+			"minx": -470.26,
+			"miny": 399.98,
+			"maxx": -446.47,
+			"maxy": 407.91,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #133",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz3r",
+			"name": "Desenho 1 #134",
+			"minx": -468.28,
+			"miny": 407.91,
+			"maxx": -444.49,
+			"maxy": 415.84,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #134",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz3s",
+			"name": "Desenho 1 #135",
+			"minx": -466.3,
+			"miny": 415.84,
+			"maxx": -412.76,
+			"maxy": 423.77,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #135",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz3t",
+			"name": "Desenho 1 #136",
+			"minx": -464.31,
+			"miny": 423.77,
+			"maxx": -412.76,
+			"maxy": 431.71,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #136",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz3u",
+			"name": "Desenho 1 #137",
+			"minx": -462.33,
+			"miny": 431.71,
+			"maxx": -412.76,
+			"maxy": 439.64,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #137",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz3v",
+			"name": "Desenho 1 #138",
+			"minx": -460.35,
+			"miny": 439.64,
+			"maxx": -412.76,
+			"maxy": 447.57,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #138",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz3w",
+			"name": "Desenho 1 #139",
+			"minx": -458.37,
+			"miny": 447.57,
+			"maxx": -412.76,
+			"maxy": 451.53,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #139",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz3x",
+			"name": "Desenho 1 #140",
+			"minx": -456.38,
+			"miny": 366.28,
+			"maxx": -454.4,
+			"maxy": 368.26,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #140",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz3y",
+			"name": "Desenho 1 #141",
+			"minx": -454.4,
+			"miny": 374.21,
+			"maxx": -452.42,
+			"maxy": 376.19,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #141",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz3z",
+			"name": "Desenho 1 #142",
+			"minx": -452.42,
+			"miny": 382.14,
+			"maxx": -450.44,
+			"maxy": 384.12,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #142",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz40",
+			"name": "Desenho 1 #143",
+			"minx": -450.44,
+			"miny": 390.07,
+			"maxx": -448.45,
+			"maxy": 392.05,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #143",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz41",
+			"name": "Desenho 1 #144",
+			"minx": -448.45,
+			"miny": 398,
+			"maxx": -446.47,
+			"maxy": 399.98,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #144",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz42",
+			"name": "Desenho 1 #145",
+			"minx": -446.47,
+			"miny": 405.93,
+			"maxx": -444.49,
+			"maxy": 407.91,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #145",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz43",
+			"name": "Desenho 1 #146",
+			"minx": -444.49,
+			"miny": 413.86,
+			"maxx": -412.76,
+			"maxy": 415.84,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #146",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz44",
+			"name": "Desenho 1 #147",
+			"minx": -442.51,
+			"miny": 344.47,
+			"maxx": -412.76,
+			"maxy": 413.86,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #147",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz45",
+			"name": "Desenho 1 #148",
+			"minx": -404.83,
+			"miny": 344.47,
+			"maxx": -369.15,
+			"maxy": 346.45,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #148",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz46",
+			"name": "Desenho 1 #149",
+			"minx": -402.85,
+			"miny": 346.45,
+			"maxx": -369.15,
+			"maxy": 352.4,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #149",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz47",
+			"name": "Desenho 1 #150",
+			"minx": -400.87,
+			"miny": 352.4,
+			"maxx": -367.16,
+			"maxy": 358.35,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #150",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz48",
+			"name": "Desenho 1 #151",
+			"minx": -398.89,
+			"miny": 358.35,
+			"maxx": -365.18,
+			"maxy": 362.31,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #151",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz49",
+			"name": "Desenho 1 #152",
+			"minx": -396.9,
+			"miny": 362.31,
+			"maxx": -295.79,
+			"maxy": 368.26,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #152",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz4a",
+			"name": "Desenho 1 #153",
+			"minx": -394.92,
+			"miny": 368.26,
+			"maxx": -297.77,
+			"maxy": 374.21,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #153",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz4b",
+			"name": "Desenho 1 #154",
+			"minx": -392.94,
+			"miny": 374.21,
+			"maxx": -299.75,
+			"maxy": 378.17,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #154",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz4c",
+			"name": "Desenho 1 #155",
+			"minx": -390.96,
+			"miny": 378.17,
+			"maxx": -301.74,
+			"maxy": 384.12,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #155",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz4d",
+			"name": "Desenho 1 #156",
+			"minx": -388.97,
+			"miny": 384.12,
+			"maxx": -357.25,
+			"maxy": 390.07,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #156",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz4e",
+			"name": "Desenho 1 #157",
+			"minx": -386.99,
+			"miny": 390.07,
+			"maxx": -355.27,
+			"maxy": 396.02,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #157",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz4f",
+			"name": "Desenho 1 #158",
+			"minx": -385.01,
+			"miny": 396.02,
+			"maxx": -353.28,
+			"maxy": 399.98,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #158",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz4g",
+			"name": "Desenho 1 #159",
+			"minx": -383.02,
+			"miny": 399.98,
+			"maxx": -353.28,
+			"maxy": 405.93,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #159",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz4h",
+			"name": "Desenho 1 #160",
+			"minx": -381.04,
+			"miny": 405.93,
+			"maxx": -351.3,
+			"maxy": 411.88,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #160",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz4i",
+			"name": "Desenho 1 #161",
+			"minx": -379.06,
+			"miny": 411.88,
+			"maxx": -349.32,
+			"maxy": 415.84,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #161",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz4j",
+			"name": "Desenho 1 #162",
+			"minx": -377.08,
+			"miny": 415.84,
+			"maxx": -347.34,
+			"maxy": 421.79,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #162",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz4k",
+			"name": "Desenho 1 #163",
+			"minx": -375.09,
+			"miny": 421.79,
+			"maxx": -317.6,
+			"maxy": 427.74,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #163",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz4l",
+			"name": "Desenho 1 #164",
+			"minx": -373.11,
+			"miny": 427.74,
+			"maxx": -319.58,
+			"maxy": 433.69,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #164",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz4m",
+			"name": "Desenho 1 #165",
+			"minx": -371.13,
+			"miny": 433.69,
+			"maxx": -321.56,
+			"maxy": 437.65,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #165",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz4n",
+			"name": "Desenho 1 #166",
+			"minx": -369.15,
+			"miny": 437.65,
+			"maxx": -323.54,
+			"maxy": 443.6,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #166",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz4o",
+			"name": "Desenho 1 #167",
+			"minx": -369.15,
+			"miny": 350.42,
+			"maxx": -367.16,
+			"maxy": 352.4,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #167",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz4p",
+			"name": "Desenho 1 #168",
+			"minx": -367.16,
+			"miny": 443.6,
+			"maxx": -325.53,
+			"maxy": 449.55,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #168",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz4q",
+			"name": "Desenho 1 #169",
+			"minx": -367.16,
+			"miny": 356.36,
+			"maxx": -365.18,
+			"maxy": 358.35,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #169",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz4r",
+			"name": "Desenho 1 #170",
+			"minx": -365.18,
+			"miny": 449.55,
+			"maxx": -325.53,
+			"maxy": 451.53,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #170",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz4s",
+			"name": "Desenho 1 #171",
+			"minx": -357.25,
+			"miny": 384.12,
+			"maxx": -303.72,
+			"maxy": 388.09,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #171",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz4t",
+			"name": "Desenho 1 #172",
+			"minx": -353.28,
+			"miny": 403.95,
+			"maxx": -351.3,
+			"maxy": 405.93,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #172",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz4u",
+			"name": "Desenho 1 #173",
+			"minx": -351.3,
+			"miny": 409.9,
+			"maxx": -349.32,
+			"maxy": 411.88,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #173",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz4v",
+			"name": "Desenho 1 #174",
+			"minx": -345.35,
+			"miny": 415.84,
+			"maxx": -315.61,
+			"maxy": 421.79,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #174",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz4w",
+			"name": "Desenho 1 #175",
+			"minx": -343.37,
+			"miny": 409.9,
+			"maxx": -313.63,
+			"maxy": 415.84,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #175",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz4x",
+			"name": "Desenho 1 #176",
+			"minx": -341.39,
+			"miny": 403.95,
+			"maxx": -311.65,
+			"maxy": 409.9,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #176",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz4y",
+			"name": "Desenho 1 #177",
+			"minx": -339.41,
+			"miny": 398,
+			"maxx": -309.67,
+			"maxy": 403.95,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #177",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz4z",
+			"name": "Desenho 1 #178",
+			"minx": -337.42,
+			"miny": 392.05,
+			"maxx": -307.68,
+			"maxy": 398,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #178",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz50",
+			"name": "Desenho 1 #179",
+			"minx": -335.44,
+			"miny": 388.09,
+			"maxx": -303.72,
+			"maxy": 392.05,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #179",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz51",
+			"name": "Desenho 1 #180",
+			"minx": -327.51,
+			"miny": 354.38,
+			"maxx": -293.8,
+			"maxy": 362.31,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #180",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz52",
+			"name": "Desenho 1 #181",
+			"minx": -325.53,
+			"miny": 443.6,
+			"maxx": -323.54,
+			"maxy": 445.58,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #181",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz53",
+			"name": "Desenho 1 #182",
+			"minx": -325.53,
+			"miny": 348.43,
+			"maxx": -289.84,
+			"maxy": 354.38,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #182",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz54",
+			"name": "Desenho 1 #183",
+			"minx": -323.54,
+			"miny": 437.65,
+			"maxx": -321.56,
+			"maxy": 439.64,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #183",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz55",
+			"name": "Desenho 1 #184",
+			"minx": -323.54,
+			"miny": 344.47,
+			"maxx": -287.86,
+			"maxy": 348.43,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #184",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz56",
+			"name": "Desenho 1 #185",
+			"minx": -321.56,
+			"miny": 433.69,
+			"maxx": -319.58,
+			"maxy": 435.67,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #185",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz57",
+			"name": "Desenho 1 #186",
+			"minx": -319.58,
+			"miny": 427.74,
+			"maxx": -317.6,
+			"maxy": 429.72,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #186",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz58",
+			"name": "Desenho 1 #187",
+			"minx": -317.6,
+			"miny": 421.79,
+			"maxx": -315.61,
+			"maxy": 423.77,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #187",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz59",
+			"name": "Desenho 1 #188",
+			"minx": -315.61,
+			"miny": 415.84,
+			"maxx": -313.63,
+			"maxy": 417.83,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #188",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz5a",
+			"name": "Desenho 1 #189",
+			"minx": -313.63,
+			"miny": 409.9,
+			"maxx": -311.65,
+			"maxy": 413.86,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #189",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz5b",
+			"name": "Desenho 1 #190",
+			"minx": -311.65,
+			"miny": 403.95,
+			"maxx": -309.67,
+			"maxy": 407.91,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #190",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz5c",
+			"name": "Desenho 1 #191",
+			"minx": -309.67,
+			"miny": 398,
+			"maxx": -307.68,
+			"maxy": 401.97,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #191",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz5d",
+			"name": "Desenho 1 #192",
+			"minx": -307.68,
+			"miny": 392.05,
+			"maxx": -305.7,
+			"maxy": 396.02,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #192",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz5e",
+			"name": "Desenho 1 #193",
+			"minx": -303.72,
+			"miny": 384.12,
+			"maxx": -301.74,
+			"maxy": 386.1,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #193",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz5f",
+			"name": "Desenho 1 #194",
+			"minx": -301.74,
+			"miny": 378.17,
+			"maxx": -299.75,
+			"maxy": 380.16,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #194",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz5g",
+			"name": "Desenho 1 #195",
+			"minx": -297.77,
+			"miny": 368.26,
+			"maxx": -295.79,
+			"maxy": 370.24,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #195",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz5h",
+			"name": "Desenho 1 #196",
+			"minx": -295.79,
+			"miny": 362.31,
+			"maxx": -293.8,
+			"maxy": 364.29,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #196",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz5i",
+			"name": "Desenho 1 #197",
+			"minx": -293.8,
+			"miny": 354.38,
+			"maxx": -291.82,
+			"maxy": 358.35,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #197",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz5j",
+			"name": "Desenho 1 #198",
+			"minx": -277.94,
+			"miny": 344.47,
+			"maxx": -244.24,
+			"maxy": 451.53,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #198",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz5k",
+			"name": "Desenho 1 #199",
+			"minx": -244.24,
+			"miny": 427.74,
+			"maxx": -210.53,
+			"maxy": 451.53,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #199",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz5l",
+			"name": "Desenho 1 #200",
+			"minx": -244.24,
+			"miny": 380.16,
+			"maxx": -212.51,
+			"maxy": 403.95,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #200",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz5m",
+			"name": "Desenho 1 #201",
+			"minx": -230.36,
+			"miny": 403.95,
+			"maxx": -188.72,
+			"maxy": 405.93,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #201",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz5n",
+			"name": "Desenho 1 #202",
+			"minx": -228.38,
+			"miny": 425.76,
+			"maxx": -186.74,
+			"maxy": 427.74,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #202",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz5o",
+			"name": "Desenho 1 #203",
+			"minx": -224.41,
+			"miny": 423.77,
+			"maxx": -186.74,
+			"maxy": 425.76,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #203",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz5p",
+			"name": "Desenho 1 #204",
+			"minx": -224.41,
+			"miny": 405.93,
+			"maxx": -186.74,
+			"maxy": 407.91,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #204",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz5q",
+			"name": "Desenho 1 #205",
+			"minx": -222.43,
+			"miny": 421.79,
+			"maxx": -186.74,
+			"maxy": 423.77,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #205",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz5r",
+			"name": "Desenho 1 #206",
+			"minx": -222.43,
+			"miny": 407.91,
+			"maxx": -186.74,
+			"maxy": 409.9,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #206",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz5s",
+			"name": "Desenho 1 #207",
+			"minx": -220.45,
+			"miny": 409.9,
+			"maxx": -186.74,
+			"maxy": 421.79,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #207",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz5t",
+			"name": "Desenho 1 #208",
+			"minx": -212.51,
+			"miny": 382.14,
+			"maxx": -206.57,
+			"maxy": 403.95,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #208",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz5u",
+			"name": "Desenho 1 #209",
+			"minx": -210.53,
+			"miny": 427.74,
+			"maxx": -204.58,
+			"maxy": 449.55,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #209",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz5v",
+			"name": "Desenho 1 #210",
+			"minx": -206.57,
+			"miny": 384.12,
+			"maxx": -202.6,
+			"maxy": 403.95,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #210",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz5w",
+			"name": "Desenho 1 #211",
+			"minx": -204.58,
+			"miny": 427.74,
+			"maxx": -200.62,
+			"maxy": 447.57,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #211",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz5x",
+			"name": "Desenho 1 #212",
+			"minx": -202.6,
+			"miny": 386.1,
+			"maxx": -198.64,
+			"maxy": 403.95,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #212",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz5y",
+			"name": "Desenho 1 #213",
+			"minx": -200.62,
+			"miny": 427.74,
+			"maxx": -196.65,
+			"maxy": 445.58,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #213",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz5z",
+			"name": "Desenho 1 #214",
+			"minx": -198.64,
+			"miny": 388.09,
+			"maxx": -196.65,
+			"maxy": 403.95,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #214",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz60",
+			"name": "Desenho 1 #215",
+			"minx": -196.65,
+			"miny": 427.74,
+			"maxx": -194.67,
+			"maxy": 443.6,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #215",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz61",
+			"name": "Desenho 1 #216",
+			"minx": -196.65,
+			"miny": 390.07,
+			"maxx": -194.67,
+			"maxy": 403.95,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #216",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz62",
+			"name": "Desenho 1 #217",
+			"minx": -194.67,
+			"miny": 427.74,
+			"maxx": -192.69,
+			"maxy": 441.62,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #217",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz63",
+			"name": "Desenho 1 #218",
+			"minx": -194.67,
+			"miny": 392.05,
+			"maxx": -192.69,
+			"maxy": 403.95,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #218",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz64",
+			"name": "Desenho 1 #219",
+			"minx": -192.69,
+			"miny": 427.74,
+			"maxx": -190.71,
+			"maxy": 437.65,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #219",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz65",
+			"name": "Desenho 1 #220",
+			"minx": -192.69,
+			"miny": 396.02,
+			"maxx": -190.71,
+			"maxy": 403.95,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #220",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz66",
+			"name": "Desenho 1 #221",
+			"minx": -190.71,
+			"miny": 427.74,
+			"maxx": -188.72,
+			"maxy": 433.69,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #221",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz67",
+			"name": "Desenho 1 #222",
+			"minx": -190.71,
+			"miny": 399.98,
+			"maxx": -188.72,
+			"maxy": 403.95,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #222",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz68",
+			"name": "Desenho 1 #223",
+			"minx": -127.26,
+			"miny": 374.21,
+			"maxx": -93.55,
+			"maxy": 380.16,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #223",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz69",
+			"name": "Desenho 1 #224",
+			"minx": -125.28,
+			"miny": 368.26,
+			"maxx": -91.57,
+			"maxy": 374.21,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #224",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz6a",
+			"name": "Desenho 1 #225",
+			"minx": -123.29,
+			"miny": 415.84,
+			"maxx": -91.57,
+			"maxy": 427.74,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #225",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz6b",
+			"name": "Desenho 1 #226",
+			"minx": -123.29,
+			"miny": 362.31,
+			"maxx": -87.61,
+			"maxy": 368.26,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #226",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz6c",
+			"name": "Desenho 1 #227",
+			"minx": -121.31,
+			"miny": 427.74,
+			"maxx": -89.59,
+			"maxy": 433.69,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #227",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz6d",
+			"name": "Desenho 1 #228",
+			"minx": -121.31,
+			"miny": 409.9,
+			"maxx": -69.76,
+			"maxy": 415.84,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #228",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz6e",
+			"name": "Desenho 1 #229",
+			"minx": -121.31,
+			"miny": 360.33,
+			"maxx": -34.07,
+			"maxy": 362.31,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #229",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz6f",
+			"name": "Desenho 1 #230",
+			"minx": -119.33,
+			"miny": 433.69,
+			"maxx": -36.06,
+			"maxy": 437.65,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #230",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz6g",
+			"name": "Desenho 1 #231",
+			"minx": -119.33,
+			"miny": 405.93,
+			"maxx": -49.94,
+			"maxy": 409.9,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #231",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz6h",
+			"name": "Desenho 1 #232",
+			"minx": -119.33,
+			"miny": 356.36,
+			"maxx": -36.06,
+			"maxy": 360.33,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #232",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz6i",
+			"name": "Desenho 1 #233",
+			"minx": -117.35,
+			"miny": 437.65,
+			"maxx": -38.04,
+			"maxy": 439.64,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #233",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz6j",
+			"name": "Desenho 1 #234",
+			"minx": -117.35,
+			"miny": 403.95,
+			"maxx": -42,
+			"maxy": 405.93,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #234",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz6k",
+			"name": "Desenho 1 #235",
+			"minx": -117.35,
+			"miny": 380.16,
+			"maxx": -93.55,
+			"maxy": 382.14,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #235",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz6l",
+			"name": "Desenho 1 #236",
+			"minx": -117.35,
+			"miny": 354.38,
+			"maxx": -38.04,
+			"maxy": 356.36,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #236",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz6m",
+			"name": "Desenho 1 #237",
+			"minx": -115.36,
+			"miny": 439.64,
+			"maxx": -40.02,
+			"maxy": 441.62,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #237",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz6n",
+			"name": "Desenho 1 #238",
+			"minx": -115.36,
+			"miny": 401.97,
+			"maxx": -40.02,
+			"maxy": 403.95,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #238",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz6o",
+			"name": "Desenho 1 #239",
+			"minx": -115.36,
+			"miny": 352.4,
+			"maxx": -40.02,
+			"maxy": 354.38,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #239",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz6p",
+			"name": "Desenho 1 #240",
+			"minx": -113.38,
+			"miny": 441.62,
+			"maxx": -42,
+			"maxy": 443.6,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #240",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz6q",
+			"name": "Desenho 1 #241",
+			"minx": -113.38,
+			"miny": 399.98,
+			"maxx": -38.04,
+			"maxy": 401.97,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #241",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz6r",
+			"name": "Desenho 1 #242",
+			"minx": -113.38,
+			"miny": 350.42,
+			"maxx": -42,
+			"maxy": 352.4,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #242",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz6s",
+			"name": "Desenho 1 #243",
+			"minx": -111.4,
+			"miny": 443.6,
+			"maxx": -43.99,
+			"maxy": 445.58,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #243",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz6t",
+			"name": "Desenho 1 #244",
+			"minx": -111.4,
+			"miny": 398,
+			"maxx": -36.06,
+			"maxy": 399.98,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #244",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz6u",
+			"name": "Desenho 1 #245",
+			"minx": -111.4,
+			"miny": 348.43,
+			"maxx": -45.97,
+			"maxy": 350.42,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #245",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz6v",
+			"name": "Desenho 1 #246",
+			"minx": -109.42,
+			"miny": 445.58,
+			"maxx": -45.97,
+			"maxy": 447.57,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #246",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz6w",
+			"name": "Desenho 1 #247",
+			"minx": -107.43,
+			"miny": 396.02,
+			"maxx": -34.07,
+			"maxy": 398,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #247",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz6x",
+			"name": "Desenho 1 #248",
+			"minx": -107.43,
+			"miny": 346.45,
+			"maxx": -49.94,
+			"maxy": 348.43,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #248",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz6y",
+			"name": "Desenho 1 #249",
+			"minx": -105.45,
+			"miny": 447.57,
+			"maxx": -49.94,
+			"maxy": 449.55,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #249",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz6z",
+			"name": "Desenho 1 #250",
+			"minx": -103.47,
+			"miny": 394.03,
+			"maxx": -34.07,
+			"maxy": 396.02,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #250",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz70",
+			"name": "Desenho 1 #251",
+			"minx": -101.49,
+			"miny": 449.55,
+			"maxx": -53.9,
+			"maxy": 451.53,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #251",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz71",
+			"name": "Desenho 1 #252",
+			"minx": -101.49,
+			"miny": 344.47,
+			"maxx": -53.9,
+			"maxy": 346.45,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #252",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz72",
+			"name": "Desenho 1 #253",
+			"minx": -99.5,
+			"miny": 392.05,
+			"maxx": -32.09,
+			"maxy": 394.03,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #253",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz73",
+			"name": "Desenho 1 #254",
+			"minx": -93.55,
+			"miny": 451.53,
+			"maxx": -61.83,
+			"maxy": 453.51,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #254",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz74",
+			"name": "Desenho 1 #255",
+			"minx": -93.55,
+			"miny": 390.07,
+			"maxx": -32.09,
+			"maxy": 392.05,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #255",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz75",
+			"name": "Desenho 1 #256",
+			"minx": -93.55,
+			"miny": 342.49,
+			"maxx": -61.83,
+			"maxy": 344.47,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #256",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz76",
+			"name": "Desenho 1 #257",
+			"minx": -91.57,
+			"miny": 415.84,
+			"maxx": -89.59,
+			"maxy": 421.79,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #257",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz77",
+			"name": "Desenho 1 #258",
+			"minx": -91.57,
+			"miny": 368.26,
+			"maxx": -89.59,
+			"maxy": 370.24,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #258",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz78",
+			"name": "Desenho 1 #259",
+			"minx": -89.59,
+			"miny": 431.71,
+			"maxx": -85.62,
+			"maxy": 433.69,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #259",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz79",
+			"name": "Desenho 1 #260",
+			"minx": -89.59,
+			"miny": 415.84,
+			"maxx": -85.62,
+			"maxy": 419.81,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #260",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz7a",
+			"name": "Desenho 1 #261",
+			"minx": -87.61,
+			"miny": 388.09,
+			"maxx": -30.11,
+			"maxy": 390.07,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #261",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz7b",
+			"name": "Desenho 1 #262",
+			"minx": -87.61,
+			"miny": 362.31,
+			"maxx": -83.64,
+			"maxy": 366.28,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #262",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz7c",
+			"name": "Desenho 1 #263",
+			"minx": -85.62,
+			"miny": 415.84,
+			"maxx": -77.69,
+			"maxy": 417.83,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #263",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz7d",
+			"name": "Desenho 1 #264",
+			"minx": -83.64,
+			"miny": 362.31,
+			"maxx": -32.09,
+			"maxy": 364.29,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #264",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz7e",
+			"name": "Desenho 1 #265",
+			"minx": -79.68,
+			"miny": 386.1,
+			"maxx": -30.11,
+			"maxy": 388.09,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #265",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz7f",
+			"name": "Desenho 1 #266",
+			"minx": -75.71,
+			"miny": 431.71,
+			"maxx": -36.06,
+			"maxy": 433.69,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #266",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz7g",
+			"name": "Desenho 1 #267",
+			"minx": -71.75,
+			"miny": 384.12,
+			"maxx": -30.11,
+			"maxy": 386.1,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #267",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz7h",
+			"name": "Desenho 1 #268",
+			"minx": -69.76,
+			"miny": 429.72,
+			"maxx": -34.07,
+			"maxy": 431.71,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #268",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz7i",
+			"name": "Desenho 1 #269",
+			"minx": -69.76,
+			"miny": 409.9,
+			"maxx": -61.83,
+			"maxy": 413.86,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #269",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz7j",
+			"name": "Desenho 1 #270",
+			"minx": -67.78,
+			"miny": 425.76,
+			"maxx": -34.07,
+			"maxy": 429.72,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #270",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz7k",
+			"name": "Desenho 1 #271",
+			"minx": -67.78,
+			"miny": 382.14,
+			"maxx": -30.11,
+			"maxy": 384.12,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #271",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz7l",
+			"name": "Desenho 1 #272",
+			"minx": -67.78,
+			"miny": 364.29,
+			"maxx": -32.09,
+			"maxy": 366.28,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #272",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz7m",
+			"name": "Desenho 1 #273",
+			"minx": -65.8,
+			"miny": 419.81,
+			"maxx": -40.02,
+			"maxy": 425.76,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #273",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz7n",
+			"name": "Desenho 1 #274",
+			"minx": -65.8,
+			"miny": 380.16,
+			"maxx": -28.13,
+			"maxy": 382.14,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #274",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz7o",
+			"name": "Desenho 1 #275",
+			"minx": -65.8,
+			"miny": 366.28,
+			"maxx": -32.09,
+			"maxy": 368.26,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #275",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz7p",
+			"name": "Desenho 1 #276",
+			"minx": -63.81,
+			"miny": 378.17,
+			"maxx": -28.13,
+			"maxy": 380.16,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #276",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz7q",
+			"name": "Desenho 1 #277",
+			"minx": -63.81,
+			"miny": 368.26,
+			"maxx": -30.11,
+			"maxy": 372.23,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #277",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz7r",
+			"name": "Desenho 1 #278",
+			"minx": -61.83,
+			"miny": 409.9,
+			"maxx": -55.88,
+			"maxy": 411.88,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #278",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz7s",
+			"name": "Desenho 1 #279",
+			"minx": -61.83,
+			"miny": 372.23,
+			"maxx": -30.11,
+			"maxy": 378.17,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #279",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz7t",
+			"name": "Desenho 1 #280",
+			"minx": -49.94,
+			"miny": 405.93,
+			"maxx": -45.97,
+			"maxy": 407.91,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #280",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz7u",
+			"name": "Desenho 1 #281",
+			"minx": -40.02,
+			"miny": 421.79,
+			"maxx": -32.09,
+			"maxy": 425.76,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #281",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz7v",
+			"name": "Desenho 1 #282",
+			"minx": -30.11,
+			"miny": 376.19,
+			"maxx": -28.13,
+			"maxy": 378.17,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #282",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz7w",
+			"name": "Desenho 1 #283",
+			"minx": -22.18,
+			"miny": 427.74,
+			"maxx": 80.92,
+			"maxy": 451.53,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #283",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz7x",
+			"name": "Desenho 1 #284",
+			"minx": 11.53,
+			"miny": 344.47,
+			"maxx": 47.22,
+			"maxy": 427.74,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #284",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz7y",
+			"name": "Desenho 1 #285",
+			"minx": 92.82,
+			"miny": 386.1,
+			"maxx": 128.51,
+			"maxy": 451.53,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #285",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz7z",
+			"name": "Desenho 1 #286",
+			"minx": 94.8,
+			"miny": 374.21,
+			"maxx": 128.51,
+			"maxy": 386.1,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #286",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz80",
+			"name": "Desenho 1 #287",
+			"minx": 96.78,
+			"miny": 366.28,
+			"maxx": 132.47,
+			"maxy": 374.21,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #287",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz81",
+			"name": "Desenho 1 #288",
+			"minx": 98.76,
+			"miny": 362.31,
+			"maxx": 191.95,
+			"maxy": 366.28,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #288",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz82",
+			"name": "Desenho 1 #289",
+			"minx": 100.75,
+			"miny": 360.33,
+			"maxx": 189.97,
+			"maxy": 362.31,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #289",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz83",
+			"name": "Desenho 1 #290",
+			"minx": 102.73,
+			"miny": 356.36,
+			"maxx": 187.99,
+			"maxy": 360.33,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #290",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz84",
+			"name": "Desenho 1 #291",
+			"minx": 104.71,
+			"miny": 354.38,
+			"maxx": 186,
+			"maxy": 356.36,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #291",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz85",
+			"name": "Desenho 1 #292",
+			"minx": 106.7,
+			"miny": 352.4,
+			"maxx": 184.02,
+			"maxy": 354.38,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #292",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz86",
+			"name": "Desenho 1 #293",
+			"minx": 110.66,
+			"miny": 350.42,
+			"maxx": 182.04,
+			"maxy": 352.4,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #293",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz87",
+			"name": "Desenho 1 #294",
+			"minx": 112.64,
+			"miny": 348.43,
+			"maxx": 178.07,
+			"maxy": 350.42,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #294",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz88",
+			"name": "Desenho 1 #295",
+			"minx": 116.61,
+			"miny": 346.45,
+			"maxx": 176.09,
+			"maxy": 348.43,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #295",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz89",
+			"name": "Desenho 1 #296",
+			"minx": 120.57,
+			"miny": 344.47,
+			"maxx": 170.14,
+			"maxy": 346.45,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #296",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz8a",
+			"name": "Desenho 1 #297",
+			"minx": 128.51,
+			"miny": 374.21,
+			"maxx": 130.49,
+			"maxy": 376.19,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #297",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz8b",
+			"name": "Desenho 1 #298",
+			"minx": 128.51,
+			"miny": 342.49,
+			"maxx": 164.19,
+			"maxy": 344.47,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #298",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz8c",
+			"name": "Desenho 1 #299",
+			"minx": 132.47,
+			"miny": 366.28,
+			"maxx": 136.44,
+			"maxy": 370.24,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #299",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz8d",
+			"name": "Desenho 1 #300",
+			"minx": 136.44,
+			"miny": 366.28,
+			"maxx": 140.4,
+			"maxy": 368.26,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #300",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz8e",
+			"name": "Desenho 1 #301",
+			"minx": 150.31,
+			"miny": 366.28,
+			"maxx": 193.93,
+			"maxy": 368.26,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #301",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz8f",
+			"name": "Desenho 1 #302",
+			"minx": 156.26,
+			"miny": 368.26,
+			"maxx": 193.93,
+			"maxy": 370.24,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #302",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz8g",
+			"name": "Desenho 1 #303",
+			"minx": 158.25,
+			"miny": 370.24,
+			"maxx": 193.93,
+			"maxy": 372.23,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #303",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz8h",
+			"name": "Desenho 1 #304",
+			"minx": 160.23,
+			"miny": 372.23,
+			"maxx": 195.92,
+			"maxy": 376.19,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #304",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz8i",
+			"name": "Desenho 1 #305",
+			"minx": 162.21,
+			"miny": 376.19,
+			"maxx": 195.92,
+			"maxy": 451.53,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #305",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz8j",
+			"name": "Desenho 1 #306",
+			"minx": 195.92,
+			"miny": 380.16,
+			"maxx": 197.9,
+			"maxy": 451.53,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #306",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz8k",
+			"name": "Desenho 1 #307",
+			"minx": 217.73,
+			"miny": 344.47,
+			"maxx": 251.43,
+			"maxy": 451.53,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #307",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz8l",
+			"name": "Desenho 1 #308",
+			"minx": 251.43,
+			"miny": 427.74,
+			"maxx": 283.15,
+			"maxy": 451.53,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #308",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz8m",
+			"name": "Desenho 1 #309",
+			"minx": 251.43,
+			"miny": 344.47,
+			"maxx": 281.17,
+			"maxy": 368.26,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #309",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz8n",
+			"name": "Desenho 1 #310",
+			"minx": 267.29,
+			"miny": 425.76,
+			"maxx": 310.91,
+			"maxy": 427.74,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #310",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz8o",
+			"name": "Desenho 1 #311",
+			"minx": 267.29,
+			"miny": 368.26,
+			"maxx": 310.91,
+			"maxy": 370.24,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #311",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz8p",
+			"name": "Desenho 1 #312",
+			"minx": 273.24,
+			"miny": 423.77,
+			"maxx": 312.89,
+			"maxy": 425.76,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #312",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz8q",
+			"name": "Desenho 1 #313",
+			"minx": 273.24,
+			"miny": 370.24,
+			"maxx": 312.89,
+			"maxy": 372.23,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #313",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz8r",
+			"name": "Desenho 1 #314",
+			"minx": 275.22,
+			"miny": 421.79,
+			"maxx": 312.89,
+			"maxy": 423.77,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #314",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz8s",
+			"name": "Desenho 1 #315",
+			"minx": 277.21,
+			"miny": 419.81,
+			"maxx": 312.89,
+			"maxy": 421.79,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #315",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz8t",
+			"name": "Desenho 1 #316",
+			"minx": 277.21,
+			"miny": 372.23,
+			"maxx": 312.89,
+			"maxy": 376.19,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #316",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz8u",
+			"name": "Desenho 1 #317",
+			"minx": 279.19,
+			"miny": 415.84,
+			"maxx": 314.88,
+			"maxy": 419.81,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #317",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz8v",
+			"name": "Desenho 1 #318",
+			"minx": 279.19,
+			"miny": 376.19,
+			"maxx": 314.88,
+			"maxy": 378.17,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #318",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz8w",
+			"name": "Desenho 1 #319",
+			"minx": 281.17,
+			"miny": 403.95,
+			"maxx": 314.88,
+			"maxy": 415.84,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #319",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz8x",
+			"name": "Desenho 1 #320",
+			"minx": 281.17,
+			"miny": 378.17,
+			"maxx": 314.88,
+			"maxy": 390.07,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #320",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz8y",
+			"name": "Desenho 1 #321",
+			"minx": 281.17,
+			"miny": 346.45,
+			"maxx": 289.1,
+			"maxy": 368.26,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #321",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz8z",
+			"name": "Desenho 1 #322",
+			"minx": 283.15,
+			"miny": 427.74,
+			"maxx": 289.1,
+			"maxy": 449.55,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #322",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz90",
+			"name": "Desenho 1 #323",
+			"minx": 283.15,
+			"miny": 390.07,
+			"maxx": 316.86,
+			"maxy": 403.95,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #323",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz91",
+			"name": "Desenho 1 #324",
+			"minx": 289.1,
+			"miny": 427.74,
+			"maxx": 293.07,
+			"maxy": 447.57,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #324",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz92",
+			"name": "Desenho 1 #325",
+			"minx": 289.1,
+			"miny": 348.43,
+			"maxx": 293.07,
+			"maxy": 368.26,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #325",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz93",
+			"name": "Desenho 1 #326",
+			"minx": 293.07,
+			"miny": 427.74,
+			"maxx": 297.03,
+			"maxy": 445.58,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #326",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz94",
+			"name": "Desenho 1 #327",
+			"minx": 293.07,
+			"miny": 350.42,
+			"maxx": 297.03,
+			"maxy": 368.26,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #327",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz95",
+			"name": "Desenho 1 #328",
+			"minx": 297.03,
+			"miny": 427.74,
+			"maxx": 299.02,
+			"maxy": 443.6,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #328",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz96",
+			"name": "Desenho 1 #329",
+			"minx": 297.03,
+			"miny": 352.4,
+			"maxx": 299.02,
+			"maxy": 368.26,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #329",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz97",
+			"name": "Desenho 1 #330",
+			"minx": 299.02,
+			"miny": 427.74,
+			"maxx": 301,
+			"maxy": 441.62,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #330",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz98",
+			"name": "Desenho 1 #331",
+			"minx": 299.02,
+			"miny": 354.38,
+			"maxx": 301,
+			"maxy": 368.26,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #331",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz99",
+			"name": "Desenho 1 #332",
+			"minx": 301,
+			"miny": 427.74,
+			"maxx": 302.98,
+			"maxy": 439.64,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #332",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz9a",
+			"name": "Desenho 1 #333",
+			"minx": 301,
+			"miny": 356.36,
+			"maxx": 302.98,
+			"maxy": 368.26,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #333",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz9b",
+			"name": "Desenho 1 #334",
+			"minx": 302.98,
+			"miny": 427.74,
+			"maxx": 304.96,
+			"maxy": 437.65,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #334",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz9c",
+			"name": "Desenho 1 #335",
+			"minx": 302.98,
+			"miny": 358.35,
+			"maxx": 304.96,
+			"maxy": 368.26,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #335",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz9d",
+			"name": "Desenho 1 #336",
+			"minx": 304.96,
+			"miny": 427.74,
+			"maxx": 306.95,
+			"maxy": 435.67,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #336",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz9e",
+			"name": "Desenho 1 #337",
+			"minx": 304.96,
+			"miny": 360.33,
+			"maxx": 306.95,
+			"maxy": 368.26,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #337",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz9f",
+			"name": "Desenho 1 #338",
+			"minx": 306.95,
+			"miny": 427.74,
+			"maxx": 308.93,
+			"maxy": 433.69,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #338",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz9g",
+			"name": "Desenho 1 #339",
+			"minx": 306.95,
+			"miny": 362.31,
+			"maxx": 308.93,
+			"maxy": 368.26,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #339",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz9h",
+			"name": "Desenho 1 #340",
+			"minx": 308.93,
+			"miny": 427.74,
+			"maxx": 310.91,
+			"maxy": 429.72,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #340",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz9i",
+			"name": "Desenho 1 #341",
+			"minx": 308.93,
+			"miny": 366.28,
+			"maxx": 310.91,
+			"maxy": 368.26,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #341",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz9j",
+			"name": "Desenho 1 #342",
+			"minx": 312.89,
+			"miny": 374.21,
+			"maxx": 314.88,
+			"maxy": 376.19,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #342",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz9k",
+			"name": "Desenho 1 #343",
+			"minx": 314.88,
+			"miny": 403.95,
+			"maxx": 316.86,
+			"maxy": 411.88,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #343",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz9l",
+			"name": "Desenho 1 #344",
+			"minx": 314.88,
+			"miny": 384.12,
+			"maxx": 316.86,
+			"maxy": 390.07,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #344",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz9m",
+			"name": "Desenho 1 #345",
+			"minx": 334.7,
+			"miny": 344.47,
+			"maxx": 368.41,
+			"maxy": 451.53,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #345",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz9n",
+			"name": "Desenho 1 #346",
+			"minx": 386.25,
+			"miny": 392.05,
+			"maxx": 421.94,
+			"maxy": 403.95,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #346",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz9o",
+			"name": "Desenho 1 #347",
+			"minx": 388.24,
+			"miny": 403.95,
+			"maxx": 421.94,
+			"maxy": 415.84,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #347",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz9p",
+			"name": "Desenho 1 #348",
+			"minx": 388.24,
+			"miny": 380.16,
+			"maxx": 421.94,
+			"maxy": 392.05,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #348",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz9q",
+			"name": "Desenho 1 #349",
+			"minx": 390.22,
+			"miny": 415.84,
+			"maxx": 423.92,
+			"maxy": 421.79,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #349",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz9r",
+			"name": "Desenho 1 #350",
+			"minx": 390.22,
+			"miny": 374.21,
+			"maxx": 423.92,
+			"maxy": 380.16,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #350",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz9s",
+			"name": "Desenho 1 #351",
+			"minx": 392.2,
+			"miny": 421.79,
+			"maxx": 427.89,
+			"maxy": 427.74,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #351",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz9t",
+			"name": "Desenho 1 #352",
+			"minx": 392.2,
+			"miny": 368.26,
+			"maxx": 427.89,
+			"maxy": 374.21,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #352",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz9u",
+			"name": "Desenho 1 #353",
+			"minx": 394.18,
+			"miny": 427.74,
+			"maxx": 437.8,
+			"maxy": 429.72,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #353",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz9v",
+			"name": "Desenho 1 #354",
+			"minx": 394.18,
+			"miny": 366.28,
+			"maxx": 437.8,
+			"maxy": 368.26,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #354",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz9w",
+			"name": "Desenho 1 #355",
+			"minx": 396.17,
+			"miny": 429.72,
+			"maxx": 489.35,
+			"maxy": 433.69,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #355",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz9x",
+			"name": "Desenho 1 #356",
+			"minx": 396.17,
+			"miny": 362.31,
+			"maxx": 489.35,
+			"maxy": 366.28,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #356",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz9y",
+			"name": "Desenho 1 #357",
+			"minx": 398.15,
+			"miny": 433.69,
+			"maxx": 487.37,
+			"maxy": 435.67,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #357",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nz9z",
+			"name": "Desenho 1 #358",
+			"minx": 398.15,
+			"miny": 360.33,
+			"maxx": 489.35,
+			"maxy": 362.31,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #358",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nza0",
+			"name": "Desenho 1 #359",
+			"minx": 400.13,
+			"miny": 435.67,
+			"maxx": 487.37,
+			"maxy": 437.65,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #359",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nza1",
+			"name": "Desenho 1 #360",
+			"minx": 400.13,
+			"miny": 358.35,
+			"maxx": 487.37,
+			"maxy": 360.33,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #360",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nza2",
+			"name": "Desenho 1 #361",
+			"minx": 402.11,
+			"miny": 437.65,
+			"maxx": 485.39,
+			"maxy": 439.64,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #361",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nza3",
+			"name": "Desenho 1 #362",
+			"minx": 402.11,
+			"miny": 356.36,
+			"maxx": 485.39,
+			"maxy": 358.35,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #362",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nza4",
+			"name": "Desenho 1 #363",
+			"minx": 404.1,
+			"miny": 439.64,
+			"maxx": 483.4,
+			"maxy": 441.62,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #363",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nza5",
+			"name": "Desenho 1 #364",
+			"minx": 404.1,
+			"miny": 354.38,
+			"maxx": 483.4,
+			"maxy": 356.36,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #364",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nza6",
+			"name": "Desenho 1 #365",
+			"minx": 406.08,
+			"miny": 441.62,
+			"maxx": 481.42,
+			"maxy": 443.6,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #365",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nza7",
+			"name": "Desenho 1 #366",
+			"minx": 406.08,
+			"miny": 352.4,
+			"maxx": 481.42,
+			"maxy": 354.38,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #366",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nza8",
+			"name": "Desenho 1 #367",
+			"minx": 408.06,
+			"miny": 443.6,
+			"maxx": 477.46,
+			"maxy": 445.58,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #367",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nza9",
+			"name": "Desenho 1 #368",
+			"minx": 408.06,
+			"miny": 350.42,
+			"maxx": 477.46,
+			"maxy": 352.4,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #368",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nzaa",
+			"name": "Desenho 1 #369",
+			"minx": 412.03,
+			"miny": 445.58,
+			"maxx": 475.47,
+			"maxy": 447.57,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #369",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nzab",
+			"name": "Desenho 1 #370",
+			"minx": 412.03,
+			"miny": 348.43,
+			"maxx": 475.47,
+			"maxy": 350.42,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #370",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nzac",
+			"name": "Desenho 1 #371",
+			"minx": 414.01,
+			"miny": 346.45,
+			"maxx": 471.51,
+			"maxy": 348.43,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #371",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nzad",
+			"name": "Desenho 1 #372",
+			"minx": 415.99,
+			"miny": 447.57,
+			"maxx": 471.51,
+			"maxy": 449.55,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #372",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nzae",
+			"name": "Desenho 1 #373",
+			"minx": 419.96,
+			"miny": 449.55,
+			"maxx": 465.56,
+			"maxy": 451.53,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #373",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nzaf",
+			"name": "Desenho 1 #374",
+			"minx": 419.96,
+			"miny": 344.47,
+			"maxx": 465.56,
+			"maxy": 346.45,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #374",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nzag",
+			"name": "Desenho 1 #375",
+			"minx": 421.94,
+			"miny": 411.88,
+			"maxx": 423.92,
+			"maxy": 415.84,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #375",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nzah",
+			"name": "Desenho 1 #376",
+			"minx": 421.94,
+			"miny": 380.16,
+			"maxx": 423.92,
+			"maxy": 384.12,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #376",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nzai",
+			"name": "Desenho 1 #377",
+			"minx": 423.92,
+			"miny": 417.83,
+			"maxx": 425.91,
+			"maxy": 421.79,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #377",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nzaj",
+			"name": "Desenho 1 #378",
+			"minx": 423.92,
+			"miny": 374.21,
+			"maxx": 425.91,
+			"maxy": 378.17,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #378",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nzak",
+			"name": "Desenho 1 #379",
+			"minx": 427.89,
+			"miny": 451.53,
+			"maxx": 457.63,
+			"maxy": 453.51,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #379",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nzal",
+			"name": "Desenho 1 #380",
+			"minx": 427.89,
+			"miny": 423.77,
+			"maxx": 429.87,
+			"maxy": 427.74,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #380",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nzam",
+			"name": "Desenho 1 #381",
+			"minx": 427.89,
+			"miny": 368.26,
+			"maxx": 429.87,
+			"maxy": 372.23,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #381",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nzan",
+			"name": "Desenho 1 #382",
+			"minx": 427.89,
+			"miny": 342.49,
+			"maxx": 459.61,
+			"maxy": 344.47,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #382",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nzao",
+			"name": "Desenho 1 #383",
+			"minx": 429.87,
+			"miny": 425.76,
+			"maxx": 431.85,
+			"maxy": 427.74,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #383",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nzap",
+			"name": "Desenho 1 #384",
+			"minx": 429.87,
+			"miny": 368.26,
+			"maxx": 431.85,
+			"maxy": 370.24,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #384",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nzaq",
+			"name": "Desenho 1 #385",
+			"minx": 447.72,
+			"miny": 427.74,
+			"maxx": 491.33,
+			"maxy": 429.72,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #385",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nzar",
+			"name": "Desenho 1 #386",
+			"minx": 447.72,
+			"miny": 366.28,
+			"maxx": 491.33,
+			"maxy": 368.26,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #386",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nzas",
+			"name": "Desenho 1 #387",
+			"minx": 453.66,
+			"miny": 425.76,
+			"maxx": 493.32,
+			"maxy": 427.74,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #387",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nzat",
+			"name": "Desenho 1 #388",
+			"minx": 453.66,
+			"miny": 368.26,
+			"maxx": 493.32,
+			"maxy": 370.24,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #388",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nzau",
+			"name": "Desenho 1 #389",
+			"minx": 455.65,
+			"miny": 423.77,
+			"maxx": 493.32,
+			"maxy": 425.76,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #389",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nzav",
+			"name": "Desenho 1 #390",
+			"minx": 455.65,
+			"miny": 370.24,
+			"maxx": 493.32,
+			"maxy": 372.23,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #390",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nzaw",
+			"name": "Desenho 1 #391",
+			"minx": 457.63,
+			"miny": 421.79,
+			"maxx": 495.3,
+			"maxy": 423.77,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #391",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nzax",
+			"name": "Desenho 1 #392",
+			"minx": 457.63,
+			"miny": 372.23,
+			"maxx": 495.3,
+			"maxy": 374.21,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #392",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nzay",
+			"name": "Desenho 1 #393",
+			"minx": 459.61,
+			"miny": 419.81,
+			"maxx": 495.3,
+			"maxy": 421.79,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #393",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nzaz",
+			"name": "Desenho 1 #394",
+			"minx": 459.61,
+			"miny": 374.21,
+			"maxx": 495.3,
+			"maxy": 376.19,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #394",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nzb0",
+			"name": "Desenho 1 #395",
+			"minx": 461.59,
+			"miny": 413.86,
+			"maxx": 495.3,
+			"maxy": 419.81,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #395",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nzb1",
+			"name": "Desenho 1 #396",
+			"minx": 461.59,
+			"miny": 376.19,
+			"maxx": 495.3,
+			"maxy": 382.14,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #396",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nzb2",
+			"name": "Desenho 1 #397",
+			"minx": 463.58,
+			"miny": 382.14,
+			"maxx": 497.28,
+			"maxy": 413.86,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #397",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nzb3",
+			"name": "Desenho 1 #398",
+			"minx": 489.35,
+			"miny": 429.72,
+			"maxx": 491.33,
+			"maxy": 431.71,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #398",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nzb4",
+			"name": "Desenho 1 #399",
+			"minx": 489.35,
+			"miny": 364.29,
+			"maxx": 491.33,
+			"maxy": 366.28,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #399",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nzb5",
+			"name": "Desenho 1 #400",
+			"minx": 495.3,
+			"miny": 413.86,
+			"maxx": 497.28,
+			"maxy": 417.83,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #400",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nzb6",
+			"name": "Desenho 1 #401",
+			"minx": 495.3,
+			"miny": 378.17,
+			"maxx": 497.28,
+			"maxy": 382.14,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #401",
+			"preComment": "",
+			"blankLinesBefore": 0,
+			"projectId": ""
+		},
+		{
+			"uid": "omxank2nzb7",
+			"name": "Desenho 1 #402",
+			"minx": 497.28,
+			"miny": 388.09,
+			"maxx": 499.27,
+			"maxy": 407.91,
+			"color": -4126721,
+			"group":
+			{
+				"id": "gmxank2ny1",
+				"name": "Desenho 1: SA MAP STUDIO"
+			},
+			"comment": "Desenho 1 #402",
+			"preComment": "",
+			"blankLinesBefore": 0,
 			"projectId": ""
 		}
 	],
@@ -1817,6 +9030,8 @@
 				"duration": 0,
 				"loop": false
 			},
+			"locked": false,
+			"group": "",
 			"comment": ""
 		},
 		{
@@ -1856,6 +9071,8 @@
 				"duration": 1000,
 				"loop": true
 			},
+			"locked": false,
+			"group": "",
 			"comment": ""
 		},
 		{
@@ -1897,6 +9114,8 @@
 				"duration": 0,
 				"loop": false
 			},
+			"locked": false,
+			"group": "",
 			"comment": ""
 		},
 		{
@@ -1939,6 +9158,8 @@
 				"duration": 0,
 				"loop": false
 			},
+			"locked": false,
+			"group": "",
 			"comment": ""
 		},
 		{
@@ -1972,6 +9193,8 @@
 			"previewColor1": 1,
 			"previewColor2": 1,
 			"fx": null,
+			"locked": false,
+			"group": "",
 			"comment": "",
 			"type": "progress",
 			"pbWidth": 106,
@@ -2043,6 +9266,8 @@
 			"previewColor1": 1,
 			"previewColor2": 1,
 			"fx": null,
+			"locked": false,
+			"group": "",
 			"comment": "",
 			"type": "progress",
 			"pbWidth": 53,
@@ -2114,6 +9339,8 @@
 			"previewColor1": 1,
 			"previewColor2": 1,
 			"fx": null,
+			"locked": false,
+			"group": "",
 			"comment": "",
 			"type": "progress",
 			"pbWidth": 49,
@@ -2185,6 +9412,8 @@
 			"previewColor1": 1,
 			"previewColor2": 1,
 			"fx": null,
+			"locked": false,
+			"group": "",
 			"comment": "",
 			"type": "progress",
 			"pbWidth": 26,
@@ -2256,6 +9485,8 @@
 			"previewColor1": 1,
 			"previewColor2": 1,
 			"fx": null,
+			"locked": false,
+			"group": "",
 			"comment": "",
 			"type": "progress",
 			"pbWidth": 63,
@@ -2327,6 +9558,8 @@
 			"previewColor1": 1,
 			"previewColor2": 1,
 			"fx": null,
+			"locked": false,
+			"group": "",
 			"comment": "",
 			"type": "progress",
 			"pbWidth": 49,
@@ -2398,6 +9631,8 @@
 			"previewColor1": 1,
 			"previewColor2": 1,
 			"fx": null,
+			"locked": false,
+			"group": "",
 			"comment": "",
 			"type": "progress",
 			"pbWidth": 11,
@@ -2469,6 +9704,8 @@
 			"previewColor1": 1,
 			"previewColor2": 1,
 			"fx": null,
+			"locked": false,
+			"group": "",
 			"comment": "",
 			"type": "progress",
 			"pbWidth": 49,
@@ -2510,6 +9747,12 @@
 			"pbLerpMs": 500
 		}
 	],
+	"tdLayout":
+	{
+		"x": [],
+		"y": [],
+		"margin": 20
+	},
 	"checkpoints":
 	[
 		{
@@ -2531,6 +9774,10 @@
 			"world": -1,
 			"interior": -1,
 			"streamDist": 200,
+			"route": "",
+			"routeIdx": 0,
+			"airMode": "auto",
+			"airAuto": false,
 			"comment": "",
 			"preComment": "",
 			"blankLinesBefore": 2,
@@ -2557,6 +9804,10 @@
 			"world": -1,
 			"interior": -1,
 			"streamDist": 200,
+			"route": "",
+			"routeIdx": 0,
+			"airMode": "auto",
+			"airAuto": false,
 			"comment": "",
 			"preComment": "",
 			"blankLinesBefore": 1,
@@ -2583,6 +9834,10 @@
 			"world": -1,
 			"interior": -1,
 			"streamDist": 200,
+			"route": "",
+			"routeIdx": 0,
+			"airMode": "auto",
+			"airAuto": false,
 			"comment": "",
 			"preComment": "",
 			"blankLinesBefore": 1,
@@ -2609,6 +9864,10 @@
 			"world": -1,
 			"interior": -1,
 			"streamDist": 200,
+			"route": "",
+			"routeIdx": 0,
+			"airMode": "auto",
+			"airAuto": false,
 			"comment": "",
 			"preComment": "",
 			"blankLinesBefore": 1,
@@ -2635,6 +9894,10 @@
 			"world": -1,
 			"interior": -1,
 			"streamDist": 200,
+			"route": "",
+			"routeIdx": 0,
+			"airMode": "auto",
+			"airAuto": false,
 			"comment": "",
 			"preComment": "",
 			"blankLinesBefore": 1,
@@ -2652,9 +9915,9 @@
 			"iconid": 0,
 			"markertype": 31,
 			"type": 31,
-			"x": 2495.3755,
-			"y": -1687.9516,
-			"z": 12.4906,
+			"x": 2494.284,
+			"y": -1690.2,
+			"z": 20.3,
 			"color": -16776961,
 			"style": 0,
 			"world": -1,
@@ -2668,7 +9931,53 @@
 		}
 	],
 	"spawns": [],
-	"doors": [],
+	"races": [],
+	"doors":
+	[
+		{
+			"uid": "omxdcewfs2",
+			"name": "ENT_01",
+			"out":
+			{
+				"x": 2495.41,
+				"y": -1690.83,
+				"z": 13.77,
+				"rot": 359.32
+			},
+			"in":
+			{
+				"x": 2496,
+				"y": -1692.4,
+				"z": 1013.75,
+				"rot": 180
+			},
+			"interior": 3,
+			"size": 1.5,
+			"flagsOut": 4,
+			"flagsIn": 0,
+			"skyOut": 0,
+			"skyIn": 4,
+			"peds": 2,
+			"timeOn": 0,
+			"timeOff": 24,
+			"mp":
+			{
+				"marker": "pickup",
+				"model": 19902,
+				"outInterior": 0,
+				"outWorld": 0,
+				"inWorld": 0,
+				"onFoot": true,
+				"fade": true,
+				"label": false,
+				"labelOut": "",
+				"labelIn": "",
+				"pickupZ": 0,
+				"labelZ": 0,
+				"cpSize": 1
+			}
+		}
+	],
 	"world":
 	{
 		"spawn": null,
@@ -2682,6 +9991,7 @@
 	"drawDist": {},
 	"weapons": {},
 	"installedAs": "",
-	"modId": "0ca021426eebccca",
-	"example": "sa-map-studio-example-multiplayer"
+	"modId": "d07c1520c534e707",
+	"example": "sa-map-studio-example-multiplayer",
+	"list": {}
 }

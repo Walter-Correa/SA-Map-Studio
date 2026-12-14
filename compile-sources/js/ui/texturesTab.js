@@ -92,7 +92,7 @@ export function setupTexturesTab() {
   $('#texTrial').onchange = (e) => { store.set('texTrial', e.target.checked); if (!e.target.checked) endTrial(); };
   $('#btnTexBrush').onclick = () => setBrush(brushOn ? false : true);
   app.editor.slotHook = brushClick;
-  window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && brushOn && !document.querySelector('dialog[open]')) setBrush(false); });
+  window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && brushOn && !document.querySelector('dialog[open]:not(.docked)')) setBrush(false); });
   list.addEventListener('click', async (e) => {
     const tile = e.target.closest('.tile'); if (!tile) return;
     const item = texlib.byKey.get(tile.dataset.key); if (!item) return;
@@ -225,7 +225,7 @@ export function filterTextures() {
 function layout() {
   const list = $('#texList');
   const tileW = Math.max(60, (list.clientWidth - 20 - 12) / 3);
-  return { rowH: Math.round(tileW + 44), cols: 3 };
+  return { rowH: Math.round(tileW + 71), cols: 3 };   // (the name and the texture dictionary in up to two lines each)
 }
 
 // Current texture of the first chosen index (to mark in the list)

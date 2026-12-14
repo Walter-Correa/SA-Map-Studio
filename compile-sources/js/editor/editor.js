@@ -3,21 +3,28 @@
 // object placement mode and removal of buildings from the original map.
 import * as THREE from 'three';
 import { TransformControls } from 'three/addons/TransformControls.js';
-import { isTyping } from './viewport.js';
+import { isTyping, isShown } from './viewport.js';
+import { categoryOf } from './mapList.js';
 import { normalizeMaterial, isText, keepsTexture, parseColor, MAX_MATERIAL_INDEX } from './materials.js';
 import { CAR_COLORS } from '../world/vehicleMods.js';
 import { createLabelNode } from '../world/labels.js';
-import { createPickupFallbackMesh } from '../world/pickups.js';
+import { createPickupFallbackMesh, pickupSpin } from '../world/pickups.js';
 import { getNextGangZoneName } from '../world/gangzones.js';
 import { createCheckpointNode, updateRaceCheckpointsChain, refreshCheckpointVisual } from '../world/checkpoints.js';
+import { autoKind, hasWater } from './raceAuto.js';
 import { createMapIconNode, getNextMapIconName } from '../world/mapicons.js';
-import { createSpawnNode } from '../world/spawn.js';
+import { createSpawnNode, frontView, stickToSurface } from '../world/spawn.js';
 import { roadSnap, warmRoad, isRoadSnappable } from './roadSnap.js';
 import { isRoadModel } from '../world/roadPieces.js';
+import { isRailModel, railPose } from './trains.js';
 import { gatePose } from './gates.js';
-import { newGroupId, makeObject, makeVegRemoved } from './project.js';
+import { Project, makeObject, makeVegRemoved, relinkItems } from './project.js';
+import { LockMarks } from './lockMarks.js';
+import { planRepeat, recordChain, repeatSettings } from './dupRepeat.js';
 import { writingGhost } from '../world/models.js';
+import { makePed, loadPedAnims, pedAnimsReady, pedLook, overlayMesh } from '../world/pedAnim.js';
 import { isWritingObject } from '../world/categories.js';
+import { isBoat, boatFloat } from '../world/vehicleNames.js';
 
 const GIZMO_MIN_DIST = 2.5, GIZMO_MIN_SIZE = 0.45, GIZMO_FULL_DIST = 7;     // the manipulator that follows the camera: nearest to the camera (m) and smallest (the fraction of its size)
 const D2R = Math.PI / 180, R2D = 180 / Math.PI;
@@ -38,6 +45,16 @@ export function quatOfItem(o, kind = 'objects') {
 // copy (and with the cache), so only what was made for this one node is freed: the markers (3D texts, checkpoints, spawn,
 // map icons) and the stand-in diamond of a pickup without a model
 const OWN_NODE_KINDS = new Set(['labels', 'checkpoints', 'spawns', 'mapIcons']);
+const MARKER_KINDS = new Set(['labels', 'pickups', 'checkpoints', 'spawns', 'mapIcons']); // not a surface to stand on
+// How high above the ground the game keeps a person standing: measured in the game, 1.000 m for every skin (CJ too), still or
+// playing an animation (sitting included). The feet of each skin are a few cm higher or lower than that, as in the game
+const PED_GROUND = 1.0;
+// What a ray down to the ground stops at: not the markers drawn over the map. (The pieces of some markers carry only their kind: a race
+// point turned into an air ring found its own arrow as the ground under it)
+const isGround = ({ object: o }) => {
+  const u = o.userData || {};
+  return !(u.noPick || o.isSprite || u.isLabel || u.isPickup || u.isCheckpoint || u.isMapIcon || MARKER_KINDS.has(u.kind));
+};
 function disposeNode(node) {
   if (!node) return;
   const free = (root, textures) => root.traverse(c => {
@@ -137,6 +154,10 @@ export class Editor extends EventTarget {
       if (e.value) this.beginDrag(); else this.endDrag();
     });
     tc.addEventListener('objectChange', () => this.onGizmoChange());
+    // The whole project moved: what goes with it (carryFrame), and the locks drawn on the locked items (LockMarks)
+    Project.afterRecord = (p, op) => this.carryRecord(p, op);
+    this.lockMarks = new LockMarks(this);
+    viewport.onFrame(() => { this.carryFrame(); this.lockMarks.update(); });
 
     // Destaques
     this.selBoxes = new THREE.Group();
@@ -292,6 +313,122 @@ export class Editor extends EventTarget {
     for (const [p, snaps] of byProject) p.record(label, snaps, snaps.map(s => p.snapshot(s.uid)));
   }
 
+  // ------------------------------------------------------------------ the whole project moved
+  // "Mover todo o projeto" selects every item drawn on the map; what has a place on the map without being one of them goes with them:
+  // the doors (the inside too when it is among the objects of the project, not in an interior of the game), the camera points, the
+  // gang zones, where the gates open to and the moving objects go to, and the points of the NPC paths with the places in their actions.
+  // The move is read from one item of the selection (where it is now against where it was), so every way of moving the selection
+  // (manipulator, mouse, fields, keys) carries them, and it goes into the same undo step as the items. It is a move of the whole project
+  // only when the other items went the same way: what changes each item by itself (align, to the ground, turn each one) carries nothing
+  carryReset() { this.carry = null; }
+  carryStart() {
+    const p = this.project;
+    const uid = this.selection.find(u => p.kindOf(u) === 'objects' && !p.find(u)?.attach?.to && this.nodes.has(u)) || this.selection.find(u => this.nodes.has(u) && !p.find(u)?.attach?.to);
+    const node = uid && this.nodes.get(uid);
+    if (!node) return null;
+    node.updateMatrixWorld(true);
+    const objs = p.objects.filter(o => !o.attach?.to);
+    const near = (q) => objs.some(o => Math.hypot(o.x - q.x, o.y - q.y) < 30 && Math.abs(o.z - q.z) < 30);
+    const clone = (v) => JSON.parse(JSON.stringify(v));
+    const rest = this.selection.filter(u => u !== uid && this.nodes.has(u) && !p.find(u)?.attach?.to), every = Math.max(1, Math.floor(rest.length / 8));
+    return this.carry = {
+      p, uid, version: p.version,
+      check: rest.filter((u, i) => i % every === 0).map(u => ({ uid: u, at: this.nodes.get(u).position.clone() })),
+      targets: p.objects.filter(o => (o.move || o.gate) && this.selection.includes(o.uid)).map(o => ({ uid: o.uid, move: clone(o.move), gate: clone(o.gate) })),
+      start: node.matrixWorld.clone(), inv: node.matrixWorld.clone().invert(), last: node.matrixWorld.clone(),
+      doors: clone(p.doors).map(d => ({ ...d, moveIn: !!d.in && near(d.in) })), // (a side still to be set is null)
+      cameras: clone(p.cameras),
+      zones: (p.gangZones || []).map(z => ({ uid: z.uid, minx: z.minx, miny: z.miny, maxx: z.maxx, maxy: z.maxy, snap: p.snapshot(z.uid) })),
+      npcs: (p.actors || []).filter(a => a.npc?.points?.length && this.selection.includes(a.uid)).map(a => ({ uid: a.uid, points: clone(a.npc.points) })),
+      extras: p.snapshotExtras(), meta: p.metaFields(),
+    };
+  }
+  // Every frame while the whole project is selected: follows its move (true when something changed). A change of the project that
+  // did not come from a move of the selection (undo, redo, a door edited) only takes the new state as the start; force: a move being
+  // recorded now
+  carryFrame(force = false) {
+    if (!this.wholeProject || !this.selection.length) { this.carry = null; return false; }
+    let c = this.carry;
+    if (c && (c.p !== this.project || !this.selection.includes(c.uid) || !this.nodes.has(c.uid))) c = this.carry = null;
+    if (!c) { this.carryStart(); return false; }
+    const node = this.nodes.get(c.uid);
+    node.updateMatrixWorld(true);
+    const still = node.matrixWorld.equals(c.last);
+    if (!force && (still || c.p.version !== c.version)) {
+      if (c.p.version !== c.version && !this.dragging) this.carryStart();
+      return false;
+    }
+    if (still) return false;
+    c.last.copy(node.matrixWorld);
+    const T = node.matrixWorld.clone().multiply(c.inv), was = new THREE.Vector3();
+    if (c.check.some(k => { const n = this.nodes.get(k.uid); return n && was.copy(k.at).applyMatrix4(T).distanceTo(n.position) > 0.1; })) return false;
+    const yaw = new THREE.Euler().setFromQuaternion(new THREE.Quaternion().setFromRotationMatrix(T), 'ZXY').z * R2D;
+    const at = (q) => { const v = new THREE.Vector3(q.x, q.y, q.z).applyMatrix4(T); return { x: round(v.x), y: round(v.y), z: round(v.z) }; };
+    const turn = (deg) => round(((deg + yaw) % 360 + 360) % 360);
+    const p = c.p;
+    p.doors.forEach((d, i) => {
+      const b = c.doors.find(x => x.uid === d.uid);
+      if (!b) return;
+      p.doors[i] = { ...d, out: b.out ? { ...at(b.out), rot: turn(b.out.rot) } : null, in: b.moveIn ? { ...at(b.in), rot: turn(b.in.rot) } : d.in };
+    });
+    const cam = (k) => ({ ...k, pos: at(k.pos), look: at(k.look) });
+    p.cameras = { shots: c.cameras.shots.map(cam), paths: c.cameras.paths.map(path => ({ ...path, keys: path.keys.map(cam) })) };
+    const quarter = Math.abs(Math.sin(yaw * D2R)) > 0.7071;           // turned near 90 or 270 degrees: the zone (always along the axes) swaps its sides
+    for (const b of c.zones) {
+      const z = p.find(b.uid);
+      if (!z) continue;
+      const m = at({ x: (b.minx + b.maxx) / 2, y: (b.miny + b.maxy) / 2, z: 0 });
+      const hw = (quarter ? b.maxy - b.miny : b.maxx - b.minx) / 2, hh = (quarter ? b.maxx - b.minx : b.maxy - b.miny) / 2;
+      z.minx = round(m.x - hw); z.maxx = round(m.x + hw); z.miny = round(m.y - hh); z.maxy = round(m.y + hh);
+    }
+    for (const b of c.npcs) {
+      const a = p.find(b.uid);
+      if (a?.npc?.points?.length !== b.points.length) continue;
+      a.npc.points.forEach((q, i) => {
+        Object.assign(q, at(b.points[i]));
+        (q.acts || []).forEach((act, k) => {
+          const old = b.points[i].acts?.[k];
+          if (old?.t !== act.t) return;
+          if (['lookAt', 'aim', 'shoot', 'teleport'].includes(act.t)) Object.assign(act, at(old));
+          else if (act.t === 'face') act.angle = turn(old.angle);
+        });
+      });
+    }
+    for (const b of c.targets) {
+      const o = p.find(b.uid);
+      if (o?.move && b.move) {
+        const m = at({ x: b.move.targetX, y: b.move.targetY, z: b.move.targetZ });
+        Object.assign(o.move, { targetX: m.x, targetY: m.y, targetZ: m.z });
+        if (yaw && Number.isFinite(b.move.targetRz) && b.move.targetRz !== -1000) o.move.targetRz = turn(b.move.targetRz);
+      }
+      if (o?.gate && b.gate) {
+        const g = at({ x: b.gate.ox, y: b.gate.oy, z: b.gate.oz });
+        Object.assign(o.gate, { ox: g.x, oy: g.y, oz: g.z });
+        if (yaw && Number.isFinite(b.gate.orz)) o.gate.orz = turn(b.gate.orz);
+      }
+    }
+    this.emit('carry');
+    return true;
+  }
+  // A step of the history of the project being recorded while the whole project is selected: what went with the items goes into it
+  carryRecord(p, op) {
+    const c = this.carry;
+    if (!c || p !== c.p || !this.wholeProject) return;
+    const ref = p.find(c.uid);                                        // (a step made on the data, like the arrow keys: the node follows it later)
+    if (ref) this.syncOne(p, p.kindOf(c.uid), ref);
+    for (const k of c.check) { const o = p.find(k.uid); if (o) this.syncOne(p, p.kindOf(k.uid), o); }
+    this.carryFrame(true);                                            // the last move (the frame has not come yet)
+    const zones = c.zones.filter(z => { const now = p.snapshot(z.uid); return JSON.stringify(now) !== JSON.stringify(z.snap) && !op.after.some(s => s.uid === z.uid); });
+    op.before.push(...zones.map(z => z.snap));
+    op.after = [...op.after.map(s => p.snapshot(s.uid)), ...zones.map(z => p.snapshot(z.uid))];   // (the NPCs have their paths moved too)
+    const extras = p.snapshotExtras(), meta = p.metaFields();
+    if (extras !== c.extras) { op.extras = { key: 'doors', before: c.extras, after: extras, at: 0 }; p._extras = extras; }
+    if (JSON.stringify(meta) !== JSON.stringify(c.meta)) op.meta = { before: c.meta, after: meta };
+    c.version = -1;                                                   // taken again at the next still frame
+    if (op.extras) queueMicrotask(() => p.emit({ type: 'extras', uids: [] }));
+    if (op.meta) queueMicrotask(() => p.emit({ type: 'cameras', uids: [] }));
+  }
+
   // Turns the selection `deg` degrees around an axis of the manipulator (of the world, or of the object when it is alone and the axes are its own)
   rotateAroundAxis(axis, deg) {
     const items = this.selectedItems();
@@ -342,23 +479,50 @@ export class Editor extends EventTarget {
   }
 
   groundPointFromEvent(e) {
-    const res = this.surfacePoint(e);
+    const res = this.surfacePoint(e, null, true);
     if (res && res.point) {
       return { x: res.point.x, y: res.point.y, z: res.point.z };
     }
     return null;
   }
 
-  getSurfaceZAt(x, y, startZ = 800) {
+  // The ground (or what is built on it) under a place; the water does not count, as the races need (see surfaceZAt), nor what the map
+  // list hides (targets: the nodes to look at instead, the hidden ones too)
+  getSurfaceZAt(x, y, startZ = 800, targets = null) {
     const origin = new THREE.Vector3(x, y, startZ);
     const rc = new THREE.Raycaster(origin, new THREE.Vector3(0, 0, -1), 0, 2000);
     rc.camera = this.vp.camera;
-    const hits = rc.intersectObjects(this.pickTargets(), true).filter(h => {
-      if (h.object.userData?.noPick) return false;
-      if (h.object.isSprite || h.object.userData?.isLabel || h.object.userData?.isPickup || h.object.userData?.isCheckpoint || h.object.userData?.isMapIcon) return false;
-      return true;
-    });
+    const hits = rc.intersectObjects(targets || this.pickTargets(), true).filter(h => isGround(h) && (targets || isShown(h.object)));
     return hits.length ? hits[0].point.z : null;
+  }
+
+  // The surface under a place, from startZ down: the ground, what is built on it or the water over them (world/water.js)
+  surfaceZAt(x, y, startZ = 800) {
+    const g = this.getSurfaceZAt(x, y, startZ), w = this.vp.water?.levelUnder(x, y, startZ) ?? null;
+    return w !== null && (g === null || w > g) ? w : g;
+  }
+
+  // The level of the water a place is in: under its surface and not under its floor. null when the place is not in the water
+  waterOver(x, y, z) {
+    const w = this.vp.water?.levelUnder(x, y, z + 200) ?? null;
+    if (w === null || w <= z) return null;
+    const floor = this.getSurfaceZAt(x, y, w);
+    return floor === null || z > floor - 1 ? w : null;
+  }
+
+  // Where an item made in front of the camera goes: the surface in the middle of the screen when it is nearer than `reach` (on a wall, the
+  // ground at its foot), else the one under the point `dist` m ahead. found: false when there is none (point: the place in the air)
+  surfaceAhead(dist = 12, reach = dist) {
+    const cam = this.vp.camera, dir = cam.getWorldDirection(new THREE.Vector3());
+    const rc = new THREE.Raycaster(cam.position.clone(), dir, 0, reach);
+    rc.camera = cam;
+    const hit = rc.intersectObjects(this.pickTargets(), true).find(h => isGround(h) && isShown(h.object)), water = this.vp.water?.hit(rc);
+    if (water && (!hit || water.distance < hit.distance)) return { point: water.point, found: true };
+    const point = hit ? rc.ray.at(Math.max(0, hit.distance - 0.05), new THREE.Vector3()) : rc.ray.at(dist, new THREE.Vector3());
+    // (nothing under a point in the air: the camera is under the ground, and the surface is looked for from above)
+    const z = this.surfaceZAt(point.x, point.y, point.z + (hit ? 0.5 : 0)) ?? this.surfaceZAt(point.x, point.y, Math.max(point.z + 50, 100));
+    if (z !== null) point.z = z;
+    return { point, found: z !== null };
   }
 
   get worldSel() { return this.worldSelection.length ? this.worldSelection[0] : null; }
@@ -375,6 +539,8 @@ export class Editor extends EventTarget {
       this.extraProjects = new Map();
     }
     this.project = project;
+    this.wholeProject = false;
+    this.carryReset();
     for (const n of this.nodes.values()) { this.root.remove(n); disposeNode(n); }
     this.nodes.clear();
     this.selection = [];
@@ -444,6 +610,7 @@ export class Editor extends EventTarget {
     // what changed is known (an edit, an undo, a redo): only those items are looked at; the rest of the changes look at everything
     if (ch && ch.uids && ch.uids.length && ['transact', 'undo', 'redo'].includes(ch.type)) this.syncSome(ch.uids);
     else this.syncAll();
+    if (ch?.states === 'list') this.applyListView();               // the map list came back with an undo or a redo
     this.selection = this.selection.filter(u => this.findProjectOf(u)?.find(u));
     this.attachGizmo();
     this.fixMatSel();
@@ -457,7 +624,7 @@ export class Editor extends EventTarget {
     let sig = '';
     if (kind === 'objects') sig = o.materials && o.materials.length ? JSON.stringify(o.materials) : '[]';
     else if (kind === 'vehicles') sig = JSON.stringify([o.color1, o.color2, o.paintjob, o.components]);
-    else if (kind === 'actors') sig = JSON.stringify([o.skin, o.anim]);
+    else if (kind === 'actors') sig = JSON.stringify([o.skin, pedLook(o, p)]);          // (the animation it plays and the weapon in its hand)
     else if (kind === 'labels') sig = JSON.stringify([o.text, o.color, o.drawDist, o.testLOS, o.scale]);
     else if (kind === 'pickups') sig = JSON.stringify([o.model, o.type]);
     else if (kind === 'checkpoints') sig = JSON.stringify([o.isRace, o.cpKind, o.type, o.size, o.nextx, o.nexty, o.nextz, o.x, o.y, o.z, o.hasNext]);
@@ -473,14 +640,71 @@ export class Editor extends EventTarget {
     }
     node.position.set(o.x, o.y, o.z);
     node.rotation.copy(eulerFromItem(o, kind));
+    node.visible = !this.listHidden(p, kind, o);
     node.updateMatrixWorld(true);
+  }
+
+  // ------------------------------------------------------------------ map list (ui/mapList.js)
+  // Hidden in the list: not drawn and not picked. Locked: drawn, but a click or the loop goes through it. Only in the editor.
+  // An attached object goes with the item it hangs on: hidden or locked with it
+  listFlag(p, kind, o, hidden) {
+    const L = p?.list;
+    if (!L) return false;
+    for (let it = o, k = kind, n = 0; it && n < 16; n++) {
+      if (hidden ? L.isHidden(it.uid, categoryOf(k, it)) : L.isLocked(it.uid, categoryOf(k, it))) return true;
+      const to = it.attach?.to;
+      if (!to) break;
+      it = p.find(to);
+      k = it && p.kindOf(to);
+    }
+    return false;
+  }
+  listHidden(p, kind, o) { return this.listFlag(p, kind, o, true); }
+  listLockedItem(p, kind, o) { return this.listFlag(p, kind, o, false); }
+  listLocked(uid) {
+    const p = this.findProjectOf(uid), o = p?.find(uid);
+    return !!(o && this.listFlag(p, p.kindOf(uid), o, false));
+  }
+  isItemHidden(uid) {
+    const p = this.findProjectOf(uid), o = p?.find(uid);
+    return !!(o && this.listHidden(p, p.kindOf(uid), o));
+  }
+  // Hidden or locked in the list: it cannot be selected nor edited
+  listBlocked(uid) { return this.isItemHidden(uid) || this.listLocked(uid); }
+  // A hit of the mouse that can select: not on a locked item
+  canPickHit(h) { const u = h.object.userData.uid; return !u || !this.listLocked(u); }
+  boxOfNode(node) { return solidBox(node); }
+  // A click on the padlock of a locked item (lockMarks.js): the map list unlocks it (ui/mapList.js sets unlockHook)
+  unlockItem(uid) {
+    if (this.unlockHook) { this.unlockHook(uid); return; }
+    this.findProjectOf(uid)?.list?.locked.delete(uid);
+    this.applyListView();
+  }
+  // After the list changed: what is drawn follows it, and the hidden and locked items leave the selection (and the manipulator)
+  applyListView() {
+    for (const [uid, node] of this.nodes) {
+      const p = this.findProjectOf(uid), o = p?.find(uid);
+      if (o) node.visible = !this.listHidden(p, p.kindOf(uid), o);
+    }
+    const keep = this.wholeProject ? this.selection : this.selection.filter(u => !this.listBlocked(u));
+    if (keep.length !== this.selection.length) this.select(keep);
+    else this.refreshSelectionBoxes();
+    this.lockMarks?.update(true);
+    this.vp.requestRender?.();
   }
 
   // Only the items with these uids (the ones an edit changed)
   syncSome(uids) {
     const KINDS = ['objects', 'vehicles', 'actors', 'labels', 'pickups', 'checkpoints', 'mapIcons', 'spawns'];
     const projects = [this.project, ...(this.extraProjects ? [...this.extraProjects.values()].map(e => e.project) : [])];
-    for (const p of projects) if (p.checkpoints) updateRaceCheckpointsChain(p.checkpoints);
+    for (const p of projects) {
+      if (!p.checkpoints) continue;
+      this.updateRouteAir(p);
+      updateRaceCheckpointsChain(p.checkpoints, p.races);
+      // a race checkpoint also follows the ones around it: one that stays turns its arrow, or becomes the finish, when its neighbour is
+      // deleted, added or changes place, and when the race changes (only the ones that came out different are made again)
+      for (const cp of p.checkpoints) if (cp.isRace) this.syncOne(p, 'checkpoints', cp);
+    }
     for (const uid of uids) {
       const p = this.findProjectOf(uid);
       const item = p && p.find(uid);
@@ -502,7 +726,7 @@ export class Editor extends EventTarget {
     const projects = [this.project, ...(this.extraProjects ? [...this.extraProjects.values()].map(e => e.project) : [])];
     const alive = new Set();
     for (const p of projects) {
-      if (p.checkpoints) updateRaceCheckpointsChain(p.checkpoints);
+      if (p.checkpoints) { this.updateRouteAir(p); updateRaceCheckpointsChain(p.checkpoints, p.races); }
       for (const kind of ['objects', 'vehicles', 'actors', 'labels', 'pickups', 'checkpoints', 'mapIcons', 'spawns']) {   // GangZones live only in their own editor, not in the 3D map
         for (const o of (p[kind] || [])) {
           alive.add(o.uid);
@@ -563,7 +787,8 @@ export class Editor extends EventTarget {
     if (kind === 'pickups') node.userData.isPickup = true;
 
     const fill = () => {
-      const m = this.models.instantiate(modelId);
+      // a person stands on its own skeleton and plays its animation (world/pedAnim.js); without ped.ifp it is drawn as in the file
+      const m = (kind === 'actors' && makePed(this.models, modelId, pedLook(o, this.findProjectOf(o.uid)))) || this.models.instantiate(modelId);
       node.clear();
       delete node.userData.box;                                // measured again: it may be from before the model came, or from the old one
       if (m) {
@@ -593,7 +818,8 @@ export class Editor extends EventTarget {
       // (thousands of nodes get their model almost at once: the boxes, the manipulator and the highlight are redone once, not once for each node)
       this.queueRefresh(this.selection.includes(o.uid), this.matSel.length && this.selection.includes(o.uid));
     };
-    if (this.models.ready.has(modelId)) fill();
+    if (kind === 'actors' && !pedAnimsReady()) Promise.all([this.models.getModel(modelId), loadPedAnims(this.models.gd)]).then(fill);
+    else if (this.models.ready.has(modelId)) fill();
     else this.models.getModel(modelId).then(fill);
     return node;
   }
@@ -952,11 +1178,19 @@ export class Editor extends EventTarget {
       const p = this.findProjectOf(u);
       return p && p.find(u) && !this.isProjectReadonly(p);
     });
+    // What the map list hides or locks is not selected (a new item of a hidden or locked category, a row of the list, a group...);
+    // "Mover todo o projeto" takes everything
+    const whole = !!this._selectWhole;
+    const free = whole ? uids : uids.filter(u => !this.listBlocked(u));
+    if (free.length < uids.length) this.emit('notice', { text: 'Itens escondidos ou travados na lista do mapa não são selecionados', kind: 'warn' });
+    uids = free;
+    this.wholeProject = whole;
     if (additive) {
       const set = new Set(this.selection);
       for (const u of uids) set.has(u) ? set.delete(u) : set.add(u);
       this.selection = [...set];
     } else this.selection = uids;
+    this.carryReset();
     this.fixMatSel();
     this.attachGizmo();
     this.refreshSelectionBoxes();
@@ -965,6 +1199,7 @@ export class Editor extends EventTarget {
 
   selectWorld(insts, additive = false) {
     this.selection = [];
+    this.wholeProject = false;
     this.vegSelection = [];
     insts = Array.isArray(insts) ? insts : [insts];
     if (additive) {
@@ -985,6 +1220,7 @@ export class Editor extends EventTarget {
 
   selectVeg(items, additive = false) {
     this.selection = [];
+    this.wholeProject = false;
     this.worldSelection = [];
     items = Array.isArray(items) ? items : [items];
     if (additive) {
@@ -1006,6 +1242,8 @@ export class Editor extends EventTarget {
 
   clearSelection() {
     this.selection = [];
+    this.wholeProject = false;
+    this.carryReset();
     this.worldSelection = [];
     this.vegSelection = [];
     this.fixMatSel();
@@ -1030,19 +1268,19 @@ export class Editor extends EventTarget {
   }
 
   attachGizmo() {
-    if (!this.selection.length || this.placing || this.mode === 'texture') { this.tc.detach(); this.updateSlotHighlight(); return; }
+    // while measuring the clicks are only for the tape: the manipulator goes away and comes back when the measuring ends
+    // (the same during the preview of a NPC, which moves the NPC and its vehicle: holdGizmo, given by npcOverlay.js)
+    if (!this.selection.length || this.placing || this.measuring || this.holdGizmo || this.mode === 'texture') { this.tc.detach(); this.updateSlotHighlight(); return; }
     if (this.dragging) return;
     const items = this.selectedItems();
     if (!items.length) { this.tc.detach(); return; }
-
-    const totalProjectItems = this.project.objects.length + this.project.vehicles.length + (this.project.actors?.length || 0) + (this.project.labels?.length || 0) + (this.project.pickups?.length || 0) + (this.project.checkpoints?.length || 0) + (this.project.mapIcons?.length || 0) + (this.project.spawns?.length || 0);
-    const isAll = items.length >= totalProjectItems && totalProjectItems > 0;
 
     if (items.length === 1) {
       const node = this.nodes.get(items[0].uid);
       if (node) {
         this.pivot.position.copy(effectCenter(node) || node.position);   // an emitter is moved and turned by its effect, not by its origin under it
-        this.pivot.quaternion.copy(node.quaternion);
+        if (items[0].kind === 'pickups') this.pivot.quaternion.copy(quatOfItem(items[0].item, 'pickups'));   // (its node spins as in the game)
+        else this.pivot.quaternion.copy(node.quaternion);
       } else {
         this.pivot.position.set(items[0].item.x, items[0].item.y, items[0].item.z);
         this.pivot.rotation.copy(eulerFromItem(items[0].item, items[0].kind));
@@ -1099,9 +1337,10 @@ export class Editor extends EventTarget {
     }
     if (this.tc) this.applySnap();
   }
-  selectAll(focus = false) {
+  // pickable: only what a click could take (Ctrl+A leaves out what the map list hides or locks; moving the whole project does not)
+  selectAll(focus = false, pickable = false) {
     this.syncAll();
-    const all = [
+    let all = [
       ...this.project.objects,
       ...this.project.vehicles,
       ...(this.project.actors || []),
@@ -1111,9 +1350,11 @@ export class Editor extends EventTarget {
       ...(this.project.mapIcons || []),
       ...(this.project.spawns || []),
     ].map(o => o.uid);
+    if (pickable) all = all.filter(u => !this.listBlocked(u));
     if (all.length) {
       this.mode = 'translate';
-      this.select(all);
+      this._selectWhole = !pickable;
+      try { this.select(all); } finally { this._selectWhole = false; }
       this.setMode('translate');
       this.attachGizmo();
       this.emit('mode');
@@ -1123,6 +1364,7 @@ export class Editor extends EventTarget {
   resetRotationSelection() {
     const items = this.selectedItems();
     if (!items.length) return;
+    this.carryReset();                                                // (each item turns by itself: nothing goes with them)
     const byProject = new Map();
     for (const s of items) {
       const p = this.findProjectOf(s.uid);
@@ -1133,7 +1375,9 @@ export class Editor extends EventTarget {
       p.updateItems('Resetar rotação', pItems.map(s => s.uid), (o) => {
         if ('rx' in o) { o.rx = 0; o.ry = 0; o.rz = 0; }
         else if ('rz' in o) { o.rz = 0; }
-        if (o.attach?.to) this.attachFromItem(o);
+        if (!o.attach?.to) return;
+        if (this.selection.includes(o.attach.to)) { o.attach.rx = 0; o.attach.ry = 0; o.attach.rz = 0; }   // (what it hangs on turns too)
+        else this.attachFromItem(o);
       });
     }
     this.attachGizmo();
@@ -1157,12 +1401,24 @@ export class Editor extends EventTarget {
 
   // The place where a piece of the category "Pistas, rampas e estradas" joins the nearest one (see roadSnap.js), or null
   roadSnapFor(uid, node, kind) {
+    if (kind === 'vehicles') return this.altDown ? null : this.railSnapFor(uid, node);
     if (this.snap.roads === false || this.altDown || kind !== 'objects') return null;
     const item = this.findProjectOf(uid)?.find(uid);
     if (!item || !isRoadSnappable(item.model) || item.attach?.to) return null;
     const e = new THREE.Euler().setFromQuaternion(node.quaternion, 'ZXY');
     const p = { uid, model: item.model, x: node.position.x, y: node.position.y, z: node.position.z, rx: e.x * R2D, ry: e.y * R2D, rz: e.z * R2D };
     return roadSnap(p, this.project.objects || [], this.snap.roadDist || 8, (id) => warmRoad(this.models, [id]));
+  }
+
+  // A train or a carriage near a rail of the game goes onto it, turned along it (see trains.js): { pos, quat, rot } or null
+  railSnapFor(uid, node) {
+    const item = this.findProjectOf(uid)?.find(uid);
+    if (!item || !isRailModel(item.model) || item.attach?.to) return null;
+    const box = getLocalBox(node);
+    const e = new THREE.Euler().setFromQuaternion(node.quaternion, 'ZXY');
+    const r = railPose(item.model, node.position.x, node.position.y, node.position.z + box.min.z, e.z * R2D, undefined, -box.min.z);
+    if (!r) return null;
+    return { pos: new THREE.Vector3(r.x, r.y, r.z - box.min.z), quat: new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0, r.rz * D2R, 'ZXY')), rot: [0, 0, r.rz] };
   }
 
   // The manipulator slides over the selected object to where the camera is pointing (the place where the line of sight enters the object, or the nearest
@@ -1303,13 +1559,19 @@ export class Editor extends EventTarget {
           const itemAttached = this.findProjectOf(uid)?.find(uid);
           if (!itemAttached?.attach || !itemAttached.attach.to) {
             const family = this.attachedFamily(uid);
-            const candidates = [...this.nodes.values()].filter(n => n !== node && !family.has(n));
+            const candidates = [...this.nodes.values()].filter(n => n !== node && n.visible && !family.has(n));
             const snapDelta = findMagneticSnap(node, candidates, this.snap.magDist || 0.8);
             if (snapDelta) {
               node.position.add(snapDelta);
               node.updateMatrixWorld(true);
             }
           }
+        }
+
+        // The spawn point sticks to a surface it touches (its ring is where the feet are), see stickToSurface
+        if (kind === 'spawns' && this.selection.length === 1) {
+          const gz = stickToSurface(this, node.position.x, node.position.y, node.position.z, node);
+          if (gz !== null) { node.position.z = gz; node.updateMatrixWorld(true); }
         }
 
         const item = this.findProjectOf(uid).find(uid);
@@ -1339,12 +1601,33 @@ export class Editor extends EventTarget {
     const projects = [this.project, ...(this.extraProjects ? [...this.extraProjects.values()].map(e => e.project) : [])];
     for (const p of projects) {
       if (p.checkpoints && p.checkpoints.length) {
-        updateRaceCheckpointsChain(p.checkpoints);
+        this.updateRouteAir(p);
+        updateRaceCheckpointsChain(p.checkpoints, p.races);
         for (const cp of p.checkpoints) {
           const node = this.nodes.get(cp.uid);
-          if (node) refreshCheckpointVisual(node, cp);
+          // a race point whose type changed (ground or air, the finish moved) is made again; the others only turn the arrow
+          if (node && cp.route && node.userData.rType !== cp.type) this.syncOne(p, 'checkpoints', cp);
+          else if (node) refreshCheckpointVisual(node, cp);
         }
       }
+    }
+    this.emit('routes');
+  }
+
+  // What the points of the races are on automatic: in the air, on the water or on the ground, by what is under them (see autoKind). Only the
+  // points that moved are looked at again; with nothing under a point (the map not loaded there) it stays as it was.
+  updateRouteAir(p) {
+    if (!p.races?.length) return;
+    this._airSeen ||= new WeakMap();
+    const water = hasWater() ? 'w' : '';
+    for (const cp of p.checkpoints) {
+      if (!cp.route) continue;
+      const key = `${cp.x},${cp.y},${cp.z}${water}`;
+      if (this._airSeen.get(cp) === key) continue;
+      const k = autoKind(cp.x, cp.y, cp.z);
+      if (!k) continue;
+      this._airSeen.set(cp, key);
+      cp.airAuto = k.air; cp.waterAuto = k.water;
     }
   }
 
@@ -1447,6 +1730,9 @@ export class Editor extends EventTarget {
     const e = new THREE.Euler().setFromQuaternion(q, 'ZXY');
     a.rx = normDeg(e.x * R2D, a.rx); a.ry = normDeg(e.y * R2D, a.ry); a.rz = normDeg(e.z * R2D, a.rz);
   }
+
+  // An attached item moved by its own numbers keeps the new place (else the attachment puts it back), unless what it hangs on moves with it
+  keepAttached(o) { if (o.attach?.to && !this.selection.includes(o.attach.to)) this.attachFromItem(o); }
 
   // Object attachment (AttachObjectToObject / AttachObjectToVehicle)
   updateAttachedChildren() {
@@ -1677,7 +1963,7 @@ export class Editor extends EventTarget {
       if (!rootObj) return;
       rootObj.traverse(mesh => {
         if (!mesh.isMesh || !mesh.geometry || mesh.userData.selOverlay || mesh.userData.slotOverlay) return;
-        const ov = new THREE.Mesh(mesh.geometry, this.selOverlayMat);
+        const ov = overlayMesh(mesh, this.selOverlayMat);               // (a person: bent by the same skeleton)
         ov.userData.noPick = true;
         ov.userData.selOverlay = true;
         ov.raycast = () => {};
@@ -1787,11 +2073,16 @@ export class Editor extends EventTarget {
       }
       if (e.button === 0) {
         down = { x: e.clientX, y: e.clientY, t: performance.now() };
+        directDrag = null;
+        // The padlock of a locked item: a click on it unlocks the item (the press is not taken by the map)
+        const lock = !this.tc.dragging && !this.placing && !this.clickHook && !this.gizmoUnderPointer(e) && this.lockMarks.at(e);
+        if (lock) { down.lock = lock; lasso = null; e.stopImmediatePropagation(); return; }
         // Click and drag an item moves it immediately: if it is not selected yet, it is selected when the drag starts
         // (Shift/Ctrl add to the selection). The manipulator (gizmo) area has priority: direct
         // dragging only applies when clicking the item outside it. During a direct drag the manipulator stays still.
-        if (!this.tc.dragging && !this.placing && this.mode === 'translate' && !this.gizmoUnderPointer(e)) {
-          const hit = this.vp.raycast(this.vp.ndc(e), this.pickTargets());
+        // A tool that takes the clicks on the map (tape measure, points of a path) takes them all: no item is dragged
+        if (!this.tc.dragging && !this.placing && !this.clickHook && !this.holdGizmo && this.mode === 'translate' && !this.gizmoUnderPointer(e)) {
+          const hit = this.vp.raycast(this.vp.ndc(e), this.pickTargets(), undefined, this.pickFilter);
           const hitUid = hit?.object?.userData?.uid;
           if (hitUid && !this.isProjectReadonly(this.findProjectOf(hitUid))) {
             directDrag = {
@@ -1807,7 +2098,7 @@ export class Editor extends EventTarget {
         }
         lasso = null;
         if (!directDrag && this.lassoHook && !this.tc.dragging && !this.placing && !this.clickHook && this.mode !== 'texture' && !this.gizmoUnderPointer(e)) {
-          const hit = this.vp.raycast(this.vp.ndc(e), this.pickTargets());
+          const hit = this.vp.raycast(this.vp.ndc(e), this.pickTargets(), undefined, this.pickFilter);
           if (!hit?.object?.userData?.uid) lasso = { x: e.clientX, y: e.clientY, active: false };
         }
       }
@@ -1823,6 +2114,12 @@ export class Editor extends EventTarget {
     dom.addEventListener('pointermove', (e) => {
       this.lastPointer = e;
       if (this.placing) this.updateGhost(e);
+      // the button was let go where the map did not hear it (a tool took the release): the drag ends there
+      if (directDrag && !(e.buttons & 1)) { endDirectDrag(); return; }
+      if (!e.buttons && !this.clickHook && !this.placing) {
+        const over = !!this.lockMarks.at(e);
+        if (over !== !!this._lockHover) { this._lockHover = over; dom.style.cursor = over ? 'pointer' : ''; }
+      }
       if (lasso && (e.buttons & 1)) {
         if (!lasso.active && Math.hypot(e.clientX - lasso.x, e.clientY - lasso.y) > 6) { lasso.active = true; this.lassoHook.begin(lasso.x, lasso.y); }
         if (lasso.active) { this.lassoHook.move(e); return; }
@@ -1903,31 +2200,40 @@ export class Editor extends EventTarget {
     window.addEventListener('pointerup', releaseGizmo);
     window.addEventListener('pointercancel', () => { directDrag = null; releaseGizmo(); if (lasso?.active) this.lassoHook.cancel(); lasso = null; });
 
-    dom.addEventListener('pointerup', (e) => {
+    // End of a drag of items with the mouse: one undo step (true when it had moved)
+    const endDirectDrag = () => {
       releaseGizmo();
-      if (directDrag) {
-        const wasActive = directDrag.active;
-        const dragInfo = directDrag;
-        directDrag = null;
-        dom.style.cursor = 'default';
-        if (wasActive) {
-          down = null;
-          const byProject = new Map();
-          for (const st of (dragInfo.beforeStates || [])) {
-            if (!byProject.has(st.proj)) byProject.set(st.proj, []);
-            byProject.get(st.proj).push(st.snap);
-          }
-          for (const [proj, befores] of byProject.entries()) {
-            const afters = befores.map(b => proj.snapshot(b.uid)).filter(Boolean);
-            proj.record('Mover', befores, afters);
-          }
-          if (dragInfo.itemStarts.some(it => this.kindOf(it.uid) === 'checkpoints')) {
-            this.refreshCheckpointsChain();
-          }
-          this.attachGizmo();
-          this.emit('change');
-          return;
-        }
+      const dragInfo = directDrag;
+      directDrag = null;
+      if (!dragInfo) return false;
+      dom.style.cursor = 'default';
+      if (!dragInfo.active) return false;
+      down = null;
+      const byProject = new Map();
+      for (const st of (dragInfo.beforeStates || [])) {
+        if (!byProject.has(st.proj)) byProject.set(st.proj, []);
+        byProject.get(st.proj).push(st.snap);
+      }
+      for (const [proj, befores] of byProject.entries()) {
+        const afters = befores.map(b => proj.snapshot(b.uid)).filter(Boolean);
+        proj.record('Mover', befores, afters);
+      }
+      if (dragInfo.itemStarts.some(it => this.kindOf(it.uid) === 'checkpoints')) {
+        this.refreshCheckpointsChain();
+      }
+      this.attachGizmo();
+      this.emit('change');
+      return true;
+    };
+
+    dom.addEventListener('pointerup', (e) => {
+      if (endDirectDrag()) return;
+      if (e.button === 0 && down?.lock) {
+        const { lock } = down;
+        const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y) > 4;
+        down = null;
+        if (!moved) this.unlockItem(lock);
+        return;
       }
       if (e.button === 0 && lasso) {
         const wasLasso = lasso.active;
@@ -1948,7 +2254,7 @@ export class Editor extends EventTarget {
       this.pick(e);
     });
     dom.addEventListener('dblclick', (e) => {
-      if (this.placing) return;
+      if (this.placing || this.clickHook) return;           // (two clicks of the tape measure on the same place are its points)
       if (this.selection.length) this.focusSelection();
     });
   }
@@ -1975,6 +2281,8 @@ export class Editor extends EventTarget {
   }
 
   pickTargets() { return [this.root, ...this.streamer.pickables()]; }
+  // (a locked item of the map list is not taken by a click: the click goes on to what is behind it)
+  get pickFilter() { return this._pickFilter || (this._pickFilter = (h) => this.canPickHit(h)); }
   // The ground vegetation is picked only in Singleplayer. The grass lies over the ground: it is picked (instead of the terrain) only
   // with Alt or while vegetation is selected
   pickTargetsWithVeg(e) {
@@ -1997,12 +2305,14 @@ export class Editor extends EventTarget {
 
   pick(e) {
     const targets = this.mode === 'texture' ? this.pickTargets() : this.pickTargetsWithVeg(e);
-    const hit = this.vp.raycast(this.vp.ndc(e), targets);
+    const hit = this.vp.raycast(this.vp.ndc(e), targets, undefined, this.pickFilter);
     if (this.mode === 'texture') { this.pickSlot(hit, e); return; }
     // The points of the open camera movement (drawn over everything) come first
     const camHit = this.camPickables.length ? this.vp.raycast(this.vp.ndc(e), this.camPickables) : null;
     if (camHit?.object.userData.camPoint && camHit.object.parent?.visible) { this.setClickMark(null); this.emit('camera-point', camHit.object.userData.camPoint); return; }
-    this.setClickMark(hit && !hit.object.userData.uid && !hit.object.userData.isVeg ? hit : null);
+    // (on the water the mark lies on it, where the click landed, and not on the floor under it)
+    const water = hit && this.waterAt(e, hit.distance);
+    this.setClickMark(hit && !hit.object.userData.uid && !hit.object.userData.isVeg ? (water ? { ...hit, face: null, point: water.point } : hit) : null);
     if (!hit) { if (!e.shiftKey && !e.ctrlKey) this.clearSelection(); return; }
     const uid = hit.object.userData.uid;
     if (uid) {
@@ -2061,13 +2371,24 @@ export class Editor extends EventTarget {
     if (!alive || o !== this.vp.scene) this.setClickMark(null);
   }
 
-  // World point under the mouse (to place objects)
-  surfacePoint(e, exclude) {
+  // Where the water under the mouse is, when nothing is in front of it (far: the distance of what the mouse is over), or null
+  waterAt(e, far = Math.max(3500, this.vp.camera.far)) {
+    const rc = new THREE.Raycaster();
+    rc.setFromCamera(this.vp.ndc(e), this.vp.camera);
+    rc.far = far;
+    return this.vp.water?.hit(rc) || null;
+  }
+
+  // World point under the mouse (to place objects). The water is a surface, seen from above it: water says that the point is on it (object
+  // is then what is under the water). ground: the markers (checkpoints, 3D texts, pickups...) do not count, as an item is not put on them
+  surfacePoint(e, exclude, ground = false) {
     const rc = new THREE.Raycaster();
     rc.setFromCamera(this.vp.ndc(e), this.vp.camera);
     rc.far = Math.max(3500, this.vp.camera.far);
     const hits = rc.intersectObjects(this.pickTargets(), true)
-      .filter(h => !h.object.userData.noPick && (!exclude || !isDescendant(h.object, exclude)));
+      .filter(h => !h.object.userData.noPick && isShown(h.object) && (!exclude || !isDescendant(h.object, exclude)) && (!ground || isGround(h)));
+    const water = this.waterAt(e, hits[0]?.distance);
+    if (water) return { point: water.point, normal: new THREE.Vector3(0, 0, 1), object: hits[0]?.object, water: true };
     if (hits.length) return { point: hits[0].point, normal: hits[0].face?.normal, object: hits[0].object };
     // No surface: horizontal plane at the camera height - 10, or 30 m ahead
     const plane = new THREE.Plane(new THREE.Vector3(0, 0, 1), -Math.max(0, this.vp.camera.position.z - 20));
@@ -2115,9 +2436,10 @@ export class Editor extends EventTarget {
         if (options?.kind === 'pickups') {
           this.placing.offsetZ = 0.98;
         } else if (def?.type === 'peds') {
-          this.placing.offsetZ = (box && box.min.z < -0.3) ? -box.min.z : 0.98;
+          this.placing.offsetZ = PED_GROUND;
         } else {
           this.placing.offsetZ = box ? -box.min.z : 0;
+          if (isBoat(model) && box) this.placing.floatZ = boatFloat(box.min.z);
         }
       }
       ghost.traverse(o => { o.userData.noPick = true; });
@@ -2131,20 +2453,31 @@ export class Editor extends EventTarget {
   updateGhost(e) {
     const pl = this.placing;
     if (!pl) return;
-    const { point, object } = this.surfacePoint(e, pl.ghost);
+    const { point, object, water } = this.surfacePoint(e, pl.ghost, true);
     // Inherits the interior of the surface (game building or project object)
     const inst = object?.userData.instance;
     const under = object?.userData.uid ? this.project.find(object.userData.uid) : null;
     pl.interior = inst ? (inst.interior > 0 && inst.interior !== 13 ? inst.interior : -1) : (under?.interior ?? pl.interior ?? -1);
     let p = point.clone();
     if (this.snap.enabled) { p.x = Math.round(p.x / this.snap.move) * this.snap.move; p.y = Math.round(p.y / this.snap.move) * this.snap.move; }
-    p.z += pl.offsetZ;
+    p.z += water ? pl.floatZ ?? pl.offsetZ : pl.offsetZ;
     pl.ghost.position.copy(p);
     pl.ghost.rotation.set(0, 0, pl.rz * D2R, 'ZXY');
     pl.ghost.updateMatrixWorld(true);
 
     // Automatic snap of tracks, ramps and roads: the new piece shows where it would join the nearest one
     pl.snapRot = null;
+    // A train or a carriage goes onto the nearest rail of the game, turned along it (Alt held: not)
+    if (!this.altDown && !pl.options?.kind && isRailModel(pl.model)) {
+      const r = railPose(pl.model, p.x, p.y, p.z - pl.offsetZ, pl.rz, undefined, pl.offsetZ);
+      if (r) {
+        pl.ghost.position.set(r.x, r.y, r.z + pl.offsetZ);
+        pl.ghost.rotation.set(0, 0, r.rz * D2R, 'ZXY');
+        pl.ghost.updateMatrixWorld(true);
+        pl.snapRot = [0, 0, r.rz];
+        return;
+      }
+    }
     let roadHit = null;
     if (this.snap.roads !== false && !this.altDown && !pl.options?.kind && isRoadSnappable(pl.model)) {
       roadHit = roadSnap({ uid: 'ghost', model: pl.model, x: p.x, y: p.y, z: p.z, rx: 0, ry: 0, rz: pl.rz }, this.project.objects || [], this.snap.roadDist || 8, (id) => warmRoad(this.models, [id]));
@@ -2165,7 +2498,7 @@ export class Editor extends EventTarget {
     }
 
     if (!roadHit && this.snap.magnetic) {
-      const candidates = [...this.nodes.values()];
+      const candidates = [...this.nodes.values()].filter(n => n.visible);
       const snapDelta = findMagneticSnap(pl.ghost, candidates, this.snap.magDist || 0.8);
       if (snapDelta) {
         pl.ghost.position.add(snapDelta);
@@ -2212,8 +2545,11 @@ export class Editor extends EventTarget {
 
   // ------------------------------------------------------------------ actions
   duplicateSelection() {
-    const items = this.selectedItems();
+    const all = this.selectedItems(), items = all.filter(s => s.kind !== 'spawns');
+    if (items.length < all.length && !items.length) this.emit('notice', { text: 'O projeto tem um só local de spawn: ele não é duplicado.', kind: 'warn' });
     if (!items.length) return;
+    // the copies of the last Ctrl+D, moved or turned since: the new copy gets the same step (editor/dupRepeat.js)
+    const plan = planRepeat(this, items);
     const byProject = new Map();
     for (const s of items) {
       const p = this.findProjectOf(s.uid);
@@ -2221,15 +2557,11 @@ export class Editor extends EventTarget {
       byProject.get(p).push(s);
     }
     const createdUids = [];
-    const groupIds = new Map();                    // the copies of a group form a new group
     for (const [p, pItems] of byProject.entries()) {
       const data = pItems.map(s => {
         const itemCopy = JSON.parse(JSON.stringify(s.item));
-        if (itemCopy.group?.id) {
-          if (!groupIds.has(itemCopy.group.id)) groupIds.set(itemCopy.group.id, newGroupId());
-          itemCopy.group.id = groupIds.get(itemCopy.group.id);
-        }
-        delete itemCopy.uid;
+        const step = plan?.get(s.uid);
+        if (step) Object.assign(itemCopy, step.pose);
         delete itemCopy.origin; // a copy is a new object, not the game's one
         delete itemCopy.preComment;
         delete itemCopy.blankLinesBefore;
@@ -2265,8 +2597,10 @@ export class Editor extends EventTarget {
             const busy = existing.some(m => Math.hypot(m.x - tx, m.y - ty) < dist * 0.7);
             if (!busy) { ox = Math.cos(rad) * dist; oy = Math.sin(rad) * dist; break; }
           }
-          itemCopy.x = Math.round((itemCopy.x + ox) * 10) / 10;
-          itemCopy.y = Math.round((itemCopy.y + oy) * 10) / 10;
+          if (!step) {
+            itemCopy.x = Math.round((itemCopy.x + ox) * 10) / 10;
+            itemCopy.y = Math.round((itemCopy.y + oy) * 10) / 10;
+          }
           itemCopy.comment = getNextMapIconName(s.item.comment || s.item.name || `MapIcon ${s.item.type ?? 0}`, p.mapIcons);
           itemCopy.name = itemCopy.comment;
         } else if (s.kind === 'gangZones') {
@@ -2290,6 +2624,9 @@ export class Editor extends EventTarget {
         }
         return { ...itemCopy, kind: s.kind };
       });
+      // new uids; the copies of a group form a new group, and a copy attached to another copied item goes with that copy
+      // (it stayed on the original before)
+      relinkItems(data);
       const uids = p.addItems(pItems.length > 1 ? `Duplicar ${pItems.length} itens` : 'Duplicar', data);
       if (pItems.some(s => s.kind === 'checkpoints')) {
         this.refreshCheckpointsChain();
@@ -2300,7 +2637,12 @@ export class Editor extends EventTarget {
     this.mode = 'translate';
     this.select(createdUids);
     this.emit('mode');
-    this.emit('notice', { text: createdUids.length > 1 ? `${createdUids.length} cópias criadas no mesmo lugar. Arraste as setas para mover.` : 'Cópia criada no mesmo lugar. Arraste as setas para mover.' });
+    recordChain(this, [...byProject.values()].flat(), createdUids, plan);
+    const apart = items.every(s => s.kind === 'checkpoints' || s.kind === 'mapIcons');   // (these copies go beside the original)
+    if (plan) this.emit('notice', { text: 'Cópia feita com o mesmo passo da anterior. Ctrl+D de novo repete.' });
+    else if (apart) this.emit('notice', { text: createdUids.length > 1 ? `${createdUids.length} cópias criadas ao lado dos originais.` : 'Cópia criada ao lado do original.' });
+    else if (!repeatSettings.on) this.emit('notice', { text: createdUids.length > 1 ? `${createdUids.length} cópias criadas no mesmo lugar.` : 'Cópia criada no mesmo lugar.' });
+    else this.emit('notice', { text: createdUids.length > 1 ? `${createdUids.length} cópias criadas no mesmo lugar. Mova ou gire a cópia: o próximo Ctrl+D repete o passo.` : 'Cópia criada no mesmo lugar. Mova ou gire a cópia: o próximo Ctrl+D repete o passo.' });
     return createdUids;
   }
 
@@ -2336,6 +2678,7 @@ export class Editor extends EventTarget {
       return;
     }
     if (!this.selection.length) return;
+    if (this.wholeProject) { this.emit('clear-project'); return; }          // the whole project: "Apagar tudo" (app.js)
     const byProject = new Map();
     for (const u of this.selection) {
       const p = this.findProjectOf(u);
@@ -2357,7 +2700,7 @@ export class Editor extends EventTarget {
       byProject.get(p).push(u);
     }
     for (const [p, uids] of byProject.entries()) {
-      p.updateItems('Mover', uids, (o) => { o.x = round(o.x + dx); o.y = round(o.y + dy); o.z = round(o.z + dz); });
+      p.updateItems('Mover', uids, (o) => { o.x = round(o.x + dx); o.y = round(o.y + dy); o.z = round(o.z + dz); this.keepAttached(o); });
     }
   }
 
@@ -2385,11 +2728,13 @@ export class Editor extends EventTarget {
   groundHeight(x, y, fromZ = 1500) {
     const rc = new THREE.Raycaster(new THREE.Vector3(x, y, fromZ), new THREE.Vector3(0, 0, -1), 0, 3000);
     rc.camera = this.vp.camera;
-    const hits = rc.intersectObjects(this.pickTargets(), true).filter(h => !h.object.userData.noPick && !h.object.isSprite && !h.object.userData?.isLabel && !h.object.userData?.isPickup && !h.object.userData?.isCheckpoint);
+    const hits = rc.intersectObjects(this.pickTargets(), true).filter(h => isGround(h) && isShown(h.object));
     return hits.length ? hits[0].point.z : null;
   }
 
-  // Places the object on top of the surface right below it (terrain or another object)
+  // Places the object on top of the surface right below it (terrain, another object or the water). An item already under the water goes to
+  // the floor of it: one whose place is more than 1 m under it, or that stands 2 m or more into it (a pillar). A checkpoint always comes up
+  // to the surface of the water it is in
   dropToGround() {
     const items = this.selectedItems();
     if (!items.length) return false;
@@ -2399,9 +2744,12 @@ export class Editor extends EventTarget {
       const node = this.nodes.get(s.uid);
       if (!node) continue;
       const box = solidBox(node);
+      if (box.isEmpty()) continue;      // its model is still loading: how far its base is from its center is not known yet
       const bottomOffset = s.item.z - box.min.z;
       let finalOffset = bottomOffset;
-      if (s.kind === 'actors' || s.kind === 'pickups' || s.kind === 'labels') {
+      if (s.kind === 'actors') {
+        finalOffset = PED_GROUND;
+      } else if (s.kind === 'pickups' || s.kind === 'labels') {
         finalOffset = 0.98;
       } else if (s.kind === 'checkpoints' || s.kind === 'mapIcons' || s.kind === 'spawns') {
         finalOffset = 0;
@@ -2410,14 +2758,21 @@ export class Editor extends EventTarget {
       const rc = new THREE.Raycaster(origin, new THREE.Vector3(0, 0, -1), 0, 1000);
       rc.camera = this.vp.camera;
       const hits = rc.intersectObjects(this.pickTargets(), true).filter(h => {
-        if (h.object.userData.noPick) return false;
-        if (h.object.isSprite || h.object.userData?.isLabel || h.object.userData?.isPickup || h.object.userData?.isCheckpoint || h.object.userData?.isMapIcon) return false;
-        if (isDescendant(h.object, node)) return false;
-        const hitUid = h.object.userData.uid;
-        if (hitUid && selectedUids.has(hitUid)) return false;
-        return true;
+        if (!isGround(h) || isDescendant(h.object, node)) return false;
+        // not the selection, what hangs on it (it comes along) or what the map list hides
+        let hitUid = h.object.userData.uid;
+        for (let n = 0; hitUid && n < 16; n++) { if (selectedUids.has(hitUid)) return false; hitUid = this.findProjectOf(hitUid)?.find(hitUid)?.attach?.to; }
+        return isShown(h.object);
       });
-      if (hits.length) updates.set(s.uid, round(hits[0].point.z + finalOffset));
+      let z = hits.length ? hits[0].point.z : null;
+      const water = this.vp.water?.levelUnder(s.item.x, s.item.y, s.item.z + 1.0) ?? null;
+      const over = s.kind === 'checkpoints' ? this.waterOver(s.item.x, s.item.y, s.item.z) : null;
+      if (over !== null) z = over;
+      else if (water !== null && (z === null || water > z) && s.item.z - finalOffset > water - 2) {
+        z = water;
+        if (s.kind === 'vehicles' && isBoat(s.item.model)) finalOffset = boatFloat(-bottomOffset);
+      }
+      if (z !== null) updates.set(s.uid, round(z + finalOffset));
     }
     if (!updates.size) return false;
     const byProject = new Map();
@@ -2427,7 +2782,7 @@ export class Editor extends EventTarget {
       byProject.get(p).push(uid);
     }
     for (const [p, uids] of byProject.entries()) {
-      p.updateItems('Colocar na superfície', uids, (o) => { o.z = updates.get(o.uid); });
+      p.updateItems('Colocar na superfície', uids, (o) => { o.z = updates.get(o.uid); this.keepAttached(o); });
     }
     this.attachGizmo();
     this.refreshSelectionBoxes();
@@ -2435,8 +2790,12 @@ export class Editor extends EventTarget {
   }
 
   focusSelection() {
+    // a spawn point alone is seen from its front (where its arrow points): from behind, the camera would be in the wall
+    const only = this.selection.length === 1 && this.kindOf(this.selection[0]) === 'spawns' ? this.findProjectOf(this.selection[0])?.find(this.selection[0]) : null;
+    if (only) { const v = frontView(only.x, only.y, only.z, only.rz); this.vp.camera.position.copy(v.pos); this.vp.fly.lookAt(v.at); this.streamer.invalidate(); return; }
     let box = new THREE.Box3();
-    if (this.selection.length) for (const u of this.selection) box.expandByObject(this.nodes.get(u));
+    // (an item that is not drawn in the 3D, such as a GangZone chosen in the map list, has no place to go to)
+    if (this.selection.length) for (const u of this.selection) { const n = this.nodes.get(u); if (n) box.expandByObject(n); }
     else if (this.worldSelection.length) {
       for (const inst of this.worldSelection) {
         const o = this.streamer.shown.get(inst.index);
@@ -2518,7 +2877,7 @@ export class Editor extends EventTarget {
       items.push({
         kind: 'objects', model: inst.id, x: round(inst.x), y: round(inst.y), z: round(inst.z),
         rx: normDeg(e.x * R2D), ry: normDeg(e.y * R2D), rz: normDeg(e.z * R2D),
-        interior: inst.interior > 0 ? inst.interior : -1,
+        interior: inst.interior > 0 && inst.interior !== 13 ? inst.interior : -1,
         origin: inst.src ? { file: inst.src.file, idx: inst.src.idx, x: inst.x, y: inst.y, z: inst.z } : null
       });
       if (this.removeLodToo && inst.lodRef) {
@@ -2683,6 +3042,8 @@ export class Editor extends EventTarget {
     const slots = hit.object.userData.slots || [0];
     const index = slots[k] ?? slots[0] ?? 0;
     this.worldSel = null;
+    this.wholeProject = false;
+    this.carryReset();
     if (e.ctrlKey || e.metaKey) {
       // Ctrl + click: adds or removes the index (on the same object)
       if (!this.selection.includes(uid)) this.selection = [uid];
@@ -2822,31 +3183,26 @@ export class Editor extends EventTarget {
   }
 
   // ------------------------------------------------------------------ teclado e quadro
-  handleKey(e) {
+  // is(id, e): whether the key is the one of that action in the table of shortcuts (ui/keymap.js, the user can change them)
+  handleKey(e, is) {
     if (isTyping(e)) return false;
-    const k = e.key.toLowerCase();
-    const ctrl = e.ctrlKey || e.metaKey;
-    if (this.keyHook?.(e, k, ctrl)) return true;            // the editing tools (tape measure, turning point) come first
-    if (ctrl && k === 'a') { this.selectAll(); return true; }
-    if (k === 'escape') { if (this.placing) this.cancelPlacing(); else this.clearSelection(); return true; }
-    if (this.placing && (k === 'r' || k === 'x')) { this.rotateGhost(e.shiftKey ? -15 : (k === 'x' ? 90 : 15)); return true; }
-    if (ctrl && (k === 'd' || k === 'c')) {
-      const activeTag = document.activeElement?.tagName?.toLowerCase();
-      if (activeTag === 'input' || activeTag === 'textarea' || activeTag === 'select') return false;
-      this.duplicateSelection();
-      return true;
-    }
-    if (k === 'delete' || (k === 'backspace' && !ctrl)) { this.deleteSelection(); return true; }
-    if (!ctrl && (k === 'g' || k === '1')) { this.setMode('translate'); return true; }
-    if (!ctrl && (k === 'r' || k === '2')) { this.setMode('rotate'); return true; }
-    if (!ctrl && (k === 't' || k === '3')) { this.setMode('texture'); return true; }
-    if (!ctrl && k === 'l') { this.setSpace(this.space === 'world' ? 'local' : 'world'); return true; }
-    if (!ctrl && k === 'f') { this.focusSelection(); return true; }
-    if (!ctrl && k === 'end') { this.dropToGround(); return true; }
-    if (!ctrl && k === 'x' && this.selection.length) { this.rotateSelection('z', 90); return true; }
-    if (this.selection.length && !this.vp.fly.looking && ['pageup', 'pagedown'].includes(k)) {
+    if (this.keyHook?.(e, is)) return true;                 // the editing tools (tape measure, turning point) come first
+    if (this.placing && is('place.turn', e)) { this.rotateGhost(e.shiftKey ? -15 : 15); return true; }
+    if (this.placing && is('place.turn90', e)) { this.rotateGhost(e.shiftKey ? -90 : 90); return true; }
+    if (is('sel.all', e)) { this.selectAll(false, true); return true; }
+    if (is('sel.clear', e)) { if (this.placing) this.cancelPlacing(); else this.clearSelection(); return true; }
+    if (is('sel.duplicate', e)) { this.duplicateSelection(); return true; }
+    if (is('sel.delete', e)) { this.deleteSelection(); return true; }
+    if (is('mode.move', e)) { this.setMode('translate'); return true; }
+    if (is('mode.rotate', e)) { this.setMode('rotate'); return true; }
+    if (is('mode.texture', e)) { this.setMode('texture'); return true; }
+    if (is('space.toggle', e)) { this.setSpace(this.space === 'world' ? 'local' : 'world'); return true; }
+    if (is('view.focus', e)) { this.focusSelection(); return true; }
+    if (is('sel.drop', e)) { this.dropToGround(); return true; }
+    if (is('sel.turn90', e) && this.selection.length) { this.rotateSelection('z', 90); return true; }
+    if (this.selection.length && !this.vp.fly.looking && (is('sel.raise', e) || is('sel.lower', e))) {
       const s = e.shiftKey ? 0.05 : (this.snap.enabled ? this.snap.move : 0.25);
-      this.nudge(0, 0, k === 'pageup' ? s : -s); return true;
+      this.nudge(0, 0, is('sel.raise', e) ? s : -s); return true;
     }
     return false;
   }
@@ -2858,7 +3214,7 @@ export class Editor extends EventTarget {
     if (this.nodes) {
       for (const node of this.nodes.values()) {
         if (node.userData?.isPickup) {
-          node.rotation.z += 0.03;
+          node.rotation.z = pickupSpin();
         }
       }
     }
@@ -2928,8 +3284,10 @@ function solidBox(node) {
   node.traverse(o => { if (!marker && o.userData?.isInvisibleMarker) marker = o; });
   if (marker) node = marker;
   const box = new THREE.Box3(), part = new THREE.Box3();
+  // (the tuning parts of a car are not clicked on their own, but they are part of it: the wheels put in their place hide the stock
+  // ones, and without them the car sat on its body, with the wheels inside the ground)
   const walk = (o) => {
-    if (o.userData?.noPick || o.visible === false) return;
+    if ((o.userData?.noPick && !o.userData?.isVehicleComp) || o.visible === false) return;
     if (o.isMesh && o.geometry) {
       if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
       box.union(part.copy(o.geometry.boundingBox).applyMatrix4(o.matrixWorld));

@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { app } from '../ui/common.js';
 import { projectNpcs, npcSpeed, npcLegs } from './ompNpc.js';
 import { parseRec, npcHome } from './npcRoute.js';
+import { pedMove, moveAction, cycleSpeed } from '../world/pedAnim.js';
 
 const COL = { path: 0x4fc3f7, dim: 0x4fc3f7, point: 0xffffff, act: 0xf0a630, guard: 0xe53935, rec: 0xab47bc, sel: 0xffeb3b, area: 0x66bb6a, street: 0x26a69a };
 let group = null, timer = 0, preview = null;
@@ -58,6 +59,7 @@ function rebuild() {
   if (!p || p.mode === 'sp') return;
   const sel = new Set(app.editor.selection || []);
   for (const a of projectNpcs(p)) {
+    if (app.editor.isItemHidden(a.uid)) continue;                     // hidden in the map list
     const n = a.npc, on = sel.has(a.uid);
     if (n.mode === 'path' && n.points.length) {
       // While a point is dragged, the path follows it
@@ -112,7 +114,24 @@ function rebuild() {
 }
 export function refreshNpcOverlay() { if (!timer) timer = setTimeout(rebuild, 30); }
 
-// Preview: walks the 3D model of the NPC along its path (or its recording), at its speed, and stops at the actions that wait
+// Where a NPC sits in its vehicle (in the vehicle's space): the seat dummies of the model, the driver on the left as in the game
+const seatOf = (vehNode, seat) => {
+  const d = vehNode.children[0]?.userData?.dummies;
+  if (!d) return null;
+  const m = (seat >= 2 && d.ped_backseat) || d.ped_frontseat;
+  const p = m ? new THREE.Vector3().setFromMatrixPosition(m) : new THREE.Vector3(0.45, 0, 0.1);
+  p.x = (seat === 0 || seat === 2 ? -1 : 1) * Math.abs(p.x);
+  return p;
+};
+// The walking cycle for a speed (a recording): idle, walk, jog or sprint, played at that speed
+const cycleFor = (mps, weapon) => {
+  const type = mps < 0.25 ? 'idle' : mps < 3.2 ? 'walk' : mps < 7.4 ? 'jog' : 'sprint';
+  const own = type === 'idle' ? 0 : cycleSpeed(moveAction(type, weapon).name);
+  return { type, rate: own > 0 ? Math.min(2.5, Math.max(0.4, mps / own)) : 1 };
+};
+
+// Preview: walks the 3D model of the NPC along its path (or its recording), at its speed, with the walking, running or sprinting cycle of the
+// game, and stops at the actions that wait. A NPC in a vehicle sits in its seat and the vehicle goes along the path.
 export function previewNpc(uid, onEnd) {
   stopNpcPreview();
   const a = app.project.find(uid), node = app.editor.nodes.get(uid);
@@ -131,10 +150,20 @@ export function previewNpc(uid, onEnd) {
       const wait = (pt?.acts || []).filter(x => x.t === 'wait').reduce((s, x) => s + x.ms, 0);
       segs.push({ from: pts[i - 1], to: pts[i], ms: Math.max(1, Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y, pts[i].z - pts[i - 1].z) / mps * 1000), wait });
     }
-    if (n.loop === 'pingpong') segs = segs.concat(segs.slice(1).reverse().map(s => ({ from: s.to, to: s.from, ms: s.ms, wait: 0 })));
+    // the way back stops at the actions of the points too (each one ends where the leg before it ended)
+    if (n.loop === 'pingpong') segs = segs.concat(segs.slice(1).map((s, i) => ({ from: s.to, to: s.from, ms: s.ms, wait: segs[i].wait })).reverse());
   } else return false;
   const home = { x: node.position.x, y: node.position.y, z: node.position.z, rz: node.rotation.z };
-  let k = 0, start = performance.now();
+  // In a vehicle: the vehicle is what goes along the path, with the NPC sitting in its seat
+  const veh = n.vehicle ? app.editor.nodes.get(n.vehicle.uid) : null, seat = veh ? seatOf(veh, n.vehicle.seat) : null;
+  const carrier = seat ? veh : node;
+  const vehHome = seat ? { x: veh.position.x, y: veh.position.y, z: veh.position.z, rz: veh.rotation.z } : null;
+  const weapon = app.project.server !== 'samp' ? (n.weapon | 0) : 0;
+  const type = { auto: 'walk', drive: 'sprint' }[n.moveType] || n.moveType;
+  const own = cycleSpeed(moveAction(type, weapon).name), walkRate = n.speed > 0 && own > 0 ? Math.min(2.5, Math.max(0.4, n.speed / own)) : 1;
+  if (seat) pedMove(node, n.vehicle.seat === 0 ? 'sit' : 'sitp');
+  const wp = new THREE.Vector3();
+  let k = 0, start = performance.now(), waiting = false;
   const loop = (now) => {
     if (!preview) return;
     let s = segs[k], t = (now - start) / s.ms;
@@ -142,25 +171,46 @@ export function previewNpc(uid, onEnd) {
       start += s.ms + s.wait; k++;
       // A path of one point is walked once, as in the game (there it stays at the point)
       const once = n.loop === 'once' || (n.mode === 'path' && n.points.length === 1) || (n.mode === 'playback' && !n.recLoop);
-      if (k >= segs.length) { if (once) { stopNpcPreview(); onEnd?.(); return; } k = 0; }
+      if (k >= segs.length) { if (once) { stopNpcPreview(); onEnd?.(); return; } k = n.mode === 'path' && segs.length > 1 ? 1 : 0; }   // (the way from where it stands to the first point is walked once)
       s = segs[k]; t = (now - start) / s.ms;
     }
+    if (!seat) {                                          // on foot: its cycle while it moves, its own animation while it waits at a point
+      if (t >= 1) { if (!waiting) pedMove(node, 'idle'); }   // (once: an animation that plays once is not started again every frame)
+      else if (n.mode === 'playback') { const c = cycleFor(Math.hypot(s.to.x - s.from.x, s.to.y - s.from.y) / (s.ms / 1000), weapon); pedMove(node, c.type, c.rate); }
+      else pedMove(node, type, walkRate);
+      waiting = t >= 1;
+    }
     t = Math.min(1, t);
-    node.position.set(s.from.x + (s.to.x - s.from.x) * t, s.from.y + (s.to.y - s.from.y) * t, s.from.z + (s.to.z - s.from.z) * t);
+    carrier.position.set(s.from.x + (s.to.x - s.from.x) * t, s.from.y + (s.to.y - s.from.y) * t, s.from.z + (s.to.z - s.from.z) * t);
     const dx = s.to.x - s.from.x, dy = s.to.y - s.from.y;
-    if (Math.hypot(dx, dy) > 0.01) node.rotation.z = Math.atan2(dy, dx) - Math.PI / 2;
-    node.updateMatrixWorld(true);
+    if (Math.hypot(dx, dy) > 0.01) carrier.rotation.z = Math.atan2(dy, dx) - Math.PI / 2;
+    carrier.updateMatrixWorld(true);
+    if (seat) {
+      wp.copy(seat).applyMatrix4(veh.matrixWorld);
+      node.position.copy(node.parent ? node.parent.worldToLocal(wp) : wp);
+      node.rotation.z = veh.rotation.z;
+      node.updateMatrixWorld(true);
+    }
     preview.raf = requestAnimationFrame(loop);
   };
-  preview = { uid, node, home, raf: requestAnimationFrame(loop) };
+  preview = { uid, node, home, veh: seat ? veh : null, vehHome, raf: requestAnimationFrame(loop) };
+  // The selection stays, without the manipulator: moving or turning the NPC (or its vehicle) while it walks would be lost
+  app.editor.holdGizmo = true;
+  app.editor.attachGizmo();
   return true;
 }
 export function stopNpcPreview() {
   if (!preview) return;
   cancelAnimationFrame(preview.raf);
-  const { node, home } = preview;
+  const { node, home, veh, vehHome } = preview;
   node.position.set(home.x, home.y, home.z); node.rotation.z = home.rz; node.updateMatrixWorld(true);
+  if (veh) { veh.position.set(vehHome.x, vehHome.y, vehHome.z); veh.rotation.z = vehHome.rz; veh.updateMatrixWorld(true); }
+  pedMove(node, null);
+  const uids = [preview.uid, app.project.find(preview.uid)?.npc?.vehicle?.uid].filter(u => u && app.project.find(u));
   preview = null;
+  app.editor.holdGizmo = false;
+  // Back where the project has them (a change made by a field or a shortcut during the preview counts)
+  app.editor.syncSome(uids);
 }
 export const npcPreviewing = (uid) => preview?.uid === uid;
 
@@ -170,7 +220,7 @@ export function initNpcOverlay() {
   app.vp.scene.add(group);
   app.on('project-change', refreshNpcOverlay);
   app.on('project', () => { stopNpcPreview(); refreshNpcOverlay(); });
-  app.editor.on('selection', refreshNpcOverlay);
+  app.editor.on('selection', () => { if (preview && !app.editor.selection.includes(preview.uid)) stopNpcPreview(); refreshNpcOverlay(); });   // (another item selected, or the NPC deleted)
   refreshNpcOverlay();
   bindPointDrag();
 }

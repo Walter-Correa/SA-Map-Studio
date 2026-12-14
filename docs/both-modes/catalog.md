@@ -93,11 +93,21 @@ which only exists in Multiplayer.
 
 ## Hover preview
 
-Pointing at an item of the Objects list (objects, vehicles, pickups, actors...) or of the Textures list opens a big
-picture beside the left panel; it closes when the mouse leaves, on click and when the list scrolls.
+Pointing at an item of the Objects list (objects, vehicles, pickups, actors, prefabs...) or of the Textures list opens a
+big picture beside the left panel; it closes when the mouse leaves and on click. Scrolling the list with the mouse wheel
+closes it while the list moves; once the list stops for a moment, the item that is now under the mouse shows its own
+picture, without moving the mouse.
 
+In the Objects list the picture is the model itself, with its textures, turning around its vertical axis (one turn in
+about 8 seconds), lit and framed by its size. The saved thumbnail shows while the model loads, and the first view is the
+same as the thumbnail's. Every model turns: a model with effects of particles (an emitter of fire or smoke, a torch, a
+fountain) turns with its effects going on as in the 3D view, and a prefab turns with all its models (objects, vehicles,
+pickups and actors) where they stand in it. The turning picture is drawn by the same graphics context as the 3D view,
+one at a time, and a model loaded only for it leaves memory when the mouse leaves.
+
+**Path:** Left panel > Objects\
 **Modes:** `MP` `SP`\
-**Since:** 3.24.0
+**Since:** 3.24.0 (the turning model since 4.5.0)
 
 **Notes:** the big picture also shows the size of the model (width, height and length), except for effects and markers,
 which have no size of their own.

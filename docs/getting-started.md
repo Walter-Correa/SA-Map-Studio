@@ -8,6 +8,7 @@
 - [First launch](#first-launch)
 - [The GTA folder](#the-gta-folder)
 - [The program folder](#the-program-folder)
+- [Updating an existing folder](#updating-an-existing-folder)
 - [The folders of the custom models](#the-folders-of-the-custom-models)
 - [The project file changed by hand](#the-project-file-changed-by-hand)
 
@@ -25,9 +26,9 @@
 | Disk | About 170 MB free: about 37 MB for `SA Map Studio.exe` + 125 MB for the `sa-map-studio` folder created on the first run (the built-in browser cache grows a little with use). |
 | Screen | At least 1050 x 650. |
 | Game | Original GTA San Andreas for PC (the same version as SA-MP), with `gta_sa.exe`, `data\gta.dat` and `models\gta3.img`. The Definitive Edition is not compatible. The editor only reads the game files. |
-| Singleplayer mods | The Modloader and an ASI loader in the GTA folder. CLEO when the mod uses scripts (vehicles, NPCs, pickups, checkpoints, radar icons, moving objects, gates, or the spawn point, weather and time of the World window), plus the CLEO+ plugin, CLEO+.cleo (or CLEOPlus.cleo) in the cleo folder, next to the other .cleo plugins (or in cleo/cleo_plugins, depending on the CLEO version), when the mod has moving objects, pickups, checkpoints, radar icons or NPCs, so the saved games stay free of the mod. The editor warns when something is missing and links to where to get it (see [What the game needs](singleplayer/modloader-mod.md#what-the-game-needs)). |
+| Singleplayer mods | The Modloader and an ASI loader in the GTA folder. CLEO when the mod uses scripts (vehicles, NPCs, pickups, checkpoints, races, radar icons, moving objects, gates, or the spawn point, weather and time of the World window), plus the CLEO+ plugin, CLEO+.cleo (or CLEOPlus.cleo) in the cleo folder, next to the other .cleo plugins (or in cleo/cleo_plugins, depending on the CLEO version), when the mod has moving objects, pickups, checkpoints, races, radar icons or NPCs, so the saved games stay free of the mod. The editor warns when something is missing and links to where to get it (see [What the game needs](singleplayer/modloader-mod.md#what-the-game-needs)). |
 | Test in game | Multiplayer: an SA-MP client (`samp.exe`) in the GTA folder or installed on the computer; the editor comes with the samp.dll of 0.3.7-R1, R2, R3-1, R4-2, R5 and 0.3.DL-R1 to choose from (see [Client of the test](multiplayer/test-server.md#client-of-the-test)). The open.mp test server is included and uses UDP port 7777 (Windows Firewall may ask for permission). Singleplayer: what the mod needs, in the row above. |
-| Internet | Not required. Only used to download extra animation previews. |
+| Internet | Not required. Used to download extra animation previews, to look for a new version and to download it with **Update now**. |
 
 The program does not need Python, Visual C++ or any other installation: everything is inside the `.exe`.
 
@@ -101,7 +102,7 @@ SA Map Studio\
 └── sa-map-studio\
     ├── projects\              your maps (saved automatically as indented .json files, in multiplayer\ and singleplayer\, each one with
     │                          a folder for its own models) and the catalog of own models (models\)
-    ├── exported\              exported .pwn / .ipl
+    ├── exported\              exported maps (.pwn, .inc, .ipl, .db, .map) and the files of their own models (models\)
     ├── singleplayer\          Singleplayer mods built by the editor
     ├── data\                  settings, prefabs, texture cache, thumbnails and logs
     ├── test-server\           server used by "Test in game"
@@ -109,7 +110,25 @@ SA Map Studio\
 ```
 
 To take the program to another computer, just copy `SA Map Studio.exe` (or the whole folder, to keep projects and
-settings). A newer `.exe` updates an existing folder and keeps the user data.
+settings).
+
+## Updating an existing folder
+
+A newer `.exe` put in the place of the old one (or **Update now** inside the editor) updates the `sa-map-studio` folder on
+the next start, and the result is the folder of a new installation plus everything of the user:
+
+| Folder | What the update does |
+|---|---|
+| `system\` | Replaced whole: files that are not in the new version go away |
+| `test-server\` | Replaced whole too, except for what the user has in it: the recordings (`/gravar`) and other files of `scriptfiles\`, and the models of `models\` |
+| `data\` | Only the files that came in the package are changed (the sounds of the catalog), and the ones the new version does not bring are deleted. The settings, prefabs, thumbnails and logs stay. The editor makes its own texture index again when a version needs it |
+| `projects\`, `exported\`, `singleplayer\` | Never touched. A new example project comes in, and the old one only leaves (to the Recycle Bin) when it was never changed |
+
+- The new files are extracted and checked first, in a separate folder. If something fails, or the computer turns off
+  midway, the next start puts back the version that was there. The folder may be open in File Explorer during the update.
+- The old program (`SA Map Studio.exe.old`), the copies made for the update and a download that was never installed are
+  deleted on the next start. One that is in use at that moment is left for the start after it.
+- An older `.exe` neither opens nor installs in the folder of a newer version.
 
 ## The folders of the custom models
 

@@ -7,6 +7,7 @@
 - [Vehicle colors](#vehicle-colors)
 - [Vehicle protection](#vehicle-protection)
 - [Attached objects](#attached-objects)
+- [Trains](#trains)
 
 ---
 
@@ -91,10 +92,11 @@ their place after a time when destroyed.
 ## Attached objects
 
 Objects attached to a project vehicle are listed in the vehicle's right panel and exported next to the vehicle, up to
-**25** per vehicle.
+**25** per vehicle (**20** in Singleplayer).
 
 **Path:** Select a vehicle > Right panel > Attached Objects\
-**Modes:** `MP`
+**Modes:** `MP` `SP`\
+**Since:** 4.5.0 (in Singleplayer)
 
 | Option | What it does | Default |
 |---|---|---|
@@ -103,5 +105,51 @@ Objects attached to a project vehicle are listed in the vehicle's right panel an
 | Detach from the vehicle | Takes the object off the vehicle | |
 | Attach an existing object | Lists the project objects not attached to this vehicle (and with no object attached to them), to attach one | |
 
-**Export:** `AttachObjectToVehicle` (or `AttachDynamicObjectToVehicle` with the streamer). See
-[Moving and attached objects](moving-objects-and-gates.md#attach).
+**Notes:** deleting the vehicle deletes its attached objects too, in the same undo step; `Ctrl+Z` brings them all back
+(since 4.5.0).
+
+**Export:** `MP` `AttachObjectToVehicle` (or `AttachDynamicObjectToVehicle` with the streamer). `SP` the vehicle's script
+makes the objects on it and makes them again with the vehicle. See [Moving and attached objects](moving-objects-and-gates.md#attach).
+
+## Trains
+
+The trains (537 Freight, 538 Brown Streak and the 449 Tram) sit on the game's rails: while placing or moving one, it
+snaps to the rail (up to 25 m away) and faces along it, the way nearest to the turn it had (turn it 180° to send it the
+other way). The tram only snaps to the San Fierro tram tracks. The carriages the game adds behind the engine are shown
+as see-through previews while the engine is on a rail, and follow it while it is moved.
+
+**Path:** Left panel > Objects > Vehicles\
+**Modes:** `MP` `SP`\
+**Since:** 4.5.0
+
+| Train | Carriages added by the game |
+|---|---|
+| 537 Freight | 3 × 569 Freight Flat |
+| 538 Brown Streak | 3 × 570 Streak Carriage |
+| 449 Tram | None |
+
+The carriages (569, 570 and 590) are not in the catalog and are left out of pasted and imported maps: the game only
+makes them behind their train.
+
+**Keys:** hold **Alt** while placing or moving to leave the rail and place the train freely.
+
+**Where the game puts a train:** the game takes the rail of the rail point nearest to the train (any of the four
+rails, the tram's too) and puts the train on that rail, where it stands if it is less than 3 m from it, or else on
+that point. Then it runs the way the points of that rail are numbered, or the other way.
+
+- `MP` the server cannot choose the rail: the snap puts the train on the rail and at the place the game will take, so
+  next to two rails it only goes on the other one near its points. The SA-MP and open.mp client chooses the way the
+  train runs by its angle alone (over 180: the way the points are numbered), whatever the rail; the export writes the
+  angle that makes it face the way it faces in the editor, plus or minus 360 when needed (for example `450.0` for a
+  train turned to 90°). The same rail and way apply when the train is streamed in for a player, and `SetVehiclePos`
+  only moves it along its own rail.
+- `SP` the train stays on the rail it was placed on: when the game would take another rail, the CLEO script creates
+  it on a point of its own rail and moves it along that rail to its place.
+
+**Export:** `MP` **`AddStaticVehicleEx`** for the engine, the function that creates the train with its carriages
+(`CreateVehicle` does not create trains). `SP` a CLEO script creates the train on its rail, going the way the engine
+faces.
+
+**Notes:** the rails are read from `data/Paths/tracks*.dat` of the game folder; without it, trains are placed like any
+vehicle. A race cannot give a train to its racers.
+

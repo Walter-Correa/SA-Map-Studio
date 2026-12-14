@@ -30,7 +30,7 @@ camera (about 95 m) and the bushes and rocks a little farther (about 120 m).
 **Notes:**
 - It shows the kind and the amount of vegetation of each place, not the exact positions: the game picks those itself
   every time.
-- It is hidden while Show only interiors is on, and costs nothing while it is off.
+- It is drawn only near the camera (so not in the interiors, high above the map), and costs nothing while it is off.
 
 ## Selecting vegetation
 
@@ -50,6 +50,7 @@ selected. A patch is the collision triangle the vegetation grows on, and it is d
 | Remove from the map | Removes the vegetation of the selected patches (**Remove vegetation (N)** with several); `Delete` does the same | |
 | Clear vegetation in area | Removes the vegetation of every patch that touches a circle around the selected item (Radius (m), 1 to 200) | 15 m |
 | Make editable | Turns the bush or rock into an object of the project and removes the vegetation of its patch | |
+| Focus | Takes the camera to the selected patches (`F`) | |
 
 ## Removing vegetation
 

@@ -1,14 +1,26 @@
 // SPDX-License-Identifier: MPL-2.0
-// 3D viewport: renderer, scene, sky, water and editor-style free camera.
+// 3D viewport: renderer, scene, sky and editor-style free camera (the water is in world/water.js).
 import * as THREE from 'three';
 
 THREE.Object3D.DEFAULT_UP.set(0, 0, 1);
 THREE.ColorManagement.enabled = false;
 
-const MOVE_KEYS = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'Space', 'KeyC',
-  'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'ShiftLeft', 'ShiftRight', 'AltLeft']);
-// Shift (faster) and Alt (slower) only change the speed: held alone (Shift + click, Alt + click) they do not move the camera nor hide the pointer
-const SPEED_KEYS = new Set(['ShiftLeft', 'ShiftRight', 'AltLeft']);
+// The camera keys (key codes, the place of the key on the keyboard); the Shortcuts window changes them (ui/keymap.js)
+const CAM_KEYS = {
+  forward: ['KeyW', 'ArrowUp'], back: ['KeyS', 'ArrowDown'], left: ['KeyA', 'ArrowLeft'], right: ['KeyD', 'ArrowRight'],
+  up: ['KeyE', 'Space'], down: ['KeyQ', 'KeyC'], fast: ['ShiftLeft', 'ShiftRight'], slow: ['AltLeft'],
+};
+let MOVE_KEYS, SPEED_KEYS;
+// fast and slow only change the speed: held alone (Shift + click, Alt + click) they do not move the camera nor hide the pointer
+function cameraSets() {
+  SPEED_KEYS = new Set([...CAM_KEYS.fast, ...CAM_KEYS.slow]);
+  MOVE_KEYS = new Set(Object.values(CAM_KEYS).flat());
+}
+cameraSets();
+export function setCameraKeys(map) {
+  for (const k of Object.keys(CAM_KEYS)) if (Array.isArray(map?.[k])) CAM_KEYS[k] = map[k];
+  cameraSets();
+}
 const SKY_TOP = new THREE.Color(0x6f9fd0);
 const SKY_HORIZON = new THREE.Color(0xd8c9a8);
 
@@ -64,7 +76,7 @@ export class FlyCamera {
 
     const kd = (e) => {
       if (!this.enabled || isTyping(e)) return;
-      if (document.querySelector('dialog[open]')) return;
+      if (document.querySelector(MODAL)) return;
       if (e.ctrlKey || e.metaKey) return;
       const k = e.code;
       if (MOVE_KEYS.has(k)) {
@@ -326,18 +338,19 @@ export class FlyCamera {
     }
     if (!this.keys.size) return moved;
     const k = this.keys;
+    const held = (name) => CAM_KEYS[name].some(c => k.has(c));
     let mult = 1;
-    if (k.has('ShiftLeft') || k.has('ShiftRight')) mult = 4;
-    if (k.has('AltLeft')) mult = 0.25;
+    if (held('fast')) mult = 4;
+    if (held('slow')) mult = 0.25;
     const fwd = this.direction();
     const right = new THREE.Vector3(Math.sin(this.yaw), -Math.cos(this.yaw), 0);
     const v = new THREE.Vector3();
-    if (k.has('KeyW') || k.has('ArrowUp')) v.add(fwd);
-    if (k.has('KeyS') || k.has('ArrowDown')) v.sub(fwd);
-    if (k.has('KeyD') || k.has('ArrowRight')) v.add(right);
-    if (k.has('KeyA') || k.has('ArrowLeft')) v.sub(right);
-    if (k.has('KeyE') || k.has('Space')) v.z += 1;
-    if (k.has('KeyQ') || k.has('KeyC')) v.z -= 1;
+    if (held('forward')) v.add(fwd);
+    if (held('back')) v.sub(fwd);
+    if (held('right')) v.add(right);
+    if (held('left')) v.sub(right);
+    if (held('up')) v.z += 1;
+    if (held('down')) v.z -= 1;
     if (v.lengthSq() === 0) return false;
     v.normalize().multiplyScalar(this.speed * mult * dt);
     this.camera.position.add(v);
@@ -350,6 +363,15 @@ export class FlyCamera {
 export function isTyping(e) {
   const t = e.target;
   return t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable);
+}
+
+// A window in front of the map (the Export window beside the map leaves the map free)
+export const MODAL = 'dialog[open]:not(.docked)';
+
+// Is the object drawn: it and every node above it are visible (three.js picks parts of hidden nodes too)
+export function isShown(o) {
+  for (; o; o = o.parent) if (!o.visible) return false;
+  return true;
 }
 
 export class Viewport {
@@ -398,17 +420,18 @@ export class Viewport {
 
       // Dynamic frame rate (FPS) control for smart CPU saving:
       const isHidden = document.hidden;
-      const isModalOpen = Boolean(document.querySelector('dialog.open, dialog[open]'));
+      const isModalOpen = Boolean(document.querySelector(MODAL)) && !this.liveModal?.();   // liveModal: a window shows something moving in the map
       const isCameraActive = this.fly?._movingState || this.fly?.looking || this.fly?.panning || (this.fly?.keys?.size > 0);
       const isInteracting = isCameraActive || this.renderRequested || this.isBusy?.();   // isBusy: an item is being dragged
 
       let targetFps = 60; // Default limit of 60 FPS (fluid and smooth, eliminating the waste of 144Hz/240Hz)
       if (isHidden) {
         targetFps = 2; // Hidden tab or minimized: 2 FPS (almost 0% CPU)
-      } else if (isModalOpen) {
-        targetFps = 5; // Modais abertos (TextDraws, GangZones, etc): 5 FPS
-      } else if (!isInteracting) {
-        targetFps = 30; // Idle (camera not moving): 30 FPS (perfect pickup animation with very low CPU)
+      } else if (isModalOpen || !isInteracting) {
+        // Idle (camera not moving) or a window open over the map: 30 FPS (perfect pickup animation with very low CPU).
+        // A window used to drop it to 5 FPS: as no step of time goes past 0.1 s (dt below), everything moving in the map
+        // (actors, animated objects, particles, a preview) went at half its speed, in jerks, until the window closed
+        targetFps = 30;
       }
 
       const minInterval = 1000 / targetFps;
@@ -459,19 +482,8 @@ export class Viewport {
     this.camera.updateProjectionMatrix();
   }
 
-  setEnvironment(weatherId = 10, hour = 10, minute = 0, isInteriors = false) {
-    if (isInteriors) {
-      this.scene.background = new THREE.Color(0x0a0a0a);
-      this.scene.fog.color.setHex(0x0a0a0a);
-      this.hemiLight.color.setHex(0xffffff);
-      this.hemiLight.groundColor.setHex(0x808080);
-      this.hemiLight.intensity = 2.0;
-      if (this.ambientLight) this.ambientLight.intensity = 1.0;
-      this.sun.intensity = 0.6;
-      this.sun.position.set(0, 0, 100);
-      return;
-    }
-
+  // The interiors of the game (high above the map) are seen with the same sky, weather and hour as the rest of the map
+  setEnvironment(weatherId = 10, hour = 10, minute = 0) {
     this.scene.background = this.skyTexture;
     const time = hour + minute / 60.0;
     const w = Math.max(0, Math.min(45, weatherId | 0));
@@ -663,36 +675,12 @@ export class Viewport {
     return new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
   }
 
-  raycast(ndc, objects, far = Math.max(4000, this.camera.far)) {
+  // The nearest hit that is drawn (a part inside a hidden node does not count) and that accept() takes
+  raycast(ndc, objects, far = Math.max(4000, this.camera.far), accept = null) {
     const rc = new THREE.Raycaster();
     rc.setFromCamera(ndc, this.camera);
     rc.far = far;
     const hits = rc.intersectObjects(objects, true);
-    return hits.find(h => h.object.visible && !h.object.userData.noPick) || null;
+    return hits.find(h => isShown(h.object) && !h.object.userData.noPick && (!accept || accept(h))) || null;
   }
-}
-
-// Water from water.dat (quads and triangles)
-export function buildWater(text) {
-  const pos = [];
-  for (const raw of text.split(/\r?\n/)) {
-    const line = raw.trim();
-    if (!line || /^[a-z]/i.test(line)) continue;
-    const n = line.split(/\s+/).map(Number).filter(v => Number.isFinite(v));
-    if (n.length >= 29) {
-      const v = [0, 1, 2, 3].map(i => [n[i * 7], n[i * 7 + 1], n[i * 7 + 2]]);
-      pos.push(...v[0], ...v[1], ...v[2], ...v[1], ...v[3], ...v[2]);
-    } else if (n.length >= 22) {
-      const v = [0, 1, 2].map(i => [n[i * 7], n[i * 7 + 1], n[i * 7 + 2]]);
-      pos.push(...v[0], ...v[1], ...v[2]);
-    }
-  }
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  const mat = new THREE.MeshBasicMaterial({ color: 0x3f6f86, transparent: true, opacity: 0.72, side: THREE.DoubleSide, depthWrite: false });
-  const mesh = new THREE.Mesh(geo, mat);
-  mesh.name = 'agua';
-  mesh.renderOrder = 2;
-  mesh.userData.noPick = true;
-  return mesh;
 }

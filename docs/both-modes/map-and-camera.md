@@ -2,13 +2,15 @@
 
 [← Documentation Hub](../README.md)
 
-The 3D map of San Andreas, moving around it and what the editor shows. Everything here works the same in Multiplayer and
-Singleplayer.
+The 3D map of San Andreas, moving around it and what the editor shows. Everything here works in Multiplayer and Singleplayer, except the options marked `MP` or `SP`.
 
 - [The map](#the-map)
 - [Free camera](#free-camera)
 - [Area sign](#area-sign)
 - [Go to (teleport)](#go-to-teleport)
+- [Interior buttons](#interior-buttons)
+- [Reference points](#reference-points)
+- [Pick on the map](#pick-on-the-map)
 - [View menu](#view-menu)
 - [Click coordinates](#click-coordinates)
 
@@ -46,9 +48,12 @@ Editor-style free camera.
 
 ## Area sign
 
-The green sign at the top of the map shows the name of the area where the camera is (`Interiors` while
-[Show only interiors](#view-menu) is on) and the camera position.
+The green sign in the bottom left corner of the map shows the region where the camera is (Los Santos, San Fierro, Las Venturas, Red
+County, Flint County, Whetstone, Bone County or Tierra Robada), under it the neighborhood or place (Ganton, Downtown...)
+when its name is not the same as the region's, and the camera position. Above 900 m, where the game keeps its
+interiors, it shows `Interior`.
 
+**Path:** Top menu > View > Show the region sign\
 **Modes:** `MP` `SP`
 
 | Action | What it does |
@@ -56,10 +61,13 @@ The green sign at the top of the map shows the name of the area where the camera
 | Click | Opens [Go to](#go-to-teleport) with the coordinate field ready to type (`Ctrl+G`) |
 | Right click | Copies the camera position (`x, y, z`, 4 decimals) |
 
+**Notes:** the names are the ones the game shows, read from `data\info.zon` and `text\american.gxt` of the GTA folder
+(a translated `american.gxt` gives translated names). Without them, the sign shows only an approximate region.
+
 ## Go to (teleport)
 
-Places and interiors with search, or any coordinate. A typed coordinate is marked on the map by an orange marker for
-15 seconds.
+Places and interiors with search, or any coordinate. A typed coordinate or a point picked on the map is marked on the
+map by an orange marker for 3 seconds.
 
 **Path:** Top menu > Go to\
 **Shortcut:** `Ctrl+G`\
@@ -68,16 +76,108 @@ Places and interiors with search, or any coordinate. A typed coordinate is marke
 
 | Option | What it does | Default |
 |---|---|---|
-| World places | 62 places of the map, in the groups All, Los Santos, San Fierro, Las Venturas and Counties and Countryside | ✓ |
-| Interiors | 129 interiors of the game, in 18 groups (Missions and Specials, Burglary Houses, Houses and Safehouses, Ammu-Nations and more); choosing one also turns on [Show only interiors](#view-menu) | |
+| World places | 62 places of the map, in the groups All, Los Santos, San Fierro, Las Venturas and Counties and Countryside. A click puts the camera above the place, out of the buildings, looking at it | ✓ |
+| Interiors | 129 interiors of the game, in 18 groups (Missions and Specials, Burglary Houses, Houses and Safehouses, Ammu-Nations and more); each one has the [interior buttons](#interior-buttons). A click takes the camera to the point where the game puts the player coming into that interior, looking the way the game turns the player (from the `enex` lines of the game's `.ipl` files; a few places the game has no entrance for, such as the stadiums, keep their own point and look the longest clear way from it) | |
+| Reference points | The [reference points](#reference-points): create, go to and change them | |
 | Search place or interior | Filters the list of the open tab by name, area or group (as the list shows them or in Portuguese) or by interior number | |
 | Teleport to a coordinate | `x, y, z`, `x y z` or a line such as `SetPlayerPos(playerid, x, y, z);`, then `Go` (or `Enter`); without `z` the camera lands on the ground of the point | The last coordinate typed |
+| Pick on the map | Opens the [map of San Andreas](#pick-on-the-map): a click takes the camera to that point | |
 | Stay a little behind, looking at the point | The camera stops 14 m behind the point and 7 m above it, looking at it; off, it stands on the point at eye height | On |
 
 **Notes:**
 - The tab that was open and the last coordinate are remembered.
-- A text that also has the interior, such as `SetPlayerInterior(playerid, 3);`, turns [Show only interiors](#view-menu) on
-  (or off for interior 0).
+- The interiors are always shown, high above the map as in the game, with the same sky, weather and time as the rest of
+  the map. Their structures (walls, floors, rooms: pieces 6 m or larger) appear as far as the
+  [view distance](#view-menu) goes; the furniture inside appears as the camera comes near.
+- The interiors are drawn in the order of the game: the pieces the game draws last (the shadows and stains laid on the
+  floors, glass, beams of light) come after the rest, so no floor shows holes under them. The polished floors of the
+  houses and safehouses, which the game draws see-through over a mirror image of the room, are drawn whole (here the
+  map is under them); glass keeps its transparency. The pieces the game shows only at some hours (the beams of daylight
+  and some shadows, from 6:00 to 21:00) follow the time of the [View menu](#view-menu).
+- The furniture the game itself sets up when the player walks in (the shelves and fridges of the 24/7 stores, the sofas,
+  beds and TVs of the burglary houses) is not placed by the map files (the game picks it from its own list of
+  furniture), so the editor shows those rooms empty.
+- Each interior of the list takes the camera onto its floor, with the interior number the game gives it (the list is
+  checked against the map files of the game).
+- A few interiors of the game are down in the map, in or under a building outside (the Abandoned AC Tower, the Atrium,
+  the bank of Palomino Creek...). There only their own room counts as the interior: a new entrance made just outside of
+  them gets its outside marker, as anywhere else on the map.
+
+### Interior buttons
+
+Each interior of the list has two buttons on its right.
+
+**Path:** Top menu > Go to > Interiors\
+**Modes:** `MP` `SP`\
+**Since:** 4.5.0
+
+| Option | What it does | Default |
+|---|---|---|
+| Create an entrance to this interior | Creates a door whose inside marker is that interior (on the game's own exit marker there, where its yellow marker is, with the angle the game makes the player face coming in and its interior number; an interior without an exit marker in the game uses the point where the player appears) and whose outside marker is where the camera is looking, then opens [Entrances and exits](entrances.md) to adjust it. When the camera is inside an interior, the outside side is left to be set (**Use the camera** or **Click on the map** in the window) and the new inside marker is selected on the map with the gizmo and the bar of a new door | |
+| Copy teleport code | `MP` Copies the Pawn that takes a player there: `SetPlayerInterior`, `SetPlayerVirtualWorld`, `SetPlayerPos` and `SetPlayerFacingAngle` | |
+
+### Reference points
+
+Named points of the editor, each with its color. They serve as destination to go to, as turning point and as target to
+align to.
+
+**Path:** Top menu > Go to > Reference points\
+**Modes:** `MP` `SP`\
+**Since:** 4.5.0
+
+| Option | What it does | Default |
+|---|---|---|
+| Type the coordinate | The name, `X`, `Y` and `Z` of the point, then Create the point; a pasted line such as `SetPlayerPos(playerid, x, y, z);` fills the three fields | |
+| Click in the 3D world | The point goes where the next click on the 3D map lands (`Esc` gives up) | |
+| Pick on the map | Opens the [map of San Andreas](#pick-on-the-map): the point goes where the click lands, on the ground | |
+| Point color | The color of the pin and of its tag. The swatch opens the color picker, and the pin and the tag on the 3D map take each color while it is chosen, with the menu still open; **OK** (or a click outside the picker) keeps it, as one step of the undo, and **Cancel** or `Esc` give back the color it had | |
+| Name or Go to the point | Takes the camera to the point | |
+| Move up / Move down | The two small arrows at the start of the row change the place of the point in the list; dragging the row to another place does the same | |
+| Rename | The name becomes a field in the row: `Enter` (or a click outside) keeps it, `Esc` gives up | |
+| Move | Puts the point in another place, in the same three ways | |
+| Hide on the map / Show on the map | Hides the pin from the 3D map and from the map of Go to; the point still serves as turning point and as target | Shown |
+| Delete | Deletes the point, with a confirmation | |
+
+| Where | What it does |
+|---|---|
+| Map | A pin with the name, the region and the neighborhood (`Los Santos - Downtown`), in the world and in the interiors, near or far; a click on the pin or on its tag goes to the point; dragging the pin or the tag moves the point over the map (`Esc` puts it back, `Ctrl+Z` undoes the move); the eye button of the tag hides the point (it shows again with **Show on the map** in the list), and the trash button below it deletes the point, with a confirmation |
+| Go to > Pick on the map | A pin in the color of each point; the one under the mouse grows and shows its name, and a click goes to the point |
+| Top menu > Axis > Reference points | The point becomes the turning point of the selection |
+| Right panel > Align and distribute > Align | The point is the target of the alignment |
+
+**Notes:**
+- The points are kept in the editor settings, not in the project: the same points show in every project, in Multiplayer
+  and in Singleplayer, and never go to the export.
+- The list shows the region and the neighborhood of each point, like the [area sign](#area-sign).
+- `P` never lands on a reference point: it is only picked in the Axis menu.
+- Every change to the points (create, rename, move, color, hide, order, delete) is undone and redone with `Ctrl+Z` and
+  `Ctrl+Y`, like the changes of the project.
+
+## Pick on the map
+
+A top view of San Andreas over the editor: a click on any point takes the camera there. The picture is the radar of the
+game, made from `models\gta3.img` of the GTA folder of the user and kept in the `data` folder (see
+[The program folder](../getting-started.md#the-program-folder)).
+
+**Path:** Top menu > Go to > Pick on the map\
+**Modes:** `MP` `SP`\
+**Since:** 4.5.0
+
+| Option | What it does |
+|---|---|
+| Click | Takes the camera to the point: the `x` and `y` of the click, landing on the ground of the point like a coordinate without `z` in [Go to](#go-to-teleport) (on the sea and the lakes, on the water instead of its floor) |
+| Click on a pin | Takes the camera to that [reference point](#reference-points) (the pin under the mouse grows and shows its name) |
+| Mouse wheel, Zoom in and Zoom out | Zoom the map (the wheel toward the mouse pointer) |
+| Drag | Moves the map (any mouse button) |
+| Fit | Shows the whole map |
+| Center on the camera | Brings the camera to the middle of the map |
+| `Esc` (or the X) | Closes the map and opens Go to again |
+
+**Notes:**
+- The orange arrow is the camera and the way it looks; the coordinates under the mouse pointer show at the bottom.
+- Stay a little behind, looking at the point of [Go to](#go-to-teleport) also applies to the click.
+- The map covers -3000 to 3000 on both axes. Without the radar of the game (a `gta3.img` without it) the window shows a
+  grid of 500 m with the coordinates instead, and a click still works.
 
 ## View menu
 
@@ -88,24 +188,29 @@ What the editor shows and how the camera moves. The choices are remembered.
 
 | Option | What it does | Default |
 |---|---|---|
-| View distance | How far the map is drawn (150 to 2500 m); it sets how far the LODs reach | 500 m |
+| View distance | How far the map is drawn (150 to 2500 m); it sets how far the LODs and the structures of the interiors of the game reach | 500 m |
 | Camera speed | Speed of the free camera (2 to 300) | 25 |
 | Weather (0 to 45) | Weather shown in the editor | 10 |
-| Time (HH:MM) | Time of day shown in the editor (also the time of the lights of the models) | 10:00 |
+| Time (HH:MM) | Time of day shown in the editor (also the time of the lights of the models, and of the models of the game that are only there at some hours, such as the lit windows of the night and the beams of daylight of the interiors) | 10:00 |
 | Show LOD in the distance | Draws the LOD models far away | On |
-| Show water | Draws the water | On |
-| Show ground vegetation | `SP` Draws the grass, bushes and rocks the game places on the ground (see [Ground vegetation](../singleplayer/ground-vegetation.md)) | Off |
-| Show only interiors | Hides the outside world | Off |
+| Show water | Draws the water of the sea, the rivers and the lakes as the game does: its water texture in two layers, almost opaque, with the color the game gives it at the weather and the time of this menu (dark green by day, almost black at night); the sea goes on beyond the edges of the map up to the horizon. The water of an interior (the pool of Madd Dogg's mansion) appears, like the structures of the interiors, only within the view distance. Checkpoints, race checkpoints and the 3D texts of `MP` are drawn over the water, as in the game. The water is a surface for the [items](editing.md#items-on-the-water); off, what is placed goes to its floor | On |
+| Show the motion of the water | Near the camera the waves rise and fall (higher on the open sea and in windy weather, as in the game) and the texture of the water sways in a small circle (wider in windy weather); off, the water stays still | On |
+| Show ground vegetation | `SP` Draws the grass, bushes and rocks the game places on the ground (see [Ground vegetation](../singleplayer/ground-vegetation.md)) | On |
+| Show the region sign | The green [area sign](#area-sign) in the bottom left corner of the map | On |
 | Show selection box | A box around the selection | Off |
 | Move the gizmo toward the camera | The gizmo slides over the object toward the camera and gets smaller as the camera comes near | On |
 | Show a crosshair in the middle of the screen | A discreet crosshair showing where the camera looks | Off |
 | Mark the clicked point | A red circle marks the point of the world that was clicked | On |
 | Show the names of the particles | The name of each particle emitter under its box | On |
 | Show the animations of the objects | Windmills, turning signs, waterfalls, blinking lights and the rest the game animates | On |
+| Show the animation of Actors and NPCs | Actors and NPCs move as in the game: they breathe while standing, play their animation and walk in the preview of a NPC; off, each one stands still in its pose (see [Actors that move as in the game](actors.md#actors-that-move-as-in-the-game)) | On |
 | Show the links of the attached objects | With the item selected and the camera near, a line joins an attached object to the vehicle or object it is fixed to | On |
+| Show streaming density | `MP` Colored squares over the map: how many objects a player has nearby in each place, against the limit (see [Streaming density](map-diagnosis.md#streaming-density)) | Off |
 | When removing an object, remove its LOD too | Removes the LOD together with a map building | On |
+| Show the performance counter | In the bottom right corner of the map: how many frames per second the 3D map draws and how many objects of the game are loaded around the camera (each number tells what it is under the mouse) | On |
 | Collapse side menus when moving the camera | The side menus collapse while the camera moves and come back when it stops | Off |
-| Arrange the top bar | Shows, hides and reorders the tools of the top bar (see [Interface](interface.md#top-bar)) | |
+| Top bar | The design of the top bar: **Two rows** or **Categories** (see [Interface](interface.md#top-bar)) | Two rows |
+| Arrange the top bar | Only in two rows: the order of the buttons and which ones show (see [Interface](interface.md#arrange-the-top-bar)) | |
 
 **Notes:** the animations, particles and lights are described in
 [Interface](interface.md#objects-that-move-as-in-the-game).

@@ -24,6 +24,8 @@ data/
 projects/
 exported/
 test-server/
+# Street nodes of the open.mp NPCs: the game's own data/Paths/NODES*.DAT, copied from the user's GTA folder by the test
+omp-server-source/scriptfiles/NPCs/
 
 # Test folder (keeps the testing/ folder, ignores temporary scripts)
 testing/*

@@ -3,8 +3,17 @@
 // loads models on demand (closest first) and toggles LOD <-> detailed.
 import * as THREE from 'three';
 import { iplQuaternion } from './models.js';
+import { modelSizes } from './modelSizes.js';
 
 const CELL = 200;
+// An instance of an interior of the game (13 is not an interior: the game uses it for pieces of the open world)
+const isInteriorInst = (inst) => inst.interior > 0 && inst.interior !== 13;
+// A model of the game with hours (tobj section of the IDE: the beams of daylight and the shadows of the interiors, the lit windows
+// of the night...) is only there from the hour it comes on to the hour it goes off, as in the game
+const inHours = (def, hour) => {
+  if (def.type !== 'tobj' || !(def.timeOn >= 0) || !(def.timeOff >= 0)) return true;
+  return def.timeOn > def.timeOff ? hour >= def.timeOn || hour < def.timeOff : hour >= def.timeOn && hour < def.timeOff;
+};
 const MAX_ADD_PER_PASS = 60;   // objects created in a single update (the rest comes in the next frames)
 
 export class WorldStreamer {
@@ -24,7 +33,8 @@ export class WorldStreamer {
     this._m = new THREE.Matrix4();
     this._sphere = new THREE.Sphere();
     this.hidden = new Set();    // hidden instances (the project's RemoveBuilding)
-    this.settings = { drawScale: 1.0, maxDistance: 500, showLod: true, interiors: false, enabled: true };
+    this.hour = 10;             // the hour of the map (setHour)
+    this.settings = { drawScale: 1.0, maxDistance: 500, showLod: true, enabled: true };
     this.lastPos = new THREE.Vector3(1e9, 0, 0);
     this.dirty = true;
     this.stats = { shown: 0, pending: 0 };
@@ -35,24 +45,39 @@ export class WorldStreamer {
       if (!c) this.grid.set(k, (c = []));
       c.push(inst);
     }
+    // The pieces of the interiors 6 m or more in size (walls, floors, the rooms) follow the view distance; the furniture inside keeps its
+    // own short distance (the interiors are crowded: all of them far away halved the frame rate). The sizes come from the collisions,
+    // read a moment after the map opens.
+    setTimeout(() => modelSizes(gamedata).then(sizes => {
+      for (const inst of gamedata.instances) {
+        const s = isInteriorInst(inst) && !inst.isLod && sizes.get(inst.id);
+        if (s && Math.max(s[0], s[1], s[2]) >= 6) inst.interiorFar = true;
+      }
+      this.dirty = true;
+    }).catch(() => {}), 3000);
   }
 
   key(x, y) { return Math.floor(x / CELL) + ',' + Math.floor(y / CELL); }
 
   setHidden(set) { this.hidden = set; this.dirty = true; }
   invalidate() { this.dirty = true; }
+  // hour: the hour of the map (Vision menu), whole hours as the clock of the game
+  setHour(hour) {
+    hour = Math.floor(hour) || 0;
+    if (hour !== this.hour) { this.hour = hour; this.dirty = true; }
+  }
 
   instanceVisibleByFilter(inst) {
-    if (this.hidden.has(inst.index)) return false;
-    // 0 = open world; 13 = appears anywhere
-    const isInt = inst.interior !== 0 && inst.interior !== 13;
-    return this.settings.interiors ? isInt : !isInt;
+    // the open world and the interiors are always shown together (the interiors are high above the map)
+    return !this.hidden.has(inst.index) && inHours(inst.def, this.hour);
   }
 
   drawDistance(inst) {
     const d = inst.def.drawDist * this.settings.drawScale;
     // The view distance sets how far the LODs reach; detailed models load the way they always did (own distance, capped by it)
     if (inst.isLod) return Math.max(d, this.settings.maxDistance);
+    // The structures of the interiors of the game have no LOD: they appear as far as the view distance goes (their own distance is short)
+    if (inst.interiorFar) return this.settings.maxDistance;
     return Math.min(d, this.settings.maxDistance);
   }
 

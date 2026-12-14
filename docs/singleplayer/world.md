@@ -29,22 +29,24 @@ It needs CLEO in the game (see [Scripts](modloader-mod.md#scripts)).
 ## Spawn point
 
 The spawn point is an item like the others (select, move, turn, undo, delete): the player starts there, also when a
-new game ends its intro, and after every death or arrest. It is shown on the map as a green ring with the word SPAWN and an
-arrow for the way the player faces (0° = north).
+new game ends its intro, and after every death or arrest. It is shown on the map as a green ring with an X at its center, the word SPAWN and
+a flat arrow on the ground, joined to the ring, for the way the player faces (0° = north). Focusing it (`F`, or a double click) takes the camera to its front, the
+side its arrow points to. The ring is where the player's feet are: moved with the gizmo to within 0.3 m of a surface (up or
+down), it sticks to it, like a weak magnet; moved further, it goes free.
 
 **Path:** Top menu > World > Create the spawn point\
 **Path:** Select the spawn point > Right panel\
 **Modes:** `SP`\
-**Since:** 4.0.0; 4.1.28 (also after the intro of a new game)
+**Since:** 4.0.0; 4.1.28 (also after the intro of a new game); 4.5.0 (made in front of the camera, on the ground)
 
 In the **World** window:
 
 | Option | What it does | Default |
 |---|---|---|
-| Create the spawn point | Creates it where the camera is, facing where the camera looks. A project has one spawn point at most | |
-| X / Y / Z / Direction (°) | The place and the way the player faces | Where the camera was |
-| Adjust on the map | Closes the window, takes the camera behind the spawn point and selects it, with the gizmo | |
-| Use the camera | Puts it where the camera is, facing where the camera looks | |
+| Create the spawn point | Creates it in front of the camera, on the ground where the camera looks (the middle of the screen; 8 m ahead when there is nothing there), facing where the camera looks, as a new entrance. On a wall it goes a step back, on the ground below. A project has one spawn point at most | |
+| X / Y / Z / Direction (°) | The place and the way the player faces | On the ground where the camera looked |
+| Adjust on the map | Closes the window, takes the camera to the front of the spawn point (the side its arrow points to) and selects it, with the gizmo | |
+| Use the camera | Puts it on the ground where the camera looks, as Create the spawn point, facing where the camera looks | |
 | Remove | Removes the spawn point | |
 
 In the **right panel**, when it is selected:
@@ -59,8 +61,10 @@ The panel also has the common Move or rotate several items and Speed sections of
 [Move and rotate (gizmo)](../both-modes/editing.md#move-and-rotate-gizmo)).
 
 **Export:** the same `world` script of the mod: any saved game that is loaded starts there, a new game takes the player
-there the first time he gets the control after the intro, and the game's restart after a death or an arrest (hospital or
-police) is the spawn point. The player is always put in the main world (interior 0) there.
+there when the intro is over, watched whole or skipped (once he has had the control, on foot and outside a cutscene, for 3
+seconds), and the game's restart after a death or an arrest (hospital or
+police) is the spawn point. The player is always put in the main world (interior 0) there. Each time, the camera is put right behind him, looking where
+he looks.
 
 **Notes:** the radar icons of the mod are the [MapIcons](../both-modes/map-icons.md). Remove the spawn point to have the
 player start again where the saved game was.

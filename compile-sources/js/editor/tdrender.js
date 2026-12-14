@@ -146,7 +146,10 @@ export function layoutTextDraw(td) {
   const lines = [];
   let cur = { glyphs: [], width: 0 };
   let word = [], wordW = 0, pendingSpace = 0;
-  const maxW = align === 2 ? p.sizeY : (align === 3 ? p.x - p.sizeX : p.sizeX - p.x);
+  // Where CFont breaks a line, with or without a box: TextSize X is the absolute end of the line on the left (CFont wrap x)
+  // and TextSize Y the width of the line in the centre (CFont centre size). SA-MP sets no right wrap, so a right-aligned
+  // line may go back to the left edge of the screen (the same edge its box starts from, measured in game).
+  const maxW = align === 2 ? p.sizeY : (align === 3 ? p.x : p.sizeX - p.x);
 
   const flushWord = () => {
     if (!word.length) return;

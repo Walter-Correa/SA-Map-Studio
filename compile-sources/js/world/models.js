@@ -10,6 +10,23 @@ import { ObjectClip, parseIfp, slidingTexture } from './objectAnim.js';
 import { normalizeMaterial, isText, keepsTexture, isNoneTexture, parseColor, argbParts, SIZE_PIXELS, colorSegments, cssColor } from '../editor/materials.js';
 
 const FLAG_ALPHA1 = 4, FLAG_ALPHA2 = 8, FLAG_NO_ZWRITE = 64, FLAG_NO_CULL = 2097152;
+const DRAW_LAST = 2.5;      // render order of the models drawn last (after the water and the grass, at 2)
+
+// The share of the area of a part of a model (a group of its triangles) that faces up, in the model's own coordinates
+function upShare(g, gr) {
+  const p = g.positions, ix = g.index;
+  let up = 0, all = 0;
+  for (let k = gr.start; k + 2 < gr.start + gr.count; k += 3) {
+    const a = ix[k] * 3, b = ix[k + 1] * 3, c = ix[k + 2] * 3;
+    const ux = p[b] - p[a], uy = p[b + 1] - p[a + 1], uz = p[b + 2] - p[a + 2];
+    const vx = p[c] - p[a], vy = p[c + 1] - p[a + 1], vz = p[c + 2] - p[a + 2];
+    const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+    const len = Math.hypot(nx, ny, nz);
+    all += len;
+    if (nz > 0.9 * len) up += len;
+  }
+  return all ? up / all : 0;
+}
 const GENERIC_TXD = { img: 'models/generic/vehicle.txd', offset: 0, size: 0 };
 
 // Special vehicle paint colors -> neutral display colors
@@ -50,7 +67,7 @@ class LoaderPool {
     if (!this.workers.length) {
       // No worker (Node tests): same work, on the main thread
       const buf = await this.gd.fs.read(entry.img, entry.size ? entry.offset : undefined, entry.size || undefined);
-      return type === 'dff' ? prepDff(buf, extra.ambient ?? 56).data : prepTxd(buf, this.s3tc).data;
+      return type === 'dff' ? prepDff(buf, extra.ambient ?? 56, extra.body).data : prepTxd(buf, this.s3tc).data;
     }
     let w = this.workers[0];
     for (const x of this.workers) if (x.busy < w.busy) w = x;
@@ -75,6 +92,7 @@ export class ModelCache {
     this.sizes = new Map();     // id -> [x, y, z] in meters or null, kept after the model leaves memory (see sizeOf)
     this.materials = new Map();
     this.overrides = new Map();
+    this.textKeys = [];        // the keys of the texts among them, the oldest first
     this.sliding = new Map();   // key of a material whose picture slides -> { texture, anim } (see objectAnim.js)
     this.clips = new Map();     // id -> ObjectClip of the models with parts that move
     this.lights = new Map();    // id -> lights of the model, in its own coordinates (see objectLights.js)
@@ -173,9 +191,9 @@ export class ModelCache {
   }
 
   // ---------- Materiais ----------
-  // anim, animKey: how its picture slides, when it does
-  material(texInfo, color, flags, prelit, isVehicle, flat, anim = null, animKey = '') {
-    let c = color;
+  // anim, animKey: how its picture slides, when it does. solid: a see-through floor of an interior drawn whole (see buildMesh)
+  material(texInfo, color, flags, prelit, isVehicle, flat, anim = null, animKey = '', solid = false) {
+    let c = solid ? [color[0], color[1], color[2], 255] : color;
     let carColor = 0;
     if (isVehicle) {
       if (c[0] === 60 && c[1] === 255 && c[2] === 0) carColor = 1;
@@ -183,7 +201,7 @@ export class ModelCache {
       const pc = PAINT_COLORS[c[0] + ',' + c[1] + ',' + c[2]];
       if (pc) c = [...pc, c[3]];
     }
-    const key = (texInfo ? texInfo.texture.uuid : '-') + '|' + c.join(',') + '|' + flags + '|' + (prelit ? 1 : 0) + '|' + (flat ? 1 : 0) + '|' + carColor + (anim ? '|' + animKey : '');
+    const key = (texInfo ? texInfo.texture.uuid : '-') + '|' + c.join(',') + '|' + flags + '|' + (prelit ? 1 : 0) + '|' + (flat ? 1 : 0) + '|' + carColor + (anim ? '|' + animKey : '') + (solid ? '|s' : '');
     let m = this.materials.get(key);
     if (m) return m;
     const params = {
@@ -191,9 +209,11 @@ export class ModelCache {
       map: !texInfo ? null : anim ? this.slidingOf(texInfo, anim, animKey) : texInfo.texture,
       side: (flags & FLAG_NO_CULL) ? THREE.DoubleSide : THREE.FrontSide,
     };
-    const transparentMat = c[3] < 255 || (flags & (FLAG_ALPHA1 | FLAG_ALPHA2));
-    if (texInfo?.alpha || transparentMat) {
-      params.alphaTest = (flags & (FLAG_ALPHA1 | FLAG_ALPHA2)) ? 0.02 : 0.5;
+    const transparentMat = !solid && (c[3] < 255 || (flags & (FLAG_ALPHA1 | FLAG_ALPHA2)));
+    if ((texInfo?.alpha && !solid) || transparentMat) {
+      // (the test is made on the alpha already multiplied by the opacity: a fixed 0.5 threw away every point of a glass at 40%)
+      // (a surface with no alpha at all still draws nothing, not even its depth)
+      params.alphaTest = Math.max(0.004, ((flags & (FLAG_ALPHA1 | FLAG_ALPHA2)) ? 0.02 : 0.5) * (transparentMat ? c[3] / 255 : 1));
       if (transparentMat) { params.transparent = true; params.opacity = c[3] / 255; params.depthWrite = !(flags & FLAG_NO_ZWRITE); }
       if (flags & FLAG_ALPHA2) params.blending = THREE.AdditiveBlending;
     }
@@ -222,15 +242,44 @@ export class ModelCache {
     return p;
   }
 
-  // Carl Johnson, built from the game's own clothes (player.img): [dff, txd, texture of each material]
+  // Carl Johnson as SA-MP shows him (the basic clothes: white vest, jeans and sneakers), built as the game builds the player from
+  // models/player.img: one model per part of the body, the "normal" body of each one (fat and muscle at zero) and, on the torso, the
+  // clothes painted over the skin in one texture (where the vest is clear the skin shows). [dff, txd, texture of each material, skin under it]
   static CJ_LOOK = [
     ['head', 'player_face', ['face', 'face']],
-    ['vest', 'vest', ['vest']],
-    ['torso', 'hands', ['torso8bit']],
+    ['vest', 'vest', ['vest'], ['hands', 'torso8bit']],
     ['hands', 'hands', ['torso8bit']],
     ['jeans', 'jeansdenim', ['legs']],
     ['sneaker', 'sneakerbincblk', ['sneakerbincblk']],
   ];
+
+  // A texture of the clothes over the skin (the clear parts of the clothes show the skin), as the game paints the torso of the player
+  cjOverSkin(txdName, texName, [skinTxd, skinTex]) {
+    const key = 'cj:' + txdName + '+' + skinTxd;
+    if (!this.txds.has(key)) {
+      const parts = this.gd.cjParts;
+      const read = (n) => { const e = parts.get(n + '.txd'); return e ? this.gd.fs.read(e.img, e.offset, e.size).then(b => prepTxd(b, false).data) : Promise.resolve([]); };
+      this.txds.set(key, Promise.all([read(txdName), read(skinTxd)]).then(([top, under]) => {
+        const a = top.find(t => t.name.toLowerCase() === texName), b = under.find(t => t.name.toLowerCase() === skinTex);
+        const map = new Map();
+        if (!a?.rgba) return map;
+        const out = new Uint8Array(a.rgba.length);
+        for (let y = 0; y < a.height; y++) {
+          for (let x = 0; x < a.width; x++) {
+            const i = (y * a.width + x) * 4, al = a.rgba[i + 3] / 255;
+            const j = b?.rgba ? ((Math.floor(y * b.height / a.height) * b.width) + Math.floor(x * b.width / a.width)) * 4 : -1;
+            for (let k = 0; k < 3; k++) out[i + k] = Math.round(a.rgba[i + k] * al + (j >= 0 ? b.rgba[j + k] : a.rgba[i + k]) * (1 - al));
+            out[i + 3] = 255;
+          }
+        }
+        const info = this.makeTexture({ rgba: out, width: a.width, height: a.height, alpha: false });
+        info.txd = key; info.name = texName;
+        map.set(texName, info);
+        return map;
+      }).catch(() => new Map()));
+    }
+    return this.txds.get(key);
+  }
 
   skinInPlace(mesh, skin, frames, root, frameMatrix) {
     // The geometry as it is in the file stays for the preview that poses the skeleton (it skins from the original vertices)
@@ -270,27 +319,91 @@ export class ModelCache {
     geo.computeBoundingBox();
   }
 
+  // The skeleton the game dresses CJ on: models/gta3.img player.dff (only bones, its mesh is a stub). Each piece of clothing carries a skeleton
+  // of its own where the breasts hang from the upper arms at the shoulder; the animations of ped.ifp turn the breasts as on the other peds
+  // (hanging from the chest), so on that skeleton the shoulder and the arm of the vest twisted backwards. On this one they hang from the chest
+  // (the rest pose and the skin of every bone are the same in both); the animations leave them still, on the arms (cjRigFrames).
+  cjSkeleton() {
+    if (this.cjBones === undefined) {
+      const entry = this.gd.entry('player.dff');
+      this.cjBones = !entry ? Promise.resolve(null) : this.pool.run('dff', entry, { ambient: this.ambient }).then(dff => {
+        const root = dff.frames.find(f => f.hanim), skin = dff.geometries.find(g => g.skin)?.skin;
+        if (!root || !skin || skin.numBones !== root.hanim.length) return null;
+        return { frames: dff.frames, rig: ModelCache.cjRigFrames(dff.frames), hanim: root.hanim, inverse: skin.inverse,
+          index: new Map(root.hanim.map((b, i) => [b, i])) };
+      }).catch(() => null);
+    }
+    return this.cjBones;
+  }
+
+  // The frames of the player as the animations move them. The bones 301 and 302 (the game names them breasts, but on CJ they sit on the
+  // shoulders) hang from the upper arms, as in the pieces of clothing, whose skin was weighted for that: hanging from the chest, as in
+  // player.dff, they stayed put while the arm went down and the shoulder bent in. The rest pose is the same, only the parent changes.
+  static cjRigFrames(frames) {
+    const local = (f) => new THREE.Matrix4().set(
+      f.rot[0], f.rot[3], f.rot[6], f.pos[0],
+      f.rot[1], f.rot[4], f.rot[7], f.pos[1],
+      f.rot[2], f.rot[5], f.rot[8], f.pos[2],
+      0, 0, 0, 1);
+    const world = [];
+    const at = (i) => world[i] || (world[i] = (frames[i].parent >= 0 && frames[i].parent !== i) ? at(frames[i].parent).clone().multiply(local(frames[i])) : local(frames[i]));
+    const byBone = new Map();
+    frames.forEach((f, i) => { if (f.boneId !== undefined && !byBone.has(f.boneId)) byBone.set(f.boneId, i); });
+    const out = frames.slice();
+    for (const [bone, arm] of [[301, 22], [302, 32]]) {
+      const i = byBone.get(bone), a = byBone.get(arm);
+      if (i === undefined || a === undefined) continue;
+      const e = at(a).clone().invert().multiply(at(i)).elements;
+      out[i] = { ...frames[i], parent: a, rot: [e[0], e[1], e[2], e[4], e[5], e[6], e[8], e[9], e[10]], pos: [e[12], e[13], e[14]] };
+    }
+    return out;
+  }
+
+  // The skin of a piece of clothing over the skeleton of the player: each vertex keeps its bones (found by their id) and weights, and takes the pose
+  // of each bone from player.dff (the bones of the piece that the player has not, the tips of the fingers, toes and head, weigh nothing in them)
+  static cjSkin(skin, own, bones) {
+    const at = own.map(b => bones.index.get(b) ?? -1);
+    const n = skin.indices.length, indices = new Uint8Array(n), weights = new Float32Array(n);
+    for (let v = 0; v < n; v += 4) {
+      let sum = 0;
+      for (let k = v; k < v + 4; k++) {
+        const b = at[skin.indices[k]] ?? -1;
+        if (b >= 0 && skin.weights[k] > 0) { indices[k] = b; weights[k] = skin.weights[k]; sum += weights[k]; }
+      }
+      if (sum > 0 && Math.abs(sum - 1) > 1e-4) for (let k = v; k < v + 4; k++) weights[k] /= sum;
+    }
+    return { numBones: bones.hanim.length, indices, weights, inverse: bones.inverse };
+  }
+
   async buildCj(id, def) {
     const parts = this.gd.cjParts;
     const group = new THREE.Group();
     group.name = def.model;
-    for (const [dffName, txdName, texNames] of ModelCache.CJ_LOOK) {
-      const [dff, texMap] = await Promise.all([
-        this.pool.run('dff', parts.get(dffName + '.dff'), { ambient: this.ambient }),
-        this.loadTxdEntry('cj:' + txdName, parts.get(txdName + '.txd')),
-      ]);
-      const world = dff.frames.map(() => null);
-      const frameMatrix = (i) => {
+    const bones = await this.cjSkeleton();
+    // the animations of ped.ifp leave the breasts of CJ still on his arms (they are turned for the skeleton of the other peds: world/pedAnim.js)
+    if (bones) group.userData.stillBones = [301, 302];
+    const matrixOf = (frames) => {
+      const world = frames.map(() => null);
+      const get = (i) => {
         if (world[i]) return world[i];
-        const f = dff.frames[i];
+        const f = frames[i];
         const m = new THREE.Matrix4().set(
           f.rot[0], f.rot[3], f.rot[6], f.pos[0],
           f.rot[1], f.rot[4], f.rot[7], f.pos[1],
           f.rot[2], f.rot[5], f.rot[8], f.pos[2],
           0, 0, 0, 1);
-        world[i] = (f.parent >= 0 && f.parent !== i && f.parent < dff.frames.length) ? frameMatrix(f.parent).clone().multiply(m) : m;
+        world[i] = (f.parent >= 0 && f.parent !== i && f.parent < frames.length) ? get(f.parent).clone().multiply(m) : m;
         return world[i];
       };
+      return get;
+    };
+    const boneMatrix = bones && matrixOf(bones.frames);
+    for (const [dffName, txdName, texNames, skin] of ModelCache.CJ_LOOK) {
+      const [dff, texMap] = await Promise.all([
+        this.pool.run('dff', parts.get(dffName + '.dff'), { ambient: this.ambient, body: 'normal' }),
+        skin ? this.cjOverSkin(txdName, texNames[0], skin) : this.loadTxdEntry('cj:' + txdName, parts.get(txdName + '.txd')),
+      ]);
+      const frameMatrix = matrixOf(dff.frames);
       for (const a of dff.atomics) {
         const g = dff.geometries[a.geometry];
         if (!g || !g.positions) continue;
@@ -298,16 +411,21 @@ export class ModelCache {
         const mesh = this.buildMesh(g, def, (n) => texMap.get(n) || null, false);
         if (!mesh) continue;
         mesh.name = (dff.frames[a.frame]?.name || '').toLowerCase();
-        if (g.skin) { mesh.userData.skin = g.skin; group.userData.frames = dff.frames; }
         mesh.userData.frameName = mesh.name;
         const fm = frameMatrix(a.frame);
         mesh.userData.frameMatrix = fm.clone();
-        // The clothes are skinned: each vertex goes through the bones of the skeleton in the file (its own rest pose)
+        // The clothes are skinned: each vertex goes through the bones of the player (or, without player.dff, of the skeleton in the piece)
         const root = dff.frames.find(f => f.hanim);
-        if (g.skin && root) this.skinInPlace(mesh, g.skin, dff.frames, root, frameMatrix);
-        else mesh.applyMatrix4(fm);
-        // The clothes sit over the skin of the same body part: they win the depth test where both are at the same place
-        if (dffName === 'vest' || dffName === 'sneaker') {
+        if (g.skin && root) {
+          const sk = bones ? ModelCache.cjSkin(g.skin, root.hanim, bones) : g.skin;
+          const frames = bones ? bones.rig : dff.frames, hanim = bones ? bones.hanim : root.hanim;
+          mesh.userData.skin = sk;
+          mesh.userData.hanim = hanim;                                // (each piece of clothing lists the bones in its own order: world/pedAnim.js)
+          group.userData.frames = frames;
+          this.skinInPlace(mesh, sk, frames, { hanim }, boneMatrix || frameMatrix);
+        } else mesh.applyMatrix4(fm);
+        // The sneakers sit over the end of the jeans: they win the depth test where both are at the same place
+        if (dffName === 'sneaker') {
           mesh.material = (Array.isArray(mesh.material) ? mesh.material : [mesh.material]).map(m => Object.assign(m.clone(), { polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 }));
         }
         group.add(mesh);
@@ -375,6 +493,8 @@ export class ModelCache {
       const fName = (dff.frames[a.frame]?.name || '').toLowerCase();
       // If the vehicle uses wheel dummies, the 'wheel' atomic template will be instantiated only in addWheels
       if (hasWheelDummies && /^wheel$/.test(fName)) continue;
+      // The flash at the muzzle of a weapon shows only while it fires: the game hides it on every copy of the model (in the hand, a pickup, an object)
+      if (def.type === 'weap' && /^gunflash$/.test(fName)) continue;
       used.add(a.geometry + ':' + a.frame);
       // Material indices (SetObjectMaterial's "materialindex") and the original texture of each
       g.materials.forEach((mt, i) => {
@@ -466,6 +586,12 @@ export class ModelCache {
     return group;
   }
 
+  // A model placed in the interiors of the game (the list is made once)
+  isInteriorModel(id) {
+    if (!this._interiorIds) this._interiorIds = new Set((this.gd?.instances || []).filter(i => i.interior > 0 && i.interior !== 13).map(i => i.id));
+    return this._interiorIds.has(id);
+  }
+
   buildMesh(g, def, findTex, isVehicle, uvAnims = null) {
     if (!g.groups.length) return null;
     const geo = new THREE.BufferGeometry();
@@ -488,7 +614,11 @@ export class ModelCache {
       slots.push(gr.material);
       const color = modulate ? mat.color : [255, 255, 255, mat.color[3]];
       const anim = (tex && mat.uvAnim && uvAnims?.find(u => u.name === mat.uvAnim)) || null;
-      mats.push(this.material(tex, color, def.flags, prelit, isVehicle, samp, anim, anim ? def.model + '/' + anim.name : ''));
+      // The polished floors of the interiors (houses, safehouses, the lounge of CJ) are see-through (40% to 90%): the game draws the
+      // room mirrored under them and the floor over it, or only the dark void of the interior. Here the map is under the interiors,
+      // so such a floor is drawn whole (the parts facing up of a model of the interiors, not glass, not drawn last)
+      const solid = mat.color[3] < 255 && !(def.flags & (FLAG_ALPHA1 | FLAG_ALPHA2)) && this.isInteriorModel(def.id) && upShare(g, gr) >= 0.9;
+      mats.push(this.material(tex, color, def.flags, prelit, isVehicle, samp, anim, anim ? def.model + '/' + anim.name : '', solid));
     }
     // Without precomputed light the material uses lighting, which needs normals
     if (!g.normals && !prelit && !samp) geo.computeVertexNormals();
@@ -496,7 +626,10 @@ export class ModelCache {
     geo.computeBoundingBox();
     const mesh = new THREE.Mesh(geo, mats);
     mesh.userData.slots = slots;
-    if (mats.some(m => m.transparent)) mesh.renderOrder = 1;
+    // The order of the game: the models marked to be drawn last (flags 4 and 8 of the IDE: shadows and stains laid on the floors,
+    // glass, lights) come after everything else, the water included; other models with a see-through part come before them.
+    // Drawn among the others, a shadow laid on a see-through floor could come first and keep the floor from being drawn under it
+    mesh.renderOrder = (def.flags & (FLAG_ALPHA1 | FLAG_ALPHA2)) ? DRAW_LAST : mats.some(m => m.transparent) ? 1 : 0;
     return mesh;
   }
 
@@ -688,10 +821,21 @@ export class ModelCache {
         m.color.setRGB(p.r / 255, p.g / 255, p.b / 255);
         if (p.a < 255) { m.transparent = true; m.opacity = p.a / 255; m.depthWrite = p.a > 200; }
       }
+      if (m.alphaTest && m.opacity < 1) m.alphaTest = Math.max(0.004, m.alphaTest * m.opacity);   // (the test is made on the alpha already multiplied by the opacity)
     }
     m.needsUpdate = true;
     this.overrides.set(key, m);
     if (this.overrides.size > 4000) this.overrides.delete(this.overrides.keys().next().value);
+    // each version of a text being typed has a picture of its own: the oldest ones are freed (one still on the map is sent to the card again)
+    if (isText(ov)) {
+      this.textKeys.push(key);
+      if (this.textKeys.length > 300) {
+        const k = this.textKeys.shift(), old = this.overrides.get(k);
+        this.overrides.delete(k);
+        old?.map?.dispose();
+        old?.dispose();
+      }
+    }
     return m;
   }
 
@@ -711,7 +855,9 @@ export class ModelCache {
         list[k] = await this.overrideMaterial(list[k], ov);
         changed = true;
       }
-      if (changed) mesh.material = list;
+      if (!changed) continue;
+      mesh.material = list;
+      if (list.some(m => m.transparent && !m.depthWrite)) mesh.renderOrder = Math.max(mesh.renderOrder, DRAW_LAST);   // (the water would cover it)
     }
   }
 }
@@ -821,6 +967,7 @@ export function writingGhost(obj, on) {
     if (uid !== undefined && m.userData.uid !== undefined && m.userData.uid !== uid) return;
     if (on) {
       if (!ghostOf.has(m)) ghostOf.set(m, m.material);
+      m.renderOrder = Math.max(m.renderOrder, DRAW_LAST);            // (the water would cover it)
       m.material = Array.isArray(m.material) ? m.material.map(() => WRITING_GHOST) : WRITING_GHOST;
     } else if (ghostOf.has(m)) { m.material = ghostOf.get(m); ghostOf.delete(m); }
   });

@@ -18,7 +18,9 @@ How the update works:
   journal (.sa-map-studio-update.json) and a backup copy of what leaves: if it fails, the power goes
   out or Windows hangs midway, the next start undoes what was left half done and the folder
   goes back to exactly the previous one;
-- before touching anything, the editor and the test server must be closed.
+- before touching anything, the editor and the test server must be closed;
+- what the user put in test-server goes along into the new one: the recordings (/gravar) and other files of scriptfiles and
+  the own models of the models folder.
 """
 
 import os
@@ -39,6 +41,7 @@ USER_DIRS = ("projects", "exported", "data")  # never deleted
 STAGING_NAME = ".sa-map-studio-update"
 BACKUP_NAME = ".sa-map-studio-backup"
 JOURNAL_NAME = ".sa-map-studio-update.json"
+DOWNLOAD_NAME = ".sa-map-studio-download"       # where the editor downloads a new version (serve.py)
 EDITOR_MUTEX = "Local\\SAMapStudio.Editor"      # created by the editor (serve.py)
 LAUNCHER_MUTEX = "Local\\SAMapStudio.Launcher"  # one launcher at a time
 WINDOW_TITLE = "SA Map Studio"
@@ -621,30 +624,73 @@ def _native(base, rel):
     return os.path.join(base, *rel.split("/"))
 
 
-def _retry(fn, *args):
+def _retry(fn, *args, tries=40):
     # Antivirus and indexing hold files for a moment: retries before giving up
-    for attempt in range(40):
+    for attempt in range(tries):
         try:
             return fn(*args)
         except PermissionError:
-            if attempt == 39:
+            if attempt == tries - 1:
                 raise
             time.sleep(0.25)
 
 
-def _move(src, dst):
+def _has_files(folder):
+    return any(names for _, _, names in os.walk(folder))
+
+
+def _drop_empty(folder):
+    for d, _, _ in os.walk(folder, topdown=False):
+        try:
+            os.rmdir(d)
+        except OSError:
+            pass
+
+
+def _move(src, dst, split=""):
+    """Moves a file or a folder. Windows does not rename a folder with something open anywhere inside it, even a window of File Explorer in one of its
+    folders: what is in it then goes piece by piece, which such a window does not stop. split: a file that exists only while the folder is in two halves."""
     os.makedirs(os.path.dirname(dst), exist_ok=True)
-    _retry(os.replace, src, dst)
+    if not os.path.isdir(src) or os.path.islink(src):
+        return _retry(os.replace, src, dst)
+    if not os.path.isdir(dst):
+        try:
+            return _retry(os.replace, src, dst, tries=8)
+        except PermissionError:
+            pass
+    if split:
+        open(split, "w").close()
+    _merge(src, dst)
+    if split:
+        _retry(os.remove, split)
+
+
+def _merge(src, dst):
+    os.makedirs(dst, exist_ok=True)
+    for n in os.listdir(src):
+        a, b = os.path.join(src, n), os.path.join(dst, n)
+        if os.path.isdir(a) and not os.path.islink(a):
+            try:
+                if not os.path.lexists(b):
+                    _retry(os.replace, a, b, tries=2)
+                    continue
+            except PermissionError:
+                pass
+            _merge(a, b)
+        else:
+            _retry(os.replace, a, b)
+    _drop_empty(src)
 
 
 def _remove(path):
     if os.path.isdir(path) and not os.path.islink(path):
-        _rmtree(path)
+        _rmtree(path, files_only=True)
     elif os.path.lexists(path):
         _retry(os.remove, path)
 
 
-def _rmtree(path):
+def _rmtree(path, files_only=False):
+    """files_only: an empty folder that does not go (it is open in another program) is no error."""
     if not os.path.lexists(path):
         return
 
@@ -656,7 +702,7 @@ def _rmtree(path):
             pass
     for attempt in range(20):
         shutil.rmtree(path, onerror=onerror)
-        if not os.path.lexists(path):
+        if not os.path.lexists(path) or (files_only and not _has_files(path)):
             return
         time.sleep(0.25)
     raise OSError(tr("cant_delete", path))
@@ -673,10 +719,18 @@ def _write_journal(exe_dir, data):
 
 
 def _read_journal(exe_dir):
+    """The journal of an update that did not finish, or None. One that exists and cannot be read now is an error: without it
+    the backup copy would look like a leftover and be deleted."""
+    path = os.path.join(exe_dir, JOURNAL_NAME)
+    if not os.path.lexists(path):
+        return None
+
+    def read():
+        with open(path, "rb") as f:
+            return f.read()
     try:
-        with open(os.path.join(exe_dir, JOURNAL_NAME), "r", encoding="utf-8") as f:
-            return json.load(f)
-    except (OSError, ValueError):
+        return json.loads(_retry(read).decode("utf-8"))
+    except ValueError:
         return None
 
 
@@ -687,10 +741,13 @@ def _read_journal(exe_dir):
 #   replace  package file that already existed
 #   add      new package file
 #   delete   file from the previous package that is not in this one
+SPLIT = ".split"
+
+
 def _do(op, rel, target, staging, backup):
     t, s, b = _native(target, rel), _native(staging, rel), _native(backup, rel)
     if op in ("swapdir", "replace", "deldir", "delete") and os.path.lexists(t):
-        _move(t, b)
+        _move(t, b, b + SPLIT)
     if op in ("swapdir", "adddir", "replace", "add"):
         _move(s, t)
 
@@ -700,8 +757,12 @@ def _undo(op, rel, target, backup):
     if op in ("adddir", "add"):
         _remove(t)
     elif os.path.lexists(b):
-        _remove(t)
-        _move(b, t)
+        if os.path.lexists(b + SPLIT):      # stopped with the old folder in two halves: nothing new is in its place yet
+            _merge(b, t)
+            _retry(os.remove, b + SPLIT)
+        else:
+            _remove(t)
+            _move(b, t, b + SPLIT)
 
 
 def _prune_empty(target, rels):
@@ -726,9 +787,18 @@ def _cleanup(exe_dir, ops=None):
     if os.path.isdir(target):
         for d in USER_DIRS:
             os.makedirs(os.path.join(target, d), exist_ok=True)
-    j = os.path.join(exe_dir, JOURNAL_NAME)
-    if os.path.lexists(j):
-        _retry(os.remove, j)
+    for j in (os.path.join(exe_dir, JOURNAL_NAME + ".tmp"), os.path.join(exe_dir, JOURNAL_NAME)):
+        if os.path.lexists(j):
+            _retry(os.remove, j)
+
+
+def _cleanup_done(exe_dir, ops=None):
+    """After an update that is already in place. What cannot be deleted now (a file held by the antivirus or by an open window) is
+    no reason to keep the editor closed or to say that the update failed: the journal stays, and the next start tries again."""
+    try:
+        _cleanup(exe_dir, ops)
+    except OSError as e:
+        print("Leftovers of the update: %s" % e)
 
 
 def recover(exe_dir):
@@ -739,13 +809,18 @@ def recover(exe_dir):
         backup = os.path.join(exe_dir, BACKUP_NAME)
         for op, rel in reversed(j.get("ops", [])):
             _undo(op, rel, target, backup)
-        _cleanup(exe_dir)
+        _write_journal(exe_dir, {"state": "done", "ops": []})      # all back in place: only the leftovers are missing
+        _cleanup_done(exe_dir)
     elif j and j.get("state") == "done":
-        _cleanup(exe_dir, j.get("ops"))
+        _cleanup_done(exe_dir, j.get("ops"))
     else:
         # Extraction interrupted before touching the folder: only the temporary folder is left
-        _rmtree(os.path.join(exe_dir, STAGING_NAME))
-        _rmtree(os.path.join(exe_dir, BACKUP_NAME))
+        _cleanup_done(exe_dir)
+    # A new version downloaded by the editor and never installed (closed midway): the editor downloads it again when asked
+    try:
+        _rmtree(os.path.join(exe_dir, DOWNLOAD_NAME))
+    except OSError:
+        pass
 
 
 def install(bundle_zip, exe_dir, new_manifest, old_manifest, progress):
@@ -770,7 +845,7 @@ def install(bundle_zip, exe_dir, new_manifest, old_manifest, progress):
     missing = [f for f in files + [MANIFEST_REL] if not os.path.isfile(_native(new_root, f))]
     if missing:
         raise RuntimeError(tr("incomplete", missing[0]))
-    _keep_user_files(target, new_root)
+    _keep_user_files(target, new_root, old_manifest)
 
     # 2. Plan
     top = lambda rel: rel.split("/", 1)[0]
@@ -806,23 +881,37 @@ def install(bundle_zip, exe_dir, new_manifest, old_manifest, progress):
         # Only when everything went back: otherwise the backup copy and the journal stay, and the next start
         # (recover) puts back what is still missing instead of leaving a broken folder
         if undone:
-            _cleanup(exe_dir)
+            _write_journal(exe_dir, {"state": "done", "ops": []})
+            _cleanup_done(exe_dir)
         raise
-    _cleanup(exe_dir, ops)
+    _cleanup_done(exe_dir, ops)
 
 
-def _keep_user_files(target, new_root):
-    """test-server is swapped whole on update: the recordings the user made in it (/gravar, scriptfiles/*.rec)
-    go along into the new folder."""
-    src = os.path.join(target, "test-server", "scriptfiles")
-    dst = os.path.join(new_root, "test-server", "scriptfiles")
-    if not os.path.isdir(src) or not os.path.isdir(os.path.join(new_root, "test-server")):
+def _user_files(target, old_manifest):
+    """Files the user has in test-server, as paths from it: the ones of scriptfiles (the recordings made with /gravar, the street
+    nodes) and of models (own models). Not what came in the package nor the map of the last test, which the editor writes."""
+    base = os.path.join(target, "test-server")
+    packed = {os.path.normcase(f) for f in (old_manifest or {}).get("files") or []}
+    for sub in ("scriptfiles", "models"):
+        for root, dirs, names in os.walk(os.path.join(base, sub)):
+            if os.path.normcase(root) == os.path.normcase(os.path.join(base, "scriptfiles")):
+                dirs[:] = [d for d in dirs if d.lower() != "samapstudio"]
+            for n in names:
+                rel = os.path.relpath(os.path.join(root, n), base)
+                if os.path.normcase("test-server/" + rel.replace(os.sep, "/")) not in packed:
+                    yield rel
+
+
+def _keep_user_files(target, new_root, old_manifest):
+    """test-server is swapped whole on update: what the user has in it is copied into the new one before the swap."""
+    src, dst = os.path.join(target, "test-server"), os.path.join(new_root, "test-server")
+    if not os.path.isdir(dst):
         return
-    for n in os.listdir(src):
-        full = os.path.join(src, n)
-        if n.lower().endswith(".rec") and os.path.isfile(full) and not os.path.exists(os.path.join(dst, n)):
-            os.makedirs(dst, exist_ok=True)
-            shutil.copy2(full, os.path.join(dst, n))
+    for rel in _user_files(target, old_manifest):
+        to = os.path.join(dst, rel)
+        if not os.path.lexists(to):
+            os.makedirs(os.path.dirname(to), exist_ok=True)
+            _retry(shutil.copy2, os.path.join(src, rel), to)
 
 
 # ---------------------------------------------------------------------------- progress window
@@ -892,7 +981,7 @@ def run_with_progress(subtitle, exe_dir, work):
     tk.Label(root, text=subtitle, font=("Segoe UI", 10), fg="#a8b1b8", bg="#1c2228").pack(pady=(0, 12))
     prog_var = tk.DoubleVar(value=0.0)
     ttk.Progressbar(root, variable=prog_var, maximum=100.0, style="Dark.Horizontal.TProgressbar", length=350).pack(pady=(0, 8))
-    status_var = tk.StringVar(value="Iniciando")
+    status_var = tk.StringVar(value=tr("installing"))
     tk.Label(root, textvariable=status_var, font=("Segoe UI", 9), fg="#7d8892", bg="#1c2228").pack()
 
     def progress(pct, text):
@@ -1048,6 +1137,11 @@ def main():
 
     # Space: the package is fully extracted before the swap
     need_bytes = int((new_manifest.get("size") or 0) * 1.1) + 64 * 1024 * 1024
+    for rel in _user_files(target_dir, old_manifest):
+        try:
+            need_bytes += os.path.getsize(os.path.join(target_dir, "test-server", rel))
+        except OSError:
+            pass
     try:
         free = shutil.disk_usage(exe_dir).free
     except OSError:

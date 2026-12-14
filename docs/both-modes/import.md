@@ -29,15 +29,48 @@ JSON object lists, MTA maps (`.map`), the game's IPL (text and binary) and loose
   whose models are not in the game.
 - `.7z` and `.rar` files are not opened: extract the file, or compress it as `.zip`.
 - The import is a single step in undo/redo.
-- `MP` The original file is preserved on import: comments (`//` and `/* */`), blank lines, headers, `0xAARRGGBB`
-  materials and material text.
+- `MP` Importing a Pawn file keeps its header and the comments written over the blocks or beside the objects, the
+  `0xAARRGGBB` colors of the materials and the texts on objects.
 - `MP` Code exported by older versions, with the Portuguese names, is still imported. The import also reads back the
   settings tables of the [open.mp NPCs](../multiplayer/open-mp-npcs.md) (and NPCs written by hand), every TextDrawFX
-  function of the [TextDraws](../multiplayer/textdraws.md#textdraw-effects), the progress bars and the
-  [gates](moving-objects-and-gates.md#gates-and-doors).
+  function of the [TextDraws](../multiplayer/textdraws.md#textdraw-effects), the progress bars, the
+  [gates](moving-objects-and-gates.md#gates-and-doors) and the [entrances and exits](entrances.md) (their pickups, 3D
+  texts and checkpoints come back as the doors, not as loose items).
 - `SP` Importing a map in Singleplayer brings its objects, texture swaps and removed buildings, and also, when the file
   has them, the spawn place, entrances and exits, custom models, textures replaced in the whole map and game data
   changes. Objects whose models are not in the original game are ignored, and what Singleplayer does not support is
   listed as ignored. The objects of SA-MP are available when SA-MP is installed in the game folder: the mod brings their
   files, so they are mod objects.
 - When merging into a project that already has a spawn place, the spawn place of the project stays.
+- Maps saved by Texture Studio (`.db`) bring the angle, colors and paint job of the vehicles, and the object texts with
+  their line breaks and text size. Colors kept in Texture Studio's internal list are not read: the window says how many
+  objects have them; to bring them, export the map as `.pwn` in Texture Studio (`/export`) and import that file.
+- MTA maps (`.map`) bring the colors and paint job of the vehicles and the color of the blips.
+
+## Pawn code with expressions
+
+**Reads Pawn written with expressions**, not only plain numbers: the values are worked out the way the compiler does,
+so maps written by hand, with constants or with loops, come in whole. The code is never run: what cannot be worked out
+is left as it was.
+
+**Path:** Top menu > Import\
+**Modes:** `MP` `SP`\
+**Since:** 4.5.0
+
+| What is read | Example |
+|---|---|
+| Numeric `#define` and `const`, also inside one another | `#define BASE_Z 12.5` and then `BASE_Z + 3.0` |
+| Hexadecimal, binary and character numbers | `0x4B0`, `0b1010`, `'A'` |
+| Arithmetic with brackets, comparisons and bit operations | `(BASE_X + 2.0) * 3`, `FLAGS & 0xFF` |
+| The functions of `float.inc` | `floatadd`, `floatsub`, `floatmul`, `floatdiv`, `floatsqroot`, `floatpower`, `floatsin`, `floatcos`, `floattan` (with `degrees`, `radian` or `grades`), `floatround`, `float` and the others |
+| Variables with a known value, local or global | `new Float:x = 100.0;` and then `x + 4.0` |
+| Simple `for` loops that create items, also one inside another and with `i += 2` or `i--` | `for (new i = 0; i < 4; i++) CreateDynamicObject(19447, x + i * 3.5, ...);` |
+| Loose code, outside any function | `#define` lines, `new` variables and loops written straight in the file, as in a snippet |
+
+**Notes:**
+- A loop is repeated when its start, limit and step are known numbers, up to 2000 turns per loop and 20000 per file.
+  The window lists the loops that were repeated, and the loops that create items but could not be repeated (their
+  items come in once).
+- Material colors and model numbers written as constants are read too.
+- `MP` The `#define` lines, the loose variables and the loops are not kept in the header of the project: the items they
+  created come in with their numbers, so the export does not carry them.

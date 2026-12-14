@@ -3,8 +3,10 @@
 // open.mp, natives NPC_*). Shared by the inspector, the 3D preview, the Pawn export and import and the test server (which compiles
 // exactly the exported code as a side script).
 //
-// The exported code has tables with the settings (read back by the import) and a ready routine; the OnNPC* callbacks it needs are
-// hooked by itself (ALS), so the code goes above the callbacks of the script.
+// The exported code has tables with the settings (read back by the import), a ready routine and a function for each callback it needs
+// (hooks: how each kind of script calls them, see gameScripts.js). Its Pawn keeps only the comments written for whoever uses it.
+import { fsCallbacks } from './gameScripts.js';
+import { tr as pawnTr } from './pawnText.js';
 
 const fin = (v, d) => (v !== undefined && v !== null && v !== '' && Number.isFinite(+v) ? +v : d);
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
@@ -249,6 +251,38 @@ const DMG_CODE = { none: 0, fight: 1, flee: 2 };
 const DQ = '"';
 const qs = (s) => DQ + String(s).replace(/["\\]/g, '') + DQ;
 
+// The comments of the Pawn: note() marks one written for whoever uses the code (in the language of the Pawn); the others of this file
+// are notes for whoever reads the generator, and userComments takes them out of the code
+const KEEP = '\u0001';
+const note = (s) => `//${KEEP} ${s}`;
+function userComments(code) {
+  const out = [];
+  for (const line of code.split('\n')) {
+    let q = null, cut = -1;
+    for (let i = 0; i < line.length; i++) {
+      const c = line[i];
+      if (q) { if (c === '\\') i++; else if (c === q) q = null; continue; }
+      if (c === '"' || c === "'") { q = c; continue; }
+      if (c === '/' && line[i + 1] === '/') { cut = i; break; }
+    }
+    if (cut < 0) out.push(line);
+    else if (line[cut + 2] === KEEP) out.push(line.slice(0, cut + 2) + line.slice(cut + 3));
+    else if (line.slice(0, cut).trim()) out.push(line.slice(0, cut).replace(/\s+$/, ''));
+  }
+  return out.join('\n');
+}
+// A long comment for the user, in lines of up to 130 letters
+const notes = (text, width = 130) => {
+  const out = [];
+  let cur = '';
+  for (const w of String(text).split(' ')) {
+    if (cur && cur.length + 1 + w.length > width) { out.push(note(cur)); cur = ''; }
+    cur += (cur ? ' ' : '') + w;
+  }
+  if (cur) out.push(note(cur));
+  return out;
+};
+
 // Where a person stands to get in each vehicle: how far out of the seat and behind it (front seats, then rear ones), from the get-in
 // animation of the game. Kinds: 1 by its doors, 2 a bike (from either side), 3 a van (the rear seats from behind). The ones that are not
 // here (boats, planes, trains, buses, the tank) are left to open.mp
@@ -278,8 +312,8 @@ const DOORS = new Map(DOOR_KINDS.flatMap(([kind, fx, fy, rx, ry, ids]) => ids.sp
 
 // npcs: the actors with npc settings, in export order; vehIdx / objIdx: uid -> index in Npc_<id>_Veh / Npc_<id>_Obj;
 // fmt: number formatting; center: subtracted from the positions; tr: translation of the comments
-export function npcPawn(npcs, { id, fmt, center = { x: 0, y: 0, z: 0 }, vehIdx = new Map(), vehModel = new Map(), objIdx = new Map(), tr = (s) => s }) {
-  if (!npcs.length) return { decl: '', code: '', usage: [], load: '' };
+export function npcPawn(npcs, { id, fmt, center = { x: 0, y: 0, z: 0 }, vehIdx = new Map(), vehModel = new Map(), objIdx = new Map(), tr = pawnTr, project = null }) {
+  if (!npcs.length) return { decl: '', code: '', load: '', init: [], exit: [], hooks: {} };
   const P = npcIdent(id), N = npcs.length;
   // Player names must differ (copies of a NPC keep its name): the repeated ones get a number
   const used = new Set();
@@ -318,7 +352,7 @@ export function npcPawn(npcs, { id, fmt, center = { x: 0, y: 0, z: 0 }, vehIdx =
     const base = pts.length;
     seq.forEach((pi) => {
       const p = n.points[pi];
-      pts.push([X(p.x), Y(p.y), Z(p.z), F(p.stop), `// ${names[k]} ${pi + 1}`]);
+      pts.push([X(p.x), Y(p.y), Z(p.z), F(p.stop), note(`${names[k]} ${pi + 1}`)]);
       const a0 = acts.length;
       for (const act of p.acts) acts.push(actRow(act, n));
       ptAct.push([a0, p.acts.length]);
@@ -392,51 +426,42 @@ export function npcPawn(npcs, { id, fmt, center = { x: 0, y: 0, z: 0 }, vehIdx =
     return out;
   };
   const L = [];
-  L.push('// ================================================================');
-  L.push(`// ${tr('NPCs do open.mp ({0}): controlados pelo servidor.', N)}`);
-  L.push(`// ${tr('Exige o open.mp com o componente de NPCs e "max_bots" no config.json (pelo menos {0}).', N)}`);
-  L.push(`// ${tr('Fica acima dos callbacks do script: os callbacks OnNPC* que ele usa são ligados sozinhos.')}`);
-  if (anyPlayback) L.push(`// ${tr('Gravações (.rec): ficam na pasta npcmodes/recordings do servidor.')}`);
-  if (anyWander) L.push(`// ${tr('Ruas: o servidor baixa sozinho os arquivos scriptfiles/NPCs/nodes na primeira vez.')}`);
-  L.push('// ================================================================');
+  L.push(note('================================================================'));
+  L.push(note(tr('NPCs do open.mp ({0}): controlados pelo servidor.', N)));
+  L.push(note(tr('Exige o open.mp com o componente de NPCs e "max_bots" no config.json (pelo menos {0}).', N)));
+  if (anyPlayback) L.push(note(tr('Gravações (.rec): ficam na pasta npcmodes/recordings do servidor.')));
+  if (project?.streets?.nodes?.length) L.push(note(tr('Ruas próprias: copie os arquivos de exported/scriptfiles/NPCs/nodes (Salvar em exported) para scriptfiles/NPCs/nodes do servidor.')));
+  else if (anyWander) L.push(note(tr('Ruas: o servidor baixa sozinho os arquivos scriptfiles/NPCs/nodes na primeira vez.')));
+  L.push(note('================================================================'));
   L.push('#if !defined _INC_omp_npc');
-  L.push('    #error "NPCs need the open.mp includes (omp_npc.inc)."');
+  L.push(`    #error "${tr('Os NPCs precisam dos includes do open.mp (omp_npc.inc).')}"`);
   L.push('#endif');
   L.push('');
   L.push(...flat(`stock const ${P}_Name[${N}][MAX_PLAYER_NAME + 1]`, names.map(qs)));
-  L.push('// Mode (0 idle, 1 path, 2 streets, 3 guard, 4 follow, 5 recording), move type, loop (0 once, 1 loop, 2 there and back), first leg, legs,');
-  L.push('// on damage (0 nothing, 1 fight back, 2 flee), respawn (ms, 0 = no), recording (text), recording flags (1 from the NPC, 2 repeat, 4 preload),');
-  L.push('// look at players, chase, first leg of the loop, move type when it chases, when it goes back to its place and when it flees,');
-  L.push('// chat bubble (text, -1 = none), starts when a player sees it (1) or at once (0), with a gun: shoots walking (1) or stops (0),');
-  L.push('// out of bullets (0 stays, 1 fists, 2 flees), strikes (0 normal, 1 special of the fighting style, 2 both), time between strikes');
-  L.push('// (ms, -1 = of the weapon), streets: first point and points (-1, 0 = native),');
-  L.push('// chase update (ms), time between shots (ms, -1 = of the weapon)');
+  L.push(...notes(tr('Modo (0 parado, 1 caminho, 2 ruas, 3 guarda, 4 seguir, 5 gravação), tipo de movimento, repetição (0 uma vez, 1 em volta, 2 ida e volta), primeiro trecho, trechos, ao levar dano (0 nada, 1 revida, 2 foge), renascer (ms, 0 = não), gravação (texto), opções da gravação (1 do NPC, 2 repete, 4 carregada antes), olha para os jogadores, persegue, primeiro trecho da volta, tipo de movimento ao perseguir, ao voltar para o lugar e ao fugir, balão de fala (texto, -1 = nenhum), começa quando um jogador o vê (1) ou já (0), com arma: atira andando (1) ou parado (0), sem balas (0 fica, 1 punhos, 2 foge), golpes (0 normal, 1 especial do estilo de luta, 2 os dois), tempo entre golpes (ms, -1 = o da arma), ruas: primeiro ponto e pontos (-1, 0 = as do open.mp), atualização da perseguição (ms), tempo entre tiros (ms, -1 = o da arma)')));
   L.push(`stock const ${P}_Ai[${N}][25] = {`);
-  ai.forEach((r, k) => L.push(`    {${r.join(', ')}}${k < N - 1 ? ',' : ''} // ${names[k]}`));
+  ai.forEach((r, k) => L.push(`    {${r.join(', ')}}${k < N - 1 ? ',' : ''} ${note(names[k])}`));
   L.push('};');
-  L.push('// Speed (-1.0 = of the move type), range (guard, look) or distance (follow), gives up the chase at (0.0 = automatic),');
-  L.push('// flees how far, shoots from, looks for the player to follow up to, damage taken x, streets radius (0.0 = free), bubble distance,');
-  L.push('// rounded corners (m), aim height (Z offset), reach of the strikes (m), lane of a driver on the streets (m, read back by the editor),');
-  L.push('// after fleeing: on the alert for (s), waits before going back (s), goes after the target up to (m from where the fight started, 0.0 = no limit)');
+  L.push(...notes(tr('Velocidade (-1.0 = a do tipo de movimento), alcance (guarda, olhar) ou distância (seguir), desiste da perseguição a (0.0 = automático), foge até, atira a partir de, procura o jogador a seguir até, dano recebido x, raio das ruas (0.0 = livre), distância do balão, cantos arredondados (m), altura da mira (Z), alcance dos golpes (m), faixa de um motorista nas ruas (m, lida de volta pelo editor), depois de fugir: alerta por (s), espera antes de voltar (s), vai atrás do alvo até (m de onde a luta começou, 0.0 = sem limite)')));
   L.push(...table(`stock const Float:${P}_AiF[${N}][16]`, aiF, 1));
-  L.push('// Seen by the players: colour (0xRRGGBBAA, alpha FF = marker on the radar), chat bubble colour');
+  L.push(note(tr('Visto pelos jogadores: cor (0xRRGGBBAA, alfa FF = marcador no radar), cor do balão de fala')));
   const hx = (v) => '0x' + (v >>> 0).toString(16).toUpperCase().padStart(8, '0');
   L.push(...table(`stock const ${P}_Look[${N}][2]`, look.map(r => [hx(r[0]), hx(r[1])]), 6));
-  L.push('// Path points: X, Y, Z, stop range');
+  L.push(note(tr('Pontos dos caminhos: X, Y, Z, distância de parada')));
   L.push(`stock const Float:${P}_Pt[${Math.max(1, pts.length)}][4] = {`);
   rows(pts, 5, '0.0').forEach((r, i, all) => L.push(`    {${r.slice(0, 4).join(', ')}}${i < all.length - 1 ? ',' : ''}${r[4] && r[4] !== '0.0' ? ' ' + r[4] : ''}`));
   L.push('};');
-  L.push('// Actions of each point: first action, actions');
+  L.push(note(tr('Ações de cada ponto: primeira ação, ações')));
   L.push(...table(`stock const ${P}_PtA[${Math.max(1, ptAct.length)}][2]`, rows(ptAct, 2, 0), 16));
-  L.push('// Legs (one NPC path each): first point, last point, NPC');
+  L.push(note(tr('Trechos (um caminho de NPC cada): primeiro ponto, último ponto, NPC')));
   L.push(...table(`stock const ${P}_Leg[${Math.max(1, legs.length)}][3]`, rows(legs, 3, 0), 16));
-  L.push('// Actions: type, values');
+  L.push(note(tr('Ações: tipo, valores')));
   L.push(`stock const Float:${P}_Act[${Math.max(1, acts.length)}][9] = {`);
-  rows(acts, 9, 0).forEach((r, i, all) => L.push(`    {${r.map(v => F(v)).join(', ')}}${i < all.length - 1 ? ',' : ''}${acts.length ? ` // ${ACTION.get(NPC_ACTIONS[r[0] - 1][0]).label}` : ''}`));
+  rows(acts, 9, 0).forEach((r, i, all) => L.push(`    {${r.map(v => F(v)).join(', ')}}${i < all.length - 1 ? ',' : ''}${acts.length ? ` ${note(tr(ACTION.get(NPC_ACTIONS[r[0] - 1][0]).label))}` : ''}`));
   L.push('};');
   L.push(...flat(`stock const ${P}_Str[${Math.max(1, strs.length)}][128]`, (strs.length ? strs : ['']).map(qs)));
   if (anyGraph) {
-    L.push('// Streets of the radius or area of each NPC: points (X, Y, Z), their ways (first, count) and the ways (to point, lane offset X, Y)');
+    L.push(...notes(tr('Ruas do raio ou da área de cada NPC: pontos (X, Y, Z), as ligações de cada um (primeira, quantas) e as ligações (até o ponto, desvio da faixa X, Y)')));
     L.push(...table(`stock const Float:${P}_Gn[${gn.length}][3]`, gn, 6));
     L.push(...table(`stock const ${P}_GnE[${gnE.length}][2]`, gnE, 12));
     L.push(...table(`stock const Float:${P}_Ge[${Math.max(1, ge.length)}][3]`, rows(ge, 3, '0.0'), 6));
@@ -446,7 +471,7 @@ export function npcPawn(npcs, { id, fmt, center = { x: 0, y: 0, z: 0 }, vehIdx =
   L.push(...flat(`stock ${P}_Veh[${nV}]`, Array(nV).fill('INVALID_VEHICLE_ID'), ' // vehicles of the map the NPCs use'));
   if (anyCar) L.push(...flat(`stock ${P}_Car[${N}][2]`, Array(N).fill('{INVALID_VEHICLE_ID, 0}'), ' // its vehicle and seat: it gets out to fight and back in after'));
   if (anyRide) {
-    L.push('// Where a person stands to get in each vehicle: kind (0 = as open.mp does it, 1 = by its doors, 2 = a bike, 3 = a van, the rear seats', '// from behind), then how far out of the seat and behind it, for the front seats and for the rear ones');
+    L.push(...notes(tr('Onde uma pessoa fica para entrar em cada veículo: tipo (0 = como o open.mp faz, 1 = pelas portas, 2 = moto, 3 = van, com os bancos de trás por trás), depois quanto para fora do banco e para trás dele, nos bancos da frente e nos de trás')));
     const doors = Array.from({ length: nV }, () => [0, 0, 0, 0, 0]);
     for (const [uid, i] of vehIdx) if (DOORS.has(vehModel.get(uid))) doors[i] = DOORS.get(vehModel.get(uid));
     L.push(...table(`stock const Float:${P}_Door[${nV}][5]`, doors.map(r => r.map(F)), 6));
@@ -669,6 +694,12 @@ export function npcPawn(npcs, { id, fmt, center = { x: 0, y: 0, z: 0 }, vehIdx =
     }
     C.push('    }');
   };
+  C.push('// Does a player see the NPC (is it streamed in for one)? The other NPCs do not count: open.mp streams them in for each');
+  C.push('// other as soon as they are created');
+  C.push(`stock bool:${P}_Seen(npcid)`, '{');
+  C.push('    if (!NPC_IsAnyStreamedIn(npcid)) return false;');
+  C.push('    for (new i = 0; i < MAX_PLAYERS; i++) if (IsPlayerConnected(i) && !IsPlayerNPC(i) && IsPlayerStreamedIn(npcid, i)) return true;');
+  C.push('    return false;', '}', '');
   switchFn('Setup', setup);
   C.push('    // Its place (in its vehicle, the place of the vehicle): the first one counts, as after it dies its vehicle may be somewhere else');
   C.push(`    if (${P}_HomeP[k][3] < 0.0)`, '    {');
@@ -680,7 +711,7 @@ export function npcPawn(npcs, { id, fmt, center = { x: 0, y: 0, z: 0 }, vehIdx =
   C.push(`        ${P}_HomeP[k][3] = 0.0;`);
   C.push('    }');
   C.push('    // It starts when a player sees it (so it is seen leaving its place), or at once');
-  C.push(`    if (${P}_Ai[k][16] && !NPC_IsAnyStreamedIn(npcid)) { ${P}_St[k][5] = 5; return 1; }`);
+  C.push(`    if (${P}_Ai[k][16] && !${P}_Seen(npcid)) { ${P}_St[k][5] = 5; return 1; }`);
   C.push(`    ${P}_Start(k);`);
   C.push('    return 1;', '}', '');
   switchFn('Pose', pose);
@@ -1837,6 +1868,7 @@ export function npcPawn(npcs, { id, fmt, center = { x: 0, y: 0, z: 0 }, vehIdx =
     C.push('    }');
     C.push(`    else if (${P}_Ai[k][5] == 2) ${P}_Flee(k, issuerid);`);
     C.push('    return 1;', '}', '');
+    C.push(note(tr('Um passo do comportamento (a cada 0,2 s): perseguir, lutar, fugir, olhar para os jogadores')));
     C.push(`forward ${P}_Think();`);
     C.push(`public ${P}_Think()`, '{');
     C.push(`    new all = GetPlayers(${P}_Pl);`);
@@ -1861,7 +1893,7 @@ export function npcPawn(npcs, { id, fmt, center = { x: 0, y: 0, z: 0 }, vehIdx =
     C.push('            continue;');
     C.push('        }');
     C.push(`        if (${P}_St[k][5] == 8) { if (--${P}_St[k][10] <= 0) ${P}_Resume(k); continue; }`);
-    C.push('        if (!NPC_IsAnyStreamedIn(npcid)) continue;');
+    C.push(`        if (!${P}_Seen(npcid)) continue;`);
     C.push(`        new busy = ${P}_St[k][5], t = ${P}_St[k][3];`);
     C.push('        if (busy == 1)', '        {');
     C.push('            // The target got away, or it went as far as it may and does not reach the target from there');
@@ -1967,9 +1999,9 @@ export function npcPawn(npcs, { id, fmt, center = { x: 0, y: 0, z: 0 }, vehIdx =
     '}'], 'playerid');
   hook('OnPlayerStreamIn', 'playerid, forplayerid', [
     '// A player sees the NPC: its radar marker and its fighting style; a NPC that waits to be',
-    '// seen starts now',
+    '// seen starts now (another NPC that sees it does not count)',
     `new k = ${P}_Index(playerid);`,
-    'if (k >= 0)', '{',
+    'if (k >= 0 && !IsPlayerNPC(forplayerid))', '{',
     `    SetPlayerMarkerForPlayer(forplayerid, playerid, ${P}_Look[k][0]);`,
     '    NPC_SetFightingStyle(playerid, NPC_GetFightingStyle(playerid));',
     `    if (${P}_St[k][5] == 5) ${P}_Start(k);`,
@@ -2025,18 +2057,22 @@ export function npcPawn(npcs, { id, fmt, center = { x: 0, y: 0, z: 0 }, vehIdx =
   C.push(`    if (NPC_IsValid(${P}_Id[k])) NPC_Respawn(${P}_Id[k]);`);
   C.push('    return 1;', '}', '');
 
+  // Each callback is a function of its own (only with the parameters it uses); the script calls it from the callback (see
+  // gameScripts.js). A function that returns 0 asks the callback to return 0: OnPlayerUpdate holds the packets of a NPC getting in or
+  // out of a vehicle, OnNPCTakeDamage replaces the damage of the server
+  const out = {};
   for (const h of hooks) {
-    const H = `${P}_${h.cb}`;
-    C.push(`public ${h.cb}(${h.args})`, '{');
+    const fn = `${P}_${h.cb}`, text = h.body.join('\n');
+    const params = h.args.split(',').map(a => a.trim()).filter(a => new RegExp(`\\b${a.replace(/^[A-Za-z_]+:/, '')}\\b`).test(text));
+    C.push(`stock ${fn}(${params.join(', ')})`, '{');
     for (const l of h.body) C.push(l ? '    ' + l : '');
-    C.push(`    #if defined ${H}`, `        return ${H}(${h.argNames});`, '    #else', '        return 1;', '    #endif', '}');
-    C.push(`#if defined _ALS_${h.cb}`, `    #undef ${h.cb}`, '#else', `    #define _ALS_${h.cb}`, '#endif');
-    C.push(`#define ${h.cb} ${H}`);
-    C.push(`#if defined ${H}`, `    forward ${H}(${h.args});`, '#endif', '');
+    C.push('    return 1;', '}', '');
+    const call = `${fn}(${params.map(a => a.replace(/^[A-Za-z_]+:/, '')).join(', ')})`;
+    out[h.cb] = [/\breturn 0;/.test(text) ? `if (!${call}) return 0;` : `${call};`];
   }
   return {
-    decl, code: C.join('\n').replace(/\n{3,}/g, '\n\n'), load: `${P}_Load();`,
-    usage: [`${tr('NPCs')}: ${P}_Load(); / ${P}_Unload();`],
+    decl: userComments(decl), code: userComments(C.join('\n')).replace(/\n{3,}/g, '\n\n'), load: `${P}_Load();`,
+    init: [`${P}_Load();`], exit: [`${P}_Unload();`], hooks: out,
   };
 }
 
@@ -2223,6 +2259,7 @@ export function npcTestScript(npcs, { vehIdx, vehModel, objIdx, testVeh, testObj
   L.push('new bool:SAMSP_NpcStarted;');
   L.push('forward SAMSP_NpcStart();', 'public SAMSP_NpcStart()', '{', '    if (SAMSP_NpcStarted) return 1;', '    SAMSP_NpcStarted = true;', '    SAMSP_NpcIds();', '    Npc_Test_Load();', '    print("[SA Map Studio] NPCs: ' + npcs.length + '");', '    return 1;', '}', '');
   L.push('public OnFilterScriptInit()', '{', '    if (GetSVarInt("samsp_ready")) SAMSP_NpcStart();', '    return 1;', '}', '');
-  L.push('public OnFilterScriptExit()', '{', '    Npc_Test_Unload();', '    return 1;', '}');
-  return L.join('\n') + '\n';
+  L.push('public OnFilterScriptExit()', '{', '    Npc_Test_Unload();', '    return 1;', '}', '');
+  L.push(...fsCallbacks([g]));
+  return L.join('\n').replace(/\n+$/, '') + '\n';
 }

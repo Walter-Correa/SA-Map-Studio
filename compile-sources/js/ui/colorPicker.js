@@ -3,7 +3,9 @@
 // WebView2 (the editor window) does not open the browser's native picker, so the click on the field is
 // intercepted and opens this panel: saturation/brightness square, hue bar, hexadecimal code and
 // ready-made colors. On choosing, the field value changes and the "input" and "change" events are fired,
-// as with the native picker, so anything already listening to the field keeps working.
+// as with the native picker, so anything already listening to the field keeps working: "input" while the color is
+// chosen, "change" once OK (or a click outside) keeps it. Cancel and Esc give the field back the color it had.
+// The clicks inside the panel stay in it: the menu or popup the field is in does not take them as a click outside.
 
 const SWATCHES = [
   '#ffffff', '#e0e0e0', '#9e9e9e', '#545454', '#000000', '#f44336', '#e91e63', '#9c27b0',
@@ -53,7 +55,8 @@ function close(commit) {
   document.removeEventListener('keydown', onKey, true);
   if (!commit && input.value !== start) {
     input.value = start;
-    input.dispatchEvent(new Event('input', { bubbles: true }));
+    // a field of several things (the color of many zones) puts each one back itself (color-cancel)
+    if (input.dispatchEvent(new CustomEvent('color-cancel', { cancelable: true }))) input.dispatchEvent(new Event('input', { bubbles: true }));
   }
   if (input.value !== start || commit) input.dispatchEvent(new Event('change', { bubbles: true }));
 }
@@ -73,11 +76,13 @@ function open(input) {
   panel.innerHTML = `
     <div class="cp-sv"><canvas width="200" height="130"></canvas><span class="cp-dot"></span></div>
     <div class="cp-hue"><span class="cp-knob"></span></div>
-    <div class="cp-row"><span class="cp-prev"></span><input class="cp-hex" spellcheck="false" maxlength="7" aria-label="Cor em hexadecimal">
-      <button type="button" class="btn small primary cp-ok">OK</button></div>
-    <div class="cp-sw">${SWATCHES.map(c => `<button type="button" style="background:${c}" data-c="${c}" aria-label="Cor ${c}"></button>`).join('')}</div>`;
+    <div class="cp-row"><span class="cp-prev"></span><input class="cp-hex" spellcheck="false" maxlength="7" aria-label="Cor em hexadecimal"></div>
+    <div class="cp-sw">${SWATCHES.map(c => `<button type="button" style="background:${c}" data-c="${c}" aria-label="Cor ${c}"></button>`).join('')}</div>
+    <div class="cp-acts"><button type="button" class="btn small cp-cancel">Cancelar</button><button type="button" class="btn small primary cp-ok">OK</button></div>`;
+  panel.addEventListener('click', (e) => e.stopPropagation());
   host.appendChild(panel);
   current = { input, start: input.value, hsv: rgbToHsv(...hexToRgb(input.value)) };
+  input.dispatchEvent(new CustomEvent('color-open'));
 
   const sv = panel.querySelector('.cp-sv'), canvas = sv.querySelector('canvas'), dot = sv.querySelector('.cp-dot');
   const hue = panel.querySelector('.cp-hue'), knob = hue.querySelector('.cp-knob');
@@ -125,6 +130,7 @@ function open(input) {
   });
   panel.querySelectorAll('.cp-sw button').forEach(b => b.onclick = () => { current.hsv = rgbToHsv(...hexToRgb(b.dataset.c)); paint(); });
   panel.querySelector('.cp-ok').onclick = () => close(true);
+  panel.querySelector('.cp-cancel').onclick = () => close(false);
 
   // Position: right below the field (or above, if it does not fit), always inside the window
   paint();

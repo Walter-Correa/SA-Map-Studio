@@ -24,7 +24,7 @@ the camera is looking at and selects it. A selected 3D Text has the same fields,
 | Position | X, Y, Z (selected 3D Text) | Where the camera looks |
 | View Distance | Draw distance (1 to 500) | 50 |
 | Virtual World | Where it appears | 0 |
-| Test line of sight (testLOS: hidden behind walls) | Hides the text behind walls | Off |
+| Test line of sight (testLOS: hidden behind walls) | Hides the text behind walls, in the game and on the 3D map; off, the text is seen through walls, also on the 3D map | Off |
 | Comment / Note (Pawn) | A comment written after the line in the code | |
 | Pawn code for this 3D Text | The line of this text, with *Copy Pawn* (selected 3D Text) | |
 | Cancel | Closes *Create 3D Text* without creating it | |

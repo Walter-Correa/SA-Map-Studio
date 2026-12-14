@@ -34,8 +34,9 @@ export async function prepareGameAssets(onProgress = () => {}) {
     fetch('/api/assets/done', { method: 'POST' }).catch(() => {}).finally(resolve);
   };
   // A worker that fails (or hangs) must never keep the editor from opening
-  worker.onerror = () => resolve();
-  setTimeout(resolve, 180000);
+  const give = () => { worker.terminate(); resolve(); };
+  worker.onerror = give;
+  setTimeout(give, 180000);
   worker.postMessage({ base: location.origin + '/gta/' });
   worker.postMessage({ type: 'assets', sprites, mapicons });
   });

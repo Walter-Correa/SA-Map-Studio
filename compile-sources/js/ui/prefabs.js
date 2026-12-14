@@ -346,7 +346,8 @@ async function setBottom(items) {
       e.set((it.rx || 0) * D2R, (it.ry || 0) * D2R, (it.rz || 0) * D2R, 'ZXY');
       m.compose(p.set(it.x, it.y, it.z), q.setFromEuler(e), one);
       min = Math.min(min, box.clone().applyMatrix4(m).min.z);
-    } else if (kind === 'actors' || kind === 'pickups') min = Math.min(min, it.z - 0.98);
+    } else if (kind === 'actors') min = Math.min(min, it.z - 1);       // a person stands 1 m above the ground in the game
+    else if (kind === 'pickups') min = Math.min(min, it.z - 0.98);
     else if (kind !== 'labels') min = Math.min(min, it.z);
   }
   return Number.isFinite(min) ? min : null;
@@ -391,7 +392,7 @@ export async function insertPrefab(name) {
   stopPlacingPrefab();
   ed.cancelPlacing();
   const sp = project.mode === 'sp';
-  const kept = JSON.parse(JSON.stringify(pf.items)).filter(it => !(sp && it.kind === 'labels') && !(!sp && it.kind === 'spawns'));
+  const kept = JSON.parse(JSON.stringify(pf.items)).filter(it => !(sp && it.kind === 'labels') && !(it.kind === 'spawns' && (!sp || project.spawns?.length)));   // (a project has one spawn point)
   if (!kept.length) { toast(t('Nenhum item do conjunto "{0}" existe neste modo.', pf.name), 'warn'); return; }   // nothing was placed
   adoptModels(pf.models, kept);                                 // its own models take the ids they have here
   const token = {};
@@ -400,14 +401,7 @@ export async function insertPrefab(name) {
   const ghost = await buildGhost(kept);
   if (placing !== token) { ghost.userData.dispose(); return; }
   // Until the mouse moves over the map, the set stands where the camera looks (a wall hit takes the ground at its foot)
-  const cam = ed.vp.camera;
-  const dir = cam.getWorldDirection(new THREE.Vector3());
-  const rc = new THREE.Raycaster(cam.position.clone(), dir, 0, 300);
-  rc.camera = cam;                                              // the 3D texts are sprites, which need it
-  const hit = rc.intersectObjects(ed.pickTargets(), true).find(h => !h.object.userData.noPick);
-  const at = hit ? hit.point.clone() : cam.position.clone().addScaledVector(dir, 15);
-  const g = ed.groundHeight(at.x, at.y, at.z + (hit ? 0.5 : 5));
-  if (g !== null && g !== undefined && (!hit || g <= at.z + 0.01)) at.z = g;
+  const at = ed.surfaceAhead(15, 300).point;
   Object.assign(token, { pf, kept, left: pf.items.length - kept.length, lift: bottom === null ? 0 : -bottom, ghost, rz: 0, at, down: null });
   ed.vp.scene.add(ghost);
   ed.clearSelection();                                          // no gizmo while placing (the dropped set is selected)
@@ -456,7 +450,7 @@ function onCanvasOnly(e) { if (placing?.ghost && onCanvas(e)) { e.preventDefault
 function onMove(e) {
   const pl = placing, ed = app.editor;
   if (!pl?.ghost) return;
-  const p = ed.surfacePoint(e, pl.ghost).point.clone();
+  const p = ed.surfacePoint(e, pl.ghost, true).point.clone();
   if (ed.snap?.enabled) { p.x = Math.round(p.x / ed.snap.move) * ed.snap.move; p.y = Math.round(p.y / ed.snap.move) * ed.snap.move; }
   pl.at = p;
   moveGhost();
@@ -540,7 +534,7 @@ function itemText(it) {
   if (kind === 'objects' || kind === 'vehicles' || kind === 'pickups') return `${modelLabel(it.model)} (${it.model})`;
   if (kind === 'actors') return `${t('Skin')} ${it.skin ?? 0}`;
   if (kind === 'labels') return String(it.text || '').replace(/\{[0-9a-f]{6}\}/gi, '').slice(0, 60);
-  if (kind === 'mapIcons') return `#${it.markertype ?? it.type ?? 0}`;
+  if (kind === 'mapIcons') return `#${it.type ?? it.markertype ?? 0}`;
   return '';
 }
 
@@ -613,6 +607,12 @@ export function prefabThumbModel(pf) {
     return [...count.entries()].sort((a, b) => b[1] - a[1])[0][0];
   }
   return null;
+}
+
+// The items of a prefab that have a model (actors with their skin), where they stand in it: the turning picture of the catalog
+export function prefabModels(pf) {
+  const { items, lost } = localSet(pf), away = new Set(lost.map(m => m.id));
+  return items.map(it => ({ ...it, model: thumbId(it) ?? NaN })).filter(it => it.model !== '' && Number.isFinite(+it.model) && !away.has(it.model)).map(it => ({ ...it, model: +it.model }));
 }
 
 // The icon of a prefab without models: the kind most of its items are

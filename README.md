@@ -48,39 +48,41 @@ where a feature exists: `MP` (Multiplayer), `SP` (Singleplayer), `open.mp only` 
 
 ### Start here
 * **[📖 Getting Started](docs/getting-started.md)** — requirements, download, first launch, the program folder and the folders of the custom models.
-* **[⌨️ Shortcuts](docs/shortcuts.md)** — every key of the camera, the selection, the gizmo and the editing windows.
+* **[⌨️ Shortcuts](docs/shortcuts.md)** — every key of the camera, the selection, the gizmo and the editing windows, and how to change them.
 
 ### Both modes
 * **[🗺️ Map, camera and view](docs/both-modes/map-and-camera.md)** — the whole of San Andreas in 3D with streaming, LOD, water and interiors, a free camera and teleport to any place or coordinate.
 * **[📦 Catalog](docs/both-modes/catalog.md)** — every object of the game and of SA-MP by category, source and size, with search, favorites and sharp thumbnails.
-* **[✋ Editing objects](docs/both-modes/editing.md)** — gizmo, grid, magnetic and track snapping, free-hand selection, turning point, removing map buildings and a tape measure.
+* **[✋ Editing objects](docs/both-modes/editing.md)** — gizmo, grid, magnetic and track snapping, free-hand selection, turning point, Ctrl+D in series, align and distribute, removing map buildings, a tape measure and reference points.
 * **[🧱 Build and Auto Create](docs/both-modes/build-and-auto-create.md)** — pieces along a path, copies in patterns, and furnished interiors, houses, mazes and round or square maps built by the editor.
 * **[🧩 Groups and prefabs](docs/both-modes/groups-and-prefabs.md)** — groups and prefabs kept for every project, also made from Pawn code.
 * **[🎨 Textures and materials](docs/both-modes/textures-and-materials.md)** — every material index, textures, colors and text, a texture library, a texture preview on hover and a brush.
-* **[🚗 Vehicles](docs/both-modes/vehicles.md)** — tuning, paintjobs and colors following the official rules, previewed live in 3D.
-* **[🧍 Actors and Singleplayer NPCs](docs/both-modes/actors.md)** — skin gallery, animation picker with video, and protector and enemy NPCs in the mods.
+* **[🚗 Vehicles](docs/both-modes/vehicles.md)** — tuning, paintjobs and colors following the official rules, previewed live in 3D, and trains on the rails.
+* **[🧍 Actors and Singleplayer NPCs](docs/both-modes/actors.md)** — skin gallery, animations played on the map and in the picker, and protector and enemy NPCs in the mods.
 * **[💊 Pickups and checkpoints](docs/both-modes/pickups-and-checkpoints.md)** — pickups and checkpoints (race checkpoints in Multiplayer), with actions and an in-game menu in Singleplayer.
+* **[🏁 Races](docs/both-modes/races.md)** — checkpoint routes with laps, made by hand or along the roads, a starting grid, duration and prizes, ready to play in Multiplayer and Singleplayer.
+* **[🚪 Entrances and exits](docs/both-modes/entrances.md)** — doors into interiors, in Multiplayer and Singleplayer.
 * **[📍 MapIcons](docs/both-modes/map-icons.md)** — radar icons placed on the radar map.
 * **[🚪 Moving objects, attached objects and gates](docs/both-modes/moving-objects-and-gates.md)** — objects that move, attach or open with a key.
 * **[🧊 Custom models](docs/both-modes/custom-models.md)** — `.dff`, `.obj`, `.gltf`, `.glb`, `.fbx` and pictures as objects of the map.
-* **[📥 Import](docs/both-modes/import.md)** — any map file: Pawn, SQLite, JSON, MTA and IPL.
+* **[📥 Import](docs/both-modes/import.md)** — any map file: Pawn (also with expressions and loops), SQLite, JSON, MTA and IPL.
 * **[🗂️ Projects](docs/both-modes/projects.md)** — saved automatically, an example project of each version and several open at the same time.
-* **[🖥️ Interface](docs/both-modes/interface.md)** — dark and light themes, 15 languages, a top bar of your own and updates from inside the editor.
+* **[🩺 Map diagnosis](docs/both-modes/map-diagnosis.md)** — what may go wrong in the game, checked for the server and the mod, with one-click fixes and the streaming density.
+* **[🖥️ Interface](docs/both-modes/interface.md)** — dark and light themes, 15 languages, a top bar in two rows or with categories and updates from inside the editor.
 
 ### Multiplayer
-* **[📤 Export (Pawn and IPL)](docs/multiplayer/export.md)** — Pawn code that compiles without warnings, filterscripts and IPL.
+* **[📤 Export (Pawn, IPL, Texture Studio and MTA)](docs/multiplayer/export.md)** — Pawn code that compiles without warnings, filterscripts, IPL, Texture Studio and MTA:SA, in a code editor that compiles and links each line to its item.
 * **[🎮 Test in game](docs/multiplayer/test-server.md)** — a local open.mp / SA-MP server that opens the game on your map.
 * **[🤖 open.mp NPCs](docs/multiplayer/open-mp-npcs.md)** — NPCs controlled by the server that fight, drive, follow routes through the streets and record paths.
 * **[🎥 Cameras](docs/multiplayer/cameras.md)** — fixed cameras and camera movements with a preview.
 * **[💬 3D Texts](docs/multiplayer/3d-texts.md)** — 3D Text Labels shown in 3D.
-* **[🟥 GangZones](docs/multiplayer/gangzones.md)** — zones drawn on the radar map.
-* **[🖼️ TextDraws](docs/multiplayer/textdraws.md)** — a visual editor with the game fonts, sprites, progress bars and 38 effects.
+* **[🟥 GangZones](docs/multiplayer/gangzones.md)** — zones drawn on the radar map, and pictures, texts and objects turned into zones.
+* **[🖼️ TextDraws](docs/multiplayer/textdraws.md)** — a visual editor with the game fonts, rulers, guides and a magnet, screens from 4:3 to 21:9, sprites, progress bars and 38 effects.
 * **[🔊 Sounds](docs/multiplayer/sounds.md)** — 2620 sounds with a real preview.
 * **[🌈 Colors](docs/multiplayer/colors.md)** — a color converter for every SA-MP and open.mp format.
 
 ### Singleplayer
 * **[🛠️ The Modloader mod](docs/singleplayer/modloader-mod.md)** — a mod for the Modloader with CLEO scripts, installed and managed from the editor, without changing the game files.
-* **[🚪 Entrances and exits](docs/singleplayer/entrances.md)** — doors into interiors.
 * **[🌤️ World](docs/singleplayer/world.md)** — spawn point, weather and time.
 * **[🌿 Ground vegetation](docs/singleplayer/ground-vegetation.md)** — the grass, bushes and rocks of the terrain shown in the editor and removed from the game.
 * **[📊 Game data](docs/singleplayer/game-data.md)** — vehicle handling, weapons and view distance.
@@ -99,9 +101,28 @@ where a feature exists: `MP` (Multiplayer), `SP` (Singleplayer), `open.mp only` 
 <details>
 <summary>Show the version history</summary>
 
-### 4.5.0 — 04/12/2026
-- Ground vegetation (Singleplayer): View > Show ground vegetation (on by default) draws the grass, bushes and rocks the game places on the terrain, and they can be removed by patch, radius, whole terrain or COL file.
-- Fixes: counts of a single item shown as "1 items" (move the whole project, rotate, import, merge and delete all) and the plural forms of these counts in Polish and Romanian; texts left in the previous language after switching languages (such as the model size in the inspector and the NPC wording of the Singleplayer); the Singleplayer calling its NPCs actors in the languages other than Portuguese; button, list and field texts cut or overflowing in some languages; and the letter i of buttons that looked like an l.
+### 4.5.0 — 14/12/2026
+- Races: land, air or sea races, as a sprint or a circuit with laps. The points are placed on the map, on the radar map or automatically between the start and the finish, with a starting grid, prizes, nitro, a presentation and a preview with the camera or a vehicle.
+- Races in the game: in Multiplayer players join and manage them with /race, from a filterscript or an include; in Singleplayer each race is part of the mod, alone or against rivals of 5 levels, with traffic, wanted stars and records.
+- Entrances and exits: now also in Multiplayer, as pickups or checkpoints with interior, virtual world and 3D text. In both modes they and the spawn point are moved and turned on the map like any other item, and Go to > Interiors creates the entrance to an interior of the game.
+- Map diagnosis: the Diagnosis button lists errors, warnings and hints about what may go wrong in the game. A click goes to the items, safe fixes are made from the list, and a check or a single problem can be turned off.
+- Map list: the Project tab shows the items by kind, layer or model, with search, names, hide (H, Shift+H, Alt+H) and lock.
+- Streaming density (Multiplayer): View paints the map with how many objects a player has nearby against the limit.
+- Editing: align and distribute in the right panel, Ctrl+D repeating the move and turn of the last copy, a tape measure that snaps to corners, middles and centers, one undo step for every change in every window, and Delete all and Select all with every kind of item.
+- Go to: Pick on the map opens a map of San Andreas where a click takes the camera there, and Reference points keeps named and colored points for every project.
+- TextDraw editor: rulers, guides, a magnet, a margin with the HUD areas, locking, groups, zoom up to 3200%, wide screens stretched as in the game and resizing by any side or corner.
+- GangZones: Draw on the radar makes them from the selected objects, a picture or a text, and several zones can be moved and resized together.
+- Export: a new Include layout, standard callbacks and functions that also unload the map. The Export window has a code editor with find and replace, Compile with the errors on their lines and a link between each line and its item, and also saves Texture Studio (.db) and MTA:SA (.map) files.
+- Pawn import: constants, expressions, the float functions and for loops are read.
+- Trains: the Freight, the Brown Streak and the tram snap to the rail, with their carriages previewed, and go to the same place in the game.
+- Actors and NPCs: they stand and play their animations on the 3D map, holding their weapon, and the animation picker previews on the selected actor.
+- 3D map: the water of the game with waves, weather and time, also as a surface for the items; interiors always shown, with their light and hours; the neighborhood on the region sign; and the model itself turning in the catalog preview.
+- Singleplayer: View > Show ground vegetation draws the grass, bushes and rocks of the terrain, which can be removed, and objects attached to vehicles, moving objects and gates go with them in the game.
+- Shortcuts: every key can be changed, with a conflict warning, and exported or imported.
+- Top bar: every button with its icon and name in two rows, dragged to change their order, or a single row with the tools in Categories (View). World / Object and the turning point are now in the Axis button, and nothing is cut in any window width or language.
+- Test server: Start in fly mode, /skin [id], the limits of SA-MP and open.mp for each kind of item, and the street nodes of the NPCs taken from the GTA folder, without a download.
+- Updating and the Singleplayer mod: an update also keeps the models and other files put in the test server, and updating, installing and uninstalling work with the folder open in File Explorer.
+- Fixes: texts cut, untranslated or left in the previous language; deleted items staying on the map of large projects, and undo putting them back out of order; objects left floating after their vehicle was deleted; changes in the TextDraws, GangZones and MapIcons windows without undo; details lost in the Texture Studio and MTA imports; the Lines only export not compiling with gates or NPCs; object limits off by one; Font 2 and Font 3 swapped, and TextDraw lines breaking unlike the game; trains refused by the test server, "Could not load this SA-MP version" and the game opening as administrator; /weather and /time ignoring the number typed; open.mp NPCs standing still or starting for another NPC; own models from FBX and glTF turned or inside out; missing floors and glass of the game, Carl Johnson out of shape and the map slow with a window open; interiors and World places with the wrong view; Surface putting actors and tuned vehicles at the wrong height; the testLOS of 3D texts inverted on the map; and, in Singleplayer, NPCs with story skins left out of the mod, the spawn point in the air or ignored after the intro, and the scripts of the mod stopping a multiplayer game.
 
 ### 4.4.0 — 04/12/2026
 - Editing tools: a free-hand selection loop, a tape measure (M) with the length, slope and heading of each part, a turning point for the selection (P), a button that turns an item to face the other way, negative angles in the rotation fields and a way to pull apart objects whose faces share a plane.

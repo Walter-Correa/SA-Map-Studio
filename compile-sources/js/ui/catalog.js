@@ -2,15 +2,15 @@
 // Objects tab: catalog with categories (Furniture, Beach, Buildings...), origin (SA-MP, Los Santos...),
 // favorites, recents and thumbnails stored on disk.
 import { attachHoverPreview } from './hoverPreview.js';
+import { startSpin } from '../editor/spinPreview.js';
 import { OBJECT_CATEGORIES, REGIONS } from '../world/categories.js';
 import { getSkinLabel } from '../world/actors.js';
 import { PREDEFINED_PICKUPS } from '../world/pickups.js';
 import { app, $, $$, esc, plural, store, showPrompt, modelSizeText, wrapSelect } from './common.js';
 
 import { uiLocale, onLanguageChange } from './i18n.js';
-import { Project } from '../editor/project.js';
 import { modelSizes, sizeClassOf } from '../world/modelSizes.js';
-import { listPrefabs, insertPrefab, deletePrefab, renamePrefab, editPrefab, prefabFromPawn, prefabThumbModel, prefabIcon } from './prefabs.js';
+import { listPrefabs, insertPrefab, deletePrefab, renamePrefab, editPrefab, prefabFromPawn, prefabThumbModel, prefabModels, prefabIcon } from './prefabs.js';
 let catalog = [];
 let sizeFilter = '', sizes = null;                 // model id -> [dx, dy, dz] (read from the collisions when first needed)
 // The big grid by default. Before, the list ('m') was saved on every start even without a choice, so a saved 'm' only
@@ -27,7 +27,7 @@ function geom() {
   const w = Math.max(120, ($('#catalogList')?.clientWidth || 260) - 8);
   const cols = Math.max(2, Math.floor(w / 124));
   const tileW = Math.floor(w / cols);
-  return { rowH: tileW + 24, cols, tileW };
+  return { rowH: tileW + 38, cols, tileW };   // (room for a name in two lines under the picture)
 }
 const sizeText = (sz) => sz ? `${sz.map(v => v.toLocaleString(uiLocale(), { maximumFractionDigits: 1 })).join(' × ')} m` : '';
 let catalogReady = false; // the listeners are added only once; the data can be rebuilt (a model was imported)
@@ -167,17 +167,26 @@ export function setupCatalog() {
   filterCatalog();
 }
 
-// Hover preview of an item of the list (see hoverPreview.js)
+// Hover preview of an item of the list (see hoverPreview.js): the model turning (spinPreview.js), or every model of a prefab
 function setupHoverPreview(list) {
   attachHoverPreview(list, '.row', (row) => {
     const small = row.querySelector('img.thumb');
-    return {
+    const info = {
       src: small && small.getAttribute('src') ? small.getAttribute('src') : '',
       title: row.querySelector('.row-name')?.textContent || '',
       sub: row.querySelector('.row-sub')?.textContent || '',
-      large: () => app.thumbs.renderLarge(+row.dataset.id),
-      size: () => app.models.getModel(+row.dataset.id).then(() => { const s = app.models.sizeOf(+row.dataset.id); return s ? modelSizeText(s) : ''; }),
     };
+    if (row.dataset.prefab !== undefined) {
+      const pf = prefabRows?.find(p => p.name === row.dataset.prefab);
+      if (pf) info.spin = (canvas, px) => startSpin(app, prefabModels(pf), canvas, px);
+      return info;
+    }
+    if (row.dataset.id === undefined) return info;
+    const id = +row.dataset.id;
+    info.large = () => app.thumbs.renderLarge(id);
+    info.spin = (canvas, px) => startSpin(app, id, canvas, px);
+    info.size = () => app.models.getModel(id).then(() => { const s = app.models.sizeOf(id); return s ? modelSizeText(s) : ''; });
+    return info;
   });
 }
 

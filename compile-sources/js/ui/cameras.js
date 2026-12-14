@@ -3,17 +3,20 @@
 // (InterpolateCameraPos + InterpolateCameraLookAt) with an editor preview and ready Pawn code.
 import * as THREE from 'three';
 import { cameraFunctions } from '../editor/pwn.js';
-import { app, $, $$, esc, fmt, plural, toast, copyText, showConfirm } from './common.js';
+import { app, $, esc, fmt, plural, toast, copyText, showConfirm } from './common.js';
 import { t as tr } from './i18n.js';
 
 let openPath = null;      // id of the open movement
 let closedByUser = false; // the user closed the movement: the tab does not reopen it by itself
 let helper = null;        // path drawing in the scene
+let reopenPath = null;    // the movement that was open when it was deleted: undoing the deletion opens it again
 let preview = null;       // preview playing
 
 const uid = (p) => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 const cams = () => app.project.cameras;
-const changed = () => { app.project.touch('cameras'); render(); drawHelper(); };
+let mine = false;   // a change made here (this panel is drawn again by who made it)
+const touchCameras = () => { mine = true; try { app.project.touch('cameras'); } finally { mine = false; } };
+const changed = () => { touchCameras(); render(); drawHelper(); };
 const v3 = (v) => new THREE.Vector3(v.x, v.y, v.z);
 const round = (v) => ({ x: Math.round(v.x * 1e4) / 1e4, y: Math.round(v.y * 1e4) / 1e4, z: Math.round(v.z * 1e4) / 1e4 });
 
@@ -39,6 +42,12 @@ export function setupCameras() {
   panel.addEventListener('change', onChange);
   app.on('project', () => { closedByUser = false; openPath = null; autoOpenSingle(); render(); drawHelper(); });
   app.on('cameras-tab', () => { if (autoOpenSingle()) { render(); drawHelper(); } });
+  // undoing or redoing may bring other cameras back (a change of the cameras is a step; so is an import that brought some)
+  app.on('project-change', (ch) => {
+    if (mine || !['undo', 'redo', 'cameras', 'clear'].includes(ch?.type)) return;   // ('cameras': the whole project moved, or everything deleted)
+    if (openPath === null && reopenPath && cams().paths.some(p => p.id === reopenPath)) openPath = reopenPath;   // (its points on the map again)
+    render(); drawHelper();
+  });
   // A click on a point of the open movement in the 3D view shows that movement in the Cameras tab
   app.editor.addEventListener('camera-point', (e) => {
     const { path, key } = e.detail || {};
@@ -82,7 +91,7 @@ export function render() {
     const total = p.keys.slice(1).reduce((s, k) => s + k.time + k.hold, 0);
     const keys = open ? p.keys.map((k, i) => `<div class="cam-key" data-key="${i}">
         <div class="cam-row">
-          <input class="cam-name" data-kfield="name" value="${esc(k.name || (i === 0 ? tr('Início') : tr('Câmera {0}', i)))}" placeholder="Nome da câmera" aria-label="Nome da câmera" style="flex:1; max-width:150px; font-weight:600; padding:2px 6px;">
+          <input class="cam-name" data-kfield="name" value="${esc(k.name || (i === 0 ? tr('Início') : tr('Câmera {0}', i)))}" placeholder="Nome da câmera" aria-label="Nome da câmera" style="padding:2px 6px;">
           <button type="button" class="btn icon" data-act="key-view" title="Ver no editor"><svg><use href="#i-eye"/></svg></button>
           <button type="button" class="btn icon" data-act="key-set" title="Usar a vista atual"><svg><use href="#i-camera"/></svg></button>
           <button type="button" class="btn icon" data-act="key-up" title="Subir" ${i === 0 ? 'disabled' : ''}><svg><use href="#i-up"/></svg></button>
@@ -146,7 +155,7 @@ async function onClick(e) {
     toast('Agora mova a vista e clique em "Adicionar ponto"', 'ok', 4000);
   }
   else if (a === 'path-toggle') { openPath = openPath === path.id ? null : path.id; closedByUser = openPath === null; render(); drawHelper(); }
-  else if (a === 'path-del') { if (await showConfirm(`Apagar o movimento "${path.name}"?`, { danger: true, confirmText: 'Apagar' })) { c.paths.splice(c.paths.indexOf(path), 1); if (openPath === path.id) openPath = null; changed(); } }
+  else if (a === 'path-del') { if (await showConfirm(`Apagar o movimento "${path.name}"?`, { danger: true, confirmText: 'Apagar' })) { c.paths.splice(c.paths.indexOf(path), 1); if (openPath === path.id) { openPath = null; reopenPath = path.id; } changed(); } }
   else if (a === 'path-play') startPreview(path);
   else if (a === 'path-stop') stopPreview();
   else if (a === 'path-code') { await copyText(cameraFunctions({ shots: [], paths: [path] }).code); toast('Código do movimento copiado'); }
@@ -179,14 +188,14 @@ function onChange(e) {
     const target = shot || path;
     if (!target) return;
     target[t.dataset.field] = t.dataset.field === 'name' ? (t.value.trim() || target.name) : t.value;
-    app.project.touch('cameras');
+    touchCameras();
     if (t.dataset.field !== 'name') render();
   } else if (t.dataset.kfield && path) {
     const k = path.keys[+t.closest('[data-key]').dataset.key];
     const f = t.dataset.kfield;
     if (f === 'name') {
       k.name = t.value.trim();
-      app.project.touch('cameras');
+      touchCameras();
     } else {
       k[f] = f === 'cut' ? t.value : Math.max(f === 'time' ? 1 : 0, Math.round(+t.value || 0));
       changed();

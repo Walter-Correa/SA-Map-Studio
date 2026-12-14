@@ -2,10 +2,13 @@
 // Visual, interactive TextDraw editor (TextDrawCreate / CreatePlayerTextDraw)
 // SA-MP 640x448 screen shown at 16:9; texts drawn with the game's own fonts (tdrender.js),
 // interactive dragging, fonts 0-5 (including Font 5 model previews), boxes, alignment, RGBA colors and Pawn export.
-import { makeTextDraw, textDrawNative, progressBarPawn, progressBarVar, textDrawVar, PB_LIMITS, pbMinSize, fitPbBorder, maxPbBorder, clampPbBlinkInterval, clampPbBlinkDuration, clampPbStyle, clampPbSegments, clampPbSegmentScale, clampPbAutoFillMax, pbAutoFillValue, textDrawPawn, pbMinOf, pbCurrentColour, pbLerpValue, clampPbLerpMs, pbLabelTextDraw, clampPbLabelText, PB_INCLUDE } from '../editor/project.js';
+import { makeTextDraw, textDrawNative, progressBarPawn, progressBarVar, textDrawVar, PB_LIMITS, pbMinSize, fitPbBorder, maxPbBorder, clampPbBlinkInterval, clampPbBlinkDuration, clampPbStyle, clampPbSegments, clampPbSegmentScale, clampPbAutoFillMax, pbAutoFillValue, textDrawPawn, pbMinOf, pbCurrentColour, pbLerpValue, clampPbLerpMs, pbLabelTextDraw, clampPbLabelText, PB_INCLUDE, makeTdLayout } from '../editor/project.js';
+import { RULER, SNAP_PX, ZOOM_MAX, ASPECTS, DEFAULT_ASPECT, unitStretch, HUD_ZONES, drawRuler, snapTargets, bestSnap, edgesOf, unionBounds } from './tdLayout.js';
 import { TDFX_EFFECTS, TDFX_BY_ID, TDFX_INCLUDE, tdfxActive, tdfxAllowed, tdfxParams, tdfxFrame, tdfxLength, makeFx, newFx, letterboxBar, letterboxTopSize, letterboxBottomSize } from '../editor/tdfx.js';
-import { TD_SCREEN, TD_WIDTH, TD_HEIGHT, loadGtaFonts, drawTextDraw, textDrawRect, textDrawTextWidth, drawProgressBar } from '../editor/tdrender.js';
-import { toast, arrowStep, themeVar, esc, wrapSelect } from './common.js';
+import { TD_SCREEN, TD_WIDTH, TD_HEIGHT, loadGtaFonts, drawTextDraw, textDrawRect, textDrawTextWidth, drawProgressBar, layoutTextDraw } from '../editor/tdrender.js';
+import { toast, arrowStep, themeVar, esc, wrapSelect, withFieldDone } from './common.js';
+import { scheduleSave } from './projects.js';
+import { matches as keyIs } from './keymap.js';
 import { modelPreviewImage } from '../editor/modelPreview.js';
 import { t, tGame, onLanguageChange } from './i18n.js';
 
@@ -56,7 +59,26 @@ function toggleSelect(i) {
 // Canvas zoom (mouse wheel) and pan: z is the magnification and ox/oy the top left corner shown, in 640x448 units.
 // Everything is drawn through this view, so the TextDraws keep their real sizes.
 const view = { z: 1, ox: 0, oy: 0 };
-const ZOOM_MAX = 8;
+// The canvas has as many pixels as it shows (times the pixel ratio of the screen), so it stays sharp at any zoom.
+// kx/ky: canvas pixels per pixel of the 1920x1080 reference; the shape of the screen changes only kx.
+const disp = { kx: 1, ky: 1, dpr: 1 };
+// Choices of the view, kept between sessions: shape of the screen, rulers and guides, magnet, margins and HUD area
+const VIEW_KEY = 'samap.tdView';
+const viewPrefs = (() => {
+  const def = { aspect: DEFAULT_ASPECT, rulers: true, magnet: true, safe: true, keepRatio: false };
+  try { return { ...def, ...JSON.parse(localStorage.getItem(VIEW_KEY) || '{}') }; } catch { return def; }
+})();
+if (!ASPECTS[viewPrefs.aspect]) viewPrefs.aspect = DEFAULT_ASPECT;
+function saveViewPrefs() { try { localStorage.setItem(VIEW_KEY, JSON.stringify(viewPrefs)); } catch { /* private mode */ } }
+function tdLayout() {
+  const p = appRef?.project;
+  if (!p) return makeTdLayout();
+  if (!p.tdLayout) p.tdLayout = makeTdLayout();
+  return p.tdLayout;
+}
+let snapLines = [];       // lines the magnet used in the current drag: { axis, v }
+let guideDrag = null;     // { axis, index (-1 = new), v, fromRuler }
+let mouseUnits = null;    // mouse position in units, for the rulers
 function clampView() {
   view.z = Math.max(1, Math.min(ZOOM_MAX, view.z));
   view.ox = Math.max(0, Math.min(TD_WIDTH - TD_WIDTH / view.z, view.ox));
@@ -70,9 +92,45 @@ function installViewTransform() {
   rawSetTransform = ctx.setTransform.bind(ctx);
   ctx.setTransform = (a, b, c, d, e, f) => {
     if (typeof a !== 'number') return rawSetTransform(a);
-    const z = view.z;
-    rawSetTransform(a * z, b * z, c * z, d * z, e * z - z * view.ox * TD_SCREEN.w / TD_WIDTH, f * z - z * view.oy * TD_SCREEN.h / TD_HEIGHT);
+    const kx = disp.kx * view.z, ky = disp.ky * view.z;
+    rawSetTransform(a * kx, b * ky, c * kx, d * ky, kx * (e - view.ox * TD_SCREEN.w / TD_WIDTH), ky * (f - view.oy * TD_SCREEN.h / TD_HEIGHT));
   };
+}
+// Canvas pixel of a point in units (for lines and labels drawn straight in pixels, sharp and not stretched)
+const devX = (sx) => (sx - view.ox) * canvasEl.width * view.z / TD_WIDTH;
+const devY = (sy) => (sy - view.oy) * canvasEl.height * view.z / TD_HEIGHT;
+
+// Size of the canvas: the largest rectangle of the chosen screen shape that fits next to the rulers
+function layoutCanvas() {
+  const wrap = dialogEl?.querySelector('#tdCanvasWrap');
+  if (!wrap || !canvasEl) return;
+  const a = ASPECTS[viewPrefs.aspect] || ASPECTS[DEFAULT_ASPECT];
+  const pad = 8, ruler = viewPrefs.rulers ? RULER : 0;
+  wrap.style.paddingLeft = wrap.style.paddingTop = (pad + ruler) + 'px';
+  const availW = Math.max(40, wrap.clientWidth - ruler - pad * 2), availH = Math.max(40, wrap.clientHeight - ruler - pad * 2);
+  let w = availW, h = w * a.h / a.w;
+  if (h > availH) { h = availH; w = h * a.w / a.h; }
+  w = Math.floor(w); h = Math.floor(h);
+  canvasEl.style.width = w + 'px';
+  canvasEl.style.height = h + 'px';
+  const dpr = Math.min(3, window.devicePixelRatio || 1);
+  // up to 4096 pixels wide (a canvas that large is still fast)
+  const s = Math.min(dpr, 4096 / w);
+  const bw = Math.max(1, Math.round(w * s)), bh = Math.max(1, Math.round(h * s));
+  if (canvasEl.width !== bw || canvasEl.height !== bh) { canvasEl.width = bw; canvasEl.height = bh; }
+  disp.kx = bw / TD_SCREEN.w; disp.ky = bh / TD_SCREEN.h; disp.dpr = s;
+  const rc = dialogEl.querySelector('#tdRulers');
+  if (rc) {
+    const rw = Math.round(wrap.clientWidth * dpr), rh = Math.round(wrap.clientHeight * dpr);
+    if (rc.width !== rw || rc.height !== rh) { rc.width = rw; rc.height = rh; }
+  }
+  const st = dialogEl.querySelector('#tdStretch');
+  if (st) {
+    const k = unitStretch(viewPrefs.aspect);
+    st.textContent = `↔ ×${k.toFixed(2)}`;
+    st.title = t('Na tela {0} ({1}), uma unidade fica {2} vez mais larga que alta: o cliente estica a tela virtual de 640 x 448 até a largura da janela.',
+      viewPrefs.aspect, a.res, k.toLocaleString(undefined, { maximumFractionDigits: 2 }));
+  }
 }
 // Part of the element where the image is drawn (object-fit: contain leaves empty bands around it)
 function canvasDisplayRect() {
@@ -91,61 +149,105 @@ let tdUndoStack = [];
 let tdRedoStack = [];
 let tdUndoProject = null; // the history belongs to this project and survives closing the window
 
+// What the undo history keeps: the TextDraws, the selection and the guides
+function tdState() {
+  return JSON.stringify({ textDraws: appRef?.project?.textDraws || [], selectedIdx, layout: appRef?.project?.tdLayout || null });
+}
+function tdApplyState(st) {
+  appRef.project.textDraws = st.textDraws || [];
+  tdApplyRest(st);
+}
+// (the guides and the selection: what the project does not keep in its history)
+function tdApplyRest(st) {
+  if (st.layout) appRef.project.tdLayout = makeTdLayout(st.layout);
+  selectedIdx = st.selectedIdx;
+  if (selectedIdx >= appRef.project.textDraws.length) selectedIdx = appRef.project.textDraws.length - 1;
+  multiSel.clear();
+  renderGuideList();
+}
+
+// Every change is a step: the state of the last step (tdBase) is compared with the TextDraws and the guides as they are now, and what
+// differs becomes a step (the selection alone does not). It is compared before each change the window knows of (tdPushUndo), after
+// each click, choice or key of the user while the window is open (tdWatch: typing in a field is one step until a pause) and before
+// undoing, so no change is left out, whatever made it
+const TD_UNDO_MAX = 100;
+let tdBase = null;          // { key, state } of the last step
+let tdCommitTimer = 0;
+const tdKey = () => JSON.stringify({ textDraws: appRef?.project?.textDraws || [], layout: appRef?.project?.tdLayout || null });
+function tdRebase() { tdBase = appRef?.project ? { key: tdKey(), state: tdState() } : null; }
+
 function tdPushUndo() {
-  const current = JSON.stringify({
-    textDraws: appRef?.project?.textDraws || [],
-    selectedIdx
-  });
-  if (tdUndoStack.length > 0 && tdUndoStack[tdUndoStack.length - 1] === current) return;
-  tdUndoStack.push(current);
-  if (tdUndoStack.length > 50) tdUndoStack.shift();
-  tdRedoStack = [];
-  updateTdUndoButtons();
-}
-
-function tdPushUndoSnapshot(snapshotStr) {
-  if (!snapshotStr) return;
-  if (tdUndoStack.length > 0 && tdUndoStack[tdUndoStack.length - 1] === snapshotStr) return;
-  tdUndoStack.push(snapshotStr);
-  if (tdUndoStack.length > 50) tdUndoStack.shift();
-  tdRedoStack = [];
-  updateTdUndoButtons();
-}
-
-function tdUndo() {
-  if (tdUndoStack.length === 0) return;
-  const current = JSON.stringify({
-    textDraws: appRef?.project?.textDraws || [],
-    selectedIdx
-  });
-  tdRedoStack.push(current);
-  const prev = JSON.parse(tdUndoStack.pop());
-  appRef.project.textDraws = prev.textDraws || [];
-  selectedIdx = prev.selectedIdx;
-  if (selectedIdx >= appRef.project.textDraws.length) {
-    selectedIdx = appRef.project.textDraws.length - 1;
+  if (!appRef?.project) return;
+  const key = tdKey();
+  if (tdBase && tdBase.key !== key) {
+    // what changed in the TextDraws is a step of the project too: it can be undone on the map after the window closes, and the map list
+    // and the panels follow it (a TextDraw deleted here stayed in the selection of the map)
+    const op = appRef.project.recordList('textDraws', JSON.parse(tdBase.key).textDraws, 'Editor de TextDraws');
+    tdUndoStack.push({ state: tdBase.state, op });
+    if (tdUndoStack.length > TD_UNDO_MAX) tdUndoStack.shift();
+    tdRedoStack = [];
+    appRef.project.modified = true;
+    scheduleSave(appRef.project);
   }
-  updateSidebarList();
-  updateSidebarFields();
-  redrawCanvas();
+  tdBase = { key: tdKey(), state: tdState() };
   updateTdUndoButtons();
+}
+// (a drag compares with the state when it began: the same as the last step, since the press made it a step)
+const tdPushUndoSnapshot = () => tdPushUndo();
+
+// A click, a choice or a key of the user (anywhere while the window is open: the pickers it opens too) is compared a moment later,
+// after the handlers made the change; typing waits for a pause. A drag is compared when it ends
+function tdWatch(e) {
+  if (!dialogEl?.open) return;
+  const typing = e.type === 'input' || e.type === 'keyup';
+  clearTimeout(tdCommitTimer);
+  tdCommitTimer = setTimeout(function commit() {
+    if (!dialogEl?.open) return;
+    if (isDraggingTd || guideDrag) { tdCommitTimer = setTimeout(commit, 300); return; }
+    tdPushUndo();
+  }, typing ? 800 : 30);
+}
+for (const ev of ['input', 'change', 'click', 'pointerup', 'keyup']) document.addEventListener(ev, tdWatch, true);
+
+// Undoing or redoing here is the same step of the project when it is still the last one there; otherwise (the map changed since) the
+// TextDraws go back here and that becomes a step of its own
+let tdLeftAt;                // the last step of the project when the window closed
+function tdUndo() {
+  tdPushUndo();
+  const step = tdUndoStack.pop();
+  if (!step) return;
+  tdRedoStack.push({ state: tdState(), op: tdStepBack(step, 'undo') });
+  tdAfterHistory();
 }
 
 function tdRedo() {
-  if (tdRedoStack.length === 0) return;
-  const current = JSON.stringify({
-    textDraws: appRef?.project?.textDraws || [],
-    selectedIdx
-  });
-  tdUndoStack.push(current);
-  const next = JSON.parse(tdRedoStack.pop());
-  appRef.project.textDraws = next.textDraws || [];
-  selectedIdx = next.selectedIdx;
-  if (selectedIdx >= appRef.project.textDraws.length) {
-    selectedIdx = appRef.project.textDraws.length - 1;
+  tdPushUndo();
+  const step = tdRedoStack.pop();
+  if (!step) return;
+  tdUndoStack.push({ state: tdState(), op: tdStepBack(step, 'redo') });
+  tdAfterHistory();
+}
+
+function tdStepBack(step, how) {
+  const p = appRef.project, stack = how === 'undo' ? p.undoStack : p.redoStack, st = JSON.parse(step.state);
+  if (step.op && stack[stack.length - 1] === step.op) {
+    p[how]();
+    tdApplyRest(st);
+    return step.op;
   }
+  const before = JSON.parse(tdState()).textDraws;
+  tdApplyState(st);
+  p.recordList('textDraws', before, 'Editor de TextDraws');
+  return null;
+}
+
+function tdAfterHistory() {
+  tdRebase();
+  appRef.project.modified = true;
+  scheduleSave(appRef.project);
   updateSidebarList();
   updateSidebarFields();
+  restartBlinkPreview();
   redrawCanvas();
   updateTdUndoButtons();
 }
@@ -245,7 +347,14 @@ export function initTextDrawEditor(app) {
     if (dialogEl.classList.contains('open')) redrawCanvas();
   });
   // Texts drawn on the canvas do not go through the page translation: redraws when the language changes
-  onLanguageChange(() => { if (dialogEl.open) redrawCanvas(); });
+  onLanguageChange(() => { if (dialogEl.open) { redrawCanvas(); updateSidebarFields(); } });
+
+  // a change still waiting to be compared (typing) becomes a step before the window closes (X, Esc, Done)
+  dialogEl.addEventListener('close', () => {
+    dialogEl.classList.remove('open');
+    tdPushUndo();
+    tdLeftAt = appRef.project?.undoStack.at(-1);
+  });
 
   canvasEl = dialogEl.querySelector('#tdCanvas');
   if (canvasEl) {
@@ -254,6 +363,10 @@ export function initTextDrawEditor(app) {
     ctx = canvasEl.getContext('2d');
     installViewTransform();
     setupCanvasEvents();
+    setupRulerEvents();
+    // the window, the expanded mode or the side panel changed size: the canvas follows
+    const wrap = dialogEl.querySelector('#tdCanvasWrap');
+    if (wrap && window.ResizeObserver) new ResizeObserver(() => { if (dialogEl.open) { layoutCanvas(); redrawCanvas(); } }).observe(wrap);
   }
 
   loadGameBg();
@@ -294,6 +407,30 @@ function setupDialogEvents() {
     clampView();
     redrawCanvas();
   };
+  // Zoom buttons: around the centre of what is shown
+  const zoomBy = (f) => {
+    const cx = view.ox + TD_WIDTH / view.z / 2, cy = view.oy + TD_HEIGHT / view.z / 2;
+    view.z = Math.max(1, Math.min(ZOOM_MAX, view.z * f));
+    view.ox = cx - TD_WIDTH / view.z / 2; view.oy = cy - TD_HEIGHT / view.z / 2;
+    clampView();
+    redrawCanvas();
+  };
+  const zIn = dialogEl.querySelector('#tdZoomIn'), zOut = dialogEl.querySelector('#tdZoomOut');
+  if (zIn) zIn.onclick = () => zoomBy(1.5);
+  if (zOut) zOut.onclick = () => zoomBy(1 / 1.5);
+  // The standard view: 16:9 screen and the whole screen at 100%
+  const viewReset = dialogEl.querySelector('#tdViewReset');
+  if (viewReset) viewReset.onclick = () => {
+    viewPrefs.aspect = DEFAULT_ASPECT;
+    saveViewPrefs();
+    const sel = dialogEl.querySelector('#tdAspect');
+    if (sel) sel.value = DEFAULT_ASPECT;
+    view.z = 1; view.ox = 0; view.oy = 0;
+    layoutCanvas();
+    clampView();
+    redrawCanvas();
+  };
+  setupLayoutControls();
 
   const doneBtn = dialogEl.querySelector('#tdBtnDone');
   if (doneBtn) doneBtn.onclick = () => closeTextDrawEditor();
@@ -375,7 +512,8 @@ function setupDialogEvents() {
   dialogEl.addEventListener('keydown', (e) => {
     const arrow = !e.ctrlKey && !e.metaKey && arrowStep(e);
     if (arrow) {
-      const list = selectedTds();
+      // locked items stay where they are
+      const list = selectedTds().filter(td => !td.locked);
       if (!list.length || (!arrow.dx && !arrow.dy)) return;
       if (arrow.first) tdPushUndo();
       const round = (v) => Math.round(v * 10) / 10;
@@ -383,8 +521,8 @@ function setupDialogEvents() {
       for (const td of list) {
         td.x = round(td.x + dx);
         td.y = round(td.y + dy);
-        // Left box: TextSize X is the absolute right edge and follows the text
-        if (td.useBox && td.font !== 4 && td.font !== 5 && getTdAlign(td) === 1) td.textSizeX = round(td.textSizeX + dx);
+        // Left alignment: TextSize X is the absolute end of the box or line and follows the text
+        if (sizeFollowsX(td)) td.textSizeX = round(td.textSizeX + dx);
       }
       appRef.project.modified = true;
       updateSidebarFields();
@@ -392,19 +530,27 @@ function setupDialogEvents() {
       redrawCanvas();
       return;
     }
-    if ((e.ctrlKey || e.metaKey) && (e.key === 'z' || e.key === 'Z') && !e.shiftKey) {
+    // undo, redo, duplicate and delete: the same keys as on the map (Shortcuts window)
+    if (keyIs('undo', e)) {
       e.preventDefault();
       e.stopPropagation();
-      tdUndo();
+      withFieldDone(tdUndo);
       return;
     }
-    if ((e.ctrlKey || e.metaKey) && ((e.key === 'y' || e.key === 'Y') || (e.shiftKey && (e.key === 'z' || e.key === 'Z')))) {
+    if (keyIs('redo', e)) {
       e.preventDefault();
       e.stopPropagation();
-      tdRedo();
+      withFieldDone(tdRedo);
       return;
     }
-    if ((e.ctrlKey || e.metaKey) && (e.key === 'c' || e.key === 'C' || e.key === 'd' || e.key === 'D')) {
+    if ((e.ctrlKey || e.metaKey) && (e.key === 'g' || e.key === 'G')) {
+      // (also with a field or a check in focus: these keys type nothing, and the browser and the map have uses of their own for them)
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.shiftKey) ungroupSelected(); else groupSelected();
+      return;
+    }
+    if (keyIs('sel.duplicate', e)) {
       const activeTag = document.activeElement?.tagName?.toLowerCase();
       if (activeTag === 'input' || activeTag === 'textarea' || activeTag === 'select') return;
       if (isMulti()) return;
@@ -413,7 +559,7 @@ function setupDialogEvents() {
       duplicateSelectedTextDraw();
       return;
     }
-    if (e.key === 'Delete' || e.key === 'Del') {
+    if (keyIs('sel.delete', e)) {
       const activeTag = document.activeElement?.tagName?.toLowerCase();
       if (activeTag === 'input' || activeTag === 'textarea' || activeTag === 'select') return;
       e.preventDefault();
@@ -444,6 +590,400 @@ function setupDialogEvents() {
   bindFieldInputs();
 }
 
+// ---------- Rulers, guides, margins, magnet and screen shape ----------
+function setupLayoutControls() {
+  const q = (id) => dialogEl.querySelector(id);
+  const aspect = q('#tdAspect');
+  if (aspect) {
+    aspect.value = viewPrefs.aspect;
+    aspect.onchange = () => {
+      viewPrefs.aspect = ASPECTS[aspect.value] ? aspect.value : DEFAULT_ASPECT;
+      saveViewPrefs();
+      layoutCanvas();
+      redrawCanvas();
+    };
+  }
+  const bind = (id, key, after) => {
+    const el = q(id);
+    if (!el) return;
+    el.checked = viewPrefs[key];
+    el.onchange = () => { viewPrefs[key] = el.checked; saveViewPrefs(); after?.(); redrawCanvas(); };
+  };
+  bind('#tdChkSafe', 'safe');
+  bind('#tdChkRulers', 'rulers', layoutCanvas);
+  const magnet = q('#tdBtnMagnet');
+  if (magnet) {
+    magnet.classList.toggle('active', viewPrefs.magnet);
+    magnet.onclick = () => { viewPrefs.magnet = !viewPrefs.magnet; magnet.classList.toggle('active', viewPrefs.magnet); saveViewPrefs(); };
+  }
+  // Popup of the guides: exact positions, margin, clearing
+  const pop = q('#tdGuidePop'), btn = q('#tdBtnGuides');
+  if (btn && pop) {
+    btn.onclick = (e) => {
+      e.stopPropagation();
+      pop.hidden = !pop.hidden;
+      btn.classList.toggle('active', !pop.hidden);
+      if (!pop.hidden) renderGuideList();
+    };
+    dialogEl.addEventListener('mousedown', (e) => {
+      if (!pop.hidden && !pop.contains(e.target) && !btn.contains(e.target)) { pop.hidden = true; btn.classList.remove('active'); }
+    });
+  }
+  const margin = q('#tdMargin');
+  if (margin) margin.onchange = () => {
+    const v = Math.max(0, Math.min(200, Number(margin.value) || 0));
+    if (v === tdLayout().margin) { margin.value = v; return; }
+    tdPushUndo();
+    tdLayout().margin = v;
+    margin.value = v;
+    appRef.project.modified = true;
+    redrawCanvas();
+  };
+  const addX = q('#tdGuideAddX'), addY = q('#tdGuideAddY'), clear = q('#tdGuideClear');
+  if (addX) addX.onclick = () => addGuide('x', Math.round(view.ox + TD_WIDTH / view.z / 2));
+  if (addY) addY.onclick = () => addGuide('y', Math.round(view.oy + TD_HEIGHT / view.z / 2));
+  if (clear) clear.onclick = () => {
+    const l = tdLayout();
+    if (!l.x.length && !l.y.length) return;
+    tdPushUndo();
+    l.x = []; l.y = [];
+    appRef.project.modified = true;
+    renderGuideList();
+    redrawCanvas();
+  };
+  const grp = q('#tdBtnGroup'), ungrp = q('#tdBtnUngroup'), lock = q('#tdBtnLock');
+  if (grp) grp.onclick = () => groupSelected();
+  if (ungrp) ungrp.onclick = () => ungroupSelected();
+  if (lock) lock.onclick = () => toggleLockSelected();
+}
+
+const roundGuide = (v) => Math.round(v * 100) / 100;
+function addGuide(axis, v) {
+  const max = axis === 'x' ? TD_WIDTH : TD_HEIGHT;
+  if (!Number.isFinite(v)) return;
+  tdPushUndo();
+  tdLayout()[axis].push(roundGuide(Math.max(0, Math.min(max, v))));
+  appRef.project.modified = true;
+  renderGuideList();
+  redrawCanvas();
+}
+function setGuide(axis, i, v) {
+  const max = axis === 'x' ? TD_WIDTH : TD_HEIGHT;
+  const l = tdLayout();
+  if (!Number.isFinite(v) || i < 0 || i >= l[axis].length) return;
+  v = roundGuide(Math.max(0, Math.min(max, v)));
+  if (l[axis][i] === v) return;
+  tdPushUndo();
+  l[axis][i] = v;
+  appRef.project.modified = true;
+  renderGuideList();
+  redrawCanvas();
+}
+function removeGuide(axis, i) {
+  const l = tdLayout();
+  if (i < 0 || i >= l[axis].length) return;
+  tdPushUndo();
+  l[axis].splice(i, 1);
+  appRef.project.modified = true;
+  renderGuideList();
+  redrawCanvas();
+}
+
+// The guides in the popup, each with its position to type
+function renderGuideList() {
+  const pop = dialogEl?.querySelector('#tdGuidePop');
+  if (!pop || !appRef?.project) return;
+  const l = tdLayout();
+  const margin = pop.querySelector('#tdMargin');
+  if (margin && document.activeElement !== margin) margin.value = l.margin;
+  for (const axis of ['x', 'y']) {
+    const box = pop.querySelector(axis === 'x' ? '#tdGuideListX' : '#tdGuideListY');
+    if (!box) continue;
+    box.innerHTML = '';
+    if (!l[axis].length) {
+      const none = document.createElement('div');
+      none.className = 'td-guide-none';
+      none.textContent = t('Nenhuma');
+      box.appendChild(none);
+    }
+    l[axis].forEach((v, i) => {
+      const row = document.createElement('div');
+      row.className = 'td-guide-row';
+      const inp = document.createElement('input');
+      inp.type = 'number'; inp.step = '0.5'; inp.min = '0'; inp.max = axis === 'x' ? '640' : '448'; inp.value = v;
+      inp.onchange = () => { if (inp.value.trim() === '') inp.value = v; else setGuide(axis, i, Number(inp.value)); };
+      const del = document.createElement('button');
+      del.type = 'button'; del.className = 'btn small ghost'; del.title = t('Apagar a guia');
+      del.innerHTML = '<svg><use href="#i-x"/></svg>';
+      del.onclick = () => removeGuide(axis, i);
+      row.append(inp, del);
+      box.appendChild(row);
+    });
+  }
+}
+
+// Box to type the exact position of a guide, opened by a double click on it (on the screen or on the ruler)
+function editGuideAt(axis, i) {
+  const wrap = dialogEl.querySelector('#tdCanvasWrap');
+  const l = tdLayout();
+  if (!wrap || i < 0 || i >= l[axis].length) return;
+  wrap.querySelector('.td-guide-edit')?.remove();
+  const r = canvasDisplayRect(), wr = wrap.getBoundingClientRect();
+  const v = l[axis][i];
+  const box = document.createElement('div');
+  box.className = 'td-guide-edit';
+  const px = axis === 'x' ? r.left - wr.left + (v - view.ox) * r.w * view.z / TD_WIDTH : r.left - wr.left + 6;
+  const py = axis === 'y' ? r.top - wr.top + (v - view.oy) * r.h * view.z / TD_HEIGHT : r.top - wr.top + 6;
+  box.style.left = Math.max(2, Math.min(wr.width - 150, px + 6)) + 'px';
+  box.style.top = Math.max(2, Math.min(wr.height - 40, py + 6)) + 'px';
+  box.innerHTML = `<span>${axis === 'x' ? 'X' : 'Y'}</span><input type="number" step="0.5" min="0" max="${axis === 'x' ? 640 : 448}">`
+    + `<button type="button" class="btn small ghost" title="${esc(t('Apagar a guia'))}"><svg><use href="#i-trash"/></svg></button>`;
+  const inp = box.querySelector('input');
+  inp.value = v;
+  let done = false;
+  const close = (apply) => {
+    if (done) return;
+    done = true;
+    if (apply && inp.value.trim() !== '') setGuide(axis, i, Number(inp.value));
+    box.remove();
+  };
+  inp.onkeydown = (e) => {
+    e.stopPropagation();
+    if (e.key === 'Enter') close(true);
+    else if (e.key === 'Escape') { e.preventDefault(); close(false); }
+  };
+  inp.onblur = () => setTimeout(() => close(true), 0);
+  box.querySelector('button').onmousedown = (e) => { e.preventDefault(); done = true; box.remove(); removeGuide(axis, i); };
+  wrap.appendChild(box);
+  inp.focus();
+  inp.select();
+}
+
+// The guide under the mouse (within 4 screen pixels): { axis, i }
+function guideAt(sx, sy) {
+  if (!viewPrefs.rulers) return null;
+  const l = tdLayout(), u = unitPx();
+  let best = null;
+  l.x.forEach((v, i) => { const d = Math.abs(v - sx) / u.x; if (d <= 4 && (!best || d < best.d)) best = { axis: 'x', i, d }; });
+  l.y.forEach((v, i) => { const d = Math.abs(v - sy) / u.y; if (d <= 4 && (!best || d < best.d)) best = { axis: 'y', i, d }; });
+  return best;
+}
+
+// Where a guide being dragged lands: pulled to the edges and centres of the items, the margins and the middle of
+// the screen; otherwise on whole units (Shift: tenths)
+function snapGuideValue(axis, v, e) {
+  const u = unitPx();
+  if (viewPrefs.magnet && !e.altKey) {
+    const targets = snapTargets({ axis, margin: viewPrefs.safe ? tdLayout().margin : 0, hud: viewPrefs.safe, others: (appRef.project?.textDraws || []).map(getTextDrawBounds) });
+    const s = bestSnap([v], targets.filter(tg => tg.kind !== 'guide'), SNAP_PX * (axis === 'x' ? u.x : u.y));
+    if (s) { snapLines = [{ axis, v: s.v }]; return roundGuide(s.v); }
+  }
+  snapLines = [];
+  return e.shiftKey ? Math.round(v * 10) / 10 : Math.round(v);
+}
+
+// Mouse down on the rulers: a new guide comes out of them, an existing one is taken by its mark
+function setupRulerEvents() {
+  const wrap = dialogEl.querySelector('#tdCanvasWrap');
+  if (!wrap) return;
+  const rulerHit = (e) => {
+    if (!viewPrefs.rulers) return null;
+    const r = canvasDisplayRect();
+    const inTop = e.clientY >= r.top - RULER && e.clientY < r.top && e.clientX >= r.left && e.clientX <= r.left + r.w;
+    const inLeft = e.clientX >= r.left - RULER && e.clientX < r.left && e.clientY >= r.top && e.clientY <= r.top + r.h;
+    if (!inTop && !inLeft) return null;
+    const axis = inTop ? 'x' : 'y';   // the top ruler measures X: its guides are vertical lines
+    const { sx, sy } = canvasPoint(e);
+    const v = axis === 'x' ? sx : sy, u = unitPx();
+    const l = tdLayout();
+    const i = l[axis].findIndex(g => Math.abs(g - v) / (axis === 'x' ? u.x : u.y) <= 5);
+    // a click in the ruler outside a mark makes a guide of the other direction (the one that comes out of it)
+    return i >= 0 ? { axis, i } : { axis: inTop ? 'y' : 'x', i: -1 };
+  };
+  wrap.addEventListener('mousedown', (e) => {
+    if (e.button !== 0 || e.target === canvasEl || e.target.closest('.td-guide-edit')) return;
+    const hit = rulerHit(e);
+    if (!hit) return;
+    e.preventDefault();
+    tdPushUndo();
+    dragStartTdSnapshot = tdState();
+    guideDrag = { axis: hit.axis, index: hit.i, v: hit.i >= 0 ? tdLayout()[hit.axis][hit.i] : null, moved: false };
+  });
+  wrap.addEventListener('dblclick', (e) => {
+    if (e.target === canvasEl) return;
+    const hit = rulerHit(e);
+    if (hit && hit.i >= 0) editGuideAt(hit.axis, hit.i);
+  });
+}
+
+// Lines and areas drawn over the screen, straight in canvas pixels: margins, HUD area, guides and magnet lines
+function drawLayoutOverlay() {
+  const W = canvasEl.width, H = canvasEl.height, s = disp.dpr;
+  rawSetTransform(1, 0, 0, 1, 0, 0);
+  ctx.save();
+  const label = (text, x, y, color, align = 'left', base = 'bottom') => {
+    ctx.font = `600 ${11 * s}px "Segoe UI", sans-serif`;
+    ctx.textAlign = align; ctx.textBaseline = base;
+    ctx.lineWidth = 3 * s; ctx.strokeStyle = 'rgba(0, 0, 0, 0.85)';
+    ctx.strokeText(text, x, y);
+    ctx.fillStyle = color;
+    ctx.fillText(text, x, y);
+  };
+  if (viewPrefs.safe) {
+    // HUD of the game: hatched, as nothing should go under it
+    for (const z of HUD_ZONES) {
+      const x0 = devX(z.x), y0 = devY(z.y), x1 = devX(z.x + z.w), y1 = devY(z.y + z.h);
+      ctx.save();
+      ctx.beginPath(); ctx.rect(x0, y0, x1 - x0, y1 - y0); ctx.clip();
+      ctx.fillStyle = 'rgba(255, 70, 70, 0.10)';
+      ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
+      ctx.strokeStyle = 'rgba(255, 90, 90, 0.45)';
+      ctx.lineWidth = 1 * s;
+      ctx.beginPath();
+      const step = 9 * s;
+      for (let k = x0 - (y1 - y0); k < x1; k += step) { ctx.moveTo(k, y1); ctx.lineTo(k + (y1 - y0), y0); }
+      ctx.stroke();
+      ctx.restore();
+      ctx.strokeStyle = 'rgba(255, 90, 90, 0.9)';
+      ctx.lineWidth = 1 * s;
+      ctx.strokeRect(Math.round(x0) + 0.5, Math.round(y0) + 0.5, Math.round(x1 - x0), Math.round(y1 - y0));
+      label(z.label, x0 + 3 * s, y0 + 2 * s, '#FF8080', 'left', 'top');
+    }
+    // margin of the screen
+    const m = tdLayout().margin;
+    if (m > 0) {
+      const x0 = devX(m), y0 = devY(m), x1 = devX(TD_WIDTH - m), y1 = devY(TD_HEIGHT - m);
+      ctx.lineWidth = 3 * s; ctx.strokeStyle = 'rgba(0, 0, 0, 0.7)';
+      ctx.strokeRect(x0, y0, x1 - x0, y1 - y0);
+      ctx.lineWidth = 1.5 * s; ctx.strokeStyle = '#FF1493';
+      ctx.setLineDash([10 * s, 6 * s]);
+      ctx.strokeRect(x0, y0, x1 - x0, y1 - y0);
+      ctx.setLineDash([]);
+      label(t('MARGEM {0} · ÁREA SEGURA {1} × {2}', m, TD_WIDTH - 2 * m, TD_HEIGHT - 2 * m), x0 + 2 * s, y0 - 3 * s, '#FF1493');
+    }
+  }
+  // guides
+  if (viewPrefs.rulers) {
+    const l = tdLayout();
+    ctx.lineWidth = 1 * s;
+    ctx.strokeStyle = 'rgba(40, 200, 255, 0.95)';
+    ctx.beginPath();
+    for (const v of l.x) { const x = Math.round(devX(v)) + 0.5; ctx.moveTo(x, 0); ctx.lineTo(x, H); }
+    for (const v of l.y) { const y = Math.round(devY(v)) + 0.5; ctx.moveTo(0, y); ctx.lineTo(W, y); }
+    ctx.stroke();
+    if (guideDrag && guideDrag.v !== null) {
+      ctx.strokeStyle = '#FFFFFF';
+      ctx.setLineDash([6 * s, 4 * s]);
+      ctx.beginPath();
+      if (guideDrag.axis === 'x') { const x = Math.round(devX(guideDrag.v)) + 0.5; ctx.moveTo(x, 0); ctx.lineTo(x, H); }
+      else { const y = Math.round(devY(guideDrag.v)) + 0.5; ctx.moveTo(0, y); ctx.lineTo(W, y); }
+      ctx.stroke();
+      ctx.setLineDash([]);
+      const out = guideDrag.out;
+      const txt = out ? t('Solte para apagar') : `${guideDrag.axis === 'x' ? 'X' : 'Y'} ${guideDrag.v}`;
+      if (guideDrag.axis === 'x') label(txt, devX(guideDrag.v) + 5 * s, 16 * s, out ? '#FF8080' : '#FFFFFF', 'left', 'top');
+      else label(txt, 6 * s, devY(guideDrag.v) - 3 * s, out ? '#FF8080' : '#FFFFFF');
+    }
+  }
+  // what the magnet is holding
+  if (snapLines.length) {
+    ctx.lineWidth = 1 * s;
+    ctx.strokeStyle = '#FF4FA3';
+    ctx.setLineDash([4 * s, 3 * s]);
+    ctx.beginPath();
+    for (const sl of snapLines) {
+      if (sl.axis === 'x') { const x = Math.round(devX(sl.v)) + 0.5; ctx.moveTo(x, 0); ctx.lineTo(x, H); }
+      else { const y = Math.round(devY(sl.v)) + 0.5; ctx.moveTo(0, y); ctx.lineTo(W, y); }
+    }
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+  ctx.restore();
+  useLogicalUnits();
+}
+
+// The rulers, on their own canvas over the area of the screen
+function drawRulers() {
+  const rc = dialogEl?.querySelector('#tdRulers');
+  if (!rc) return;
+  const rctx = rc.getContext('2d');
+  rctx.setTransform(1, 0, 0, 1, 0, 0);
+  rctx.clearRect(0, 0, rc.width, rc.height);
+  if (!viewPrefs.rulers) return;
+  const wrap = dialogEl.querySelector('#tdCanvasWrap');
+  const wr = wrap.getBoundingClientRect(), r = canvasDisplayRect();
+  const dpr = rc.width / Math.max(1, wr.width);
+  const colors = {
+    bg: themeVar('--bg-soft', '#151a24'), tick: themeVar('--paper-dim', '#7d8595'), text: themeVar('--paper-mute', '#aab2c0'),
+    out: 'rgba(0, 0, 0, 0.25)', guide: 'rgb(40, 200, 255)', mark: '#FF4FA3', edge: themeVar('--line', '#2a3140'),
+    band: 'rgba(0, 204, 255, 0.22)',
+  };
+  const sel = unionBounds(selectedTds().map(getTextDrawBounds));
+  const l = tdLayout();
+  const left = r.left - wr.left, top = r.top - wr.top;
+  drawRuler({ ctx: rctx, horizontal: true, x: left, y: top - RULER, len: r.w, from: view.ox, ppu: r.w * view.z / TD_WIDTH, dpr, colors,
+    guides: l.x, band: sel ? [sel.x, sel.x + sel.w] : null, mark: mouseUnits?.sx ?? null });
+  drawRuler({ ctx: rctx, horizontal: false, x: left - RULER, y: top, len: r.h, from: view.oy, ppu: r.h * view.z / TD_HEIGHT, dpr, colors,
+    guides: l.y, band: sel ? [sel.y, sel.y + sel.h] : null, mark: mouseUnits?.sy ?? null });
+  rctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  rctx.fillStyle = colors.bg;
+  rctx.fillRect(left - RULER, top - RULER, RULER, RULER);
+}
+
+// ---------- Groups and locking ----------
+const newTdGroupId = () => 'tg' + Date.now().toString(36) + Math.floor(Math.random() * 1296).toString(36);
+// Every item of the groups of these items
+function withGroups(list) {
+  const tds = appRef.project?.textDraws || [];
+  const ids = new Set(list.map(td => td.group).filter(Boolean));
+  if (!ids.size) return list;
+  return tds.filter(td => list.includes(td) || (td.group && ids.has(td.group)));
+}
+function groupSelected() {
+  const list = selectedTds();
+  if (list.length < 2) { toast(t('Selecione dois ou mais elementos (Shift ou Ctrl + clique) para agrupar.'), 'warn'); return; }
+  tdPushUndo();
+  const id = newTdGroupId();
+  for (const td of list) td.group = id;
+  appRef.project.modified = true;
+  updateSidebarFields();
+  updateSidebarList();
+  redrawCanvas();
+}
+function ungroupSelected() {
+  const list = selectedTds().filter(td => td.group);
+  if (!list.length) return;
+  tdPushUndo();
+  const ids = new Set(list.map(td => td.group));
+  for (const td of appRef.project.textDraws) if (ids.has(td.group)) td.group = '';
+  appRef.project.modified = true;
+  updateSidebarFields();
+  updateSidebarList();
+  redrawCanvas();
+}
+function toggleLockSelected(list = selectedTds()) {
+  if (!list.length) return;
+  tdPushUndo();
+  const lock = !list.every(td => td.locked);
+  for (const td of list) td.locked = lock;
+  appRef.project.modified = true;
+  updateSidebarFields();
+  updateSidebarList();
+  redrawCanvas();
+}
+function syncGroupButtons() {
+  const list = selectedTds();
+  const grp = dialogEl.querySelector('#tdBtnGroup'), ungrp = dialogEl.querySelector('#tdBtnUngroup'), lock = dialogEl.querySelector('#tdBtnLock');
+  if (grp) grp.disabled = list.length < 2 || (new Set(list.map(td => td.group)).size === 1 && Boolean(list[0].group));
+  if (ungrp) ungrp.disabled = !list.some(td => td.group);
+  if (lock) {
+    const locked = list.length > 0 && list.every(td => td.locked);
+    lock.disabled = !list.length;
+    lock.classList.toggle('active', locked);
+    lock.querySelector('span').textContent = locked ? t('Destravar') : t('Travar');
+  }
+}
+
 function bindFieldInputs() {
   const bind = (id, prop, isNum = false) => {
     const el = dialogEl.querySelector(id);
@@ -458,10 +998,61 @@ function bindFieldInputs() {
   };
 
   bind('#tdText', 'text');
+  // A line break in the text is the game's ~n~ tag: Enter writes it and a pasted break becomes it, so the field shows
+  // where each line ends, as in the exported code
+  const txtEl = dialogEl.querySelector('#tdText');
+  if (txtEl) {
+    txtEl.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' || e.isComposing) return;
+      e.preventDefault();
+      txtEl.setRangeText('~n~', txtEl.selectionStart, txtEl.selectionEnd, 'end');
+      txtEl.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    txtEl.addEventListener('input', () => {
+      if (!/[\r\n]/.test(txtEl.value)) return;
+      const caret = txtEl.selectionEnd;
+      const before = txtEl.value.slice(0, caret).replace(/\r?\n|\r/g, '~n~');
+      txtEl.value = before + txtEl.value.slice(caret).replace(/\r?\n|\r/g, '~n~');
+      txtEl.setSelectionRange(before.length, before.length);
+      const td = getSelectedTd();
+      if (td) { td.text = txtEl.value; redrawCanvas(); updateSidebarList(); }
+    });
+  }
   bind('#tdPosX', 'x', true);
+  const posX = dialogEl.querySelector('#tdPosX');
+  if (posX) {
+    const setX = posX.oninput;
+    posX.oninput = () => {
+      // Without a box the end of the line goes along, so a left-aligned text keeps its lines (a box keeps its end)
+      const td = getSelectedTd();
+      if (td && !td.useBox && isTextFont(td) && getTdAlign(td) === 1) {
+        td.textSizeX = exact((Number(td.textSizeX) || 0) + (+posX.value) - (Number(td.x) || 0));
+        const sizeEl = dialogEl.querySelector('#tdSizeX');
+        if (sizeEl) sizeEl.value = td.textSizeX;
+      }
+      setX();
+    };
+  }
   bind('#tdPosY', 'y', true);
   bind('#tdLetterX', 'letterSizeX', true);
   bind('#tdLetterY', 'letterSizeY', true);
+  // Keep proportions: an editor choice (kept like the magnet); typing one letter size also sets the other one
+  const keep = dialogEl.querySelector('#tdKeepRatio');
+  if (keep) {
+    keep.checked = Boolean(viewPrefs.keepRatio);
+    keep.onchange = () => { viewPrefs.keepRatio = keep.checked; saveViewPrefs(); };
+  }
+  for (const [id, otherId, other, k] of [['#tdLetterX', '#tdLetterY', 'letterSizeY', LETTER_RATIO], ['#tdLetterY', '#tdLetterX', 'letterSizeX', 1 / LETTER_RATIO]]) {
+    const el = dialogEl.querySelector(id);
+    el?.addEventListener('input', () => {
+      const td = getSelectedTd();
+      if (!td || !viewPrefs.keepRatio || !isTextFont(td) || isBoxOnly(td) || !(+el.value > 0)) return;
+      td[other] = Number((+el.value * k).toFixed(3));
+      const o = dialogEl.querySelector(otherId);
+      if (o) o.value = td[other];
+      redrawCanvas();
+    });
+  }
   bind('#tdSizeX', 'textSizeX', true);
   bind('#tdSizeY', 'textSizeY', true);
   // Progress bar
@@ -709,10 +1300,18 @@ function bindFieldInputs() {
     selFont.onchange = () => {
       const td = getSelectedTd();
       if (!td) return;
+      const wasPicture = td.font === 4 || td.font === 5;
       td.font = +selFont.value;
       if (td.font === 4 || td.font === 5) {
         if (!td.textSizeX || td.textSizeX > 400) td.textSizeX = 80;
         if (!td.textSizeY || td.textSizeY > 400) td.textSizeY = 80;
+      } else if (wasPicture && getTdAlign(td) !== 3) {
+        // From a picture back to letters: its width and height in TextSize would break the text, so the box fits the
+        // text and a text without a box goes to the edge of the screen
+        if (td.useBox) {
+          const textW = Math.ceil(textDrawTextWidth(td));
+          if (getTdAlign(td) === 2) td.textSizeY = textW; else td.textSizeX = Math.round(td.x + textW);
+        } else setLineWidth(td, TD_WIDTH);
       }
       updateSidebarFields();
       updateSidebarList();
@@ -747,6 +1346,9 @@ function bindFieldInputs() {
       tdPushUndo();
       const prevAlign = getTdAlign(td);
       const newAlign = +selAlign.value;
+      // Without a box, TextSize still says where the game breaks the lines: the new alignment gets the same line width,
+      // so the text keeps its lines (a new text is centred with TextSize X 0, which on the left broke every word)
+      const keepLine = prevAlign !== newAlign && !td.useBox && isTextFont(td) ? usableLineWidth(td) : null;
       if (prevAlign !== newAlign && td.useBox && td.font !== 4 && td.font !== 5) {
         // The right box does not use TextSize in the game; in the other alignments it wraps the text again
         const textW = Math.ceil(textDrawTextWidth(td));
@@ -756,6 +1358,7 @@ function bindFieldInputs() {
       }
       td.align = newAlign;
       td.alignment = newAlign;
+      if (keepLine !== null) setLineWidth(td, keepLine);
       appRef.project.modified = true;
       updateSidebarFields();
       redrawCanvas();
@@ -864,16 +1467,6 @@ function bindFieldInputs() {
   };
   if (colBox) colBox.oninput = onBoxColorChange;
   if (alphaBox) alphaBox.oninput = onBoxColorChange;
-
-  // Cores: Background / Sombra
-  const colBg = dialogEl.querySelector('#tdBgColor');
-  const onBgChange = () => {
-    const td = getSelectedTd();
-    if (!td) return;
-    td.backgroundColor = hexAndAlphaToTdColor(colBg.value, 1.0);
-    redrawCanvas();
-  };
-  if (colBg) colBg.oninput = onBgChange;
 }
 
 // 3D model thumbnail cache (Font 5)
@@ -932,32 +1525,51 @@ function getOrLoadModelThumbnail(modelId) {
 }
 
 // ---------- Selection marks ----------
-// Dashed rectangle around a selected TextDraw and the resize handle outside its bottom right corner,
-// both measured in screen pixels so they keep their size at any zoom
+// Dashed rectangle around a selected TextDraw, with grips on its corners and the middle of its sides; any side or corner
+// is dragged to resize. Measured in screen pixels, so they keep their size at any zoom
 function selectionRect(td) {
   const b = getTextDrawBounds(td), u = unitPx();
   return { x: b.x - 5 * u.x, y: b.y - 5 * u.y, w: b.w + 10 * u.x, h: b.h + 10 * u.y };
 }
-const HANDLE_R = 11, HANDLE_HIT = 14, HANDLE_GAP = 12;
-function resizeHandlePos(td) {
-  const r = selectionRect(td), u = unitPx();
-  let hx = r.x + r.w + HANDLE_GAP * u.x, hy = r.y + r.h + HANDLE_GAP * u.y;
-  // Near the edge of the view the handle goes inside the corner, so it can always be reached
-  if (hx > view.ox + TD_WIDTH / view.z - (HANDLE_R + 2) * u.x) hx = r.x + r.w - HANDLE_GAP * u.x;
-  if (hy > view.oy + TD_HEIGHT / view.z - (HANDLE_R + 2) * u.y) hy = r.y + r.h - HANDLE_GAP * u.y;
-  return { hx, hy };
+// A side is picked from EDGE_OUT screen pixels outside the dashed line to EDGE_IN inside it (the item itself starts
+// 5 px inside, so it can still be dragged to move it); a corner reaches a bit further
+const EDGE_IN = 3, EDGE_OUT = 6, CORNER_OUT = 9, GRIP = 7;
+// Where the sides are grabbed: the selection rectangle, kept a little inside the view, so an item on the edge of the
+// screen (or of the zoomed view) can still be resized from that side
+function gripRect(td) {
+  const r = selectionRect(td), u = unitPx(), m = GRIP;
+  const x0 = Math.max(r.x, view.ox + m * u.x), y0 = Math.max(r.y, view.oy + m * u.y);
+  const x1 = Math.min(r.x + r.w, view.ox + TD_WIDTH / view.z - m * u.x), y1 = Math.min(r.y + r.h, view.oy + TD_HEIGHT / view.z - m * u.y);
+  return x1 - x0 < 2 * m * u.x || y1 - y0 < 2 * m * u.y ? r : { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
 }
-function overResizeHandle(sx, sy) {
-  if (isMulti()) return false;
+// Side or corner of the single selected TextDraw under the point: { ex, ey } (-1 left/top, 1 right/bottom, 0 none) or null
+function resizeEdgeAt(sx, sy) {
+  if (isMulti()) return null;
   const td = getSelectedTd();
-  if (!td) return false;
-  const { hx, hy } = resizeHandlePos(td), u = unitPx();
-  return Math.hypot((sx - hx) / u.x, (sy - hy) / u.y) <= HANDLE_HIT;
+  if (!td || td.locked) return null;
+  const r = gripRect(td), u = unitPx();
+  const px = (v) => v / u.x, py = (v) => v / u.y;   // units -> screen pixels
+  const dl = px(r.x - sx), dr = px(sx - r.x - r.w), dt = py(r.y - sy), db = py(sy - r.y - r.h);
+  const near = (d, out) => d <= out && d >= -EDGE_IN;
+  const inX = dl <= CORNER_OUT && dr <= CORNER_OUT, inY = dt <= CORNER_OUT && db <= CORNER_OUT;
+  if (!inX || !inY) return null;
+  const pick = (a, b, out) => (near(a, out) && near(b, out) ? (a >= b ? -1 : 1) : near(a, out) ? -1 : near(b, out) ? 1 : 0);
+  // corner first (a little more room), then a single side inside the span of the rectangle
+  const cx = pick(dl, dr, CORNER_OUT), cy = pick(dt, db, CORNER_OUT);
+  if (cx && cy) return { ex: cx, ey: cy };
+  const ex = dt <= EDGE_OUT && db <= EDGE_OUT ? pick(dl, dr, EDGE_OUT) : 0;
+  const ey = dl <= EDGE_OUT && dr <= EDGE_OUT ? pick(dt, db, EDGE_OUT) : 0;
+  if (ex && !ey) return { ex, ey: 0 };
+  if (ey && !ex) return { ex: 0, ey };
+  return null;
 }
+// Standard double arrow of each side and corner
+const resizeCursor = (h) => (!h ? '' : !h.ey ? 'ew-resize' : !h.ex ? 'ns-resize' : h.ex === h.ey ? 'nwse-resize' : 'nesw-resize');
 // Topmost TextDraw under the point (display order: the last one is on top)
 function tdIndexAt(sx, sy) {
   const tds = appRef.project?.textDraws || [];
   for (let i = tds.length - 1; i >= 0; i--) {
+    if (tds[i].locked) continue;   // a locked item lets the click through
     const b = getTextDrawBounds(tds[i]);
     if (sx >= b.x && sx <= b.x + b.w && sy >= b.y && sy <= b.y + b.h) return i;
   }
@@ -966,7 +1578,7 @@ function tdIndexAt(sx, sy) {
 // Inside the selection rectangle of a selected TextDraw or on its border
 function inSelectionArea(sx, sy) {
   const u = unitPx();
-  return selectedTds().some(td => {
+  return selectedTds().filter(td => !td.locked).some(td => {
     const r = selectionRect(td);
     return sx >= r.x - 4 * u.x && sx <= r.x + r.w + 4 * u.x && sy >= r.y - 4 * u.y && sy <= r.y + r.h + 4 * u.y;
   });
@@ -985,6 +1597,7 @@ function clampMove(boundsList, dx, dy) {
 }
 
 function startMove(list, sx, sy) {
+  list = list.filter(td => !td.locked);
   if (!list.length) return;
   isDraggingTd = {
     idx: selectedIdx,
@@ -995,8 +1608,205 @@ function startMove(list, sx, sy) {
   };
 }
 
+// Magnet of a move: how much more to move so an edge or the centre of the moved items lands on a guide, a margin,
+// the HUD area, the middle of the screen or an edge or centre of another item. Returns { dx, dy, sx, sy }
+// (sx/sy: pulled on that axis) and keeps the lines used in snapLines.
+function moveSnap(drag, dx, dy, off) {
+  snapLines = [];
+  if (!viewPrefs.magnet || off) return { dx, dy };
+  if (!drag.union) drag.union = unionBounds(drag.items.map(it => it.b));
+  if (!drag.others) {
+    const moving = new Set(drag.items.map(it => it.td));
+    drag.others = (appRef.project?.textDraws || []).filter(td => !moving.has(td)).map(getTextDrawBounds);
+  }
+  const u = unitPx(), b = drag.union, l = tdLayout();
+  const out = { dx, dy };
+  for (const axis of ['x', 'y']) {
+    const d = axis === 'x' ? dx : dy;
+    const moved = axis === 'x' ? { ...b, x: b.x + d } : { ...b, y: b.y + d };
+    const targets = snapTargets({ axis, guides: viewPrefs.rulers ? l[axis] : [], margin: viewPrefs.safe ? l.margin : 0, hud: viewPrefs.safe, others: drag.others });
+    const s = bestSnap(edgesOf(moved, axis), targets, SNAP_PX * (axis === 'x' ? u.x : u.y));
+    if (!s) continue;
+    if (axis === 'x') { out.dx = d + s.d; out.sx = true; } else { out.dy = d + s.d; out.sy = true; }
+    snapLines.push({ axis, v: s.v });
+  }
+  return out;
+}
+
+// ---------- Resizing by the sides and corners ----------
+const UNIT_X = TD_SCREEN.w / TD_WIDTH, UNIT_Y = TD_SCREEN.h / TD_HEIGHT;   // reference pixels per unit
+const isTextFont = (td) => td.type !== 'progress' && td.font !== 4 && td.font !== 5;
+// "Keep proportions": the letters keep the standard shape, Y four times X (open.mp's advice; the game halves the
+// TextDraw Y, so on screen it is the 1:2 of the game's own HUD texts)
+const LETTER_RATIO = 4;
+const LETTER_MIN = 0.05;
+const exact = (v) => Math.round(v * 100) / 100;
+// TextSize X is the absolute end of the line (and of the box) of a left-aligned text, so it goes along when the text moves
+const sizeFollowsX = (td) => isTextFont(td) && (getTdAlign(td) === 1 || (Boolean(td.useBox) && getTdAlign(td) === 3));
+
+// Width at which the game breaks the lines of a text, with or without a box (CFont wrap): TextSize X minus x on the left,
+// TextSize Y in the centre and x on the right (SA-MP sets no right wrap)
+function lineWidthOf(td) {
+  const a = getTdAlign(td), x = Number(td.x) || 0;
+  return a === 2 ? Number(td.textSizeY) || 0 : a === 3 ? x : (Number(td.textSizeX) || 0) - x;
+}
+function setLineWidth(td, w) {
+  const a = getTdAlign(td), x = Number(td.x) || 0;
+  // wider than the screen only as far as the text itself goes
+  const fit = (v, max, textEnd) => Math.ceil((v > max ? Math.min(v, Math.max(max, Math.ceil(textEnd))) : v) * 100) / 100;
+  if (a === 2) td.textSizeY = fit(w, TD_WIDTH, textDrawTextWidth(td));
+  else if (a === 1) td.textSizeX = fit(x + w, TD_WIDTH, x + textDrawTextWidth(td));
+}
+// Line width of a text without a box, where a width of 0 or less (every word on its own line) counts as the whole screen
+function usableLineWidth(td) {
+  const w = lineWidthOf(td);
+  if (w > 0) return w;
+  return getTdAlign(td) === 2 ? TD_WIDTH : Math.max(TD_WIDTH - (Number(td.x) || 0), textDrawTextWidth(td));
+}
+
+function shiftTd(td, mx, my) {
+  if (mx) {
+    if (sizeFollowsX(td)) td.textSizeX = exact((Number(td.textSizeX) || 0) + mx);
+    td.x = exact((Number(td.x) || 0) + mx);
+  }
+  if (my) td.y = exact((Number(td.y) || 0) + my);
+}
+function textRectUnits(td) {
+  const r = layoutTextDraw(td).textRect;
+  return { x: r.left / UNIT_X, y: r.top / UNIT_Y, w: (r.right - r.left) / UNIT_X, h: (r.bottom - r.top) / UNIT_Y };
+}
+// Rectangle that stays put on the side opposite to the one dragged: the text itself for a right-aligned box, which always
+// starts at the left edge of the screen; otherwise what is selected
+const anchorRect = (td) => (isTextFont(td) && td.useBox && getTdAlign(td) === 3 ? textRectUnits(td) : getTextDrawBounds(td));
+
+const RESIZE_KEYS = ['x', 'y', 'textSizeX', 'textSizeY', 'letterSizeX', 'letterSizeY', 'pbWidth', 'pbHeight'];
+function startResize(td, edge, sx, sy) {
+  const orig = {};
+  for (const k of RESIZE_KEYS) if (td[k] !== undefined) orig[k] = td[k];
+  const d = { idx: selectedIdx, isResize: true, ex: edge.ex, ey: edge.ey, startX: sx, startY: sy, orig, b0: getTextDrawBounds(td), a0: anchorRect(td) };
+  if (isTextFont(td)) {
+    const lay = layoutTextDraw(td);
+    const n = Math.max(1, lay.lines.length);
+    const align = getTdAlign(td);
+    d.boxSides = Boolean(td.useBox) && align !== 3;        // left/right sides set the box (TextSize)
+    d.letters = !isBoxOnly(td);                           // there are letters to keep in proportion
+    d.text0 = textRectUnits(td);
+    // units of height for each unit of LetterSize Y: the box adds a fixed margin, the text has 9 per line plus 1
+    d.kH = lay.box ? 9 * n : 9 * n + 1;
+    if (!td.useBox && align !== 3) d.line0 = usableLineWidth(td);
+  }
+  return d;
+}
+
+// Resizes from the state at the start of the drag: the dragged sides follow the mouse (and the magnet), the opposite ones stay
+function applyResize(td, d, sx, sy, noMagnet) {
+  Object.assign(td, d.orig);
+  const o = d.orig, b0 = d.b0, u = unitPx();
+  const R0 = b0.x + b0.w, B0 = b0.y + b0.h;
+  let L = b0.x, R = R0, T = b0.y, B = B0;
+  const dx = sx - d.startX, dy = sy - d.startY;
+  if (d.ex < 0) L += dx; else if (d.ex > 0) R += dx;
+  if (d.ey < 0) T += dy; else if (d.ey > 0) B += dy;
+
+  // Magnet: the dragged side is pulled to the guides, the margin, the HUD area, the middle of the screen and the other items
+  snapLines = [];
+  const snapped = { x: false, y: false };
+  if (viewPrefs.magnet && !noMagnet) {
+    if (!d.others) d.others = (appRef.project?.textDraws || []).filter(t => t !== td).map(getTextDrawBounds);
+    const l = tdLayout();
+    for (const axis of ['x', 'y']) {
+      const side = axis === 'x' ? d.ex : d.ey;
+      if (!side) continue;
+      const v = axis === 'x' ? (side < 0 ? L : R) : (side < 0 ? T : B);
+      const targets = snapTargets({ axis, guides: viewPrefs.rulers ? l[axis] : [], margin: viewPrefs.safe ? l.margin : 0, hud: viewPrefs.safe, others: d.others });
+      const s = bestSnap([v], targets, SNAP_PX * (axis === 'x' ? u.x : u.y));
+      if (!s) continue;
+      snapped[axis] = true;
+      snapLines.push({ axis, v: s.v });
+      if (axis === 'x') { if (side < 0) L = s.v; else R = s.v; } else if (side < 0) T = s.v; else B = s.v;
+    }
+  }
+  // A side never crosses the opposite one
+  // (a small limit: the letters stop at their own minimum, 0.05)
+  const minW = d.boxSides ? 2 * BOX_PAD_X + 1 : 0.1;
+  if (d.ex < 0) L = Math.min(L, R - minW); else if (d.ex > 0) R = Math.max(R, L + minW);
+  if (d.ey < 0) T = Math.min(T, B - 0.1); else if (d.ey > 0) B = Math.max(B, T + 0.1);
+  const W = R - L, H = B - T;
+  const whole = (v, s) => (s ? exact(v) : Math.round(v));   // whole units, unless the magnet placed it
+
+  if (td.type === 'progress') {
+    const pbMin = pbMinSize(td.pbStyle);
+    if (d.ex) td.pbWidth = Number(Math.max(pbMin.w, W).toFixed(1));
+    if (d.ey) td.pbHeight = Number(Math.max(pbMin.h, H).toFixed(2));
+    syncPbBorderLimit(td);
+  } else if (!isTextFont(td)) {
+    // Sprite (Font 4) and 3D model preview (Font 5): TextSize X and Y are the width and the height
+    if (d.ex) td.textSizeX = Math.max(1, whole(W, snapped.x));
+    if (d.ey) td.textSizeY = Math.max(1, whole(H, snapped.y));
+  } else {
+    const align = getTdAlign(td);
+    const ox = Number(o.letterSizeX) || 0, oy = Number(o.letterSizeY) || 0;
+    let lx = ox, ly = oy;
+    if (d.ex && d.boxSides) {
+      // Box: TextSize follows the alignment (left = absolute end of the box, centre = width)
+      if (align === 2) td.textSizeY = Math.max(1, whole(W - 2 * BOX_PAD_X, snapped.x));
+      else if (d.ex < 0) td.x = whole(L + BOX_PAD_X, snapped.x);
+      else td.textSizeX = whole(R - BOX_PAD_X, snapped.x);
+    } else if (d.ex && d.letters) {
+      // Text: the width of the letters follows the width of the text
+      const grow = d.ex > 0 ? R - R0 : b0.x - L;
+      const w0 = Math.max(0.01, d.text0.w);
+      lx = Math.max(LETTER_MIN, ox * (w0 + grow) / w0);
+    }
+    if (d.ey) ly = Math.max(LETTER_MIN, oy + (H - b0.h) / d.kH);
+    if (d.letters && viewPrefs.keepRatio) {
+      // Standard proportion: the side dragged decides; on a corner, the one that changed more
+      const byX = d.ex && !d.boxSides && (!d.ey || Math.abs(lx / (ox || 1) - 1) >= Math.abs(ly / (oy || 1) - 1));
+      // Y comes from the rounded X, so the pair is exactly 1:4
+      if (byX) lx = Number(Math.max(LETTER_MIN, lx).toFixed(3));
+      else if (d.ey) lx = Number(Math.max(LETTER_MIN, ly / LETTER_RATIO).toFixed(3));
+      if (byX || d.ey) ly = lx * LETTER_RATIO;
+    }
+    if (lx !== ox) td.letterSizeX = Number(lx.toFixed(3));
+    if (ly !== oy) td.letterSizeY = Number(ly.toFixed(3));
+    // Without a box the line width grows with the letters, so the text keeps breaking in the same places
+    if (d.line0 !== undefined && (td.letterSizeX !== o.letterSizeX || lineWidthOf(td) <= 0)) {
+      setLineWidth(td, d.line0 * (ox > 0 ? td.letterSizeX / ox : 1));
+    }
+  }
+
+  // The sides not dragged stay where they were
+  const a1 = anchorRect(td), b1 = getTextDrawBounds(td), a0 = d.a0;
+  const mx = d.ex < 0 ? (a0.x + a0.w) - (a1.x + a1.w) : d.ex > 0 ? a0.x - a1.x : 0;
+  const my = d.ey < 0 ? B0 - (b1.y + b1.h) : d.ey > 0 ? b0.y - b1.y : 0;
+  shiftTd(td, mx, my);
+}
+
+// Grips on the corners and on the middle of the sides (the middle ones only when there is room)
+function drawResizeGrips(td) {
+  const r = gripRect(td), u = unitPx();
+  const roomX = r.w / u.x >= 4 * GRIP, roomY = r.h / u.y >= 4 * GRIP;
+  ctx.save();
+  for (const [ex, gx] of [[-1, r.x], [0, r.x + r.w / 2], [1, r.x + r.w]]) {
+    for (const [ey, gy] of [[-1, r.y], [0, r.y + r.h / 2], [1, r.y + r.h]]) {
+      if ((!ex && !ey) || (!ex && !roomX) || (!ey && !roomY)) continue;
+      const hot = hoverHandle?.ex === ex && hoverHandle?.ey === ey;
+      ctx.save();
+      ctx.translate(gx, gy);
+      ctx.scale(u.x, u.y);   // 1 unit = 1 screen pixel from here on
+      ctx.fillStyle = hot ? '#00CCFF' : '#FFFFFF';
+      ctx.fillRect(-GRIP / 2, -GRIP / 2, GRIP, GRIP);
+      ctx.lineWidth = 1.2;
+      ctx.strokeStyle = hot ? '#0a0d14' : '#00A3CC';
+      ctx.strokeRect(-GRIP / 2, -GRIP / 2, GRIP, GRIP);
+      ctx.restore();
+    }
+  }
+  ctx.restore();
+}
+
 let panning = null;   // { button, cx, cy, ox, oy, moved }
-let hoverHandle = false;
+let hoverHandle = null;   // side or corner under the mouse: { ex, ey }
 
 function setupCanvasEvents() {
   canvasEl.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -1006,49 +1816,50 @@ function setupCanvasEvents() {
     const { sx, sy } = canvasPoint(e);
     const tds = appRef.project?.textDraws || [];
 
-    dragStartTdSnapshot = JSON.stringify({
-      textDraws: appRef?.project?.textDraws || [],
-      selectedIdx
-    });
+    tdPushUndo();
+    dragStartTdSnapshot = tdState();
 
     const hit = tdIndexAt(sx, sy);
     const onSelection = inSelectionArea(sx, sy);
-    const onHandle = overResizeHandle(sx, sy);
+    const onHandle = resizeEdgeAt(sx, sy);
     if (e.button === 2) {
       // The right button only pans the view, and not over a TextDraw or bar
       if (hit < 0 && !onSelection && !onHandle) panning = { button: 2, cx: e.clientX, cy: e.clientY, ox: view.ox, oy: view.oy, moved: false };
       return;
     }
 
-    // 1. Resize handle of the selected TextDraw (single selection only)
+    // 1. A side or corner of the selected TextDraw: resizes it (single selection only)
     const curTd = getSelectedTd();
     if (curTd && onHandle) {
-      const curBounds = getTextDrawBounds(curTd);
-      isDraggingTd = {
-        idx: selectedIdx,
-        isResize: true,
-        startX: sx,
-        startY: sy,
-        origX: curTd.x,
-        origY: curTd.y,
-        origW: curBounds.w,
-        origH: curBounds.h,
-        origSizeX: curTd.textSizeX,
-        origSizeY: curTd.textSizeY,
-        origLetterX: curTd.letterSizeX,
-        origLetterY: curTd.letterSizeY,
-        origPbW: curTd.pbWidth,
-        origPbH: curTd.pbHeight,
-      };
+      isDraggingTd = startResize(curTd, onHandle, sx, sy);
       return;
     }
 
-    // 2. A TextDraw under the mouse: Shift/Ctrl adds or removes it from the selection, otherwise it is dragged
+    // A guide where there is no item: it is dragged (out of the screen = deleted)
+    if (hit < 0 && !onSelection) {
+      const g = guideAt(sx, sy);
+      if (g) { guideDrag = { axis: g.axis, index: g.i, v: tdLayout()[g.axis][g.i], moved: false }; return; }
+    }
+
+    // 2. A TextDraw under the mouse: Shift/Ctrl adds or removes it from the selection, otherwise it is dragged.
+    // An item of a group brings the whole group (Alt: only the item).
     if (hit >= 0) {
+      const members = tds[hit].group && !e.altKey ? withGroups([tds[hit]]) : [tds[hit]];
       if (e.shiftKey || e.ctrlKey || e.metaKey) {
-        toggleSelect(hit);
+        if (members.length > 1) {
+          const cur = new Set(selectedTds());
+          const all = members.every(td => cur.has(td));
+          for (const td of members) { if (all) cur.delete(td); else cur.add(td); }
+          if (!cur.size) cur.add(tds[hit]);
+          multiSel = cur.size > 1 ? cur : new Set();
+          if (!cur.has(tds[selectedIdx])) selectedIdx = tds.indexOf([...cur].pop());
+          if (!all) selectedIdx = hit;
+        } else toggleSelect(hit);
       } else {
-        if (!selectedTds().includes(tds[hit])) { multiSel.clear(); selectedIdx = hit; }
+        if (!selectedTds().includes(tds[hit]) || (e.altKey && isMulti())) {
+          multiSel = members.length > 1 ? new Set(members) : new Set();
+          selectedIdx = hit;
+        }
         startMove(selectedTds(), sx, sy);
       }
       updateSidebarFields();
@@ -1080,8 +1891,32 @@ function setupCanvasEvents() {
     redrawCanvas();
   }, { passive: false });
 
+  canvasEl.addEventListener('dblclick', (e) => {
+    const { sx, sy } = canvasPoint(e);
+    if (tdIndexAt(sx, sy) >= 0) return;
+    const g = guideAt(sx, sy);
+    if (g) editGuideAt(g.axis, g.i);
+  });
+
   window.addEventListener('mousemove', (e) => {
     if (!dialogEl || !dialogEl.classList.contains('open')) return;
+
+    // mouse mark on the rulers
+    const m = e.target === canvasEl ? canvasPoint(e) : null;
+    if (m?.sx !== mouseUnits?.sx || m?.sy !== mouseUnits?.sy) { mouseUnits = m; if (!guideDrag && !isDraggingTd && !panning) drawRulers(); }
+
+    if (guideDrag) {
+      const p = canvasPoint(e), r = canvasDisplayRect();
+      guideDrag.moved = true;
+      // back on the ruler or out of the screen: the guide goes away when released
+      guideDrag.out = e.clientX < r.left || e.clientX > r.left + r.w || e.clientY < r.top || e.clientY > r.top + r.h;
+      const max = guideDrag.axis === 'x' ? TD_WIDTH : TD_HEIGHT;
+      guideDrag.v = Math.max(0, Math.min(max, snapGuideValue(guideDrag.axis, guideDrag.axis === 'x' ? p.sx : p.sy, e)));
+      if (guideDrag.out) snapLines = [];
+      canvasEl.style.cursor = guideDrag.axis === 'x' ? 'col-resize' : 'row-resize';
+      redrawCanvas();
+      return;
+    }
 
     if (panning) {
       const r = canvasDisplayRect();
@@ -1101,61 +1936,34 @@ function setupCanvasEvents() {
 
     if (!isDraggingTd) {
       // Updates the mouse cursor style on hover
-      const onHandle = e.target === canvasEl && overResizeHandle(sx, sy);
-      if (onHandle !== hoverHandle) { hoverHandle = onHandle; redrawCanvas(); }
+      const onHandle = e.target === canvasEl ? resizeEdgeAt(sx, sy) : null;
+      if (onHandle?.ex !== hoverHandle?.ex || onHandle?.ey !== hoverHandle?.ey) { hoverHandle = onHandle; redrawCanvas(); }
       if (e.target !== canvasEl) return;
-      if (onHandle) canvasEl.style.cursor = 'nwse-resize';
+      if (onHandle) canvasEl.style.cursor = resizeCursor(onHandle);
       else if (tdIndexAt(sx, sy) >= 0 || inSelectionArea(sx, sy)) canvasEl.style.cursor = 'move';
-      else canvasEl.style.cursor = view.z > 1 ? 'grab' : 'default';
+      else {
+        const g = guideAt(sx, sy);
+        canvasEl.style.cursor = g ? (g.axis === 'x' ? 'col-resize' : 'row-resize') : view.z > 1 ? 'grab' : 'default';
+      }
       return;
     }
 
     if (isDraggingTd.isResize) {
       const td = appRef.project?.textDraws?.[isDraggingTd.idx];
       if (!td) return;
-      const dx = sx - isDraggingTd.startX;
-      const dy = sy - isDraggingTd.startY;
-      const newW = Math.max(10, Math.round(isDraggingTd.origW + dx));
-      const newH = Math.max(10, Math.round(isDraggingTd.origH + dy));
-
-      if (td.type === 'progress') {
-        // Bar: dragging changes width and height in the same proportion as the rectangle
-        const rx = newW / Math.max(4, isDraggingTd.origW), ry = newH / Math.max(4, isDraggingTd.origH);
-        const pbMin = pbMinSize(td.pbStyle);
-        td.pbWidth = Number(Math.max(pbMin.w, (isDraggingTd.origPbW || td.pbWidth) * rx).toFixed(1));
-        td.pbHeight = Number(Math.max(pbMin.h, (isDraggingTd.origPbH || td.pbHeight) * ry).toFixed(2));
-        syncPbBorderLimit(td);
-      } else if (td.font === 4 || td.font === 5) {
-        // Sprite (Font 4) and 3D model preview (Font 5): textSizeX and textSizeY are width and height
-        td.textSizeX = newW;
-        td.textSizeY = newH;
-      } else if (td.useBox && getTdAlign(td) !== 3) {
-        // Box: TextSize follows the alignment (left = right edge, center = width)
-        const align = getTdAlign(td);
-        const boxW = Math.max(4, newW - BOX_PAD_X * 2);
-        if (align === 2) td.textSizeY = Math.round(boxW);
-        else td.textSizeX = Math.round(td.x + boxW);
-        if (isBoxOnly(td)) {
-          const ratioY = newH / Math.max(4, isDraggingTd.origH);
-          td.letterSizeY = Number(Math.max(0.05, (isDraggingTd.origLetterY || 1) * ratioY).toFixed(3));
-        }
-      } else {
-        // Normal text: scales letterSizeX and letterSizeY proportionally to the drag
-        const ratioX = newW / Math.max(4, isDraggingTd.origW);
-        const ratioY = newH / Math.max(4, isDraggingTd.origH);
-        td.letterSizeX = Number(Math.max(0.05, (isDraggingTd.origLetterX || 0.35) * ratioX).toFixed(3));
-        td.letterSizeY = Number(Math.max(0.1, (isDraggingTd.origLetterY || 1.4) * ratioY).toFixed(3));
-      }
+      applyResize(td, isDraggingTd, sx, sy, e.altKey);
     } else {
       const items = isDraggingTd.items;
-      const { dx, dy } = clampMove(items.map(it => it.b), sx - isDraggingTd.startX, sy - isDraggingTd.startY);
+      let { dx, dy } = clampMove(items.map(it => it.b), sx - isDraggingTd.startX, sy - isDraggingTd.startY);
+      // Magnet: the edges and the centre of what moves are pulled to guides, margins and the other items (Alt: off)
+      const snap = moveSnap(isDraggingTd, dx, dy, e.altKey);
+      ({ dx, dy } = clampMove(items.map(it => it.b), snap.dx, snap.dy));
+      const exact = (v) => Math.round(v * 100) / 100;
       for (const it of items) {
-        const newX = Math.round(it.x + dx);
-        const newY = Math.round(it.y + dy);
-        // The box follows the text (TextSize X is an absolute coordinate on the left and right)
-        if (it.td.useBox && it.td.font !== 4 && it.td.font !== 5 && getTdAlign(it.td) !== 2) {
-          it.td.textSizeX = Math.round(it.sizeX + (newX - it.x));
-        }
+        const newX = (snap.sx ? exact : Math.round)(it.x + dx);
+        const newY = (snap.sy ? exact : Math.round)(it.y + dy);
+        // The box and the end of the line follow the text (TextSize X is an absolute coordinate)
+        if (sizeFollowsX(it.td)) it.td.textSizeX = exact(it.sizeX + (newX - it.x));
         it.td.x = newX;
         it.td.y = newY;
       }
@@ -1166,6 +1974,21 @@ function setupCanvasEvents() {
   });
 
   window.addEventListener('mouseup', (e) => {
+    if (guideDrag) {
+      const g = guideDrag;
+      guideDrag = null;
+      snapLines = [];
+      if (canvasEl) canvasEl.style.cursor = 'default';
+      if (g.moved) {
+        const l = tdLayout();
+        if (g.out) { if (g.index >= 0) l[g.axis].splice(g.index, 1); }
+        else if (g.v !== null) { if (g.index >= 0) l[g.axis][g.index] = g.v; else l[g.axis].push(g.v); }
+        if (dragStartTdSnapshot && dragStartTdSnapshot !== tdState()) { tdPushUndoSnapshot(dragStartTdSnapshot); appRef.project.modified = true; }
+        renderGuideList();
+      }
+      redrawCanvas();
+      return;
+    }
     if (panning) {
       const p = panning;
       panning = null;
@@ -1181,11 +2004,9 @@ function setupCanvasEvents() {
     }
     if (isDraggingTd) {
       isDraggingTd = null;
+      snapLines = [];
       canvasEl.style.cursor = 'default';
-      const current = JSON.stringify({
-        textDraws: appRef?.project?.textDraws || [],
-        selectedIdx
-      });
+      const current = tdState();
       if (dragStartTdSnapshot && dragStartTdSnapshot !== current) {
         tdPushUndoSnapshot(dragStartTdSnapshot);
         appRef.project.modified = true;
@@ -1639,6 +2460,7 @@ export function openTextDrawEditor() {
   loadGtaFonts(() => { if (dialogEl.classList.contains('open')) redrawCanvas(); });
   if (!dialogEl.open) dialogEl.showModal();
   dialogEl.classList.add('open');
+  layoutCanvas();
 
   // The undo history survives closing the window; it only starts over for another project
   if (tdUndoProject !== appRef.project) {
@@ -1647,6 +2469,10 @@ export function openTextDrawEditor() {
     tdRedoStack = [];
     multiSel.clear();
     view.z = 1; view.ox = 0; view.oy = 0;
+  } else if (tdLeftAt !== appRef.project.undoStack.at(-1)) {
+    // the project got other steps while the window was closed: the old ones would put the TextDraws back as they were before them
+    tdUndoStack = [];
+    tdRedoStack = [];
   }
   clampView();
   updateTdUndoButtons();
@@ -1661,7 +2487,9 @@ export function openTextDrawEditor() {
 
   updateSidebarList();
   updateSidebarFields();
+  renderGuideList();
   restartBlinkPreview();
+  tdRebase();                  // (a change made outside the window, like undoing on the map, is not a step here)
 }
 
 export function closeTextDrawEditor() {
@@ -1692,9 +2520,12 @@ function redrawCanvas() {
   for (let i = 0; i < tds.length; i++) {
     renderTextDraw(tds[i], sel.has(tds[i]));
   }
-  // Selection marks on top of everything, the resize handle only with a single selection
+  // Margins, HUD area, guides and magnet lines, then the selection marks on top of everything
+  // (the resize grips only with a single selection)
+  drawLayoutOverlay();
   for (const td of sel) drawSelectionRect(td);
-  if (sel.size === 1) drawResizeHandle([...sel][0]);
+  if (sel.size === 1 && ![...sel][0].locked) drawResizeGrips([...sel][0]);
+  drawRulers();
 }
 
 function drawSelectionRect(td) {
@@ -1703,92 +2534,39 @@ function drawSelectionRect(td) {
   ctx.lineWidth = 1.5 * u.x;
   ctx.strokeStyle = 'rgba(0, 0, 0, 0.7)';
   ctx.strokeRect(r.x, r.y, r.w, r.h);
-  ctx.strokeStyle = '#00CCFF';
+  // locked: grey; in a group: violet
+  ctx.strokeStyle = td.locked ? '#9AA3B2' : td.group ? '#B78CFF' : '#00CCFF';
   ctx.setLineDash([5 * u.x, 4 * u.x]);
   ctx.strokeRect(r.x, r.y, r.w, r.h);
   ctx.restore();
 }
 
-// Resize handle: four arrows joined in an X, on a small translucent disc
-function drawResizeHandle(td) {
-  const { hx, hy } = resizeHandlePos(td), u = unitPx();
-  ctx.save();
-  ctx.translate(hx, hy);
-  ctx.scale(u.x, u.y);   // 1 unit = 1 screen pixel from here on
-  ctx.beginPath();
-  ctx.arc(0, 0, HANDLE_R, 0, Math.PI * 2);
-  ctx.fillStyle = hoverHandle ? 'rgba(0, 204, 255, 0.9)' : 'rgba(10, 13, 20, 0.6)';
-  ctx.fill();
-  ctx.lineWidth = 1.5;
-  ctx.strokeStyle = '#00CCFF';
-  ctx.stroke();
-  const ink = hoverHandle ? '#0a0d14' : '#FFFFFF';
-  const e = 6.5;
-  ctx.lineWidth = 1.6;
-  ctx.strokeStyle = ink;
-  ctx.fillStyle = ink;
-  ctx.beginPath();
-  ctx.moveTo(-e + 2, -e + 2); ctx.lineTo(e - 2, e - 2);
-  ctx.moveTo(e - 2, -e + 2); ctx.lineTo(-e + 2, e - 2);
-  ctx.stroke();
-  for (const [dx, dy] of [[1, 1], [-1, -1], [1, -1], [-1, 1]]) {
-    // Arrow head pointing out to each corner
-    const tx = dx * e, ty = dy * e;
-    ctx.beginPath();
-    ctx.moveTo(tx, ty);
-    ctx.lineTo(tx - dx * 4.2, ty);
-    ctx.lineTo(tx, ty - dy * 4.2);
-    ctx.closePath();
-    ctx.fill();
-  }
-  ctx.restore();
-}
-
+// Grid every 40 units (stronger every 80) and, from close up, a line on every unit; drawn in canvas pixels, so it
+// stays sharp at any zoom and on any screen shape
 function drawGrid() {
+  const W = canvasEl.width, H = canvasEl.height, s = disp.dpr;
+  const ppu = W * view.z / TD_WIDTH;
+  rawSetTransform(1, 0, 0, 1, 0, 0);
   ctx.save();
-  const px = TD_WIDTH / TD_SCREEN.w / view.z;
-  ctx.lineWidth = px;
-
-  for (let x = 0; x <= TD_WIDTH; x += 40) {
+  ctx.lineWidth = 1 * s;
+  const x0 = Math.max(0, Math.floor(view.ox)), x1 = Math.min(TD_WIDTH, Math.ceil(view.ox + TD_WIDTH / view.z));
+  const y0 = Math.max(0, Math.floor(view.oy)), y1 = Math.min(TD_HEIGHT, Math.ceil(view.oy + TD_HEIGHT / view.z));
+  const lines = (step, color, skip) => {
+    ctx.strokeStyle = color;
     ctx.beginPath();
-    ctx.strokeStyle = (x % 80 === 0) ? 'rgba(0, 229, 255, 0.35)' : 'rgba(0, 229, 255, 0.18)';
-    ctx.moveTo(x, 0);
-    ctx.lineTo(x, TD_HEIGHT);
+    for (let x = Math.ceil(x0 / step) * step; x <= x1; x += step) {
+      if (skip && x % skip === 0) continue;
+      const p = Math.round(devX(x)) + 0.5; ctx.moveTo(p, 0); ctx.lineTo(p, H);
+    }
+    for (let y = Math.ceil(y0 / step) * step; y <= y1; y += step) {
+      if (skip && y % skip === 0) continue;
+      const p = Math.round(devY(y)) + 0.5; ctx.moveTo(0, p); ctx.lineTo(W, p);
+    }
     ctx.stroke();
-  }
-  for (let y = 0; y <= TD_HEIGHT; y += 40) {
-    ctx.beginPath();
-    ctx.strokeStyle = (y % 80 === 0) ? 'rgba(0, 229, 255, 0.35)' : 'rgba(0, 229, 255, 0.18)';
-    ctx.moveTo(0, y);
-    ctx.lineTo(TD_WIDTH, y);
-    ctx.stroke();
-  }
-
-  // Game screen safe margin (Safe Zone): black shadow for contrast + magenta dashes
-  const sz = { x: 20, y: 20, w: TD_WIDTH - 40, h: TD_HEIGHT - 40 };
-  ctx.lineWidth = 3 * px;
-  ctx.strokeStyle = 'rgba(0, 0, 0, 0.8)';
-  ctx.strokeRect(sz.x, sz.y, sz.w, sz.h);
-
-  ctx.lineWidth = 1.5 * px;
-  ctx.strokeStyle = '#FF1493';
-  ctx.setLineDash([18 * px, 12 * px]);
-  ctx.strokeRect(sz.x, sz.y, sz.w, sz.h);
-  ctx.setLineDash([]);
-
-  // Label drawn in pixels so it does not distort with the vertical scale
-  ctx.setTransform(1, 0, 0, 1, 0, 0);
-  const label = `SAFE ZONE (${sz.w} × ${sz.h})`;
-  const lx = sz.x * TD_SCREEN.w / TD_WIDTH, ly = sz.y * TD_SCREEN.h / TD_HEIGHT - 6 / view.z;
-  ctx.font = `bold ${26 / view.z}px "Segoe UI", sans-serif`;
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'bottom';
-  ctx.strokeStyle = 'rgba(0, 0, 0, 0.9)';
-  ctx.lineWidth = 6 / view.z;
-  ctx.strokeText(label, lx, ly);
-  ctx.fillStyle = '#FF1493';
-  ctx.fillText(label, lx, ly);
-
+  };
+  if (ppu >= 12) lines(1, 'rgba(0, 229, 255, 0.08)', 40);
+  lines(40, 'rgba(0, 229, 255, 0.18)', 80);
+  lines(80, 'rgba(0, 229, 255, 0.35)');
   ctx.restore();
   useLogicalUnits();
 }
@@ -1968,6 +2746,13 @@ function renderModelPreview(td, bounds, isSelected = false) {
   }
 }
 
+// Number of a group in the list: groups counted in the order their first item appears
+function groupNumber(id) {
+  const seen = [];
+  for (const td of appRef.project?.textDraws || []) if (td.group && !seen.includes(td.group)) seen.push(td.group);
+  return seen.indexOf(id) + 1;
+}
+
 function updateSidebarList() {
   const listEl = dialogEl.querySelector('#tdList');
   if (!listEl) return;
@@ -1975,7 +2760,7 @@ function updateSidebarList() {
 
   const tds = appRef.project?.textDraws || [];
   if (!tds.length) {
-    listEl.innerHTML = '<div style="color:var(--text-muted); font-size:12px; padding:12px; text-align:center;">Nenhum TextDraw criado.</div>';
+    listEl.innerHTML = '<div style="color:var(--paper-dim); font-size:12px; padding:12px; text-align:center;">Nenhum TextDraw criado.</div>';
     return;
   }
 
@@ -2013,6 +2798,8 @@ function updateSidebarList() {
       dragTdIdx = -1;
     };
     const col = toHexRgba(td.color ?? 0xFFFFFFFF);
+    if (td.group) item.classList.add('in-group');
+    if (td.locked) item.classList.add('locked');
     const pbName = td.name || 'sem nome';
     const label = td.type === 'progress' ? ([`Barra: ${pbName}`, `Anel: ${pbName}`, `Círculo: ${pbName}`][td.pbStyle | 0] || `Barra: ${pbName}`) : stripColorTags(td.text || (td.font === 5 ? `Model #${td.previewModel}` : 'Box'));
 
@@ -2020,13 +2807,16 @@ function updateSidebarList() {
       <div class="td-badge" style="background:${col.hex};"></div>
       <div class="td-info">
         <span class="td-title">${td.isPlayer && td.type !== 'progress' ? '[Player] ' : ''}${esc(label)}</span>
-        <span class="td-sub">Camada ${idx + 1} · Pos: ${td.x}, ${td.y}${td.type === 'progress' ? '' : ` | Font: ${td.font}`}</span>
+        <span class="td-sub">Camada ${idx + 1} · Pos: ${td.x}, ${td.y}${td.type === 'progress' ? '' : ` | Font: ${td.font}`}${td.group ? ` · ${esc(t('Grupo {0}', groupNumber(td.group)))}` : ''}</span>
       </div>
+      <button type="button" class="td-lock-btn${td.locked ? ' on' : ''}" title="${esc(td.locked ? t('Destravar: volta a ser escolhido e movido na tela') : t('Travar: não é escolhido nem movido na tela'))}"><svg><use href="#${td.locked ? 'i-lock' : 'i-unlock'}"/></svg></button>
     `;
+    item.querySelector('.td-lock-btn').onclick = (e) => { e.stopPropagation(); toggleLockSelected(td.group ? withGroups([td]) : [td]); };
 
     item.onclick = (e) => {
       if (e.shiftKey || e.ctrlKey || e.metaKey) toggleSelect(idx);
       else { multiSel.clear(); selectedIdx = idx; }
+      // the list picks one item; a click on the screen picks the whole group
       updateSidebarFields();
       updateSidebarList();
       redrawCanvas();
@@ -2065,6 +2855,7 @@ function updateSidebarFields() {
   const panel = dialogEl.querySelector('#tdDetailsPanel');
   const td = getSelectedTd();
   applyMultiLock();
+  syncGroupButtons();
   if (!td) {
     if (panel) panel.style.display = 'none';
     return;
@@ -2087,7 +2878,7 @@ function updateSidebarFields() {
     if (el) el.checked = Boolean(bool);
   };
 
-  setVal('#tdText', td.text);
+  setVal('#tdText', String(td.text ?? '').replace(/\r?\n|\r/g, '~n~'));
   setVal('#tdPosX', td.x);
   setVal('#tdPosY', td.y);
   setVal('#tdLetterX', td.letterSizeX);
@@ -2097,8 +2888,11 @@ function updateSidebarFields() {
   const lblX = dialogEl.querySelector('#tdSizeXLbl'), lblY = dialogEl.querySelector('#tdSizeYLbl');
   const special = td.font === 4 || td.font === 5;
   const alignNow = getTdAlign(td);
-  if (lblX) lblX.textContent = special ? 'Largura' : (alignNow === 2 ? 'Text Size X' : (alignNow === 3 ? 'Text Size X' : 'Fim da caixa (X)'));
-  if (lblY) lblY.textContent = special ? 'Altura' : (alignNow === 2 ? 'Largura da caixa' : 'Text Size Y');
+  // Without a box the same TextSize says where the lines break
+  if (lblX) lblX.textContent = special ? 'Largura' : (alignNow !== 1 ? 'Text Size X' : td.useBox ? 'Fim da caixa (X)' : t('Fim da linha (X)'));
+  if (lblY) lblY.textContent = special ? 'Altura' : (alignNow !== 2 ? 'Text Size Y' : td.useBox ? 'Largura da caixa' : t('Largura da linha'));
+  const keepRow = dialogEl.querySelector('#tdKeepRatioRow');
+  if (keepRow) keepRow.style.display = td.type !== 'progress' && !special ? '' : 'none';
   setVal('#tdFont', td.font);
   setVal('#tdAlign', getTdAlign(td));
   setChk('#tdOutline', td.outline > 0);
@@ -2117,9 +2911,6 @@ function updateSidebarFields() {
   const boxCol = toHexRgba(td.boxColor ?? 0x00000080);
   setVal('#tdBoxColor', boxCol.hex);
   setVal('#tdBoxAlpha', Math.round(boxCol.alpha * 100));
-
-  const bgCol = toHexRgba(td.backgroundColor ?? 0x000000FF);
-  setVal('#tdBgColor', bgCol.hex);
 
   // Progress bar: only position, color and the bar's fields
   const isBar = td.type === 'progress';
@@ -2428,6 +3219,7 @@ function deleteSelectedTextDraw() {
   updateSidebarFields();
   updateSidebarList();
   redrawCanvas();
+  tdPushUndo();                // (a step at once: the map and its selection let go of the deleted TextDraws now)
 }
 
 function duplicateSelectedTextDraw() {
@@ -2440,7 +3232,7 @@ function duplicateSelectedTextDraw() {
   let dy = r.h + gap;
   if (r.y + r.h + gap + r.h > TD_HEIGHT && r.y - gap - r.h >= 0) dy = -(r.h + gap);
   const round = (v) => Math.round(v * 100) / 100;
-  const copy = makeTextDraw({ ...td, uid: null, x: td.x, y: round(td.y + dy) });
+  const copy = makeTextDraw({ ...td, uid: null, x: td.x, y: round(td.y + dy), locked: false, group: '' });
   appRef.project.textDraws.push(copy);
   appRef.project.modified = true;
   selectedIdx = appRef.project.textDraws.length - 1;

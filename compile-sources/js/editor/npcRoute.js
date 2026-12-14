@@ -7,12 +7,12 @@
 const areas = new Map(); // area -> Promise<{ nodes, veh } | null>
 
 // NODES<n>.DAT: header (nodes, vehicle nodes, ped nodes, navi nodes, links), nodes of 28 bytes (position in 1/8 m, first link, area,
-// id, width, flood, flags: the low 4 bits are the number of links), navi nodes of 14 bytes (position, area, node, direction x and y,
+// id, width, flood, flags: the low 4 bits are the number of links, bit 7 a way of the boats, over the water), navi nodes of 14 bytes (position, area, node, direction x and y,
 // flags: bits 8-10 lanes on the left of the direction, 11-13 lanes on the right), links of 4 bytes (area, node), 768 bytes, then
 // one navi link per link (2 bytes: navi node in the low 10 bits, its area in the high 6). The navi node of a road link says which way
 // its traffic goes: the lanes counted on its left go along its direction and the ones on its right against it (checked on the divided
 // roads of Los Santos: with this, the way back runs on the left of the way there, as in right-hand traffic).
-function parseArea(buf) {
+export function parseArea(buf) {
   const v = new DataView(buf);
   if (buf.byteLength < 20) return null;
   const count = v.getUint32(0, true), veh = v.getUint32(4, true), navi = v.getUint32(12, true), nLinks = v.getUint32(16, true);
@@ -36,13 +36,13 @@ function parseArea(buf) {
       const nl = hasNaviLinks ? v.getUint16(naviLinkBase + (first + k) * 2, true) : 0xFFFF;
       links.push([v.getUint16(lo, true), v.getUint16(lo + 2, true), nl >> 10, nl & 1023]);
     }
-    nodes.push({ x: v.getInt16(o + 8, true) / 8, y: v.getInt16(o + 10, true) / 8, z: v.getInt16(o + 12, true) / 8, links });
+    nodes.push({ x: v.getInt16(o + 8, true) / 8, y: v.getInt16(o + 10, true) / 8, z: v.getInt16(o + 12, true) / 8, links, car: i < veh, water: (flags & 128) !== 0 });
   }
-  return { nodes, veh, navis };
+  return { nodes, veh, navis, buf };
 }
 
 // Rejects when the file could not be read; a failed download is not kept, so the next call tries again
-function loadArea(a) {
+export function loadArea(a) {
   if (a < 0 || a > 63) return Promise.resolve(null);
   if (!areas.has(a)) {
     const p = fetch(`/api/npc/nodes/${a}`)
@@ -56,9 +56,50 @@ function loadArea(a) {
 
 export const areaOf = (x, y) => Math.min(7, Math.max(0, Math.floor((y + 3000) / 750))) * 8 + Math.min(7, Math.max(0, Math.floor((x + 3000) / 750)));
 
+// The pieces of road (each link between two vehicle nodes, each way) at (x, y, z), the nearest first: the point of the piece nearest to
+// the place, how far it is (d, on the map), half the width of the road there and whether that way goes against its traffic. z: null when
+// only the place on the map is known (the radar). far: only the pieces up to this far
+const LANE = 5.4; // m: a lane of the game
+function roadPieces(loaded, p, far = Infinity) {
+  const out = [];
+  for (const [area, d] of loaded) {
+    for (let i = 0; i < d.nodes.length; i++) {
+      const n = d.nodes[i];
+      if (!n.car || n.water) continue;
+      for (const [la, li, na, ni] of n.links) {
+        const m = loaded.get(la)?.nodes[li];
+        if (!m?.car || m.water) continue;
+        const dx = m.x - n.x, dy = m.y - n.y, l2 = dx * dx + dy * dy;
+        const f = l2 ? Math.max(0, Math.min(1, ((p.x - n.x) * dx + (p.y - n.y) * dy) / l2)) : 0;
+        const q = { x: n.x + dx * f, y: n.y + dy * f, z: n.z + (m.z - n.z) * f }, off = Math.hypot(q.x - p.x, q.y - p.y);
+        if (off > far) continue;
+        const nv = loaded.get(na)?.navis[ni], along = nv ? dx * nv.dx + dy * nv.dy >= 0 : true;
+        out.push({ from: area * 65536 + i, to: la * 65536 + li, dx, dy, len: Math.sqrt(l2), f, ...q, d: off, rank: Math.hypot(off, p.z === null || p.z === undefined ? 0 : (q.z - p.z) * 2),
+          half: Math.max(1, nv ? nv.left + nv.right : 0) * LANE / 2, against: !!nv && (nv.left || nv.right) > 0 && (along ? nv.left : nv.right) === 0 });
+      }
+    }
+  }
+  return out.sort((u, v) => u.rank - v.rank);
+}
+
+// The point in the middle of the street nearest to a place: { x, y, z, d (how far, on the map), half (half the width of the road) }, or
+// null where there is none near
+export async function nearestStreet(x, y, z = null) {
+  const loaded = new Map(), gx = Math.floor((x + 3000) / 750), gy = Math.floor((y + 3000) / 750);
+  const want = [];
+  for (let j = Math.max(0, gy - 1); j <= Math.min(7, gy + 1); j++) for (let i = Math.max(0, gx - 1); i <= Math.min(7, gx + 1); i++) want.push(j * 8 + i);
+  await Promise.all(want.map(async (id) => { const d = await loadArea(id).catch(() => null); if (d) loaded.set(id, d); }));
+  const s = roadPieces(loaded, { x, y, z })[0];
+  return s ? { x: s.x, y: s.y, z: s.z, d: s.d, half: s.half } : null;
+}
+
 // The route from a to b ({x, y, z}) through the streets: car = vehicle nodes (roads), else ped nodes (sidewalks, paths).
+// middle: the route of the roads starts and ends at the points in the middle of the road nearest to a and b (or on the other side of the
+// same avenue, when that saves more than CROSS meters of going round), not at the nearest nodes, which may be of another street.
 // Returns the points (z at the height of a character) or null when there is no way.
-export async function streetRoute(a, b, car, lane = 0) {
+const OTHER_SIDE = 20, CROSS = 300; // m (OTHER_SIDE: how much farther than the nearest road the other side of the same avenue may be)
+export async function streetRoute(a, b, car, lane = 0, middle = false) {
+  car = !!car;
   const ax = Math.floor((a.x + 3000) / 750), ay = Math.floor((a.y + 3000) / 750), bx = Math.floor((b.x + 3000) / 750), by = Math.floor((b.y + 3000) / 750);
   const want = [];
   for (let gy = Math.max(0, Math.min(ay, by) - 1); gy <= Math.min(7, Math.max(ay, by) + 1); gy++) {
@@ -67,28 +108,52 @@ export async function streetRoute(a, b, car, lane = 0) {
   const loaded = new Map();
   await Promise.all(want.map(async (id) => { const d = await loadArea(id).catch(() => null); if (d) loaded.set(id, d); }));
   if (!loaded.size) return null;
-  const isType = (area, i) => { const d = loaded.get(area); return d && (car ? i < d.veh : i >= d.veh); };
+  const isType = (area, i) => { const d = loaded.get(area); return !!d && d.nodes[i]?.car === car; };
   const nearest = (p) => {
     let best = null, bd = Infinity;
     for (const [area, d] of loaded) {
-      const from = car ? 0 : d.veh, to = car ? d.veh : d.nodes.length;
-      for (let i = from; i < to; i++) {
-        const n = d.nodes[i], dd = (n.x - p.x) ** 2 + (n.y - p.y) ** 2 + ((n.z - p.z) * 2) ** 2;
+      for (let i = 0; i < d.nodes.length; i++) {
+        const n = d.nodes[i];
+        if (n.car !== car) continue;
+        const dd = (n.x - p.x) ** 2 + (n.y - p.y) ** 2 + ((n.z - p.z) * 2) ** 2;
         if (dd < bd) { bd = dd; best = [area, i]; }
       }
     }
     return best;
   };
-  const s = nearest(a), g = nearest(b);
-  if (!s || !g) return null;
+  const sides = (p) => { // the pieces of the road of the place: both ways, and the other side of an avenue
+    const all = roadPieces(loaded, p), n = all[0];
+    return all.filter(q => q.rank <= n.rank + OTHER_SIDE && Math.abs(q.z - n.z) < 4
+      && (q.rank - n.rank < 0.01 || Math.abs(q.dx * n.dx + q.dy * n.dy) > 0.9 * q.len * n.len))
+      .map(q => ({ ...q, extra: q.rank - n.rank < 0.01 ? 0 : CROSS + q.d * 3 }));
+  };
+  const from = middle ? sides(a) : null, into = middle ? sides(b) : null;
+  const s = !middle && nearest(a), g = !middle && nearest(b);
+  if (middle ? !from.length || !into.length : !s || !g) return null;
   const key = (area, i) => area * 65536 + i;
-  const node = (k) => loaded.get(Math.floor(k / 65536))?.nodes[k % 65536];
-  const goal = node(key(...g)), sk = key(...s), gk = key(...g);
+  const END = -1, START = -2; // the end in the middle of a road, and the places the route may start from (START, START - 1...)
+  let end = null;
+  const node = (k) => (k >= 0 ? loaded.get(Math.floor(k / 65536))?.nodes[k % 65536] : k === END ? end : from[START - k]);
+  const goal = middle ? b : node(key(...g)), sk = middle ? START : key(...s), gk = middle ? END : key(...g);
   const h = (n) => Math.hypot(n.x - goal.x, n.y - goal.y, n.z - goal.z);
   // A* with a binary heap
-  const open = [[h(node(sk)), sk]], gScore = new Map([[sk, 0]]), came = new Map(), closed = new Set(), twoWayTo = new Map();
+  const open = middle ? [] : [[h(node(sk)), sk]], gScore = new Map([[sk, 0]]), came = new Map(), closed = new Set(), twoWayTo = new Map();
   const push = (e) => { open.push(e); let i = open.length - 1; while (i > 0) { const p = (i - 1) >> 1; if (open[p][0] <= open[i][0]) break; [open[p], open[i]] = [open[i], open[p]]; i = p; } };
   const pop = () => { const top = open[0], last = open.pop(); if (open.length) { open[0] = last; let i = 0; for (;;) { const l = 2 * i + 1, r = l + 1; let m = i; if (l < open.length && open[l][0] < open[m][0]) m = l; if (r < open.length && open[r][0] < open[m][0]) m = r; if (m === i) break; [open[m], open[i]] = [open[i], open[m]]; i = m; } } return top; };
+  const reach = (k, prev, cost, to) => {
+    if (cost >= (gScore.get(k) ?? Infinity)) return;
+    if (k === END) end = to;
+    gScore.set(k, cost); came.set(k, prev); push([cost + (k === END ? 0 : h(node(k))), k]);
+  };
+  const price = (q, m) => m * (q.against ? 8 : 1); // (as in the links below)
+  const lastTo = new Map(); // node -> the pieces of road that go from it to the end
+  if (middle) {
+    for (const q of into) { if (!lastTo.has(q.from)) lastTo.set(q.from, []); lastTo.get(q.from).push(q); }
+    from.forEach((q, i) => {
+      reach(q.to, START - i, q.extra + price(q, q.len * (1 - q.f)));
+      for (const e of into) if (e.from === q.from && e.to === q.to && e.f >= q.f) reach(END, START - i, q.extra + e.extra + price(q, q.len * (e.f - q.f)), e);
+    });
+  }
   let found = false, steps = 0;
   while (open.length && steps++ < 400000) {
     const [, k] = pop();
@@ -96,6 +161,7 @@ export async function streetRoute(a, b, car, lane = 0) {
     if (closed.has(k)) continue;
     closed.add(k);
     const n = node(k);
+    for (const e of lastTo.get(k) || []) reach(END, k, gScore.get(k) + e.extra + price(e, e.len * e.f), e);
     for (const [la, li, na, ni] of n.links) {
       if (!loaded.has(la) || !isType(la, li)) continue;
       const nk = key(la, li), m = node(nk);
@@ -162,8 +228,7 @@ export async function streetGraph(a, project) {
   // The street points inside the limit
   const index = new Map(), nodes = [];
   for (const [area, d] of loaded) {
-    const from = car ? 0 : d.veh, to = car ? d.veh : d.nodes.length;
-    for (let i = from; i < to; i++) if (inside(d.nodes[i])) { index.set(area * 65536 + i, nodes.length); nodes.push({ ...d.nodes[i], area, i }); }
+    for (let i = 0; i < d.nodes.length; i++) if (d.nodes[i].car === car && inside(d.nodes[i])) { index.set(area * 65536 + i, nodes.length); nodes.push({ ...d.nodes[i], area, i }); }
   }
   // The ways out of each one (not against a one-way road), with the lane offset
   const adj = nodes.map((nd) => {

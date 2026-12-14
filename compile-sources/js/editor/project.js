@@ -9,6 +9,7 @@ import { makeFx, tdfxPawn } from './tdfx.js';
 import { normalizeGate } from './gates.js';
 import { normalizeNpc } from './ompNpc.js';
 import { idMemory } from './idChange.js';
+import { ListState } from './mapList.js';
 
 let uidCounter = 1;
 let _globalOpSeq = 0;
@@ -81,6 +82,7 @@ export function relinkItems(items) {
   }
   for (const it of items) {
     if (it.attach?.to && map.has(it.attach.to)) it.attach = { ...it.attach, to: map.get(it.attach.to) };
+    if (it.route && map.has(it.route)) it.route = map.get(it.route); // a race point that comes with its race
     // open.mp NPC: its vehicle, what it surfs on and the vehicles of its actions
     const n = it.npc;
     if (n) {
@@ -207,22 +209,87 @@ export function newDoorName(doors, wanted = '') {
   for (let i = 1; ; i++) { const n = 'ENT_' + String(i).padStart(2, '0'); if (!used.has(n)) return n; }
 }
 
+// A side still to be set (a door made inside an interior has no outside yet, one made outside has no inside yet) is null in the data
+// The ids of a project file go into the page (data-uid="..."): one written by hand that is not made of letters, numbers, _ and - takes a new one
+const okId = (v) => /^[\w-]{1,64}$/.test(String(v));
+function safeIds(data) {
+  const bad = new Map();
+  const look = (list, key) => { for (const o of Array.isArray(list) ? list : []) if (o && o[key] && !okId(o[key])) bad.set(o[key], newUid()); };
+  for (const k of [...KINDS, 'doors']) look(data[k], 'uid');
+  if (!bad.size) return data;
+  const walk = (v) => (Array.isArray(v) ? v.map(walk) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [bad.get(k) ?? k, walk(x)])) : bad.get(v) ?? v);
+  return walk(data);
+}
+
 export function makeDoor(data) {
   const n = (v, d = 0) => (Number.isFinite(+v) ? +v : d);
+  const side = (s) => (s === null ? null : { x: n(s?.x), y: n(s?.y), z: n(s?.z), rot: n(s?.rot) });
   return {
-    uid: data.uid || newUid(),
+    uid: data.uid && okId(data.uid) ? data.uid : newUid(),
     name: String(data.name || 'ENT_01').toUpperCase().replace(/[^A-Z0-9_]/g, '').slice(0, 8) || 'ENT_01',
-    out: { x: n(data.out?.x), y: n(data.out?.y), z: n(data.out?.z), rot: n(data.out?.rot) },
-    in: { x: n(data.in?.x), y: n(data.in?.y), z: n(data.in?.z), rot: n(data.in?.rot) },
-    interior: Math.max(1, n(data.interior, 1) | 0),
+    out: side(data.out),
+    in: side(data.in),
+    interior: Math.max(0, Math.min(255, n(data.interior, 1) | 0)), // Singleplayer: 1 at least (the dialog keeps it)
     size: Math.max(0.5, n(data.size, 1.5)),
     flagsOut: n(data.flagsOut, 4) | 0, flagsIn: n(data.flagsIn, 0) | 0,
     skyOut: n(data.skyOut, 0) | 0, skyIn: n(data.skyIn, 4) | 0, peds: n(data.peds, 2) | 0,
     timeOn: n(data.timeOn, 0) | 0, timeOff: n(data.timeOff, 24) | 0,
+    mp: makeDoorMp(data.mp),
   };
 }
 
-// Singleplayer world settings: where the player appears whatever the saved game (null = where the save was), fixed weather and time (-1 = free), fixed weather and time (-1 = free)
+// Whether a side of a door ('out' or 'in') has its point; a door with a side still to be set stays in the project but is not exported
+// (Multiplayer and Singleplayer) nor loaded on the test server
+export const doorSideSet = (door, side) => {
+  const s = door?.[side];
+  return !!s && Number.isFinite(s.x) && Number.isFinite(s.y) && Number.isFinite(s.z);
+};
+export const doorReady = (door) => doorSideSet(door, 'out') && doorSideSet(door, 'in');
+
+// Multiplayer side of a door: what marks it (a pickup of `model` or a checkpoint), the interior and virtual world of the outside side, the
+// virtual world of the inside side, only on foot, the dark screen while changing places and the 3D texts at the two sides
+export const DOOR_PICKUP_MODEL = 19902;
+export function makeDoorMp(data) {
+  const d = data || {};
+  const n = (v, f) => (Number.isFinite(+v) ? +v : f);
+  return {
+    marker: d.marker === 'checkpoint' ? 'checkpoint' : 'pickup',
+    model: Math.max(0, n(d.model, DOOR_PICKUP_MODEL) | 0) || DOOR_PICKUP_MODEL,
+    outInterior: Math.max(0, Math.min(255, n(d.outInterior, 0) | 0)),
+    outWorld: Math.max(0, n(d.outWorld, 0) | 0),
+    inWorld: Math.max(0, n(d.inWorld, 0) | 0),
+    onFoot: d.onFoot !== false,
+    fade: d.fade !== false,
+    label: Boolean(d.label),
+    labelOut: String(d.labelOut ?? '').slice(0, 64),
+    labelIn: String(d.labelIn ?? '').slice(0, 64),
+    // Heights added to the default ones: the pickup at the feet + 0.5 + pickupZ, the 3D texts at the feet + 1.3 + labelZ
+    pickupZ: doorHeight(d.pickupZ),
+    labelZ: doorHeight(d.labelZ),
+    // With the checkpoint: its size in the game (SetPlayerCheckpoint / CreateDynamicCP). The size of Advanced (door.size) is the
+    // area of the Singleplayer doors
+    cpSize: doorCpSize(d.cpSize),
+  };
+}
+export const doorHeight = (v) => (Number.isFinite(+v) ? Math.round(Math.max(-10, Math.min(10, +v)) * 100) / 100 : 0);
+export const doorCpSize = (v) => (Number.isFinite(+v) && +v > 0 ? Math.round(Math.max(1, Math.min(20, +v)) * 100) / 100 : 1);
+export const DOOR_PICKUP_Z = 0.5, DOOR_LABEL_Z = 1.3;
+
+// Multiplayer: how far in front of the other side's marker (along its arrow) the player lands. Out of the reach of what sets that
+// marker off, so nothing takes him back by itself and he goes in again as soon as he steps on it (no waiting). Measured in the game
+// (SA-MP 0.3.7 client): the pickup is taken up to about 1.3 m across from its point (DOOR_PICKUP_REACH with a margin); the checkpoint
+// fires when the player's position (the middle of the body, 1 m above the feet) is within its size of its point, a sphere, so the
+// scripts put that point 1 m above the floor (DOOR_CP_Z) and the size is the reach across; a driver, the area of the drivers
+// (DOOR_CAR_R, the doors with a pickup) or the checkpoint. foot / car in meters
+export const DOOR_PICKUP_REACH = 1.4, DOOR_CAR_R = 3.5, DOOR_CP_Z = 1.0;
+export function doorLanding(door) {
+  const m = door?.mp || {}, cp = m.marker === 'checkpoint';
+  const reach = cp ? doorCpSize(m.cpSize) : DOOR_PICKUP_REACH;
+  const r = (v) => Math.round(v * 10) / 10;
+  return { foot: r(reach + 0.6), car: r((cp ? reach : DOOR_CAR_R) + 1.5) };
+}
+
+// Singleplayer world settings: where the player appears whatever the saved game (null = where the save was), fixed weather and time (-1 = free)
 export function makeWorld(data) {
   const d = data || {};
   const n = (v, f) => (Number.isFinite(+v) ? +v : f);
@@ -432,11 +499,22 @@ export function makeGangZone(data) {
     maxx: Number(data.maxx !== undefined ? data.maxx : data.maxX) || 0,
     maxy: Number(data.maxy !== undefined ? data.maxy : data.maxY) || 0,
     color: data.color !== undefined ? (data.color | 0) : 0xFF000080,
+    // zones made together (a radar drawing): listed, selected and deleted as one
+    group: normalizeGroup(data.group),
     comment: gzName,
     preComment: data.preComment ? String(data.preComment) : '',
     blankLinesBefore: +data.blankLinesBefore || 0,
     projectId: data.projectId || '',
   };
+}
+
+// Layout aids of the TextDraw editor kept with the project: guides (x: vertical lines, y: horizontal lines,
+// in 640x448 units) and the margin of the screen. Nothing of it is exported.
+export function makeTdLayout(data) {
+  const list = (a, max) => (Array.isArray(a) ? a : []).map(Number).filter(v => Number.isFinite(v) && v >= 0 && v <= max)
+    .map(v => Math.round(v * 100) / 100).slice(0, 200);
+  const m = Number(data?.margin);
+  return { x: list(data?.x, 640), y: list(data?.y, 448), margin: Number.isFinite(m) ? Math.max(0, Math.min(200, m)) : 20 };
 }
 
 // Version 2: the fields store exactly the SA-MP parameters (TextDrawLetterSize, TextDrawTextSize...).
@@ -814,6 +892,9 @@ export function makeTextDraw(data) {
     previewColor2: data.previewColor2 !== undefined ? (data.previewColor2 | 0) : 1,
     // TextDrawFX effect (null = none)
     fx: data.type === 'progress' ? null : makeFx(data.fx, data),
+    // only for the editor: a locked item cannot be picked or moved on the screen; items of a group move together
+    locked: Boolean(data.locked),
+    group: /^[\w-]{1,40}$/.test(data.group || '') ? data.group : '',
     comment: data.comment ? String(data.comment) : '',
     ...(data.type === 'progress' ? {
       type: 'progress', isPlayer: true,
@@ -879,6 +960,13 @@ export function makeCheckpoint(data) {
     world: data.world ?? -1,
     interior: data.interior ?? -1,
     streamDist: +data.streamDist || 200.0,
+    // A point of a race route (see makeRace): the race, its place in the route, and what it stands on: 'ground', 'air', 'water' or
+    // 'auto' (worked out by the editor from what is under the point into airAuto and waterAuto; see pointKind in world/checkpoints.js)
+    route: isRace && data.route ? String(data.route) : '',
+    routeIdx: Number.isFinite(+data.routeIdx) ? +data.routeIdx : 0,
+    airMode: ['ground', 'air', 'water'].includes(data.airMode) ? data.airMode : 'auto',
+    airAuto: Boolean(data.airAuto),
+    waterAuto: Boolean(data.waterAuto),
     comment: data.comment ? String(data.comment) : '',
     preComment: data.preComment ? String(data.preComment) : '',
     blankLinesBefore: +data.blankLinesBefore || 0,
@@ -887,9 +975,94 @@ export function makeCheckpoint(data) {
   };
 }
 
-// Singleplayer has no race checkpoint: one that comes from Multiplayer (a prefab, an import, a copy) becomes a normal one there
+// A race: its points are the race checkpoints whose `route` is its uid, in the order of their routeIdx. 'sprint' goes from the first point
+// (the start) to the last (the finish); 'circuit' goes around `laps` times, and the first point is the start and finish line. The starting
+// grid is `gridCount` places behind the start, `gridCols` side by side, `gridGap` meters apart; gridModel (400 to 611, 0 = none) is the
+// vehicle each racer gets (no train: the race script makes it with CreateVehicle, which makes none, and the mod gives none). category:
+// 'land' (the editor makes the points along the streets and the preview follows them), 'air' or 'sea'. The game's menu is always /race
+// (the old per-race command is dropped). startWait: seconds between someone starting the race with /race and the start (Multiplayer).
+// npcs: rivals the mod puts on the grid (Singleplayer; 0 = alone, up to gridCount - 1). timeLimit: seconds the race lasts (0 = no
+// limit); endAfter / endTime: once that many racers finish, the others have endTime seconds left (Multiplayer). prizes[k]: what the
+// racer in place k + 1 gets (Singleplayer: by the player's place among the rivals). streetGap: meters between the points the editor
+// makes (along the streets on land, in the air, on the water). pointSize: the size of the points made from now on (each point keeps
+// its own size). ghostStart: seconds with no collision between the vehicles after the start (0 = none); ghostAll: no collision in the
+// whole race (Multiplayer, DisableRemoteVehicleCollisions). npcLevel: how hard the rivals race, 1 to 5 (Singleplayer; names in
+// raceLevelName). backToStart: once the race ends, the racers go back to the start (Multiplayer: each to the start, or to his place
+// on the grid; Singleplayer: the player near the start, out of the marker that starts the race). nitro: the race vehicles have nitro
+// (land races only; Multiplayer: component 1010 on each racer's vehicle; Singleplayer: the player's vehicle, and the rivals use it by
+// their level). The category never changes once the race is made. intro: before the countdown, 7 seconds of a camera going round
+// the grid and ending behind the player's vehicle (Multiplayer and Singleplayer; off: the countdown at once). god: the player and his
+// vehicle take no damage in the race (Singleplayer: the rivals and their vehicles neither). traffic: the vehicles of the traffic in
+// the race, 'normal' or 'none' (Singleplayer; back to normal at the end). stall: the race is cancelled once the player goes that many
+// seconds without getting nearer to the next point (Singleplayer; 0 = never). wanted: the wanted level during the race, 0 to 6 stars
+// (Singleplayer; gone at the end). followStreets: in the editor, a point added by clicking on the map of a land race comes
+// along the streets from the last one (on by default).
+export const RACE_MAX_GRID = 20;
+const RACE_PRIZE_MAX = { money: 99999999, score: 999999, health: 100, armour: 100, ammo: 9999 };
+export function makeRacePrize(p = {}) {
+  const n = (v, max) => Math.max(0, Math.min(max, Math.round(+v) || 0));
+  const weapon = Math.max(0, Math.min(46, Math.round(+p.weapon) || 0));
+  return {
+    money: n(p.money, RACE_PRIZE_MAX.money), score: n(p.score, RACE_PRIZE_MAX.score), health: n(p.health, RACE_PRIZE_MAX.health),
+    armour: n(p.armour, RACE_PRIZE_MAX.armour), weapon, ammo: weapon ? (+p.ammo > 0 ? Math.max(1, n(p.ammo, RACE_PRIZE_MAX.ammo)) : 100) : 0,
+  };
+}
+export const racePrizeEmpty = (p) => !p || !(p.money || p.score || p.health || p.armour || p.weapon);
+// The trains (449, 537, 538) and their carriages (569, 570, 590; editor/trains.js). A carriage is made by the game only behind its train
+// (open.mp and the SA-MP client with AddStaticVehicleEx, the mod with the game's train table), so it never goes into a project
+const RAIL_MODELS = new Set([449, 537, 538, 569, 570, 590]);
+const LOOSE_CARRIAGES = new Set([569, 570, 590]);
+const looseCarriage = (it, kind) => (it?.kind || kind) === 'vehicles' && LOOSE_CARRIAGES.has(+it?.model);
+export const RACE_CATEGORIES = ['land', 'air', 'sea'];
+export const RACE_TRAFFIC = ['normal', 'none']; // race.traffic (Singleplayer)
+export function makeRace(data) {
+  const n = (v, d) => (Number.isFinite(+v) ? +v : d);
+  const model = n(data.gridModel, 0) | 0;
+  const gridCount = Math.max(1, Math.min(RACE_MAX_GRID, n(data.gridCount, 8) | 0));
+  return {
+    uid: data.uid || newUid(),
+    kind: 'races',
+    name: String(data.name ?? '').trim().slice(0, 40) || 'Corrida',
+    mode: data.mode === 'circuit' ? 'circuit' : 'sprint',
+    laps: Math.max(1, Math.min(99, n(data.laps, 3) | 0)),
+    category: RACE_CATEGORIES.includes(data.category) ? data.category : 'land',
+    gridCount,
+    gridCols: Math.max(1, Math.min(4, n(data.gridCols, 2) | 0)),
+    gridGap: Math.max(3, Math.min(30, n(data.gridGap, 8))),
+    gridModel: model >= 400 && model <= 611 && !RAIL_MODELS.has(model) ? model : 0,
+    startWait: Math.max(0, Math.min(600, n(data.startWait, 30) | 0)),
+    npcs: Math.max(0, Math.min(gridCount - 1, n(data.npcs, 0) | 0)),
+    world: Math.max(0, n(data.world, 0) | 0),
+    timeLimit: Math.max(0, Math.min(5999, n(data.timeLimit, 0) | 0)),
+    endAfter: Math.max(1, Math.min(RACE_MAX_GRID, n(data.endAfter, 1) | 0)),
+    endTime: Math.max(0, Math.min(5999, n(data.endTime, 60) | 0)),
+    prizes: (Array.isArray(data.prizes) ? data.prizes : []).slice(0, RACE_MAX_GRID).map(makeRacePrize),
+    streetGap: Math.max(20, Math.min(500, n(data.streetGap, 80) | 0)),
+    pointSize: Math.max(1, Math.min(100, Math.round(n(data.pointSize, data.category === 'air' ? 10 : 8) * 10) / 10)),
+    ghostStart: Math.max(0, Math.min(60, n(data.ghostStart, 0) | 0)),
+    ghostAll: data.ghostAll === true || data.ghostAll === 'true',
+    npcLevel: Math.max(1, Math.min(5, n(data.npcLevel, 3) | 0)),
+    backToStart: data.backToStart !== false && data.backToStart !== 'false',
+    nitro: (RACE_CATEGORIES.includes(data.category) ? data.category : 'land') === 'land' && (data.nitro === true || data.nitro === 'true'),
+    intro: data.intro !== false && data.intro !== 'false',
+    god: data.god === true || data.god === 'true',
+    traffic: RACE_TRAFFIC.includes(data.traffic) ? data.traffic : 'normal',
+    stall: Math.max(0, Math.min(600, n(data.stall, 60) | 0)),
+    wanted: Math.max(0, Math.min(6, n(data.wanted, 0) | 0)),
+    followStreets: data.followStreets !== false && data.followStreets !== 'false',
+    projectId: data.projectId || '',
+  };
+}
+// The names of the rivals' levels (race.npcLevel 1 to 5), in the editor's language: raceLevelName(3) gives 'Habilidoso',
+// raceLevelLabel(3) gives '3 - Habilidoso'
+export const RACE_LEVEL_NAMES = ['Amador', 'Intermediário', 'Habilidoso', 'Experiente', 'Profissional'];
+export const raceLevelName = (lv) => tr(RACE_LEVEL_NAMES[Math.max(1, Math.min(5, lv | 0)) - 1]);
+export const raceLevelLabel = (lv) => `${Math.max(1, Math.min(5, lv | 0))} - ${raceLevelName(lv)}`;
+
+// Singleplayer has no race checkpoint of its own: one that comes from Multiplayer (a prefab, an import, a copy) becomes a normal one there.
+// The points of a race stay race checkpoints (the mod runs the race, see formats/cleoRace.js)
 function spCheckpoint(p, o) {
-  if (p.mode === 'sp' && o?.isRace) { o.cpKind = 'normal'; o.isRace = false; }
+  if (p.mode === 'sp' && o?.isRace && !o.route) { o.cpKind = 'normal'; o.isRace = false; }
   return o;
 }
 
@@ -928,7 +1101,7 @@ export function fixMapIconSlots(icons, keep = null) {
 export const nextMapIconSlot = (icons) => mapIconSlots([...icons, {}], new Set(icons)).pop();
 
 export function makeMapIcon(data) {
-  const mtype = data.markertype !== undefined ? (data.markertype | 0) : (data.type !== undefined ? (data.type | 0) : 0);
+  const mtype = (data.type ?? data.markertype ?? 0) | 0;      // (markertype: the same number, in the projects of older versions)
   return {
     uid: data.uid || newUid(),
     kind: 'mapIcons',
@@ -950,12 +1123,35 @@ export function makeMapIcon(data) {
   };
 }
 
+// The map diagnosis of a project (ui/diagnosis.js): off = { kind: its text when turned off }, ok = { kind: { uids: items marked as
+// ok, sig: an issue without items marked as ok, text } }
+function makeDiag(d) {
+  const out = { off: {}, ok: {} }, str = (v) => String(v ?? '').slice(0, 400), key = (k) => /^[\w:.-]{1,80}$/.test(k);
+  for (const [k, v] of Object.entries(d?.off || {})) if (key(k)) out.off[k] = str(v);
+  for (const [k, v] of Object.entries(d?.ok || {})) {
+    if (!key(k) || !v) continue;
+    const uids = Array.isArray(v.uids) ? v.uids.filter(u => typeof u === 'string').slice(0, 20000) : [];
+    if (uids.length || v.sig) out.ok[k] = { uids, sig: str(v.sig), text: str(v.text) };
+  }
+  return out;
+}
+
 const EXTRAS = ['doors', 'world', 'retex', 'handling', 'weapons', 'drawDist'];
 const EXTRA_LABELS = {
   doors: 'Alterar entradas e saídas', world: 'Alterar o mundo', retex: 'Alterar texturas trocadas', handling: 'Alterar o handling',
   weapons: 'Alterar armas', drawDist: 'Alterar distância de visão',
 };
-const KINDS = ['objects', 'vehicles', 'actors', 'removed', 'vegRemoved', 'labels', 'pickups', 'gangZones', 'textDraws', 'checkpoints', 'mapIcons', 'spawns'];
+// What else a touch() makes a step of: the camera shots and paths, the server, the map list (hidden, locked, names, layers), the
+// recordings of the NPCs and the marks of the diagnosis. Each one is kept as it was at the last change of the project (_states, taken
+// again at every emit) and compared at its touch
+const STATES = {
+  cameras: { label: 'Alterar câmeras', get: (p) => JSON.parse(JSON.stringify(p.cameras)), set: (p, v) => { p.cameras = normalizeCameras(v); } },
+  server: { label: 'Alterar o servidor', get: (p) => p.server, set: (p, v) => { p.server = v === 'samp' ? 'samp' : 'omp'; } },
+  list: { label: 'Alterar a lista do mapa', get: (p) => p.list.toJSON(), set: (p, v) => { p.list = new ListState(v); } },
+  recordings: { label: 'Alterar gravações dos NPCs', get: (p) => ({ ...p.recordings }), set: (p, v) => { p.recordings = { ...v }; } },
+  diagnosis: { label: 'Alterar o diagnóstico', get: (p) => JSON.parse(JSON.stringify(p.diag)), set: (p, v) => { p.diag = makeDiag(v); } },
+};
+const KINDS = ['objects', 'vehicles', 'actors', 'removed', 'vegRemoved', 'labels', 'pickups', 'gangZones', 'textDraws', 'checkpoints', 'mapIcons', 'spawns', 'races'];
 const MAKERS = {
   objects: makeObject,
   vehicles: makeVehicle,
@@ -969,6 +1165,7 @@ const MAKERS = {
   checkpoints: makeCheckpoint,
   mapIcons: makeMapIcon,
   spawns: makeSpawn,
+  races: makeRace,
 };
 
 export class Project {
@@ -988,9 +1185,11 @@ export class Project {
     this.pickups = [];
     this.gangZones = [];
     this.textDraws = [];
+    this.tdLayout = makeTdLayout();
     this.checkpoints = [];
     this.mapIcons = [];
     this.spawns = [];
+    this.races = [];
     this.doors = [];
     this.world = makeWorld(null);
     this.ownModels = [];  // the project's copies of the own models its map uses (projects/<mode>/<project>/models)
@@ -1006,6 +1205,8 @@ export class Project {
     this.camera = null;
     this.lastSelection = [];   // items selected at the last save (to resume where it left off)
     this.cameras = emptyCameras();
+    this.list = new ListState(); // the map list: hidden and locked items, layers and names (editor only)
+    this.diag = makeDiag(null);  // the map diagnosis: kinds of issue turned off in this project and items marked as ok (editor only)
     this.fileRev = '';    // the version of its file the editor knows, and what went into it (ui/projects.js)
     this.savedText = '';
     this.undoStack = [];
@@ -1013,9 +1214,11 @@ export class Project {
     this.listeners = new Set();
     this.version = 0;
     this._extras = this.snapshotExtras();
+    this._states = this.snapshotStates();
   }
 
   static fromJSON(data, ownModels = []) {
+    data = safeIds(data);
     const p = new Project(data.name || 'Meu mapa');
     p.ownModels = ownModels;
     p.mode = data.mode === 'sp' ? 'sp' : 'mp';
@@ -1032,9 +1235,11 @@ export class Project {
     p.modId = MOD_ID_RE.test(data.modId || '') ? data.modId : ''; // old projects get one at the next install
     p.weapons = {};
     for (const [k, v] of Object.entries(data.weapons || {})) if (Array.isArray(v) && v.length >= 8) p.weapons[k] = v.map(String);
+    p.tdLayout = makeTdLayout(data.tdLayout);
     p.drawDist = {};
     for (const [k, v] of Object.entries(data.drawDist || {})) if (Number.isFinite(+v) && +v >= 20) p.drawDist[k] = +v;
     for (const k of KINDS) p[k] = (k === 'vegRemoved' ? groupVegRemoved(data[k]) : data[k] || []).map(MAKERS[k]);
+    p.vehicles = p.vehicles.filter(v => !LOOSE_CARRIAGES.has(v.model));   // old projects could have one (it was never made)
     for (const cp of p.checkpoints) spCheckpoint(p, cp);
     repairAttachments(p.objects, p.vehicles);
     fixMapIconSlots(p.mapIcons); // old projects: every icon was in slot 0
@@ -1045,9 +1250,12 @@ export class Project {
     p.camera = data.camera || null;
     p.lastSelection = Array.isArray(data.lastSelection) ? data.lastSelection.filter(u => typeof u === 'string') : [];
     p.cameras = normalizeCameras(data.cameras);
+    p.list = new ListState(data.list);
+    p.diag = makeDiag(data.diag);
     p.pwnHeader = data.pwnHeader || '';
     p.rawPawn = data.rawPawn || '';
     p.linkModels(data.customModels);
+    p._states = p.snapshotStates();
     return p;
   }
 
@@ -1103,30 +1311,54 @@ export class Project {
       pwnHeader: this.pwnHeader || '', rawPawn: this.rawPawn || '',
       camera: this.camera, lastSelection: this.lastSelection || [], cameras: this.cameras,
       objects: this.objects, vehicles: this.vehicles, actors: this.actors, removed: this.removed, vegRemoved: this.vegRemoved,
-      labels: this.labels, pickups: this.pickups, gangZones: this.gangZones, textDraws: this.textDraws,
-      checkpoints: this.checkpoints, mapIcons: this.mapIcons, spawns: this.spawns, doors: this.doors, world: this.world, customModels: this.usedModels().map(modelRef),
-      retex: this.retex, handling: this.handling, drawDist: this.drawDist, weapons: this.weapons, installedAs: this.installedAs, modId: this.modId, ...(this.example ? { example: this.example } : {})
+      labels: this.labels, pickups: this.pickups, gangZones: this.gangZones, textDraws: this.textDraws, tdLayout: this.tdLayout,
+      checkpoints: this.checkpoints, mapIcons: this.mapIcons, spawns: this.spawns, races: this.races, doors: this.doors, world: this.world, customModels: this.usedModels().map(modelRef),
+      retex: this.retex, handling: this.handling, drawDist: this.drawDist, weapons: this.weapons, installedAs: this.installedAs, modId: this.modId, ...(this.example ? { example: this.example } : {}),
+      list: this.list.toJSON(this._index ? new Set(this._index().keys()) : null),
+      ...(Object.keys(this.diag.off).length || Object.keys(this.diag.ok).length ? { diag: this.diag } : {})
     };
   }
 
-  // Changes outside the history (cameras): only warns to save. The Singleplayer settings (doors, world, textures, handling...) go into
-  // the undo history here: what was kept at the last change is compared with what is there now
-  touch(what = 'cameras') {
-    if (EXTRAS.includes(what)) this.recordExtras(what);
+  // A change outside the items. The Singleplayer settings (doors, world, textures, handling...) and the STATES (cameras, server, map
+  // list...) go into the undo history here: what was kept at the last change is compared with what is there now. label: a gesture on
+  // the map (a door moved or turned), always a step of its own with that name
+  touch(what = 'cameras', label = null) {
+    if (EXTRAS.includes(what)) this.recordExtras(what, label);
+    else if (STATES[what]) this.recordState(what);
     this.emit({ type: what, uids: [] });
+  }
+
+  snapshotStates() { return Object.fromEntries(Object.entries(STATES).map(([k, s]) => [k, s.get(this)])); }
+
+  recordState(key) {
+    const before = this._states?.[key], now = STATES[key].get(this);
+    if (before === undefined || JSON.stringify(before) === JSON.stringify(now)) return;
+    const t = performance.now();
+    const last = this.undoStack[this.undoStack.length - 1];
+    if (last?.states && last.states.key === key && !this.redoStack.length && t - last.states.at < 900) {
+      last.states.after = now; last.states.at = t;        // typing in a field: one step
+      return;
+    }
+    this.undoStack.push({ label: STATES[key].label, before: [], after: [], states: { key, before, after: now, at: t }, _seq: ++_globalOpSeq });
+    if (this.undoStack.length > 200) this.undoStack.shift();
+    this.redoStack.length = 0;
+  }
+
+  applyState(st, which) {
+    STATES[st.key].set(this, JSON.parse(JSON.stringify(st[which])));
   }
 
   snapshotExtras() { return JSON.stringify(Object.fromEntries(EXTRAS.map(k => [k, this[k]]))); }
 
-  recordExtras(key) {
+  recordExtras(key, label = null) {
     const now = this.snapshotExtras();
     if (now === this._extras) return;
     const t = performance.now();
     const last = this.undoStack[this.undoStack.length - 1];
-    if (last?.extras && last.extras.key === key && !this.redoStack.length && t - last.extras.at < 900) {
+    if (!label && !last?.gesture && last?.extras && last.extras.key === key && !this.redoStack.length && t - last.extras.at < 900) {
       last.extras.after = now; last.extras.at = t; // typing in a field: one step
     } else {
-      this.undoStack.push({ label: EXTRA_LABELS[key] || 'Alterar', before: [], after: [], extras: { key, before: this._extras, after: now, at: t }, _seq: ++_globalOpSeq });
+      this.undoStack.push({ label: label || EXTRA_LABELS[key] || 'Alterar', ...(label ? { gesture: true } : {}), before: [], after: [], extras: { key, before: this._extras, after: now, at: t }, _seq: ++_globalOpSeq });
       if (this.undoStack.length > 200) this.undoStack.shift();
       this.redoStack.length = 0;
     }
@@ -1146,17 +1378,27 @@ export class Project {
   }
 
   on(fn) { this.listeners.add(fn); return () => this.listeners.delete(fn); }
-  emit(change) { this.version++; for (const fn of this.listeners) fn(change); }
+  emit(change) {
+    this.version++;
+    this._states = this.snapshotStates();
+    // the race points are chained again before anyone looks at them (the one before a deleted point leads to the next one)
+    if (this.checkpoints?.length) updateRaceCheckpointsChain(this.checkpoints, this.races);
+    for (const fn of this.listeners) fn(change);
+  }
 
   // uid -> [kind, item]: the lookups by uid are everywhere (every selected item, every frame...) and scanning the lists made a project with some
-  // hundreds of objects freeze; the index is made again when the project changes (its version) or when a list changes its size
+  // hundreds of objects freeze; the index is made again when the project changes (its version), when a list is swapped for another or when it
+  // changes its size. Each list is compared on its own: one number made of all the sizes lost the small lists (MapIcons, spawns, races) when
+  // there were many objects, and an item deleted went on being found, so the deletion was taken for no change and left it in the map
   _index() {
-    let sig = 0;
-    for (const k of KINDS) sig = sig * 31 + this[k].length;
-    if (this._idx && this._idxVersion === this.version && this._idxSig === sig) return this._idx;
+    const lists = this._idxLists, sizes = this._idxSizes;
+    let fresh = !!this._idx && this._idxVersion === this.version;
+    for (let i = 0; fresh && i < KINDS.length; i++) { const a = this[KINDS[i]]; fresh = a === lists[i] && a.length === sizes[i]; }
+    if (fresh) return this._idx;
     const m = new Map();
     for (const k of KINDS) for (const o of this[k]) if (!m.has(o.uid)) m.set(o.uid, [k, o]);
-    this._idx = m; this._idxVersion = this.version; this._idxSig = sig;
+    this._idx = m; this._idxVersion = this.version;
+    this._idxLists = KINDS.map(k => this[k]); this._idxSizes = this._idxLists.map(a => a.length);
     return m;
   }
   kindOf(uid) {
@@ -1167,14 +1409,17 @@ export class Project {
     const e = this._index().get(uid);
     return e ? e[1] : null;
   }
+  // (at: its place in its list, so that undoing a deletion puts it back where it was and not at the end)
   snapshot(uid) {
     const k = this.kindOf(uid);
-    return k ? { uid, kind: k, data: JSON.parse(JSON.stringify(this.find(uid))) } : { uid, kind: null, data: null };
+    if (!k) return { uid, kind: null, data: null };
+    const o = this.find(uid);
+    return { uid, kind: k, data: JSON.parse(JSON.stringify(o)), at: this[k].indexOf(o) };
   }
 
   // Applies states (creates, updates or deletes) without touching the history
   applyStates(states) {
-    const changed = [];
+    const changed = [], place = [];
     for (const s of states) {
       for (const k of KINDS) {
         const i = this[k].findIndex(o => o.uid === s.uid);
@@ -1184,10 +1429,18 @@ export class Project {
         const list = this[s.kind];
         const i = list.findIndex(o => o.uid === s.uid);
         const obj = MAKERS[s.kind]({ ...s.data, uid: s.uid });
-        if (i >= 0) { list[i] = obj; changed.push({ type: 'update', uid: s.uid, kind: s.kind }); }
-        else { list.push(obj); changed.push({ type: 'add', uid: s.uid, kind: s.kind }); }
+        if (i >= 0) { list[i] = obj; changed.push({ type: 'update', uid: s.uid, kind: s.kind }); if (Number.isInteger(s.at) && s.at !== i) place.push([s, obj]); }
+        else { list.push(obj); changed.push({ type: 'add', uid: s.uid, kind: s.kind }); place.push([s, obj]); }
       }
     }
+    // The items that came back or changed place go to their place in the list (the order of the TextDraws is the order they are
+    // drawn in; the one of the objects, the order of the exported code): all of them leave the list first, then go in from the first place
+    if (place.some(([s]) => Number.isInteger(s.at))) {
+      for (const [s, obj] of place) { const list = this[s.kind]; list.splice(list.indexOf(obj), 1); }
+      place.sort((a, b) => (Number.isInteger(a[0].at) ? a[0].at : Infinity) - (Number.isInteger(b[0].at) ? b[0].at : Infinity));
+      for (const [s, obj] of place) { const list = this[s.kind]; list.splice(Number.isInteger(s.at) && s.at >= 0 ? Math.min(s.at, list.length) : list.length, 0, obj); }
+    }
+    this._idx = null;                          // (an item updated is a new one in the same place of its list)
     return changed;
   }
 
@@ -1196,22 +1449,54 @@ export class Project {
   transact(label, uids, fn) {
     const before = uids.map(u => this.snapshot(u));
     const createdUids = fn() || [];
-    const all = [...new Set([...uids, ...createdUids])];
+    this._idx = null;                          // fn may have put another item in the place of one, keeping the size of the list
+    const all =[...new Set([...uids, ...createdUids])];
     const beforeAll = [...before, ...createdUids.filter(u => !uids.includes(u)).map(u => ({ uid: u, kind: null, data: null }))];
     const after = all.map(u => this.snapshot(u));
     if (JSON.stringify(beforeAll) === JSON.stringify(after)) return;
-    this.undoStack.push({ label, before: beforeAll, after, _seq: ++_globalOpSeq });
+    const op = { label, before: beforeAll, after, _seq: ++_globalOpSeq };
+    this.undoStack.push(op);
     if (this.undoStack.length > 200) this.undoStack.shift();
     this.redoStack.length = 0;
+    Project.afterRecord?.(this, op);          // (the editor adds what went with the items: see Editor.carryRecord)
     this.emit({ type: 'transact', label, uids: all });
   }
 
   // Records a change already made (e.g. dragging with the gizmo)
   record(label, before, after) {
     if (JSON.stringify(before) === JSON.stringify(after)) return;
-    this.undoStack.push({ label, before, after, _seq: ++_globalOpSeq });
+    const op = { label, before, after, _seq: ++_globalOpSeq };
+    this.undoStack.push(op);
+    if (this.undoStack.length > 200) this.undoStack.shift();
     this.redoStack.length = 0;
-    this.emit({ type: 'transact', label, uids: after.map(s => s.uid) });
+    Project.afterRecord?.(this, op);          // (the editor adds what went with the items: see Editor.carryRecord)
+    this.emit({ type: 'transact', label, uids: op.after.map(s => s.uid) });
+  }
+
+  // A window that changes a list of the project by itself (the MapIcon editor) turns what changed since `before` (the list as it was,
+  // or its JSON) into a step of the history: it is undone on the map too, and the map, the lists and the panels follow it. A step that only
+  // deletes or only adds is called so; the other ones take `label`. The step made, or null when nothing changed
+  recordList(kind, before, label) {
+    const old = typeof before === 'string' ? JSON.parse(before) : (before || []);
+    const now = this[kind] || [];
+    const was = new Map(old.map((o, i) => [o.uid, [o, i]])), is = new Map(now.map((o, i) => [o.uid, [o, i]]));
+    const b = [], a = [];
+    let added = 0, gone = 0;
+    for (const uid of new Set([...was.keys(), ...is.keys()])) {
+      const o = was.get(uid), n = is.get(uid);
+      const so = o && { uid, kind, data: JSON.parse(JSON.stringify(o[0])), at: o[1] };
+      const sn = n && { uid, kind, data: JSON.parse(JSON.stringify(n[0])), at: n[1] };
+      if (so && sn && JSON.stringify(so.data) === JSON.stringify(sn.data)) continue;    // (one that only moved up after a deletion is not a change)
+      if (!so) added++;
+      if (!sn) gone++;
+      b.push(so || { uid, kind: null, data: null });
+      a.push(sn || { uid, kind: null, data: null });
+    }
+    if (!a.length) return null;
+    if (gone === a.length) label = gone > 1 ? `Apagar ${gone} itens` : 'Apagar';
+    else if (added === a.length) label = 'Adicionar';
+    this.record(label, b, a);
+    return this.undoStack[this.undoStack.length - 1];
   }
 
   // Import in a single undo step: removes the items (replace), adds the new ones and swaps the header,
@@ -1236,9 +1521,11 @@ export class Project {
   }
 
   importItems(label, removeUids, items, meta = null) {
-    items = this.fitNpcs(items, removeUids);
+    items = this.fitNpcs(items.filter(it => !looseCarriage(it)), removeUids);
     const fields = () => JSON.parse(JSON.stringify({ pwnHeader: this.pwnHeader || '', rawPawn: this.rawPawn || '', cameras: this.cameras }));
     const metaBefore = fields();
+    // the entrances (and, in Singleplayer, the world, textures and view distances) that came go into the same step
+    const extrasBefore = this.snapshotExtras(), top = this.undoStack[this.undoStack.length - 1];
     const uids = [];
     this.transact(label, removeUids, () => {
       if (removeUids.length) { const rm = new Set(removeUids); for (const k of KINDS) this[k] = this[k].filter(o => !rm.has(o.uid)); }
@@ -1253,16 +1540,20 @@ export class Project {
       meta?.(this);
       return uids;
     });
-    const metaAfter = fields();
+    const metaAfter = fields(), extrasAfter = this.snapshotExtras();
     const op = this.undoStack[this.undoStack.length - 1];
-    if (JSON.stringify(metaBefore) !== JSON.stringify(metaAfter)) {
-      if (op?.label === label && op.after.some(s => uids.includes(s.uid))) op.meta = { before: metaBefore, after: metaAfter };
-      else {
-        this.undoStack.push({ label, before: [], after: [], meta: { before: metaBefore, after: metaAfter }, _seq: ++_globalOpSeq });
-        this.redoStack.length = 0;
-      }
+    const metaOp = JSON.stringify(metaBefore) !== JSON.stringify(metaAfter) ? { before: metaBefore, after: metaAfter } : null;
+    const extrasOp = extrasBefore !== extrasAfter ? { key: 'doors', before: extrasBefore, after: extrasAfter, at: 0 } : null;
+    if (metaOp || extrasOp) {
+      const mine = op && op !== top ? op : null;                       // the step of the items, when they changed
+      const step = mine || { label, before: [], after: [], _seq: ++_globalOpSeq };
+      if (metaOp) step.meta = metaOp;
+      if (extrasOp) step.extras = extrasOp;
+      if (!mine) { this.undoStack.push(step); this.redoStack.length = 0; }
     }
-    if (this.checkpoints?.length) updateRaceCheckpointsChain(this.checkpoints);
+    this._extras = extrasAfter;      // (a touch of the doors or the world after it finds them kept: no second step)
+    if (this.checkpoints?.length) updateRaceCheckpointsChain(this.checkpoints, this.races);
+    this._states = this.snapshotStates();      // (the cameras that came are in the step: a touch after it finds them kept)
     return uids;
   }
 
@@ -1274,18 +1565,64 @@ export class Project {
     this.emit({ type: 'cameras', uids: [] });
   }
 
+  // What applyMeta puts back
+  metaFields() {
+    return JSON.parse(JSON.stringify({ pwnHeader: this.pwnHeader || '', rawPawn: this.rawPawn || '', cameras: this.cameras }));
+  }
+
+  // Undo step for an edit made outside the items too: the doors and streets (extras) and the saved cameras and Pawn texts (meta) as they
+  // were (extrasBefore, metaBefore) go into the same step as the items
+  recordWhole(label, before, after, extrasBefore, metaBefore) {
+    const extrasAfter = this.snapshotExtras(), metaAfter = this.metaFields();
+    const op = { label, before, after, _seq: ++_globalOpSeq };
+    if (extrasBefore !== extrasAfter) op.extras = { key: 'doors', before: extrasBefore, after: extrasAfter, at: 0 };
+    if (JSON.stringify(metaBefore) !== JSON.stringify(metaAfter)) op.meta = { before: metaBefore, after: metaAfter };
+    this._extras = extrasAfter;
+    if (!op.extras && !op.meta && JSON.stringify(before) === JSON.stringify(after)) return;
+    this.undoStack.push(op);
+    if (this.undoStack.length > 200) this.undoStack.shift();
+    this.redoStack.length = 0;
+    this.emit({ type: 'transact', label, uids: after.map(s => s.uid) });
+    if (op.extras) this.emit({ type: 'extras', uids: [] });
+    if (op.meta) this.emit({ type: 'cameras', uids: [] });
+  }
+
+  // "Apagar tudo": every item and what has a place on the map without being an item (the doors and the camera points), in one
+  // undo step. keep: kinds that stay (the ones of the other mode)
+  clearEverything(label, keep = []) {
+    const before = this.snapshotAll().filter(s => !keep.includes(s.kind));
+    const extrasBefore = this.snapshotExtras(), metaBefore = this.metaFields();
+    for (const k of KINDS) if (!keep.includes(k)) this[k].length = 0;
+    this.doors = [];
+    if (!keep.includes('cameras')) this.cameras = emptyCameras();
+    this.recordWhole(label, before, before.map(s => ({ uid: s.uid, kind: null, data: null })), extrasBefore, metaBefore);
+    this.emit({ type: 'clear', uids: [] });
+  }
+
+  // How many things clearEverything takes, by kind (only what the project has)
+  everythingCount() {
+    const n = {};
+    for (const k of KINDS) n[k] = k === 'vegRemoved' ? this.vegRemoved.reduce((s, r) => s + (r.faces?.length || 1), 0) : this[k].length;
+    n.npcs = this.actors.filter(a => a.npc).length;
+    n.actors -= n.npcs;
+    n.doors = this.doors.length;
+    n.cameras = this.cameras.shots.length + this.cameras.paths.length;
+    return n;
+  }
+
   undo() {
     const op = this.undoStack.pop();
     if (!op) return null;
     this.applyStates(op.before);
     this.applyMeta(op.meta?.before);
     if (op.extras) this.applyExtras(op.extras.before);
+    if (op.states) this.applyState(op.states, 'before');
     if (this.checkpoints && this.checkpoints.length) {
-      updateRaceCheckpointsChain(this.checkpoints);
+      updateRaceCheckpointsChain(this.checkpoints, this.races);
     }
     op._redoSeq = ++_globalOpSeq;
     this.redoStack.push(op);
-    this.emit({ type: 'undo', label: op.label, uids: op.before.map(s => s.uid) });
+    this.emit({ type: 'undo', label: op.label, uids: op.before.map(s => s.uid), ...(op.states ? { states: op.states.key } : {}) });
     return op.label;
   }
 
@@ -1295,12 +1632,13 @@ export class Project {
     this.applyStates(op.after);
     this.applyMeta(op.meta?.after);
     if (op.extras) this.applyExtras(op.extras.after);
+    if (op.states) this.applyState(op.states, 'after');
     if (this.checkpoints && this.checkpoints.length) {
-      updateRaceCheckpointsChain(this.checkpoints);
+      updateRaceCheckpointsChain(this.checkpoints, this.races);
     }
     op._seq = ++_globalOpSeq;
     this.undoStack.push(op);
-    this.emit({ type: 'redo', label: op.label, uids: op.after.map(s => s.uid) });
+    this.emit({ type: 'redo', label: op.label, uids: op.after.map(s => s.uid), ...(op.states ? { states: op.states.key } : {}) });
     return op.label;
   }
 
@@ -1313,7 +1651,7 @@ export class Project {
   // Adds an item of any supported type with undo/redo recording
   add(kind, data, label = 'Adicionar') {
     let created = null;
-    if (!this.fitNpcs([data || {}], [], kind).length) return null;
+    if (looseCarriage(data, kind) || !this.fitNpcs([data || {}], [], kind).length) return null;
     this.transact(label, [], () => {
       const maker = MAKERS[kind] || makeObject;
       created = spCheckpoint(this, maker(data || {}));
@@ -1342,7 +1680,7 @@ export class Project {
       items = [];
     }
 
-    items = this.fitNpcs(items, [], kind);
+    items = this.fitNpcs(items.filter(it => !looseCarriage(it, kind)), [], kind);
     if (!items.length) return [];
     const uids = [];
     this.transact(label, [], () => {
@@ -1371,9 +1709,17 @@ export class Project {
     return uids;
   }
 
+  // An item goes with the objects attached to it (and the ones attached to those), in the same step: they stayed where it was, floating
+  // and attached to nothing
   deleteItems(label, uids) {
+    const gone = new Set(uids);
+    for (let grew = true; grew;) {
+      grew = false;
+      for (const o of this.objects) if (o.attach?.to && gone.has(o.attach.to) && !gone.has(o.uid)) { gone.add(o.uid); grew = true; }
+    }
+    uids = [...gone];
     this.transact(label, uids, () => {
-      for (const k of KINDS) this[k] = this[k].filter(o => !uids.includes(o.uid));
+      for (const k of KINDS) this[k] = this[k].filter(o => !gone.has(o.uid));
     });
   }
 
@@ -1404,9 +1750,11 @@ export class Project {
     this.emit({ type: 'clear', uids: [] });
   }
 
-  mergeProject(otherProject) {
+  // extras(p): brings what is not an item (the entrances, the game data of Singleplayer), in the same step
+  mergeProject(otherProject, extras = null) {
     const itemsToAdd = [];
     for (const k of KINDS) {
+      if (k === 'spawns' && this.spawns.length) continue;             // (a project has one spawn point: the one here stays)
       for (const it of (otherProject[k] || [])) {
         const copy = JSON.parse(JSON.stringify(it));
         copy.kind = k;
@@ -1414,7 +1762,13 @@ export class Project {
         itemsToAdd.push(copy);
       }
     }
-    return this.importItems(`Mesclar projeto "${otherProject.name}"`, [], prepareImportItems(itemsToAdd));
+    const items = prepareImportItems(itemsToAdd), recs = fitRecordings(this.recordings, otherProject.recordings, items);
+    const cams = normalizeCameras(otherProject.cameras);
+    return this.importItems(`Mesclar projeto "${otherProject.name}"`, [], items, (p) => {
+      Object.assign(p.recordings, recs);
+      addCameras(p, cams);
+      extras?.(p);
+    });
   }
 }
 
@@ -1422,15 +1776,33 @@ export class Project {
 // shots: pontos fixos (SetPlayerCameraPos + SetPlayerCameraLookAt)
 // paths: sequences of InterpolateCameraPos/LookAt. Each step goes from the previous point to this one.
 export function emptyCameras() { return { shots: [], paths: [] }; }
+// The cameras of another project added to this one (with ids of their own: the same project can come twice)
+export function addCameras(p, cams) {
+  for (const k of ['shots', 'paths']) for (const c of cams[k]) p.cameras[k].push(p.cameras[k].some(x => x.id === c.id) ? { ...c, id: newUid() } : c);
+}
+// The NPC recordings that come with `items`: the ones to add, with another name when the project has a different one under the same name
+export function fitRecordings(here, recs, items) {
+  const add = {}, names = new Map();
+  for (const [name, data] of Object.entries(recs || {})) {
+    if (here[name] === data) continue;
+    let n = name;
+    for (let i = 2; here[n] !== undefined || add[n] !== undefined; i++) n = `${name.slice(0, 28)}_${i}`;
+    add[n] = data;
+    if (n !== name) names.set(name, n);
+  }
+  const follow = (o) => { if (o?.rec && names.has(o.rec)) o.rec = names.get(o.rec); };
+  if (names.size) for (const it of items) if (it.npc) { follow(it.npc); for (const q of it.npc.points || []) for (const a of q.acts || []) follow(a); }
+  return add;
+}
 
 const vec = (v) => ({ x: +v?.x || 0, y: +v?.y || 0, z: +v?.z || 0 });
 
 export function normalizeCameras(c) {
   const out = emptyCameras();
   if (!c) return out;
-  out.shots = (c.shots || []).map((s, i) => ({ id: s.id || 'c' + Date.now().toString(36) + i, name: String(s.name || tr('Câmera {0}', i + 1)), pos: vec(s.pos), look: vec(s.look), cut: s.cut === 'move' ? 'move' : 'cut' }));
+  out.shots = (c.shots || []).map((s, i) => ({ id: s.id && okId(s.id) ? s.id : 'c' + Date.now().toString(36) + i, name: String(s.name || tr('Câmera {0}', i + 1)), pos: vec(s.pos), look: vec(s.look), cut: s.cut === 'move' ? 'move' : 'cut' }));
   out.paths = (c.paths || []).map((p, i) => ({
-    id: p.id || 'p' + Date.now().toString(36) + i,
+    id: p.id && okId(p.id) ? p.id : 'p' + Date.now().toString(36) + i,
     name: String(p.name || tr('Movimento {0}', i + 1)),
     end: ['behind', 'keep', 'loop'].includes(p.end) ? p.end : 'behind',
     keys: (p.keys || []).map(k => ({ name: k.name ? String(k.name) : '', pos: vec(k.pos), look: vec(k.look), time: Math.max(0, Math.round(+k.time || 0)), hold: Math.max(0, Math.round(+k.hold || 0)), cut: k.cut === 'cut' ? 'cut' : 'move' })),

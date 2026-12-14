@@ -1,20 +1,26 @@
 // SPDX-License-Identifier: MPL-2.0
 // Export, import (any format) and in-game map test dialogs.
 import * as THREE from 'three';
-import { exportPwn, exportIpl, sanitizeIdent, projectCenter } from '../editor/pwn.js';
+import { exportPwn, exportIpl, sanitizeIdent, projectCenter, parsePwn } from '../editor/pwn.js';
+import { textureStudioTables, textureStudioPreview, exportMta, formatLosses } from '../editor/mapFormats.js';
+import { codeEditor } from './codeEditor.js';
 import { quatOfItem } from '../editor/editor.js';
 import { importAny, sampMissing, sampInstalled } from '../editor/importers.js';
 import { t, tFallback, getLanguage } from './i18n.js';
-import { mpModelsInUse, mpModelId, mpFileName, addSimpleModelLine, Project, clampPbSegmentScale, makeDoor, makeWorld, newDoorName, normalizeCameras, prepareImportItems, textDrawNative, fitPbBorder, clampPbBlinkInterval, clampPbBlinkDuration, pbMinOf, clampPbLerpMs, clampPbLabelText, PB_LABEL_DEFAULT, mapIconSlots } from '../editor/project.js';
+import { mpModelsInUse, mpModelId, mpFileName, addSimpleModelLine, Project, clampPbSegmentScale, makeDoor, makeWorld, newDoorName, normalizeCameras, addCameras, fitRecordings, prepareImportItems, textDrawNative, fitPbBorder, clampPbBlinkInterval, clampPbBlinkDuration, pbMinOf, clampPbLerpMs, clampPbLabelText, PB_LABEL_DEFAULT, mapIconSlots } from '../editor/project.js';
 import { adoptModels } from './customModels.js';
 import { tdfxMapLine } from '../editor/tdfx.js';
 import { isGate, gateTestLine } from '../editor/gates.js';
 import { projectNpcs, npcTestScript } from '../editor/ompNpc.js';
+import { testScript } from '../editor/gameScripts.js';
+import { raceGround } from '../editor/raceAuto.js';
 import { refreshNpcStreets } from '../editor/npcRoute.js';
+import { railsReady, trainAngle, TRAIN_ENGINES, isCarriage } from '../editor/trains.js';
 import { isText, keepsTexture, parseColor } from '../editor/materials.js';
 import { positionCameraOverProject, switchTo, uniqueName } from './projects.js';
 import { toSingleplayerImport, isSampModel } from './singleplayer.js';
-import { app, $, esc, plural, store, toast, copyText, postJSON } from './common.js';
+import { app, $, esc, plural, store, toast, copyText, postJSON, weatherOf } from './common.js';
+import { gameText } from '../editor/pawnText.js';
 
 // =====================================================================  exportar
 export function setupExport() {
@@ -35,47 +41,254 @@ export function setupExport() {
       relative: $('#exRelative').checked,
       exportArray: $('#exArray')?.checked || false,
       chatText: gameText,
+      ansi: $('#exAnsi').checked,
     };
     store.set('export', { fn: opt.objectFn, layout: opt.layout, removed: opt.includeRemoved, vehicles: opt.includeVehicles, cameras: opt.includeCameras, ansi: $('#exAnsi').checked, array: opt.exportArray });
     $('#pwnOptions').hidden = format !== 'pwn';
-    const text = format === 'pwn' ? exportPwn(project, opt) : exportIpl(project, (o) => quatOfItem(o), (id) => app.gd.models.get(id)?.model || 'desconhecido');
+    dlg.dataset.ext = format;
+    dbTables = format === 'db' ? textureStudioTables(project) : null;
+    const text = format === 'pwn' ? exportPwn(project, opt) : format === 'db' ? textureStudioPreview(dbTables, sanitizeIdent(project.name).toLowerCase())
+      : format === 'map' ? exportMta(project) : exportIpl(project, (o) => quatOfItem(o), (id) => app.gd.models.get(id)?.model || 'desconhecido');
     $('#exportText').value = text;
+    // The .db is made by the server from the tables: the window only shows them
+    $('#exportText').readOnly = format === 'db';
+    ed.setLang(format === 'pwn' ? 'pawn' : format === 'map' ? 'xml' : format === 'db' ? 'sql' : 'plain');
+    ed.setMarkers([]);
+    ed.refresh();
+    edited = false;
+    $('#exCompile').hidden = format !== 'pwn';
+    $('#exCopy').hidden = format === 'db';
+    showMessages(null);
+    showLosses(formatLosses(project, format));
+    linkCenter = opt.relative && !fsLayout(opt) ? projectCenter(project) : null;
+    relink();
     const mats = project.objects.reduce((s, o) => s + (o.materials || []).length, 0);
     const c = project.cameras;
     $('#exportStats').innerHTML = [plural(project.objects.length, 'objeto', 'objetos'), plural(mats, 'troca de material', 'trocas de material'),
       plural(project.vehicles.length, 'veículo', 'veículos'), plural(project.removed.length, 'objeto removido', 'objetos removidos'),
       plural(c.shots.length + c.paths.length, 'câmera', 'câmeras'), plural(text.split('\n').length - 1, 'linha', 'linhas')].map(s => `<span>${s}</span>`).join('');
     dlg.dataset.ext = format;
-    // The filterscript always uses the real positions, one call per item
-    const fs = format === 'pwn' && opt.layout === 'filterscript';
-    for (const id of ['#exArray', '#exRelative']) if ($(id)) $(id).disabled = fs;
-    $('#exportNote').textContent = format === 'ipl' ? 'O IPL não guarda veículos, remoções, trocas de textura nem câmeras.'
-      : fs ? 'No servidor: loadfs com o nome do arquivo. No jogo: /fs mostra os comandos.' : '';
+    // The filterscript always uses the real positions, one call per item; the include, the real positions
+    const fs = format === 'pwn' && opt.layout === 'filterscript', inc = format === 'pwn' && opt.layout === 'include';
+    if ($('#exArray')) $('#exArray').disabled = fs;
+    if ($('#exRelative')) $('#exRelative').disabled = fs || inc;
+    $('#exportNote').textContent = format === 'db' ? 'No Texture Studio: o arquivo vai em scriptfiles/tstudio/SavedMaps.'
+      : fs ? 'No servidor: loadfs com o nome do arquivo. No jogo: /fs mostra os comandos.'
+        : inc ? 'No gamemode: #include com o nome do arquivo, depois do open.mp ou do a_samp. Ele se liga sozinho aos callbacks.' : '';
+  };
+  const fsLayout = (opt) => opt.layout === 'filterscript' || opt.layout === 'include';
+
+  // ---------------------------------------------------------- code editor: colors, lines, search, links to the map
+  let dbTables = null, edited = false, linkCenter = null, linesOf = new Map(), linkTimer = 0;
+  const ed = codeEditor($('#exportText'), {
+    onLink: (line, info) => {
+      if (!app.editor || !app.project.find(info.uid)) return;
+      app.editor.select([info.uid]);
+      app.editor.focusSelection();
+      ed.setActive(linesOf.get(info.uid) || [line]);
+    },
+  });
+  const LINK_KINDS = { objects: 'Objeto', vehicles: 'Veículo', actors: 'Actor', removed: 'Objeto removido', labels: 'Texto 3D', pickups: 'Pickup', gangZones: 'GangZone', checkpoints: 'Checkpoint', mapIcons: 'MapIcon' };
+  const near = (a, b, c) => Math.abs(a.x + c.x - b.x) < 0.02 && Math.abs(a.y + c.y - b.y) < 0.02 && Math.abs((a.z ?? 0) + c.z - (b.z ?? 0)) < 0.02;
+  // The lines of the Pawn code that make an item of the project: read again with the place of each statement and matched by place
+  const relink = () => {
+    linesOf = new Map();
+    const links = new Map();
+    if (dlg.dataset.ext === 'pwn') {
+      const c = linkCenter || { x: 0, y: 0, z: 0 };
+      let parsed = null;
+      try { parsed = parsePwn($('#exportText').value, { positions: true }); } catch (err) { console.warn('export links', err); }
+      for (const [k, name] of Object.entries(LINK_KINDS)) {
+        const used = new Set(), pool = app.project[k] || [];
+        for (const it of parsed?.[k] || []) {
+          if (it._at === undefined) continue;
+          const same = (p) => !used.has(p) && (k === 'gangZones' ? Math.abs(p.minx - (it.minx + c.x)) < 0.02 && Math.abs(p.miny - (it.miny + c.y)) < 0.02 : near(it, p, c));
+          const hit = pool.find(p => same(p) && (p.model ?? p.skin) === (it.model ?? it.skin)) || pool.find(same);
+          if (!hit) continue;
+          used.add(hit);
+          const line = ed.lineOfIndex(it._at);
+          links.set(line, { uid: hit.uid, title: `${t(name)} ${hit.model ?? hit.skin ?? hit.name ?? ''}`.trim() + ' · ' + t('clique para selecionar no mapa') });
+          linesOf.set(hit.uid, [...(linesOf.get(hit.uid) || []), line]);
+        }
+      }
+    }
+    ed.setLinks(links);
+    showSelected(true);
+  };
+  // The lines of the items selected on the map get a band; with the map beside, the code goes to them
+  const showSelected = (reveal) => {
+    const lines = (app.editor?.selection || []).flatMap(u => linesOf.get(u) || []);
+    ed.setActive(lines);
+    if (reveal && lines.length) ed.revealLine(Math.min(...lines));
+  };
+  app.editor?.on('selection', () => { if (dlg.open) showSelected(dlg.classList.contains('docked')); });
+  $('#exportText').addEventListener('input', () => {
+    edited = true;
+    ed.setMarkers([]);
+    clearTimeout(linkTimer);
+    linkTimer = setTimeout(relink, 400);
+  });
+  // With the map beside, the window does not block the map; moving an item rewrites the code when it was not changed by hand
+  $('#exDock').onclick = () => {
+    const docked = !dlg.classList.contains('docked');
+    dlg.close();
+    dlg.classList.toggle('docked', docked);
+    $('#exDock').textContent = docked ? 'Janela inteira' : 'Mapa ao lado';
+    if (docked) dlg.show(); else dlg.showModal();
+    ed.refresh();
+    showSelected(true);
+  };
+  // The close event comes after close(): when the window was opened again in the other mode, it is not a real close
+  dlg.addEventListener('close', () => { if (!dlg.open && dlg.classList.contains('docked')) { dlg.classList.remove('docked'); $('#exDock').textContent = 'Mapa ao lado'; } });
+  dlg.addEventListener('keydown', (e) => { if (e.key === 'Escape' && dlg.classList.contains('docked') && !e.defaultPrevented) dlg.close(); });
+  let regenTimer = 0;
+  app.editor?.on('change', () => { if (dlg.open && dlg.classList.contains('docked') && !edited) { clearTimeout(regenTimer); regenTimer = setTimeout(gen, 300); } });
+
+  // ---------------------------------------------------------- report of what the format does not keep
+  const showLosses = (rows) => {
+    const box = $('#exportLoss');
+    box.hidden = !rows.length && dlg.dataset.ext === 'pwn';
+    box.innerHTML = rows.length ? `<div class="export-loss-head">Não vai para este formato:</div><ul>${rows.map(([label, n]) => `<li><span>${esc(label)}</span> <b>${n.toLocaleString()}</b></li>`).join('')}</ul>`
+      : '<div class="export-loss-head ok">Tudo o que o projeto tem vai para este formato.</div>';
+  };
+
+  // ---------------------------------------------------------- compile with the pawncc of the test server
+  let compileMap = [];
+  const showMessages = (list) => {
+    let box = $('#exportMsgs');
+    if (!box) {
+      box = document.createElement('div');
+      box.id = 'exportMsgs';
+      box.className = 'export-msgs';
+      $('#dlgExport .ce').after(box);
+      box.addEventListener('click', (e) => { const el = e.target.closest('[data-line]'); if (el && +el.dataset.line) ed.gotoLine(+el.dataset.line); });
+    }
+    box.hidden = !list;
+    if (!list) return;
+    const errs = list.filter(m => m.kind === 'error').length, warns = list.length - errs;
+    const head = !list.length ? `<div class="msg-ok">${esc(t('Compilou sem erros nem avisos.'))}</div>`
+      : `<div class="msg-head">${esc([plural(errs, 'erro', 'erros'), plural(warns, 'aviso', 'avisos')].join(', '))}</div>`;
+    box.innerHTML = head + list.map(m => `<div class="msg ${m.kind}" data-line="${m.line || 0}"><b>${m.line ? esc(t('Linha {0}', m.line)) : esc(m.file || '')}</b> <code>${esc(`${m.kind} ${String(m.code).padStart(3, '0')}: ${m.text}`)}</code></div>`).join('');
+  };
+  $('#exCompile').onclick = async () => {
+    const btn = $('#exCompile');
+    btn.disabled = true;
+    try {
+      const unit = compileUnit($('#exportText').value, app.project);
+      compileMap = unit.map;
+      const data = await postJSON('/api/export/compile', { content: unit.code, ansi: $('#exAnsi').checked });
+      if (!data.ok) { toast(data.error || 'Erro ao compilar', 'error'); return; }
+      // a line the window does not have (the closing of an added function, the end of the file) goes to the window line before it
+      const lineOf = (n) => { for (let k = Math.min(n, compileMap.length) - 1; k >= 0; k--) if (compileMap[k]) return compileMap[k]; return 0; };
+      const list = data.messages.map(m => ({ ...m, line: m.file.toLowerCase() === 'map.pwn' ? lineOf(m.line) : 0 }));
+      ed.setMarkers(list.filter(m => m.line));
+      showMessages(list);
+      const first = list.find(m => m.line);
+      if (first) ed.revealLine(first.line);
+    } finally { btn.disabled = false; }
   };
   dlg.addEventListener('change', (e) => {
-    if (e.target.id === 'exportText') return;
+    if (e.target.id === 'exportText' || e.target.closest('.ce-find')) return;
     gen();
   });
   // The open.mp NPCs walk on a street graph kept in the project: a stale one (after an import, or an NPC moved without the inspector) is rebuilt first
   $('#btnExport').onclick = async () => {
+    if (dlg.open) return;                                              // (beside the map: it is already there, with what was changed in it)
     try { await refreshNpcStreets([app.project]); } catch (err) { console.warn('NPC streets', err); }
+    if (app.project.vehicles.some(v => TRAIN_ENGINES.has(v.model))) await railsReady();     // the angle of the trains (trainAngle)
     gen(); dlg.showModal();
   };
-  // The filterscript gets its own name (_fs): saving it no longer replaces the module of the same map, and the other way round
+  // The filterscript gets its own name (_fs): saving it no longer replaces the module of the same map, and the other way round;
+  // the include is a .inc
   const fileName = () => {
-    const fs = dlg.dataset.ext !== 'ipl' && $('input[name="exLayout"]:checked')?.value === 'filterscript';
-    return sanitizeIdent(app.project.name).toLowerCase() + (fs ? '_fs' : '') + '.' + (dlg.dataset.ext === 'ipl' ? 'ipl' : 'pwn');
+    const layout = dlg.dataset.ext === 'pwn' ? $('input[name="exLayout"]:checked')?.value : '';
+    return sanitizeIdent(app.project.name).toLowerCase() + (layout === 'filterscript' ? '_fs' : '') + '.' + (layout === 'include' ? 'inc' : dlg.dataset.ext || 'pwn');
   };
   $('#exCopy').onclick = async () => { await copyText($('#exportText').value); toast('Código copiado'); };
-  $('#exDownload').onclick = () => {
-    const blob = new Blob([$('#exportText').value.replace(/\n/g, '\r\n')], { type: 'text/plain' });
+  const download = (blob) => {
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = fileName(); a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 2000);
   };
-  $('#exSave').onclick = async () => {
-    const data = await postJSON('/api/export', { filename: fileName(), content: $('#exportText').value, ansi: $('#exAnsi').checked, models: testModels(app.project) });
-    if (data.ok) toast(`Salvo em ${data.path}`, 'ok', 6000); else toast(data.error || 'Erro ao salvar', 'error');
+  $('#exDownload').onclick = async () => {
+    if (dlg.dataset.ext === 'db') {
+      const data = await postJSON('/api/export/sqlite', { tables: dbTables });
+      if (!data.ok) { toast(data.error || 'Erro ao salvar', 'error'); return; }
+      download(new Blob([Uint8Array.from(atob(data.data), c => c.charCodeAt(0))], { type: 'application/x-sqlite3' }));
+      return;
+    }
+    download(new Blob([$('#exportText').value.replace(/\n/g, '\r\n')], { type: 'text/plain' }));
   };
+  $('#exSave').onclick = async () => {
+    if (dlg.dataset.ext === 'db' || dlg.dataset.ext === 'map') {
+      const data = dlg.dataset.ext === 'db' ? await postJSON('/api/export/sqlite', { tables: dbTables, filename: fileName(), save: true })
+        : await postJSON('/api/export', { filename: fileName(), content: $('#exportText').value, ansi: false });
+      if (data.ok) toast(`Salvo em ${data.path}`, 'ok', 6000); else toast(data.error || 'Erro ao salvar', 'error');
+      return;
+    }
+    const data = await postJSON('/api/export', { filename: fileName(), content: $('#exportText').value, ansi: $('#exAnsi').checked, models: testModels(app.project) });
+    if (data.ok) toast(`Salvo em ${data.path}`, 'ok', 6000);
+    else toast(data.error || 'Erro ao salvar', 'error');
+  };
+}
+
+// The code of the window made ready for the compiler, with map[compiled line - 1] = line of the window (0 for an added line):
+// the include of the server when it is missing; the loose statements ("Lines only") inside a function; and a public at the end
+// that calls every stock, since the compiler skips the stock functions nobody calls (and their errors with them)
+export function compileUnit(text, project) {
+  const src = text.replace(/\r/g, '').split('\n');
+  const out = [], map = [];
+  const add = (line, from) => { out.push(line); map.push(from); };
+  // The check uses the open.mp includes: for a SA-MP server they work as the SA-MP ones (no tags or names of open.mp to warn about)
+  const samp = project.server === 'samp' || (/^\s*#\s*include\s*<a_samp>/m.test(text) && !/^\s*#\s*(?:try)?include\s*<open\.mp>/m.test(text));
+  if (samp && !/^\s*#\s*define\s+SAMP_COMPAT\b/m.test(text)) add('#define SAMP_COMPAT', 0);
+  if (!/^\s*#\s*include\s*<(open\.mp|a_samp|omp)>/m.test(text)) add(project.server === 'samp' ? '#include <a_samp>' : '#include <open.mp>', 0);
+  // Which lines start at the top level, outside any function
+  let depth = 0, block = false;
+  const top = src.map((line) => {
+    const at = depth;
+    for (let i = 0; i < line.length; i++) {
+      const c = line[i];
+      if (block) { if (c === '*' && line[i + 1] === '/') { block = false; i++; } continue; }
+      if (c === '/' && line[i + 1] === '/') break;
+      if (c === '/' && line[i + 1] === '*') { block = true; i++; continue; }
+      if (c === '"' || c === "'") { for (i++; i < line.length && line[i] !== c; i++) if (line[i] === '\\') i++; continue; }
+      if (c === '{') depth++; else if (c === '}') depth--;
+    }
+    return at === 0;
+  });
+  const loose = src.map((line, i) => top[i] && /^\s*(?:[A-Za-z_@][\w@]*(?:\[[^\]]*\])*\s*=\s*)?[A-Za-z_@][\w@]*\s*\(.*\)\s*;|^\s*for\s*\(/.test(line) && !/^\s*(?:forward|native|public|stock|static|new|const)\b/.test(line));
+  let first = loose.indexOf(true);
+  const last = loose.lastIndexOf(true);
+  // The variables declared just above the first line (new objectid;, with comments and blank lines between) are of the lines too:
+  // pasted in a function they are not global
+  for (let k = first - 1; k >= 0 && top[k] && /^\s*(?:new\s+[^={}]*;\s*)?(?:\/\/.*)?$/.test(src[k]); k--) if (/^\s*new\b/.test(src[k])) first = k;
+  let endAt = -1;
+  if (first >= 0) {
+    // A statement may go on over the next lines (a for loop with its block): the function closes where the top level comes back
+    endAt = last;
+    while (endAt + 1 < src.length && !top[endAt + 1]) endAt++;
+  }
+  const region = first >= 0 ? src.slice(first, endAt + 1).join('\n') : '';
+  const param = /\bplayerid\b/.test(region) ? 'playerid' : '';
+  src.forEach((line, i) => {
+    if (i === first) add(`forward SAMS_Lines(${param}); public SAMS_Lines(${param}) {`, 0);
+    add(line, i + 1);
+    if (i === endAt) add('}', 0);
+  });
+  const calls = [];
+  for (const m of text.matchAll(/^[ \t]*(?:static\s+)?stock\s+(?:[A-Za-z_@][\w@]*:\s*)?([A-Za-z_@][\w@]*)\s*\(([^)]*)\)/gm)) {
+    // the commas inside a tag group ({KEY, _}:newkeys) do not split the parameters
+    const params = m[2].trim() ? m[2].split(/,(?![^{]*\})/).map(p => p.trim()) : [];
+    if (params.some(p => p.startsWith('&') || p === '...')) continue;
+    const at = text.slice(0, m.index).split('\n').length;   // a message about the call is about the function: its line
+    calls.push([at, `    ${m[1]}(${params.map(p => (/\[\s*\]/.test(p) ? '""' : p.startsWith('{') ? '0' : /^(?:const\s+)?Float\s*:/.test(p) ? '0.0' : /^(?:const\s+)?[A-Za-z_@][\w@]*\s*:/.test(p) ? `${p.match(/^(?:const\s+)?([A-Za-z_@][\w@]*)\s*:/)[1]}:0` : '0')).join(', ')});`]);
+  }
+  if (calls.length) {
+    for (const l of ['', 'forward SAMS_Check();', 'public SAMS_Check()', '{']) add(l, 0);
+    for (const [at, l] of calls) add(l, at);
+    add('}', 0);
+  }
+  return { code: out.join('\n') + '\n', map };
 }
 
 // =====================================================================  importar
@@ -83,8 +296,8 @@ export function setupExport() {
 // its own come apart, in both modes: adoptModels).
 // Into a new or replaced project they all come; merged into another one they are added, and what is already there stays
 function importSpExtras(p, parsed, merge, clone) {
+  importDoorList(p, parsed, merge, clone);
   if (!merge) {
-    p.doors = (parsed.doors || []).map(d => makeDoor(clone(d)));
     p.retex = clone(parsed.retex || []);
     p.handling = clone(parsed.handling || {});
     p.weapons = clone(parsed.weapons || {});
@@ -92,16 +305,26 @@ function importSpExtras(p, parsed, merge, clone) {
     p.world = makeWorld(clone(parsed.world || {}));
     return;
   }
-  for (const d of parsed.doors || []) {
-    const door = makeDoor({ ...clone(d), uid: undefined });
-    door.name = newDoorName(p.doors, door.name);
-    p.doors.push(door);
-  }
   for (const r of parsed.retex || []) if (!p.retex.some(x => x.txd === r.txd && x.name === r.name)) p.retex.push(clone(r));
   for (const k of ['handling', 'weapons', 'drawDist']) for (const [key, v] of Object.entries(parsed[k] || {})) if (!(key in p[k])) p[k][key] = clone(v);
   const w = makeWorld(clone(parsed.world || {})), cur = p.world;
   if (cur.weather < 0) cur.weather = w.weather;
   if (cur.hour < 0) { cur.hour = w.hour; cur.minute = w.minute; }
+}
+
+// What another project has besides its items, added to this one (the Merge button of the Projects window)
+export function importExtras(p, other) {
+  (p.mode === 'sp' ? importSpExtras : importDoorList)(p, other, true, (o) => JSON.parse(JSON.stringify(o)));
+}
+
+// The doors (both modes: in Multiplayer they come from the Pawn the editor exported)
+function importDoorList(p, parsed, merge, clone) {
+  if (!merge) { p.doors = (parsed.doors || []).map(d => makeDoor(clone(d))); return; }
+  for (const d of parsed.doors || []) {
+    const door = makeDoor({ ...clone(d), uid: undefined });
+    door.name = newDoorName(p.doors, door.name);
+    p.doors.push(door);
+  }
 }
 
 export function setupImport() {
@@ -127,12 +350,13 @@ export function setupImport() {
     const mapIcons = parsed.mapIcons || [];
     const textDraws = parsed.textDraws || [];
     const sp = app.project.mode === 'sp';
-    const spExtra = sp ? (parsed.spawns?.length || 0) + (parsed.doors?.length || 0) + (parsed.customModels?.length || 0) + (parsed.retex?.length || 0) + Object.keys(parsed.handling || {}).length + Object.keys(parsed.weapons || {}).length + Object.keys(parsed.drawDist || {}).length : 0;
+    const spExtra = sp ? (parsed.spawns?.length || 0) + (parsed.doors?.length || 0) + (parsed.customModels?.length || 0) + (parsed.retex?.length || 0) + Object.keys(parsed.handling || {}).length + Object.keys(parsed.weapons || {}).length + Object.keys(parsed.drawDist || {}).length : (parsed.doors?.length || 0);
     const total = spExtra + objs.length + (parsed.vehicles || []).length + actors.length + (parsed.removed || []).length + cams + labels.length + pickups.length + gangZones.length + checkpoints.length + mapIcons.length + textDraws.length;
     const parts = sp ? [plural(objs.length, 'objeto', 'objetos'), plural(mats - texts, 'textura trocada', 'texturas trocadas'), plural((parsed.vehicles || []).length, 'veículo', 'veículos'), plural(actors.length, 'NPC', 'NPCs'), plural(pickups.length, 'pickup', 'pickups'), plural((parsed.removed || []).length, 'objeto removido', 'objetos removidos')]
       : [plural(objs.length, 'objeto', 'objetos'), plural(mats - texts, 'textura trocada', 'texturas trocadas'), plural(texts, 'texto', 'textos'),
       plural((parsed.vehicles || []).length, 'veículo', 'veículos')];
     if (!sp && actors.length) parts.push(plural(actors.length, 'actor', 'actors'));
+    if (!sp && parsed.doors?.length) parts.push(plural(parsed.doors.length, 'entrada e saída', 'entradas e saídas'));
     if (sp) {
       if (parsed.spawns?.length) parts.push('1 local de spawn');
       if (parsed.doors?.length) parts.push(plural(parsed.doors.length, 'entrada e saída', 'entradas e saídas'));
@@ -161,6 +385,8 @@ export function setupImport() {
     summary.textContent = 'Analisando';
     try {
       parsed = await importAny(bytes, { filename: name, gd: app.gd, readSqlite });
+      // a carriage is made only behind its train (editor/trains.js): one alone never goes into a project
+      parsed.vehicles = (parsed.vehicles || []).filter(v => !isCarriage(v.model));
       // The objects of SA-MP: without SA-MP in the game folder they are not loaded; with it, a Singleplayer project takes them as mod objects
       const sampLost = sampMissing(parsed.objects, app.gd, parsed.sampSkipped || 0);
       const sampMod = app.project.mode === 'sp' && sampInstalled(app.gd) ? parsed.objects.filter(o => isSampModel(app.gd.models.get(o.model))).length : 0;
@@ -227,12 +453,13 @@ export function setupImport() {
     // Deep copy: what was read stays intact (it can be imported again) and nothing is shared
     const clone = (o) => JSON.parse(JSON.stringify(o));
     const sp = project.mode === 'sp';
-    const KIND_LISTS = ['objects', 'vehicles', 'actors', 'removed', 'labels', 'pickups', 'gangZones', 'checkpoints', 'mapIcons', 'textDraws', ...(sp ? ['spawns'] : [])];
+    const KIND_LISTS = ['objects', 'vehicles', 'actors', 'removed', 'labels', 'pickups', 'gangZones', 'checkpoints', 'mapIcons', 'textDraws', 'races', ...(sp ? ['spawns', 'vegRemoved'] : [])];
     // A project has at most one spawn point: when merging into one that has it, the one that was there stays
     const kept = (k) => (k === 'spawns' && merge && project.spawns?.length ? [] : (parsed[k] || []));
     const items = prepareImportItems(KIND_LISTS.flatMap(k => kept(k).map(o => ({ ...clone(o), kind: k }))));
     const spParts = { retex: clone(parsed.retex || []), drawDist: clone(parsed.drawDist || {}) };
     adoptModels(parsed.customModels, items, spParts);
+    const recs = sp ? {} : fitRecordings(project.recordings, parsed.recordings, items);
     const removeUids = replace ? KIND_LISTS.flatMap(k => (project[k] || []).map(o => o.uid)) : [];
     const header = parsed.pwnHeader || parsed.preservedHeader || '';
     const cams = parsed.cameras ? normalizeCameras(parsed.cameras) : null;
@@ -246,10 +473,12 @@ export function setupImport() {
         if (parsed.rawPawn) p.rawPawn = parsed.rawPawn;
       }
       if (replace) p.cameras = normalizeCameras(null);
-      if (cams) { p.cameras.shots.push(...cams.shots); p.cameras.paths.push(...cams.paths); }
+      if (cams) addCameras(p, cams);
+      Object.assign(p.recordings, recs);
       if (sp) importSpExtras(p, { ...parsed, ...spParts }, merge, clone);
+      else importDoorList(p, parsed, merge, clone);
     });
-    if (sp) for (const k of ['doors', 'world']) project.touch(k); // one undo step for the doors and settings that came
+    for (const k of sp ? ['doors', 'world'] : ['doors']) project.touch(k); // one undo step for the doors and settings that came
     // Replace keeps the current project's name (projects are saved by name, so renaming would make another one)
     if (replace) {
       if (parsed.camera) {
@@ -275,8 +504,6 @@ export function setupImport() {
     ed.select([]);
     if (placed.length) {
       positionCameraOverProject(project);
-      const first = placed[0];
-      if (first.interior > 0 && Math.abs(first.z) > 500) app.emit('view-interiors', true);
     }
     window.__updateUndoButtons?.();
   };
@@ -288,7 +515,7 @@ export function setupImport() {
 // to the editor's language (MSG|id|text lines); in Portuguese the gamemode already has the text.
 const TEST_MESSAGES = [
   'SA Map Studio: teste do mapa.',
-  'Comandos: /fly /map /w [clima] /t [hora] /anim /jetpack /v [modelo] /spawn /pos /god /gravar [nome] /weapon [id] [munição]',
+  'Comandos: /fly /map /w [clima] /t [hora] /anim /jetpack /v [modelo] /skin [id] /spawn /pos /god /gravar [nome] /weapon [id] [munição]',
   'Modo de voo livre ativado! W/S/A/D para mover, mouse para olhar. Digite /fly para sair.',
   'Modo de voo desativado. Você retornou à posição onde o voo foi ativado.',
   'Animações dos actors sincronizadas e reaplicadas.',
@@ -296,8 +523,8 @@ const TEST_MESSAGES = [
   'Teleportado para o centro do mapa em teste.',
   'Posição: %.4f, %.4f, %.4f Ângulo: %.1f Interior: %d',
   'Use /v [modelo], de 400 a 611.',
-  'Uso: /w [0 a 45] (ou /weather, /clima) - Clima atual: %d',
-  'ID de clima inválido! Escolha um valor entre 0 e 45.',
+  'Uso: /w [0 a 255] (ou /weather, /clima) - Clima atual: %d',
+  'ID de clima inválido! Escolha um valor entre 0 e 255.',
   'Clima alterado para %d.',
   'Uso: /t [0-23] [minutos] ou /t HH:MM (ex: /t 12 ou /t 22:30) - Horário atual: %02d:%02d',
   'Horário inválido! Use hora de 0 a 23 e minutos de 0 a 59 (ex: /t 14 ou /t 14:30).',
@@ -309,7 +536,7 @@ const TEST_MESSAGES = [
   'Comandos do servidor de teste:',
   '  /fly - Alternar voo livre da câmera',
   '  /map - Teleportar ao centro do mapa em teste',
-  '  /w [0-45] - Alterar clima (ex: /w 10)',
+  '  /w [0-255] - Alterar clima (ex: /w 10)',
   '  /t [0-23] [min] - Alterar horário (ex: /t 12 ou /t 22:30)',
   '  /v [modelo] - Criar veículo (ex: /v 411)',
   '  /anim - Ressincronizar animações dos actors',
@@ -324,23 +551,14 @@ const TEST_MESSAGES = [
   '  /weapon [id] [munição] - Pegar uma arma (ex: /weapon 31 500)',
   'Uso: /weapon [1 a 46] [munição] (ex: /weapon 24 200)',
   'Arma %d com %d balas.',
+  '  /skin [0-311] - Trocar a skin do jogador (ex: /skin 0)',
+  'Uso: /skin [0 a 311] (ex: /skin 0) - Skin atual: %d',
+  'Skin inválida! Escolha um valor entre 0 e 311, menos 74.',
+  'Skin trocada para %d.',
 ];
 
-// The SA-MP chat only shows Windows-1252: letters outside it lose their accent (ł → l, ș → s, ơ → o);
-// if any are still left (Cyrillic alphabet), the message goes in English.
-const CP1252_EXTRA = '€‚ƒ„…†‡ˆ‰Š‹ŒŽ‘’“”•–—˜™š›œžŸ';
-const GAME_LETTERS = { 'ł': 'l', 'Ł': 'L', 'đ': 'd', 'Đ': 'D', 'ı': 'i' };
-const inCp1252 = (ch) => ch.codePointAt(0) < 0x100 || CP1252_EXTRA.includes(ch);
-function gameText(s) {
-  let out = '';
-  for (const ch of s) {
-    if (inCp1252(ch)) { out += ch; continue; }
-    const base = GAME_LETTERS[ch] ?? ch.normalize('NFD').replace(/[̀-ͯ]/g, '');
-    if (![...base].every(inCp1252)) return null;
-    out += base;
-  }
-  return out;
-}
+// A text in a line of the map file (one line for each item): the gamemode turns the \n back into a line break and the \\ into one bar
+const lineText = (s) => String(s ?? '').replace(/\\/g, '\\\\').replace(/\r?\n/g, '\\n').replace(/\r/g, '');
 
 function signed(v) { return parseColor(v) | 0; }
 // The own models the map uses as the test server needs them (files and AddSimpleModel line)
@@ -353,7 +571,7 @@ export function mapLines(project, spawn, env, center, useStreamer = false) {
   const mid = (id) => (own.has(id) ? mpModelId(own.get(id)) : id);
   const lines = [
     `X|${useStreamer ? 1 : 0}`,
-    `S|${spawn.x.toFixed(4)}|${spawn.y.toFixed(4)}|${spawn.z.toFixed(4)}|${spawn.a.toFixed(2)}|${spawn.interior}|${spawn.world}|${spawn.jetpack ? 1 : 0}|${spawn.god ? 1 : 0}`
+    `S|${spawn.x.toFixed(4)}|${spawn.y.toFixed(4)}|${spawn.z.toFixed(4)}|${spawn.a.toFixed(2)}|${spawn.interior}|${spawn.world}|${spawn.fly ? 1 : 0}|${spawn.god ? 1 : 0}`
   ];
   if (env) lines.push(`E|${env.weather}|${env.hour}|${env.minute}|${env.pedAnims === false ? 0 : 1}`);
   if (center) lines.push(`C|${center.x.toFixed(4)}|${center.y.toFixed(4)}|${center.z.toFixed(4)}`);
@@ -377,7 +595,7 @@ export function mapLines(project, spawn, env, center, useStreamer = false) {
       lines.push(`O|${mid(o.model)}|${o.x.toFixed(5)}|${o.y.toFixed(5)}|${o.z.toFixed(5)}|${o.rx.toFixed(4)}|${o.ry.toFixed(4)}|${o.rz.toFixed(4)}|${(o.drawDist > 0 ? o.drawDist : 300).toFixed(1)}${surfObjs.has(o.uid) ? '|1' : ''}`);
       for (const m of o.materials || []) {
         if (own.get(m.model)?.missing && !isText(m)) continue;
-        if (isText(m)) lines.push(`T|${objIdx}|${m.index}|${m.size}|${m.fontSize}|${m.bold ? 1 : 0}|${signed(m.fontColor)}|${signed(m.backColor)}|${m.align}|${clean(m.font)}|${String(m.text).replace(/\r?\n/g, '\\n').replace(/\r/g, '')}`);
+        if (isText(m)) lines.push(`T|${objIdx}|${m.index}|${m.size}|${m.fontSize}|${m.bold ? 1 : 0}|${signed(m.fontColor)}|${signed(m.backColor)}|${m.align}|${clean(m.font)}|${lineText(m.text)}`);
         else lines.push(`M|${objIdx}|${m.index}|${keepsTexture(m) ? -1 : mid(m.model)}|${clean(keepsTexture(m) ? 'none' : (own.has(m.model) ? mpFileName(own.get(m.model)) : m.txd))}|${clean(keepsTexture(m) ? 'none' : m.texture)}|${signed(m.color)}`);
       }
       if (isGate(o)) lines.push(gateTestLine(o, objIdx));
@@ -386,7 +604,7 @@ export function mapLines(project, spawn, env, center, useStreamer = false) {
     for (const r of p.removed || []) lines.push(`R|${r.model}|${r.x.toFixed(4)}|${r.y.toFixed(4)}|${r.z.toFixed(4)}|${(r.radius ?? 0.25).toFixed(2)}`);
     for (const v of p.vehicles || []) {
       vehUidToIdx.set(v.uid, vehIdx);
-      lines.push(`V|${v.model}|${v.x.toFixed(4)}|${v.y.toFixed(4)}|${v.z.toFixed(4)}|${v.rz.toFixed(2)}|${v.color1}|${v.color2}`);
+      lines.push(`V|${v.model}|${v.x.toFixed(4)}|${v.y.toFixed(4)}|${v.z.toFixed(4)}|${trainAngle(v).toFixed(2)}|${v.color1}|${v.color2}`);
       if (v.paintjob !== undefined && v.paintjob !== null && v.paintjob >= 0) {
         lines.push(`VP|${vehIdx}|${v.paintjob}`);
       }
@@ -417,8 +635,7 @@ export function mapLines(project, spawn, env, center, useStreamer = false) {
     }
     for (const l of p.labels || []) {
       const colorInt = signed(l.color);
-      const textEsc = String(l.text || '').replace(/\r?\n/g, '\\n').replace(/\r/g, '');
-      lines.push(`L|${l.x.toFixed(4)}|${l.y.toFixed(4)}|${l.z.toFixed(4)}|${(l.drawDist || 50).toFixed(1)}|${colorInt}|${l.world ?? 0}|${l.testLOS ? 1 : 0}|${textEsc}`);
+      lines.push(`L|${l.x.toFixed(4)}|${l.y.toFixed(4)}|${l.z.toFixed(4)}|${(l.drawDist || 50).toFixed(1)}|${colorInt}|${l.world ?? 0}|${l.testLOS ? 1 : 0}|${lineText(l.text)}`);
     }
     for (const pk of p.pickups || []) {
       lines.push(`P|${pk.model}|${pk.type ?? 1}|${pk.x.toFixed(4)}|${pk.y.toFixed(4)}|${pk.z.toFixed(4)}|${pk.world ?? -1}`);
@@ -431,7 +648,9 @@ export function mapLines(project, spawn, env, center, useStreamer = false) {
       const maxy = gz.maxy ?? gz.maxY ?? 0;
       lines.push(`G|${minx.toFixed(4)}|${miny.toFixed(4)}|${maxx.toFixed(4)}|${maxy.toFixed(4)}|${colorInt}`);
     }
+    const raceUids = new Set((p.races || []).map(r => r.uid)); // the points of the races are in the races script (gameScript)
     for (const cp of p.checkpoints || []) {
+      if (raceUids.has(cp.route)) continue;
       const isRace = cp.cpKind === 'race' ? 1 : 0;
       const type = cp.type ?? 0;
       const size = cp.size || (isRace ? 4.0 : 3.0);
@@ -457,7 +676,7 @@ export function mapLines(project, spawn, env, center, useStreamer = false) {
           // Progress Bar Plus: minimum, gradient, smooth change and label (the label text goes last, it may have a |)
           + `|${f(pbMinOf(td))}|${td.pbGradient ? 1 : 0}|${signed(td.pbGradEmpty ?? 0)}|${signed(td.pbGradMid ?? 0)}|${signed(td.pbGradFull ?? 0)}|${td.pbGradInverted ? 1 : 0}`
           + `|${td.pbLerp && !td.pbAutoFill ? 1 : 0}|${f(td.pbLerpFrom)}|${clampPbLerpMs(td.pbLerpMs)}`
-          + `|${td.pbLabel ? 1 : 0}|${signed(td.pbLabelColor ?? 0xFFFFFFFF)}|${td.pbLabelAlign || 2}|${td.pbLabelFont ?? 1}|${f(td.pbLabelScaleX)}|${f(td.pbLabelScaleY)}|${f(td.pbLabelOffX)}|${f(td.pbLabelOffY)}|${td.pbLabelFollow ? 1 : 0}|${td.pbLabelOrient | 0}|${clampPbLabelText(td.pbLabelText) || PB_LABEL_DEFAULT}`);
+          + `|${td.pbLabel ? 1 : 0}|${signed(td.pbLabelColor ?? 0xFFFFFFFF)}|${td.pbLabelAlign || 2}|${td.pbLabelFont ?? 1}|${f(td.pbLabelScaleX)}|${f(td.pbLabelScaleY)}|${f(td.pbLabelOffX)}|${f(td.pbLabelOffY)}|${td.pbLabelFollow ? 1 : 0}|${td.pbLabelOrient | 0}|${lineText(clampPbLabelText(td.pbLabelText) || PB_LABEL_DEFAULT)}`);
         continue;
       }
       const n = textDrawNative(td);
@@ -466,8 +685,8 @@ export function mapLines(project, spawn, env, center, useStreamer = false) {
       const rotY = (n.font === 5 && !hasRot) ? 0.0 : (td.previewRotY || 0);
       const rotZ = (n.font === 5 && !hasRot) ? -55.0 : (td.previewRotZ || 0);
       const f = (v) => (+v || 0).toFixed(4);
-      lines.push(`D|${f(td.x)}|${f(td.y)}|${n.font}|${f(n.letterSizeX)}|${f(n.letterSizeY)}|${f(n.textSizeX)}|${f(n.textSizeY)}|${signed(n.color)}|${signed(n.boxColor)}|${signed(n.backgroundColor)}|${n.outline}|${n.shadow}|${n.align}|${n.useBox}|${n.proportional}|${td.selectable ? 1 : 0}|${td.previewModel ?? 0}|${rotX.toFixed(2)}|${rotY.toFixed(2)}|${rotZ.toFixed(2)}|${(td.previewZoom || 1.0).toFixed(2)}|${n.text}`);
-      const fx = tdfxMapLine(td, tdIdx, n.text, (uid) => plainTds.findIndex(t => t.uid === uid));
+      lines.push(`D|${f(td.x)}|${f(td.y)}|${n.font}|${f(n.letterSizeX)}|${f(n.letterSizeY)}|${f(n.textSizeX)}|${f(n.textSizeY)}|${signed(n.color)}|${signed(n.boxColor)}|${signed(n.backgroundColor)}|${n.outline}|${n.shadow}|${n.align}|${n.useBox}|${n.proportional}|${td.selectable ? 1 : 0}|${td.previewModel ?? 0}|${rotX.toFixed(2)}|${rotY.toFixed(2)}|${rotZ.toFixed(2)}|${(td.previewZoom || 1.0).toFixed(2)}|${td.previewColor1 ?? 1}|${td.previewColor2 ?? 1}|${lineText(n.text)}`);
+      const fx = tdfxMapLine(td, tdIdx, n.text, lineText, (uid) => plainTds.findIndex(t => t.uid === uid));
       if (fx) fxLines.push(fx);
       tdIdx++;
     }
@@ -507,15 +726,17 @@ function spawnPoint(kind) {
   const yaw = app.vp.fly.yaw;
   // SA-MP angle: 0 = north (+Y), increases counterclockwise
   const a = (((yaw * 180 / Math.PI) - 90) % 360 + 360) % 360;
-  const down = (x, y, zTop) => {
+  // (the water is a surface too: the player starts on it, not on the floor of the sea)
+  const down = (x, y, zTop, wet = zTop) => {
     const rc = new THREE.Raycaster(new THREE.Vector3(x, y, zTop), new THREE.Vector3(0, 0, -1), 0, 1500);
     rc.camera = cam;
     const hit = rc.intersectObjects([ed.root, ...app.streamer.pickables()], true).find(h => !h.object.userData.noPick && !h.object.isSprite && !h.object.userData.isLabel && !h.object.userData.isPickup && h.object.visible);
-    return hit ? hit.point.z + 1.0 : null;
+    const water = app.vp.water?.levelUnder(x, y, wet) ?? null;
+    return water !== null && (!hit || water > hit.point.z) ? water + 1.0 : hit ? hit.point.z + 1.0 : null;
   };
   if (kind === 'selection') {
     const s = ed.selectedItems()[0];
-    if (s) { const z = down(s.item.x, s.item.y, s.item.z + 50); return { x: s.item.x, y: s.item.y, z: z ?? s.item.z + 2, a }; }
+    if (s) { const z = down(s.item.x, s.item.y, s.item.z + 50, s.item.z + 1); return { x: s.item.x, y: s.item.y, z: z ?? s.item.z + 2, a }; }
     if (ed.worldSel) { const w = ed.worldSel; const z = down(w.x, w.y, w.z + 50); return { x: w.x, y: w.y, z: z ?? w.z + 2, a }; }
   }
   const totalSpatial = (app.project.objects?.length || 0) + (app.project.vehicles?.length || 0) +
@@ -526,7 +747,11 @@ function spawnPoint(kind) {
     return { x: c.x, y: c.y, z: z ?? c.z + 2, a };
   }
   // Ground point at the center of the screen
-  const hit = app.vp.raycast(new THREE.Vector2(0, 0), [ed.root, ...app.streamer.pickables()], 600);
+  const center = new THREE.Raycaster();
+  center.setFromCamera(new THREE.Vector2(0, 0), cam);
+  const land = app.vp.raycast(new THREE.Vector2(0, 0), [ed.root, ...app.streamer.pickables()], 600);
+  center.far = land?.distance ?? 600;
+  const hit = app.vp.water?.hit(center) || land;
   if (hit) return { x: hit.point.x, y: hit.point.y, z: (down(hit.point.x, hit.point.y, hit.point.z + 3) ?? hit.point.z + 1), a };
   const z = down(cam.position.x, cam.position.y, cam.position.z);
   return { x: cam.position.x, y: cam.position.y, z: z ?? cam.position.z, a };
@@ -539,7 +764,7 @@ export function setupTest() {
   if (!store.get('testStreamerOn', false)) { saved.streamer = true; store.set('testStreamerOn', true); }
   if (saved.spawn) {
  const r = $(`input[name="testSpawn"][value="${saved.spawn}"]`); if (r) r.checked = true; }
-  $('#testJetpack').checked = saved.jetpack ?? false;
+  $('#testFly').checked = saved.fly === true;
   if ($('#testPedAnims')) $('#testPedAnims').checked = saved.pedAnims ?? true;
   if ($('#testStreamer')) $('#testStreamer').checked = saved.streamer ?? true;
   if ($('#testGod')) $('#testGod').checked = saved.god ?? true;
@@ -572,10 +797,17 @@ export function setupTest() {
     if (version === '0.3.7-R1' && app.project.textDraws?.length) notes.push(w(t('O cliente 0.3.7-R1 pode deixar de mostrar parte das TextDraws e barras quando são muitas. As outras versões mostram todas.')));
     return notes;
   };
-  // Rebuilt only when the options change: the refresh every few seconds would close an open list
+  // Rebuilt only when the options change: the refresh every few seconds would close an open list. A rebuilt list falls back
+  // to its first option (the SA-MP of the game folder), so it keeps what it showed (the choice just made, while it has the
+  // focus) or takes the saved one: a version used for the first time changes its option (the path of its samp.dll)
   const fillSelect = (sel, html, value) => {
-    if (sel.dataset.html !== html) { sel.innerHTML = html; sel.dataset.html = html; }
-    if (document.activeElement !== sel) sel.value = value;
+    const focused = document.activeElement === sel;
+    if (sel.dataset.html !== html) {
+      const shown = sel.value;
+      sel.innerHTML = html; sel.dataset.html = html;
+      sel.value = focused && shown ? shown : value;
+      if (sel.selectedIndex < 0) sel.value = value;
+    } else if (!focused) sel.value = value;
   };
   const showClients = (i) => {
     const sel = $('#testClient');
@@ -611,34 +843,44 @@ export function setupTest() {
     $('#testStatus').textContent = i.running ? `Servidor de teste rodando em 127.0.0.1:${i.port}` : '';
     if (i.log) { $('#testLog').hidden = false; $('#testLog').textContent = i.log; $('#testLog').scrollTop = 1e9; }
   };
-  const refresh = async () => { try { showInfo(await (await fetch('/api/test/info')).json()); } catch { /* servidor fora */ } };
+  // A change sent to the server (client, version, server folder) wins over a refresh that was on its way: that one may have
+  // read the choice before it was saved and would put the list back on the old one
+  let seq = 0, busy = 0;
+  const refresh = async () => {
+    if (busy) return;
+    const my = ++seq;
+    try { const i = await (await fetch('/api/test/info')).json(); if (my === seq && !busy) showInfo(i); } catch { /* servidor fora */ }
+  };
+  const send = async (url, body) => { busy++; try { return await postJSON(url, body); } finally { busy--; seq++; } };
   const warn = () => {
     const n = app.project.objects?.length || 0;
     const isStreamer = Boolean($('#testStreamer')?.checked);
     const notes = [];
-    if (n > 2000 && !isStreamer) notes.push(`O teste sem Streamer usa CreateObject, que aceita até 2000 objetos: ${n - 2000} vão ficar de fora. Ative a opção "Usar plugin Streamer (itens dinâmicos)" para carregar todos.`);
-    const totalAny = n + (app.project.vehicles?.length || 0) + (app.project.actors?.length || 0) +
-      (app.project.labels?.length || 0) + (app.project.pickups?.length || 0) +
-      (app.project.gangZones?.length || 0) + (app.project.textDraws?.length || 0) + (app.project.removed?.length || 0);
+    // the test server is open.mp: 2000 object ids, starting at 1
+    if (n > 1999 && !isStreamer) notes.push(`O teste sem Streamer usa CreateObject, que aceita até 1999 objetos: ${n - 1999} vão ficar de fora. Ative a opção "Usar plugin Streamer (itens dinâmicos)" para carregar todos.`);
+    // everything that goes into the test counts (a project with only races, checkpoints or entrances is not empty)
+    const p = app.project;
+    const totalAny = ['objects', 'vehicles', 'actors', 'labels', 'pickups', 'gangZones', 'textDraws', 'removed', 'vegRemoved', 'checkpoints', 'mapIcons', 'races', 'doors']
+      .reduce((sum, k) => sum + (p[k]?.length || 0), 0);
     if (!totalAny) notes.push('O projeto ainda está vazio: você vai nascer no ponto escolhido, só com o mapa original.');
     $('#testWarn').innerHTML = notes.map(x => `<span class="warn">${esc(x)}</span>`).join('<br>');
   };
   $('#testStreamer')?.addEventListener('change', warn);
   $('#btnTest').onclick = async () => { warn(); dlg.showModal(); await refresh(); };
-  $('#testBrowse').onclick = async () => showInfo(await postJSON('/api/test/server', { browse: true }));
-  $('#testServer').addEventListener('change', async () => showInfo(await postJSON('/api/test/server', { path: $('#testServer').value })));
+  $('#testBrowse').onclick = async () => showInfo(await send('/api/test/server', { browse: true }));
+  $('#testServer').addEventListener('change', async () => showInfo(await send('/api/test/server', { path: $('#testServer').value })));
   $('#testClient')?.addEventListener('change', async (e) => {
     const v = e.target.value;
     const base = (info?.clients || [])[0];
-    showInfo(await postJSON('/api/test/client', v.startsWith('v:') ? { id: base?.id || '', version: v.slice(2) } : { id: v }));
+    showInfo(await send('/api/test/client', v.startsWith('v:') ? { id: base?.id || '', version: v.slice(2) } : { id: v }));
   });
-  if ($('#testClientAdd')) $('#testClientAdd').onclick = async () => showInfo(await postJSON('/api/test/client', { browse: true }));
-  if ($('#testSampAdd')) $('#testSampAdd').onclick = async () => showInfo(await postJSON('/api/test/client', { addVersion: true }));
-  $('#testStop').onclick = async () => { showInfo(await postJSON('/api/test/stop', {})); toast('Servidor de teste parado'); };
+  if ($('#testClientAdd')) $('#testClientAdd').onclick = async () => showInfo(await send('/api/test/client', { browse: true }));
+  if ($('#testSampAdd')) $('#testSampAdd').onclick = async () => showInfo(await send('/api/test/client', { addVersion: true }));
+  $('#testStop').onclick = async () => { showInfo(await send('/api/test/stop', {})); toast('Servidor de teste parado'); };
   dlg.addEventListener('close', () => { clearInterval(poll); poll = null; });
   $('#testGo').onclick = async () => {
     const kind = document.querySelector('input[name="testSpawn"]:checked').value;
-    const weather = Math.max(0, Math.min(45, +($('#testWeather')?.value ?? 10) || 10));
+    const weather = weatherOf($('#testWeather')?.value);
     const timeVal = $('#testTime')?.value || '10:00';
     const timeParts = timeVal.split(':').map(Number);
     const hour = isNaN(timeParts[0]) ? 10 : Math.max(0, Math.min(23, timeParts[0]));
@@ -647,7 +889,7 @@ export function setupTest() {
 
     store.set('test', {
       spawn: kind,
-      jetpack: $('#testJetpack').checked,
+      fly: $('#testFly').checked,
       pedAnims: Boolean($('#testPedAnims')?.checked),
       god: Boolean($('#testGod')?.checked),
       streamer,
@@ -656,7 +898,7 @@ export function setupTest() {
       time: timeVal
     });
     const sp = spawnPoint(kind);
-    const spawn = { ...sp, interior: Math.max(0, +$('#testInterior').value | 0), world: Math.max(0, +$('#testWorld').value | 0), jetpack: $('#testJetpack').checked, god: Boolean($('#testGod')?.checked) };
+    const spawn = { ...sp, interior: Math.max(0, +$('#testInterior').value | 0), world: Math.max(0, +$('#testWorld').value | 0), fly: $('#testFly').checked, god: Boolean($('#testGod')?.checked) };
     const pedAnims = $('#testPedAnims') ? $('#testPedAnims').checked : true;
     const env = { weather, hour, minute, pedAnims };
     const center = projectCenter(app.project);
@@ -665,9 +907,11 @@ export function setupTest() {
     $('#testStatus').textContent = 'Preparando o servidor de teste';
     try {
       await refreshNpcStreets([app.project, ...(app.editor?.extraProjects ? [...app.editor.extraProjects.values()].map(e => e.project) : [])]);
+      if (app.project.vehicles.some(v => TRAIN_ENGINES.has(v.model))) await railsReady();   // the angle of the trains (trainAngle)
       const npc = npcTestPayload(app.project);
       const res = await postJSON('/api/test/start', { map: mapLines(app.project, spawn, env, center, streamer), launch: $('#testLaunch').checked, streamer,
-        npcScript: npc?.script || '', npcCount: npc?.count || 0, recordings: npc?.recordings || {}, pedAnims, models: testModels(app.project) });
+        npcScript: npc?.script || '', npcCount: npc?.count || 0, recordings: npc?.recordings || {}, pedAnims, models: testModels(app.project),
+        gameScript: testScript(app.project, { groundZ: await raceGround(app.project) }) });
       if (!res.ok) { $('#testStatus').textContent = ''; toast(res.error || 'Não consegui iniciar o teste', 'error', 7000); if (res.log) showInfo({ ...info, log: res.log }); return; }
       if (res.launchError) {
         $('#testStatus').textContent = `Servidor pronto. Conecte o SA-MP em ${res.address}.`;
@@ -679,6 +923,8 @@ export function setupTest() {
         $('#testStatus').textContent = res.launched ? `Abrindo o jogo em ${res.address}` : `Servidor pronto. Conecte o SA-MP em ${res.address}.`;
         toast(res.launched ? 'Abrindo o GTA SA no seu mapa' : `Servidor de teste pronto em ${res.address}`, 'ok', 6000);
       }
+      // The test opened without the open.mp NPCs: a street node file is missing (the server would stop to download it)
+      if (res.npcWarning) toast(res.npcWarning, 'error', 20000);
       await refresh();
       clearInterval(poll);
       poll = setInterval(refresh, 3000);

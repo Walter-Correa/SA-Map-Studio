@@ -45,18 +45,19 @@ Visual editor on the radar map to create and move MapIcons.
 | Option | What it does | Default |
 |---|---|---|
 | Zoom in / Zoom out / Fit | Zoom of the radar map | |
-| Undo / Redo | `Ctrl+Z` / `Ctrl+Y` | |
+| Undo / Redo | `Ctrl+Z` / `Ctrl+Y`. Every change is a step; a name typed is one step until a pause, and selecting alone is not a step. The steps are steps of the project too: after the editor closes, `Ctrl+Z` on the map undoes them (since 4.5.0) | |
 | Choose MapIcon | Chooses which MapIcon is placed when clicking the map | |
 | Where the camera points | Creates a MapIcon where the 3D camera points | |
-| Copy Pawn | Copies the Pawn code of all MapIcons | |
+| Copy Pawn | `MP` Copies the Pawn code of all MapIcons | |
 | MapIcons in the project | List of the MapIcons; with more than one selected, they can only be moved (drag or arrows) or deleted together | |
 | Selected Icon | The icon of the selected MapIcon; a click changes it | |
-| Description | A comment for the MapIcon | Empty |
+| Description | `MP` A comment for the MapIcon | Empty |
 | Pos X / Pos Y / Pos Z (Height) | Position | |
 | MarkerType (0-63) | The icon | |
-| Style (0-3) | The style, as in the right panel | 0 - MAPICON_LOCAL |
-| Hex Color (ID 0) | Color of the icon ID 0 | `0xFF0000FF` |
-| Duplicate | Copies the MapIcon (`Ctrl+C`) | |
+| Style (0-3) | `MP` The style, as in the right panel | 0 - MAPICON_LOCAL |
+| Slot (0 to 99) | `MP` The slot of the icon in `SetPlayerMapIcon` | The first free one |
+| Hex Color (ID 0) | `MP` Color of the icon ID 0, as `0xRRGGBBAA` or `#RRGGBB` | `0xFF0000FF` |
+| Duplicate | Copies the MapIcon (`Ctrl+D`) | |
 | View on 3D Map | Focuses the 3D camera on the MapIcon | |
 | Delete this MapIcon | Deletes the MapIcon | |
 | Done | Closes the editor | |
@@ -67,8 +68,8 @@ Visual editor on the radar map to create and move MapIcons.
 | Right button + drag | Moves the map |
 | Mouse wheel | Zoom (in/out) |
 
-**Notes:** with more than 100 MapIcons the editor warns that the player sees at most 100 (slots 0 to 99); the others
-reuse slots and disappear.
+**Notes:** `MP` the player sees at most 100 MapIcons at a time (slots 0 to 99), and the editor warns past that. With the Streamer
+plugin the export creates all of them (`CreateDynamicMapIcon`); without it, the ones past 100 are left out of the code.
 
 ## Choosing the icon
 

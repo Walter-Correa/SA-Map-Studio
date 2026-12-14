@@ -20,7 +20,7 @@ py -3 serve.py --gta "D:\Games\GTA San Andreas"
 | `--gta "<folder>"` | The GTA San Andreas folder | found by itself |
 | `--port 8777` | Port of the local server | 8777 |
 | `--no-browser` | Does not open a window or browser | |
-| `--navegador` | Opens in the browser even with pywebview installed | |
+| `--browser` | Opens in the browser even with pywebview installed | |
 
 **Notes:**
 - Only the Python standard library is needed; pywebview is optional (without it, the editor opens in the browser). See

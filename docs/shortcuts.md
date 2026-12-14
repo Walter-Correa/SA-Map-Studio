@@ -2,15 +2,20 @@
 
 [← Documentation Hub](README.md)
 
-The editor lists the main ones in the Shortcuts window (`?`). The keys of the map do not work while a field is being typed
-in or a window is open; `Ctrl+S` and `Ctrl+G` work anywhere.
+The keys below are the defaults. Every key of the editor can be changed in the
+[Shortcuts window](both-modes/interface.md#shortcuts-window) (`?`): press a key, see a conflict, restore the default (one
+or all), export and import the set as JSON. The mouse and the keys of the windows are fixed. The keys of the map do not
+work while a field is being typed in or a window is open; `Ctrl+S` works anywhere, and `Ctrl+G` also with a field in focus,
+but not behind a window (in the TextDraw editor it groups the items).
 
-**Path:** Top menu > Shortcuts (?)\
+**Path:** Top menu > Shortcuts\
 **Shortcut:** `?`\
-**Modes:** `MP` `SP`
+**Modes:** `MP` `SP`\
+**Since:** 4.5.0 (changing the keys)
 
 - [Camera](#camera)
 - [Selection and editing](#selection-and-editing)
+- [Map list](#map-list)
 - [While placing](#while-placing)
 - [Tools](#tools)
 - [Editing windows](#editing-windows)
@@ -48,9 +53,20 @@ in or a window is open; `Ctrl+S` and `Ctrl+G` work anywhere.
 | `X` | Rotate the selection 90° on the Z axis |
 | `Page Up` / `Page Down` | Raise / lower the selection (0.25 m, the move step of the grid snapping when it is on, or 0.05 m with `Shift`) |
 | `End` | Drop to the surface |
-| `Ctrl+D` or `Ctrl+C` | Duplicate in the same spot, with the move gizmo ready |
+| `Ctrl+D` or `Ctrl+C` | Duplicate in the same spot, with the move gizmo ready; again after moving or rotating the copy: [the same step](both-modes/editing.md#duplicate-in-series) |
 | `Delete` or `Backspace` | Delete the selection (or remove the map object) |
 | `Alt` held while placing or moving a piece | No [automatic snap of tracks, ramps and roads](both-modes/editing.md#snapping) |
+
+## Map list
+
+The eye and the lock of the [Project tab](both-modes/projects.md#project-tab), for the selected items. Only in the
+editor: the export does not change.
+
+| Key | Action |
+|---|---|
+| `H` | Hide the selection |
+| `Shift+H` | Isolate the selection (hides every other item) |
+| `Alt+H` | Show all |
 
 ## While placing
 
@@ -58,7 +74,7 @@ From the catalog or a prefab, until the item is dropped.
 
 | Key | Action |
 |---|---|
-| `R` / `X` | Rotate 15° / 90° before dropping (`Shift` + `R` or `X`: 15° the other way) |
+| `R` / `X` | Rotate 15° / 90° before dropping (`Shift` + `R` or `X`: the other way) |
 | `Shift` + click | Drop and keep placing |
 | Right button or `Esc` | Cancel |
 
@@ -66,24 +82,26 @@ From the catalog or a prefab, until the item is dropped.
 
 | Key | Action |
 |---|---|
-| `M` | [Tape measure](both-modes/editing.md#tape-measure): click to mark points, `Backspace` removes the last one, `M` or `Esc` ends |
+| `M` | [Tape measure](both-modes/editing.md#tape-measure): click to mark points, `Backspace` removes the last one, `M` or `Esc` ends; `Alt` held: no snapping to the box of the item; while measuring, the clicks are only for the tape |
 | `P` | Next [turning point](both-modes/editing.md#turning-point) (origin, center, base, picked point); `Esc` cancels picking a point |
 | `Esc` | Ends the [texture brush](both-modes/textures-and-materials.md#trying-a-texture-and-the-brush) |
 | `Shift` + click (Build > Mark points) | The new point at the same height as the point before (see [Build panel](both-modes/build-and-auto-create.md#build-panel)) |
 | A key or mouse button (after Press a key) | Becomes the key of a [gate or door](both-modes/moving-objects-and-gates.md#gates-and-doors); `Esc` cancels |
 | `Esc` | Stops a [camera preview](multiplayer/cameras.md) (`MP`) |
-| `G` or `1` / `R` or `2` / `L` / `Esc` | While a door marker is adjusted: move / rotate / axes / done (see [Entrances and exits](singleplayer/entrances.md#adjusting-a-marker-on-the-map), `SP`) |
+| `G` or `1` / `R` or `2` / `L` / `F` / `Esc` / `Delete` | While a door marker is selected: move / rotate / axes / camera to its front / let it go (done, for a door just created) / delete the door (see [Entrances and exits](both-modes/entrances.md#editing-a-marker-on-the-map)) |
 
 ## Editing windows
 
 In the windows of the [GangZones](multiplayer/gangzones.md) (`MP`), [TextDraws](multiplayer/textdraws.md#textdraw-editor)
-(`MP`) and [MapIcons](both-modes/map-icons.md), with the selected items:
+(`MP`) and [MapIcons](both-modes/map-icons.md), with the selected items (duplicate, delete, undo and redo use the keys of
+the map, also when they are changed):
 
 | Key | Action |
 |---|---|
 | Arrows (`Shift` = 0.1) | Move by 1 |
 | `Ctrl+D` or `Ctrl+C` | Duplicate (in TextDraws, only one selected) |
-| `Delete` | Delete (in MapIcons, `Backspace` too) |
+| `Ctrl+G` / `Ctrl+Shift+G` | TextDraws: group / ungroup the selected items |
+| `Delete` or `Backspace` | Delete |
 | `Ctrl+Z` / `Ctrl+Y` or `Ctrl+Shift+Z` | Undo / redo of that window |
 
 ## Project and interface

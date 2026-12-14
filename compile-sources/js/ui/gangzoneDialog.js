@@ -2,8 +2,12 @@
 // Visual GangZone editor and manager (GangZoneCreate)
 // Modal with the GTA SA radar map (-3000 to +3000), zoom, pan,
 import { gzColorToRgba, gzColorToHexAndAlpha, hexAndAlphaToGzColor, DEFAULT_GANGZONE_COLORS, snapGangZoneEdges, getNextGangZoneName, findFreeGangZoneSpot } from '../world/gangzones.js';
-import { makeGangZone } from '../editor/project.js';
-import { toast, arrowStep, showAlert, themeVar, esc } from './common.js';
+import { makeGangZone, newGroupId } from '../editor/project.js';
+import { initRadarDrawing, drawRadarPreview, closeRadarDrawing, radarDrawingOpen, drawEditFrame, frameHit, frameCursor } from './radarDrawing.js';
+import { MAX_GANG_ZONES } from '../world/zoneArt.js';
+import { toast, arrowStep, showAlert, themeVar, esc, withFieldDone } from './common.js';
+import { scheduleSave } from './projects.js';
+import { matches as keyIs } from './keymap.js';
 import { t as tr } from './i18n.js';
 
 export function parseAndNormalizeHexColor(input, currentAlpha = 0.56) {
@@ -55,6 +59,7 @@ let gzRedoStack = [];
 // Multi-selection: with more than one zone selected, selectedUid is null and the uids live here.
 // Only moving and deleting are allowed in that state.
 let multiUids = new Set();
+const openGroups = new Set();   // groups of zones shown open in the list
 
 function isMulti() { return multiUids.size > 1; }
 
@@ -64,6 +69,14 @@ function selectedZones() {
   if (isMulti()) return zones.filter(z => multiUids.has(z.uid));
   const z = getSelectedZone();
   return z ? [z] : [];
+}
+
+// With several zones selected the side fields show what the zones have in common and stay empty where they differ;
+// a change in a field goes to all of them, with one Ctrl+Z
+function sharedValue(zones, get) {
+  if (!zones.length) return null;
+  const v = get(zones[0]);
+  return zones.every(z => get(z) === v) ? v : null;
 }
 
 // Shift/Ctrl+click: adds or removes a zone from the selection
@@ -94,6 +107,10 @@ function gzSnapshot() {
 function gzRestore(str) {
   const st = JSON.parse(str);
   appRef.project.gangZones = st.zones || [];
+  gzRestoreSelection(st);
+}
+
+function gzRestoreSelection(st) {
   const ids = new Set(appRef.project.gangZones.map(z => z.uid));
   const multi = (st.multi || []).filter(u => ids.has(u));
   if (multi.length > 1) {
@@ -112,44 +129,88 @@ function gzRestore(str) {
 export function resetGangZoneHistory() {
   gzUndoStack = [];
   gzRedoStack = [];
+  gzBase = null;
   selectedUid = null;
   multiUids = new Set();
   updateGzUndoButtons();
 }
 
+// Every change is a step: the zones as they were at the last step (gzBase) are compared with the zones now, and what differs becomes
+// a step (the selection alone does not). It is compared before each change the window knows of (gzPushUndo), after each click,
+// choice or key of the user while the window is open (gzWatch: typing a name is one step until a pause) and before undoing
+const GZ_UNDO_MAX = 100;
+let gzBase = null;          // { key, state } of the last step
+let gzCommitTimer = 0;
+const gzKey = () => JSON.stringify(appRef?.project?.gangZones || []);
+function gzRebase() { gzBase = appRef?.project ? { key: gzKey(), state: gzSnapshot() } : null; }
+
 function gzPushUndo() {
-  const current = gzSnapshot();
-  if (gzUndoStack.length > 0 && gzUndoStack[gzUndoStack.length - 1] === current) return;
-  gzUndoStack.push(current);
-  if (gzUndoStack.length > 50) gzUndoStack.shift();
-  gzRedoStack = [];
+  if (!appRef?.project) return;
+  const key = gzKey();
+  if (gzBase && gzBase.key !== key) {
+    // the step is one of the project too: it can be undone on the map after the window closes, and the map list and the panels
+    // follow it (a zone deleted here stayed in the selection of the map)
+    const op = appRef.project.recordList('gangZones', gzBase.key, 'Editor de GangZones');
+    gzUndoStack.push({ state: gzBase.state, op });
+    if (gzUndoStack.length > GZ_UNDO_MAX) gzUndoStack.shift();
+    gzRedoStack = [];
+    appRef.project.modified = true;
+    scheduleSave(appRef.project);
+  }
+  gzBase = { key: gzKey(), state: gzSnapshot() };
   updateGzUndoButtons();
 }
+// (a drag compares with the state when it began: the same as the last step, since the press made it a step)
+const gzPushUndoSnapshot = () => gzPushUndo();
 
-function gzPushUndoSnapshot(snapshotStr) {
-  if (!snapshotStr) return;
-  if (gzUndoStack.length > 0 && gzUndoStack[gzUndoStack.length - 1] === snapshotStr) return;
-  gzUndoStack.push(snapshotStr);
-  if (gzUndoStack.length > 50) gzUndoStack.shift();
-  gzRedoStack = [];
-  updateGzUndoButtons();
+function gzWatch(e) {
+  if (!dialogEl?.open) return;
+  const typing = e.type === 'input' || e.type === 'keyup';
+  clearTimeout(gzCommitTimer);
+  gzCommitTimer = setTimeout(function commit() {
+    if (!dialogEl?.open) return;
+    if (isDraggingHandle || isPanning || isDrawing) { gzCommitTimer = setTimeout(commit, 300); return; }
+    gzPushUndo();
+  }, typing ? 800 : 30);
 }
+for (const ev of ['input', 'change', 'click', 'pointerup', 'keyup']) document.addEventListener(ev, gzWatch, true);
 
+// Undoing or redoing here is the same step of the project when it is still the last one there; otherwise (the map changed since) the
+// zones go back here and that becomes a step of its own
+let gzLeftAt;                // the last step of the project when the window closed
 function gzUndo() {
-  if (gzUndoStack.length === 0) return;
-  gzRedoStack.push(gzSnapshot());
-  gzRestore(gzUndoStack.pop());
-  appRef.editor?.syncAll();
-  updateSidebarFields();
-  updateSidebarList();
-  redrawCanvas();
-  updateGzUndoButtons();
+  gzPushUndo();
+  const step = gzUndoStack.pop();
+  if (!step) return;
+  gzRedoStack.push({ state: gzSnapshot(), op: gzStepBack(step, 'undo') });
+  gzAfterHistory();
 }
 
 function gzRedo() {
-  if (gzRedoStack.length === 0) return;
-  gzUndoStack.push(gzSnapshot());
-  gzRestore(gzRedoStack.pop());
+  gzPushUndo();
+  const step = gzRedoStack.pop();
+  if (!step) return;
+  gzUndoStack.push({ state: gzSnapshot(), op: gzStepBack(step, 'redo') });
+  gzAfterHistory();
+}
+
+function gzStepBack(step, how) {
+  const p = appRef.project, stack = how === 'undo' ? p.undoStack : p.redoStack;
+  if (step.op && stack[stack.length - 1] === step.op) {
+    p[how]();
+    gzRestoreSelection(JSON.parse(step.state));
+    return step.op;
+  }
+  const before = JSON.parse(gzSnapshot()).zones;
+  gzRestore(step.state);
+  p.recordList('gangZones', before, 'Editor de GangZones');
+  return null;
+}
+
+function gzAfterHistory() {
+  gzRebase();
+  appRef.project.modified = true;
+  scheduleSave(appRef.project);
   appRef.editor?.syncAll();
   updateSidebarFields();
   updateSidebarList();
@@ -209,7 +270,41 @@ export function initGangZoneDialog(app) {
   }
 
   setupDialogEvents();
+  // a change still waiting to be compared (typing) becomes a step before the window closes (X, Esc, Done)
+  dialogEl.addEventListener('close', () => {
+    dialogEl.classList.remove('open');
+    closeRadarDrawing();
+    gzPushUndo();
+    gzLeftAt = appRef.project?.undoStack.at(-1);
+  });
+  new ResizeObserver(() => { if (dialogEl.open) { resizeCanvas(); redrawCanvas(); } }).observe(dialogEl.querySelector('#gzCanvasWrap'));
   app.on?.('project-closing', resetGangZoneHistory);
+  initRadarDrawing({
+    app, dialogEl, worldToCanvas, canvasToWorld, redraw: () => redrawCanvas(), viewCenter: viewCenterWorld,
+    existing: () => (appRef.project?.gangZones || []).length, create: addDrawingZones,
+  });
+}
+
+// The zones of a radar drawing: one group, one step of the undo history, all of them selected
+function addDrawingZones(zones, label) {
+  if (!appRef.project.gangZones) appRef.project.gangZones = [];
+  const all = appRef.project.gangZones;
+  const used = new Set(all.map(z => z.group?.name).filter(Boolean));
+  let n = 1;
+  while ([...used].some(g => g === tr('Desenho {0}', n) || g.startsWith(tr('Desenho {0}', n) + ':'))) n++;
+  const base = tr('Desenho {0}', n);
+  const group = { id: newGroupId(), name: (label ? `${base}: ${label}` : base).slice(0, 60) };
+  gzPushUndo();
+  const made = zones.map((z, k) => makeGangZone({ name: `${base} #${k + 1}`, minx: z.minx, miny: z.miny, maxx: z.maxx, maxy: z.maxy, color: z.color, group }));
+  all.push(...made);
+  appRef.project.modified = true;
+  openGroups.add(group.id);
+  setSelection(new Set(made.map(z => z.uid)));
+  appRef.editor?.syncAll();
+  updateSidebarFields();
+  updateSidebarList();
+  redrawCanvas();
+  toast(tr('GangZones criadas: {0}, no grupo "{1}" (Ctrl+Z desfaz tudo)', made.length, group.name), 'ok');
 }
 
 function setupDialogEvents() {
@@ -263,22 +358,20 @@ function setupDialogEvents() {
   let nameTyping = false, colorTyping = false;
   if (nameInput) {
     nameInput.oninput = (e) => {
-      const z = getSelectedZone();
-      if (!z) return;
+      const zones = selectedZones();
+      if (!zones.length) return;
       if (!nameTyping) { gzPushUndo(); nameTyping = true; }
-      z.name = e.target.value;
-      z.comment = e.target.value;
+      for (const z of zones) { z.name = e.target.value; z.comment = e.target.value; }
       appRef.project.modified = true;
       updateSidebarList();
       redrawCanvas();
       appRef.editor?.syncAll();
     };
     nameInput.onchange = (e) => {
-      const z = getSelectedZone();
+      const zones = selectedZones();
       nameTyping = false;
-      if (!z) return;
-      z.name = e.target.value.trim();
-      z.comment = e.target.value.trim();
+      if (!zones.length) return;
+      for (const z of zones) { z.name = e.target.value.trim(); z.comment = e.target.value.trim(); }
       appRef.project.modified = true;
       updateSidebarList();
     };
@@ -298,15 +391,37 @@ function setupDialogEvents() {
   [minXInput, minYInput, maxXInput, maxYInput].forEach(inp => {
     if (!inp) return;
     inp.onchange = () => {
+      if (isMulti()) {
+        // Only the field changed goes to all the zones (the others may be empty because they differ)
+        const v = parseFloat(inp.value);
+        const key = { gzMinX: 'minx', gzMinY: 'miny', gzMaxX: 'maxx', gzMaxY: 'maxy' }[inp.id];
+        if (!Number.isFinite(v) || !key) { updateSidebarFields(); return; }
+        gzPushUndo();
+        for (const z of selectedZones()) {
+          z[key] = v;
+          if (z.minx > z.maxx) [z.minx, z.maxx] = [z.maxx, z.minx];
+          if (z.miny > z.maxy) [z.miny, z.maxy] = [z.maxy, z.miny];
+        }
+        appRef.project.modified = true;
+        appRef.editor?.syncAll();
+        updateSidebarFields();
+        redrawCanvas();
+        return;
+      }
       const z = getSelectedZone();
       if (!z) return;
       gzPushUndo();
-      z.minx = Math.min(+minXInput.value, +maxXInput.value);
-      z.maxx = Math.max(+minXInput.value, +maxXInput.value);
-      z.miny = Math.min(+minYInput.value, +maxYInput.value);
-      z.maxy = Math.max(+minYInput.value, +maxYInput.value);
+      // (an emptied field keeps the value it had)
+      const num = (el, old) => (el.value.trim() === '' || !Number.isFinite(+el.value) ? old : +el.value);
+      const x0 = num(minXInput, z.minx), x1 = num(maxXInput, z.maxx), y0 = num(minYInput, z.miny), y1 = num(maxYInput, z.maxy);
+      z.minx = Math.min(x0, x1);
+      z.maxx = Math.max(x0, x1);
+      z.miny = Math.min(y0, y1);
+      z.maxy = Math.max(y0, y1);
       appRef.project.modified = true;
       appRef.editor?.syncAll();
+      updateSidebarFields();
+      updateSidebarList();
       redrawCanvas();
     };
   });
@@ -316,33 +431,55 @@ function setupDialogEvents() {
   const alphaVal = dialogEl.querySelector('#gzAlphaVal');
   const hexInput = dialogEl.querySelector('#gzHexInput');
 
-  const onColorChange = () => {
-    const z = getSelectedZone();
-    if (!z) return;
-    const hex = colorInput.value;
+  // The color picker changes only the color and the slider only the opacity, so each zone keeps the other part
+  const onColorChange = (e) => {
+    const zones = selectedZones();
+    if (!zones.length) return;
     const a = +alphaSlider.value / 100;
     if (alphaVal) alphaVal.textContent = `${Math.round(a * 100)}%`;
     if (!colorTyping) { gzPushUndo(); colorTyping = true; }
-    z.color = hexAndAlphaToGzColor(hex, a);
+    const byAlpha = e?.target === alphaSlider;
+    for (const z of zones) {
+      const cur = gzColorToHexAndAlpha(z.color);
+      z.color = hexAndAlphaToGzColor(byAlpha ? cur.hex : colorInput.value, byAlpha ? a : cur.alpha);
+    }
     if (hexInput) {
-      hexInput.value = '0x' + (Number(z.color) >>> 0).toString(16).toUpperCase().padStart(8, '0');
+      const shared = sharedValue(zones, z => Number(z.color) >>> 0);
+      hexInput.value = shared === null ? '' : '0x' + shared.toString(16).toUpperCase().padStart(8, '0');
     }
     appRef.editor?.syncAll();
     redrawCanvas();
     updateSidebarList();
+    if (zones.length > 1) updateSidebarFields();
   };
 
-  if (colorInput) { colorInput.oninput = onColorChange; colorInput.onchange = () => { colorTyping = false; }; }
+  if (colorInput) {
+    colorInput.oninput = onColorChange;
+    colorInput.onchange = () => { colorTyping = false; };
+    // Cancelling the picker: each zone gets back the color it had (with several zones the field has only one of them)
+    let colors = null;
+    colorInput.addEventListener('color-open', () => { colors = selectedZones().map(z => [z, z.color]); });
+    colorInput.addEventListener('color-cancel', (e) => {
+      if (!colors) return;
+      e.preventDefault();
+      for (const [z, c] of colors) z.color = c;
+      colorTyping = false;
+      appRef.editor?.syncAll();
+      updateSidebarFields();
+      updateSidebarList();
+      redrawCanvas();
+    });
+  }
   if (alphaSlider) { alphaSlider.oninput = onColorChange; alphaSlider.onchange = () => { colorTyping = false; }; }
 
   const onHexChange = () => {
-    const z = getSelectedZone();
-    if (!z || !hexInput) return;
+    const zones = selectedZones();
+    if (!zones.length || !hexInput) return;
     const curA = (+alphaSlider?.value || 56) / 100;
     const res = parseAndNormalizeHexColor(hexInput.value, curA);
     if (!res) return;
     if (!colorTyping) { gzPushUndo(); colorTyping = true; }
-    z.color = res.num;
+    for (const z of zones) z.color = res.num;
     if (colorInput) colorInput.value = res.rgbHex;
     if (alphaSlider) alphaSlider.value = Math.round(res.alpha * 100);
     if (alphaVal) alphaVal.textContent = `${Math.round(res.alpha * 100)}%`;
@@ -350,6 +487,7 @@ function setupDialogEvents() {
     appRef.editor?.syncAll();
     redrawCanvas();
     updateSidebarList();
+    if (zones.length > 1) updateSidebarFields();
   };
 
   if (hexInput) {
@@ -406,6 +544,8 @@ function setupDialogEvents() {
   }
 
   dialogEl.addEventListener('keydown', (e) => {
+    // with the radar drawing open the other keys would change the zones behind it
+    if (radarDrawingOpen() && !keyIs('undo', e) && !keyIs('redo', e)) return;
     const arrow = !e.ctrlKey && !e.metaKey && arrowStep(e);
     if (arrow) {
       const targets = selectedZones();
@@ -419,22 +559,24 @@ function setupDialogEvents() {
       appRef.project.modified = true;
       appRef.editor?.syncAll();
       updateSidebarFields();
+      updateSidebarList();
       redrawCanvas();
       return;
     }
-    if ((e.ctrlKey || e.metaKey) && (e.key === 'z' || e.key === 'Z') && !e.shiftKey) {
+    // undo, redo, duplicate and delete: the same keys as on the map (Shortcuts window)
+    if (keyIs('undo', e)) {
       e.preventDefault();
       e.stopPropagation();
-      gzUndo();
+      withFieldDone(gzUndo);
       return;
     }
-    if ((e.ctrlKey || e.metaKey) && ((e.key === 'y' || e.key === 'Y') || (e.shiftKey && (e.key === 'z' || e.key === 'Z')))) {
+    if (keyIs('redo', e)) {
       e.preventDefault();
       e.stopPropagation();
-      gzRedo();
+      withFieldDone(gzRedo);
       return;
     }
-    if ((e.ctrlKey || e.metaKey) && (e.key === 'c' || e.key === 'C' || e.key === 'd' || e.key === 'D')) {
+    if (keyIs('sel.duplicate', e)) {
       const activeTag = document.activeElement?.tagName?.toLowerCase();
       if (activeTag === 'input' || activeTag === 'textarea' || activeTag === 'select') return;
       e.preventDefault();
@@ -442,7 +584,7 @@ function setupDialogEvents() {
       duplicateSelectedZone();
       return;
     }
-    if (e.key === 'Delete' || e.key === 'Del') {
+    if (keyIs('sel.delete', e)) {
       const activeTag = document.activeElement?.tagName?.toLowerCase();
       if (activeTag === 'input' || activeTag === 'textarea' || activeTag === 'select') return;
       e.preventDefault();
@@ -472,6 +614,19 @@ function setupCanvasEvents() {
 
   canvasEl.addEventListener('contextmenu', (e) => e.preventDefault());
 
+  // Double click on a zone of a group: only that zone
+  canvasEl.addEventListener('dblclick', (e) => {
+    if (e.button !== 0 || e.altKey || e.shiftKey || e.ctrlKey || e.metaKey || radarDrawingOpen()) return;
+    const rect = canvasEl.getBoundingClientRect();
+    const w = canvasToWorld(e.clientX - rect.left, e.clientY - rect.top);
+    const z = findZoneAtWorld(w.x, w.y);
+    if (!z?.group) return;
+    setSelection(new Set([z.uid]));
+    updateSidebarFields();
+    updateSidebarList();
+    redrawCanvas();
+  });
+
   canvasEl.addEventListener('mousedown', (e) => {
     const rect = canvasEl.getBoundingClientRect();
     const cx = e.clientX - rect.left;
@@ -487,8 +642,29 @@ function setupCanvasEvents() {
     }
 
     if (e.button === 0) {
+      gzPushUndo();
       dragStartSnapshot = gzSnapshot();
       const additive = e.shiftKey || e.ctrlKey || e.metaKey;
+      const groupDrag = (zone) => ({
+        zone, handle: 'move', startX: w.x, startY: w.y,
+        group: selectedZones().map(z => ({ z, minx: z.minx, miny: z.miny, maxx: z.maxx, maxy: z.maxy })),
+      });
+
+      // Several zones selected: the frame around them moves them (anywhere inside it, except on a zone that is not
+      // selected) and its handles resize all of them (the corners keep the proportion)
+      const sb = !additive && selectionBounds();
+      if (sb) {
+        const hit = frameHit(worldToCanvas(sb.minx, sb.maxy), worldToCanvas(sb.maxx, sb.miny), cx, cy, true);
+        if (hit && hit !== 'move') {
+          isDraggingHandle = { ...groupDrag(null), handle: hit, scale: sb };
+          return;
+        }
+        const under = hit && findZoneAtWorld(w.x, w.y);
+        if (hit && (!under || multiUids.has(under.uid))) {
+          isDraggingHandle = groupDrag(under);
+          return;
+        }
+      }
 
       // Checks for a click on the selected zone's resize handles
       const selZone = getSelectedZone();
@@ -511,10 +687,6 @@ function setupCanvasEvents() {
 
       // Checks whether the click was inside any existing zone to select it
       const clickedZone = findZoneAtWorld(w.x, w.y);
-      const groupDrag = (zone) => ({
-        zone, handle: 'move', startX: w.x, startY: w.y,
-        group: selectedZones().map(z => ({ z, minx: z.minx, miny: z.miny, maxx: z.maxx, maxy: z.maxy })),
-      });
       if (additive) {
         // Shift/Ctrl on empty ground does nothing (no accidental new zone)
         if (!clickedZone) return;
@@ -529,6 +701,17 @@ function setupCanvasEvents() {
         // Plain click on a zone that is part of the multi-selection keeps it and drags them all
         if (isMulti() && multiUids.has(clickedZone.uid)) {
           isDraggingHandle = groupDrag(clickedZone);
+          return;
+        }
+        // A zone of a group (a radar drawing) brings the whole group, ready to be dragged; a double click picks one zone
+        const gid = clickedZone.group?.id;
+        const members = gid ? (appRef.project.gangZones || []).filter(z => z.group?.id === gid) : [];
+        if (members.length > 1) {
+          setSelection(new Set(members.map(z => z.uid)));
+          isDraggingHandle = groupDrag(clickedZone);
+          updateSidebarFields();
+          updateSidebarList();
+          redrawCanvas();
           return;
         }
         setSelection(new Set([clickedZone.uid]));
@@ -593,7 +776,21 @@ function setupCanvasEvents() {
       const snap = isSnapActive();
       activeSnapLines = [];
 
-      if (isDraggingHandle.group) {
+      if (isDraggingHandle.scale) {
+        // the opposite side (or corner) stays where it is; the zones keep their places inside the frame
+        const B = isDraggingHandle.scale, h = isDraggingHandle.handle;
+        const W = Math.max(0.01, B.maxx - B.minx), Ht = Math.max(0.01, B.maxy - B.miny);
+        const ax = h.includes('w') ? B.maxx : B.minx, ay = h.includes('n') ? B.miny : B.maxy;
+        let kx = h.includes('e') ? (w.x - ax) / W : h.includes('w') ? (ax - w.x) / W : 1;
+        let ky = h.includes('n') ? (w.y - ay) / Ht : h.includes('s') ? (ay - w.y) / Ht : 1;
+        if (h.length === 2) kx = ky = Math.max(kx, ky);
+        kx = Math.max(kx, 10 / W); ky = Math.max(ky, 10 / Ht);   // at least 10 m
+        const r2 = (v) => Math.round(v * 100) / 100;
+        for (const g of isDraggingHandle.group) {
+          g.z.minx = r2(ax + (g.minx - ax) * kx); g.z.maxx = r2(ax + (g.maxx - ax) * kx);
+          g.z.miny = r2(ay + (g.miny - ay) * ky); g.z.maxy = r2(ay + (g.maxy - ay) * ky);
+        }
+      } else if (isDraggingHandle.group) {
         const mx = Math.round(dx), my = Math.round(dy);
         for (const g of isDraggingHandle.group) {
           g.z.minx = g.minx + mx; g.z.maxx = g.maxx + mx;
@@ -678,6 +875,15 @@ function setupCanvasEvents() {
     if (!isPanning && !isDraggingHandle && !isDrawing) {
       const selZone = getSelectedZone();
       let cursorSet = false;
+      const sb = selectionBounds();
+      if (sb) {
+        const hit = frameHit(worldToCanvas(sb.minx, sb.maxy), worldToCanvas(sb.maxx, sb.miny), cx, cy, true);
+        const under = hit === 'move' && findZoneAtWorld(w.x, w.y);
+        if (hit && (hit !== 'move' || !under || multiUids.has(under.uid))) {
+          canvasEl.style.cursor = frameCursor(hit);
+          cursorSet = true;
+        }
+      }
       if (selZone) {
         const h = getHandleAtPos(selZone, cx, cy);
         if (h) {
@@ -779,6 +985,19 @@ function snapPoint(x, y, zones, threshold = 30.0) {
   return { x: bestX, y: bestY };
 }
 
+// The rectangle around the zones of a selection of several, or null
+function selectionBounds() {
+  if (!isMulti() || radarDrawingOpen()) return null;
+  const zs = selectedZones();
+  if (zs.length < 2) return null;
+  const b = { minx: Infinity, miny: Infinity, maxx: -Infinity, maxy: -Infinity };
+  for (const z of zs) {
+    if (z.minx < b.minx) b.minx = z.minx; if (z.miny < b.miny) b.miny = z.miny;
+    if (z.maxx > b.maxx) b.maxx = z.maxx; if (z.maxy > b.maxy) b.maxy = z.maxy;
+  }
+  return b;
+}
+
 function getSelectedZone() {
   if (!selectedUid || !appRef.project?.gangZones) return null;
   return appRef.project.gangZones.find(z => z.uid === selectedUid);
@@ -852,6 +1071,8 @@ export function openGangZoneDialog() {
   if (!dialogEl.open) dialogEl.showModal();
   dialogEl.classList.add('open');
 
+  // the project got other steps while the window was closed: the old ones would put the zones back as they were before them
+  if (gzLeftAt !== appRef.project?.undoStack.at(-1)) { gzUndoStack = []; gzRedoStack = []; }
   updateGzUndoButtons();
 
   resizeCanvas();
@@ -865,10 +1086,12 @@ export function openGangZoneDialog() {
 
   updateSidebarList();
   updateSidebarFields();
+  gzRebase();                  // (a change made outside the window, like undoing on the map, is not a step here)
 }
 
 export function closeGangZoneDialog() {
   if (!dialogEl) return;
+  closeRadarDrawing();
   if (dialogEl.open) dialogEl.close();
   dialogEl.classList.remove('open');
 }
@@ -949,6 +1172,9 @@ function redrawCanvas() {
   for (const z of zones) {
     drawZone(z, z.uid === selectedUid, multiUids.has(z.uid));
   }
+  // The frame of a selection of several zones: drag inside to move, the handles resize
+  const sb = selectionBounds();
+  if (sb) drawEditFrame(ctx, worldToCanvas(sb.minx, sb.maxy), worldToCanvas(sb.maxx, sb.miny), true);
 
   // Draws the rectangle being created
   if (isDrawing) {
@@ -970,6 +1196,9 @@ function redrawCanvas() {
     ctx.strokeRect(c1.x, c1.y, w, h);
     ctx.setLineDash([]);
   }
+
+  // Preview of a radar drawing, before it becomes zones
+  drawRadarPreview(ctx);
 
   // Draws the magnetic guide lines (snap)
   if (activeSnapLines.length > 0) {
@@ -1069,21 +1298,61 @@ function updateSidebarList() {
   listEl.innerHTML = '';
 
   const zones = appRef.project?.gangZones || [];
+  const countEl = dialogEl.querySelector('#gzCount');
+  if (countEl) {
+    countEl.textContent = `${zones.length} / ${MAX_GANG_ZONES}`;
+    countEl.classList.toggle('over', zones.length > MAX_GANG_ZONES);
+    countEl.title = tr('GangZones do projeto e o limite de GangZoneCreate no SA-MP e no open.mp');
+  }
   if (!zones.length) {
-    listEl.innerHTML = '<div style="color:var(--text-muted); font-size:12px; padding:12px; text-align:center;">Nenhuma GangZone criada.<br>Arraste no mapa para criar.</div>';
+    listEl.innerHTML = '<div style="color:var(--paper-dim); font-size:12px; padding:12px; text-align:center;">Nenhuma GangZone criada.<br>Arraste no mapa para criar.</div>';
     return;
   }
 
+  const shownGroups = new Set();
   for (const z of zones) {
+    // The zones of a group (a radar drawing) are one line: a click selects all of them, the arrow lists them
+    const gid = z.group?.id;
+    if (gid && !shownGroups.has(gid)) {
+      shownGroups.add(gid);
+      const members = zones.filter(o => o.group?.id === gid);
+      const sel = members.every(o => o.uid === selectedUid || multiUids.has(o.uid));
+      const head = document.createElement('div');
+      head.className = 'gz-list-item gz-group-row' + (sel ? ' selected' : '');
+      const { hex, alpha } = gzColorToHexAndAlpha(z.color);
+      head.innerHTML = `
+        <button type="button" class="gz-group-toggle" title="${esc(tr('Mostrar ou esconder as zonas do grupo'))}">${openGroups.has(gid) ? '▾' : '▸'}</button>
+        <div class="gz-badge" style="background:${hex}; opacity:${alpha};"></div>
+        <div class="gz-info">
+          <span class="gz-title" translate="no">${esc(z.group.name || tr('Grupo'))}</span>
+          <span class="gz-sub">${esc(tr('Zonas: {0}', members.length))}</span>
+        </div>
+      `;
+      head.querySelector('.gz-group-toggle').onclick = (e) => {
+        e.stopPropagation();
+        if (openGroups.has(gid)) openGroups.delete(gid); else openGroups.add(gid);
+        updateSidebarList();
+      };
+      head.onclick = (e) => {
+        const cur = isMulti() ? new Set(multiUids) : new Set(selectedUid ? [selectedUid] : []);
+        if (e.shiftKey || e.ctrlKey || e.metaKey) { for (const o of members) { if (sel) cur.delete(o.uid); else cur.add(o.uid); } setSelection(cur); }
+        else setSelection(new Set(members.map(o => o.uid)));
+        updateSidebarFields();
+        updateSidebarList();
+        redrawCanvas();
+      };
+      listEl.appendChild(head);
+    }
+    if (gid && !openGroups.has(gid)) continue;
     const item = document.createElement('div');
-    item.className = 'gz-list-item' + ((z.uid === selectedUid || multiUids.has(z.uid)) ? ' selected' : '');
+    item.className = 'gz-list-item' + (gid ? ' gz-in-group' : '') + ((z.uid === selectedUid || multiUids.has(z.uid)) ? ' selected' : '');
     const { hex, alpha } = gzColorToHexAndAlpha(z.color);
 
     item.innerHTML = `
       <div class="gz-badge" style="background:${hex}; opacity:${alpha};"></div>
       <div class="gz-info">
-        <span class="gz-title">${esc(z.name || 'GangZone')}</span>
-        <span class="gz-sub">${z.minx}, ${z.miny} a ${z.maxx}, ${z.maxy}</span>
+        <span class="gz-title" translate="no">${esc(z.name || 'GangZone')}</span>
+        <span class="gz-sub" translate="no">${z.minx}, ${z.miny} → ${z.maxx}, ${z.maxy}</span>
       </div>
     `;
 
@@ -1118,55 +1387,52 @@ function lockForMulti(ids, multi) {
 function updateSidebarFields() {
   const panel = dialogEl.querySelector('#gzDetailsPanel');
   const z = getSelectedZone();
-  // With several zones selected, everything but Delete is locked
+  // With several zones selected the fields change all of them; only Duplicate and Focus need a single zone
   const multi = isMulti();
   const hint = dialogEl.querySelector('#gzMultiHint');
   if (hint) hint.style.display = multi ? 'block' : 'none';
-  if (panel) {
-    panel.querySelectorAll('input,button,select').forEach(el => {
-      el.disabled = multi && el.id !== 'gzBtnDelete';
-    });
-  }
-  lockForMulti(['gzBtnAdd', 'gzBtnCopyPwn'], multi);
-  if (panel) {
-    const presets = panel.querySelector('#gzPresets');
-    if (presets) presets.style.pointerEvents = multi ? 'none' : '';
-  }
-  if (multi) {
-    if (panel) panel.style.display = 'block';
-    return;
-  }
-  if (!z) {
+  lockForMulti(['gzBtnDup', 'gzBtnFocus3D'], multi);
+  const zones = multi ? selectedZones() : (z ? [z] : []);
+  if (!zones.length) {
     if (panel) panel.style.display = 'none';
     return;
   }
   if (panel) panel.style.display = 'block';
 
-  const nameInput = dialogEl.querySelector('#gzName');
-  if (nameInput) nameInput.value = z.name || '';
+  // A field whose zones differ stays empty with "Different values" in its place
+  const diff = tr('Valores diferentes');
+  const showField = (el, v) => {
+    if (!el) return;
+    if (el.dataset.origPh === undefined) el.dataset.origPh = el.getAttribute('placeholder') || '';
+    el.value = v === null ? '' : v;
+    el.placeholder = v === null ? diff : el.dataset.origPh;
+  };
+  const mark = (el, mixed) => {
+    if (!el) return;
+    if (el.dataset.origTitle === undefined) el.dataset.origTitle = el.title || '';
+    el.title = mixed ? diff : el.dataset.origTitle;
+  };
 
-  const minXInput = dialogEl.querySelector('#gzMinX');
-  const minYInput = dialogEl.querySelector('#gzMinY');
-  const maxXInput = dialogEl.querySelector('#gzMaxX');
-  const maxYInput = dialogEl.querySelector('#gzMaxY');
-
-  if (minXInput) minXInput.value = z.minx;
-  if (minYInput) minYInput.value = z.miny;
-  if (maxXInput) maxXInput.value = z.maxx;
-  if (maxYInput) maxYInput.value = z.maxy;
+  showField(dialogEl.querySelector('#gzName'), sharedValue(zones, o => o.name || ''));
+  showField(dialogEl.querySelector('#gzMinX'), sharedValue(zones, o => o.minx));
+  showField(dialogEl.querySelector('#gzMinY'), sharedValue(zones, o => o.miny));
+  showField(dialogEl.querySelector('#gzMaxX'), sharedValue(zones, o => o.maxx));
+  showField(dialogEl.querySelector('#gzMaxY'), sharedValue(zones, o => o.maxy));
 
   const colorInput = dialogEl.querySelector('#gzColor');
   const alphaSlider = dialogEl.querySelector('#gzAlpha');
   const alphaVal = dialogEl.querySelector('#gzAlphaVal');
 
-  const { hex, alpha } = gzColorToHexAndAlpha(z.color);
-  if (colorInput) colorInput.value = hex;
-  if (alphaSlider) alphaSlider.value = Math.round(alpha * 100);
-  if (alphaVal) alphaVal.textContent = `${Math.round(alpha * 100)}%`;
-  const hexInput = dialogEl.querySelector('#gzHexInput');
-  if (hexInput) {
-    hexInput.value = '0x' + (Number(z.color) >>> 0).toString(16).toUpperCase().padStart(8, '0');
-  }
+  const rgb = sharedValue(zones, o => gzColorToHexAndAlpha(o.color).hex);
+  const alpha = sharedValue(zones, o => gzColorToHexAndAlpha(o.color).alpha);
+  const first = gzColorToHexAndAlpha(zones[0].color);
+  if (colorInput) colorInput.value = rgb ?? first.hex;
+  mark(colorInput, rgb === null);
+  if (alphaSlider) alphaSlider.value = Math.round((alpha ?? first.alpha) * 100);
+  mark(alphaSlider, alpha === null);
+  if (alphaVal) alphaVal.textContent = alpha === null ? '—' : `${Math.round(alpha * 100)}%`;
+  const color = sharedValue(zones, o => Number(o.color) >>> 0);
+  showField(dialogEl.querySelector('#gzHexInput'), color === null ? null : '0x' + color.toString(16).toUpperCase().padStart(8, '0'));
 
   // Renders the quick color palette
   const presetsEl = dialogEl.querySelector('#gzPresets');
@@ -1178,10 +1444,10 @@ function updateSidebarFields() {
       dot.style.background = p.hex;
       dot.title = p.name;
       dot.onclick = () => {
-        const curZ = getSelectedZone();
-        if (!curZ) return;
+        const targets = selectedZones();
+        if (!targets.length) return;
         gzPushUndo();
-        curZ.color = p.val;
+        for (const zone of targets) zone.color = p.val;
         updateSidebarFields();
         updateSidebarList();
         appRef.editor?.syncAll();
@@ -1240,6 +1506,7 @@ function deleteSelectedZone() {
   updateSidebarFields();
   updateSidebarList();
   redrawCanvas();
+  gzPushUndo();                // (a step at once: the map and its selection let go of the deleted zones now)
 }
 
 function focusSelectedZone() {

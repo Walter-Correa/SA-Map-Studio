@@ -11,7 +11,8 @@
 //   - GTA text IPL and binary IPL ("bnry")
 //   - Linhas soltas "modelo x y z rx ry rz"
 import { parsePwn, isVehicleModel } from './pwn.js';
-import { normalizeMaterial, formatColor, parseColor, MAX_MATERIAL_INDEX } from './materials.js';
+import { normalizeMaterial, formatColor, parseColor, decodePawnString, MAX_MATERIAL_INDEX } from './materials.js';
+import { tsPackedCells, tsTextSize, mtaVehicleColors } from './mapFormats.js';
 import { parseIplText } from '../formats/text.js';
 import { isBinaryIpl, parseIplBinary } from '../formats/iplbin.js';
 
@@ -70,7 +71,7 @@ const COLS = {
   z: ['z', 'zpos', 'posz', 'positionz', 'spawnz', 'carspawnz', 'pz', 'oz'],
   rx: ['rx', 'rxrot', 'rotx', 'rotationx', 'xrot', 'orx'],
   ry: ['ry', 'ryrot', 'roty', 'rotationy', 'yrot', 'ory'],
-  rz: ['rz', 'rzrot', 'rotz', 'rotationz', 'zrot', 'orz', 'angle', 'a', 'rot', 'facing', 'carspawna', 'spawna'],
+  rz: ['rz', 'rzrot', 'rotz', 'rotationz', 'zrot', 'orz', 'angle', 'a', 'rot', 'facing', 'carspawnfa', 'carspawna', 'spawna'],
   radius: ['radius', 'range', 'raio'],
   interior: ['interior', 'interiorid', 'int'],
   world: ['world', 'worldid', 'vw', 'virtualworld', 'dimension'],
@@ -87,7 +88,7 @@ function findCol(columns, key) {
 const numList = (v) => String(v ?? '').split(/[\s,;|]+/).filter(Boolean).map(t => parseColor(t));
 
 function fromSqlite(tables, out) {
-  let skippedTextures = 0;
+  let skippedTextures = 0, skippedColors = 0;
   for (const [name, t] of Object.entries(tables)) {
     const c = t.columns;
     const ci = Object.fromEntries(Object.keys(COLS).map(k => [k, findCol(c, k)]));
@@ -100,34 +101,40 @@ function fromSqlite(tables, out) {
     const texCol = col(/^textureindex$|^textures?$|^tex$/), colorCol = col(/^colorindex$|^colors?$/);
     const useText = col(/^usetext$/), textCol = col(/^objecttext$|^text$/), faceCol = col(/^fontface$|^font$/);
     const msizeCol = col(/^fontsize$|^materialsize$/), tsizeCol = col(/^textfontsize$/), boldCol = col(/^fontbold$|^bold$/);
-    const fcolCol = col(/^fontcolor$/), bcolCol = col(/^backcolor$/), alignCol = col(/^alignment$|^align$/);
+    const fcolCol = col(/^fontcolor$/), bcolCol = col(/^backcolor$/), alignCol = col(/^alignment$|^align$/), pjCol = col(/^carpaintjob$|^paintjob$/);
     for (const row of t.rows) {
       const g = (i, d = 0) => (i >= 0 && row[i] !== null && row[i] !== undefined && row[i] !== '' ? +row[i] : d);
       const base = { model: g(ci.model) | 0, x: g(ci.x), y: g(ci.y), z: g(ci.z) };
       if (!base.model) continue;
       if (isRemoved) { out.removed.push({ ...base, radius: g(ci.radius, 0.25) || 0.25 }); continue; }
       if (isVehicle || (isVehicleModel(base.model) && ci.rx < 0)) {
-        out.vehicles.push({ ...base, rz: g(ci.rz), color1: g(ci.c1, -1) | 0, color2: g(ci.c2, -1) | 0, respawn: -1 });
+        // Texture Studio keeps no paintjob as 3 (the game's "none")
+        const pj = g(pjCol, -1) | 0;
+        out.vehicles.push({ ...base, rz: g(ci.rz), color1: g(ci.c1, -1) | 0, color2: g(ci.c2, -1) | 0, respawn: -1, paintjob: pj >= 0 && pj <= 2 ? pj : -1 });
         continue;
       }
       const obj = { ...base, rx: g(ci.rx), ry: g(ci.ry), rz: g(ci.rz), interior: g(ci.interior, -1) | 0, world: g(ci.world, -1) | 0,
         streamDist: Math.max(0, g(ci.stream)), drawDist: Math.max(0, g(ci.draw)), materials: [] };
-      // Colors by index (list of 16 ARGB values)
-      if (colorCol >= 0) numList(row[colorCol]).slice(0, MAX_MATERIAL_INDEX + 1).forEach((v, i) => {
+      // Colors by index (list of 16 ARGB values). Texture Studio keeps the list in a packed form of its own: only an empty one is known
+      const packedColors = colorCol >= 0 ? tsPackedCells(row[colorCol]) : null;
+      if (packedColors !== null) { if (packedColors) skippedColors++; }
+      else if (colorCol >= 0) numList(row[colorCol]).slice(0, MAX_MATERIAL_INDEX + 1).forEach((v, i) => {
         if (v) obj.materials.push(normalizeMaterial({ index: i, model: -1, txd: 'none', texture: 'none', color: formatColor(v) }));
       });
-      if (texCol >= 0 && numList(row[texCol]).some(v => v)) skippedTextures++;
-      // Texture Studio text (goes in index 0)
+      const packedTex = texCol >= 0 ? tsPackedCells(row[texCol]) : null;
+      if (packedTex !== null ? packedTex > 0 : texCol >= 0 && numList(row[texCol]).some(v => v)) skippedTextures++;
+      // Texture Studio text (goes in index 0): its size is a position in the list of sizes and the line breaks are written as \n
       if (textCol >= 0 && row[textCol] && (useText < 0 || +row[useText])) {
         obj.materials = obj.materials.filter(m => m.index !== 0);
-        obj.materials.push(normalizeMaterial({ kind: 'text', index: 0, text: String(row[textCol]),
-          size: msizeCol >= 0 ? g(msizeCol, 90) : 90, font: faceCol >= 0 && isNaN(+row[faceCol]) ? row[faceCol] : 'Arial',
+        obj.materials.push(normalizeMaterial({ kind: 'text', index: 0, text: decodePawnString(String(row[textCol])),
+          size: msizeCol >= 0 ? tsTextSize(g(msizeCol, 90)) : 90, font: faceCol >= 0 && isNaN(+row[faceCol]) ? row[faceCol] : 'Arial',
           fontSize: tsizeCol >= 0 ? g(tsizeCol, 24) : 24, bold: g(boldCol, 1), fontColor: fcolCol >= 0 ? formatColor(parseColor(row[fcolCol])) : '0xFFFFFFFF',
           backColor: bcolCol >= 0 ? formatColor(parseColor(row[bcolCol])) : '0', align: g(alignCol, 0) }));
       }
       out.objects.push(obj);
     }
   }
+  if (skippedColors) out.notes.push(`${skippedColors} objetos têm cores na lista interna do Texture Studio, que o editor não lê. Para trazer as cores, exporte o mapa como .pwn no Texture Studio (/export) e importe esse arquivo.`);
   if (skippedTextures) out.notes.push(`${skippedTextures} objetos usam texturas pela lista interna do Texture Studio, que não vem no banco. Para trazer as texturas, exporte o mapa como .pwn no Texture Studio (/export) e importe esse arquivo.`);
 }
 
@@ -143,7 +150,9 @@ function mtaColor(v, def = 0xFFFFFFFF) {
 }
 
 function fromMta(text, out) {
-  const attrs = (s) => { const o = {}; for (const m of s.matchAll(/([\w:-]+)\s*=\s*"([^"]*)"/g)) o[m[1].toLowerCase()] = m[2]; return o; };
+  const CHARS = { amp: '&', quot: '"', apos: "'", lt: '<', gt: '>' };
+  const plain = (v) => v.replace(/&(?:(amp|quot|apos|lt|gt)|#(\d{1,7})|#x([0-9a-f]{1,6}));/gi, (m, n, d, h) => (n ? CHARS[n.toLowerCase()] : String.fromCodePoint(Math.min(0x10FFFF, d ? +d : parseInt(h, 16)))));
+  const attrs = (s) => { const o = {}; for (const m of s.matchAll(/([\w:-]+)\s*=\s*"([^"]*)"/g)) o[m[1].toLowerCase()] = plain(m[2]); return o; };
   const PICKUP_MODELS = { health: 1240, armor: 1242, armour: 1242 };
   for (const m of text.matchAll(/<\s*(object|removeworldobject|vehicle|ped|pickup|marker|blip|radararea)\b([^>]*)>/gi)) {
     const kind = m[1].toLowerCase(), a = attrs(m[2]);
@@ -151,16 +160,21 @@ function fromMta(text, out) {
     const world = a.dimension !== undefined ? (+a.dimension | 0) : -1;
     const interior = a.interior !== undefined ? (+a.interior | 0) : -1;
     if (kind === 'object') out.objects.push({ model: +a.model | 0, ...p, rx: +a.rotx || 0, ry: +a.roty || 0, rz: +a.rotz || 0, interior: a.interior ? (+a.interior || -1) : -1, world, materials: [] });
-    else if (kind === 'vehicle') out.vehicles.push({ model: +a.model | 0, ...p, rz: +a.rotz || 0, color1: -1, color2: -1, respawn: -1 });
+    else if (kind === 'vehicle') {
+      const [color1, color2] = mtaVehicleColors(a.color);
+      const pj = a.paintjob !== undefined ? +a.paintjob | 0 : -1;
+      out.vehicles.push({ model: +a.model | 0, ...p, rz: +a.rotz || 0, color1, color2, respawn: -1, paintjob: pj >= 0 && pj <= 2 ? pj : -1 });
+    }
     else if (kind === 'ped') out.actors.push({ skin: +a.model | 0, ...p, rz: +a.rotz || +a.rotation || 0, world, interior });
     else if (kind === 'pickup') {
       const t = String(a.type || '').toLowerCase();
       out.pickups.push({ model: PICKUP_MODELS[t] || (+a.model | 0) || 1239, type: 2, ...p, world, interior });
     } else if (kind === 'marker') out.checkpoints.push({ ...p, size: +a.size || 2, world, interior });
-    else if (kind === 'blip') out.mapIcons.push({ ...p, markertype: +a.icon | 0, color: 0, style: 0, world, interior });
+    else if (kind === 'blip') out.mapIcons.push({ ...p, type: +a.icon | 0, color: a.color ? mtaColor(a.color, 0) | 0 : 0, style: 0, world, interior });
     else if (kind === 'radararea') {
       const w = +a.sizex || 0, h = +a.sizey || 0;
-      out.gangZones.push({ name: a.id || 'Zona', minx: Math.min(p.x, p.x + w), maxx: Math.max(p.x, p.x + w),
+      // (the editor of MTA and the export write the name between parentheses: radararea (Name) (1))
+      out.gangZones.push({ name: /^radararea \((.+)\) \(\d+\)$/i.exec(a.id || '')?.[1] || (/^radararea \(\d+\)$/i.test(a.id || '') ? '' : a.id) || 'Zona', minx: Math.min(p.x, p.x + w), maxx: Math.max(p.x, p.x + w),
         miny: Math.min(p.y, p.y + h), maxy: Math.max(p.y, p.y + h), color: mtaColor(a.color, 0x33AA3390) });
     } else {
       out.removed.push({ model: +a.model | 0, ...p, radius: +a.radius || 0.25 });
@@ -170,6 +184,10 @@ function fromMta(text, out) {
 }
 
 // ---------------------------------------------------------------- JSON
+// What only the project files have, besides the items every format brings
+const EXTRA_LISTS = ['spawns', 'doors', 'customModels', 'retex', 'races', 'vegRemoved'];
+const EXTRA_SETS = ['handling', 'weapons', 'drawDist'];
+
 function fromJson(data, out) {
   const list = (v) => (Array.isArray(v) ? v : []);
   if (Array.isArray(data)) data = { objects: data };
@@ -190,8 +208,9 @@ function fromJson(data, out) {
   out.checkpoints = list(data.checkpoints || data.Checkpoints);
   out.mapIcons = list(data.mapIcons || data.MapIcons);
   out.textDraws = list(data.textDraws || data.TextDraws);
-  // What only a Singleplayer project has: the spawn point, the doors, the models of its own and the game data it changes
-  for (const k of ['spawns', 'doors', 'customModels', 'retex']) out[k] = list(data[k]);
+  // The spawn point, the doors, the models of its own, the races, the recordings of the NPCs and the game data a project changes
+  for (const k of ['spawns', 'doors', 'customModels', 'retex', 'races', 'vegRemoved']) out[k] = list(data[k]);
+  if (data.recordings && typeof data.recordings === 'object') out.recordings = data.recordings;
   for (const k of ['world', 'handling', 'weapons', 'drawDist']) if (data[k] && typeof data[k] === 'object' && !Array.isArray(data[k])) out[k] = data[k];
 }
 
@@ -255,6 +274,7 @@ export async function importAny(bytes, { filename = '', gd = null, readSqlite = 
       const count = out.objects.length + out.vehicles.length + out.actors.length + out.removed.length +
                     out.labels.length + out.pickups.length + out.gangZones.length + out.textDraws.length +
                     out.checkpoints.length + out.mapIcons.length +
+                    EXTRA_LISTS.reduce((sum, k) => sum + (out[k]?.length || 0), 0) + EXTRA_SETS.reduce((sum, k) => sum + Object.keys(out[k] || {}).length, 0) +
                     (out.cameras?.shots?.length || 0) + (out.cameras?.paths?.length || 0);
       if (count > 0) return finish(out);
     } catch { /* not JSON */ }
@@ -269,7 +289,8 @@ export async function importAny(bytes, { filename = '', gd = null, readSqlite = 
       (pwn.labels?.length || 0) + (pwn.pickups?.length || 0) + (pwn.gangZones?.length || 0) +
       (pwn.checkpoints?.length || 0) + (pwn.mapIcons?.length || 0) +
       (pwn.textDraws?.length || 0) + pwn.cameras.shots.length + pwn.cameras.paths.length) {
-    Object.assign(out, pwn, { format: 'Código Pawn', notes: [] });
+    Object.assign(out, pwn, { format: 'Código Pawn', notes: [...(pwn.exprNotes || [])] });
+    delete out.exprNotes;
     return finish(out);
   }
   if (/^\s*(inst|cars)\s*$/im.test(text)) {
@@ -325,8 +346,11 @@ async function importZip(u8, opts) {
   for (const f of files) {
     const r = await importAny(f.bytes, { ...opts, filename: f.name });
     const keys = ['objects', 'vehicles', 'actors', 'removed', 'labels', 'pickups', 'gangZones', 'checkpoints', 'mapIcons', 'textDraws'];
-    const n = keys.reduce((sum, k) => sum + (r[k]?.length || 0), 0) + (r.cameras?.shots?.length || 0) + (r.cameras?.paths?.length || 0);
+    const n = [...keys, ...EXTRA_LISTS].reduce((sum, k) => sum + (r[k]?.length || 0), 0) + EXTRA_SETS.reduce((sum, k) => sum + Object.keys(r[k] || {}).length, 0)
+      + (r.cameras?.shots?.length || 0) + (r.cameras?.paths?.length || 0);
     if (!n) continue;
+    for (const k of EXTRA_LISTS) if (r[k]?.length) (out[k] ||= []).push(...r[k]);
+    for (const k of [...EXTRA_SETS, 'recordings', 'world']) if (r[k]) out[k] = { ...r[k], ...(out[k] || {}) };
     for (const k of keys) out[k].push(...(r[k] || []));
     if (r.cameras) { out.cameras.shots.push(...(r.cameras.shots || [])); out.cameras.paths.push(...(r.cameras.paths || [])); }
     if (!out.pwnHeader && r.pwnHeader) out.pwnHeader = r.pwnHeader;

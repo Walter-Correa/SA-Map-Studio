@@ -44,6 +44,8 @@ const mul = (a, b) => {
   for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) for (let k = 0; k < 4; k++) o[c * 4 + r] += a[k * 4 + r] * b[c * 4 + k];
   return o;
 };
+// A transform that mirrors (a scale of -1 on one axis) turns the faces inside out: their corners go in the other order
+const mirrors = (m) => m[0] * (m[5] * m[10] - m[6] * m[9]) - m[4] * (m[1] * m[10] - m[2] * m[9]) + m[8] * (m[1] * m[6] - m[2] * m[5]) < 0;
 const ident = () => [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
 const apply = (m, [x, y, z]) => [m[0] * x + m[4] * y + m[8] * z + m[12], m[1] * x + m[5] * y + m[9] * z + m[13], m[2] * x + m[6] * y + m[10] * z + m[14]];
 function trs(t = [0, 0, 0], q = [0, 0, 0, 1], s = [1, 1, 1]) {
@@ -188,7 +190,7 @@ export async function readGltf(file, files, { scale = 1 } = {}) {
   const visit = async (ni, parent) => {
     const node = json.nodes[ni];
     const local = node.matrix ? node.matrix.slice() : trs(node.translation, node.rotation, node.scale);
-    const world = mul(parent, local);
+    const world = mul(parent, local), flip = mirrors(world);
     if (node.mesh !== undefined) {
       for (const prim of json.meshes[node.mesh].primitives) {
         if ((prim.mode ?? 4) !== 4 || prim.attributes.POSITION === undefined) continue;
@@ -202,7 +204,7 @@ export async function readGltf(file, files, { scale = 1 } = {}) {
           map[k] = out.vertex(p[0], p[1], p[2], uv ? uv[k * 2] : 0, uv ? uv[k * 2 + 1] : 0);
         }
         const ind = prim.indices !== undefined ? accessor(prim.indices).data : Float32Array.from({ length: count }, (_, k) => k);
-        for (let k = 0; k + 2 < ind.length; k += 3) out.tri(map[ind[k]], map[ind[k + 1]], map[ind[k + 2]], m);
+        for (let k = 0; k + 2 < ind.length; k += 3) out.tri(map[ind[k]], map[ind[k + (flip ? 2 : 1)]], map[ind[k + (flip ? 1 : 2)]], m);
       }
     }
     for (const c of node.children || []) await visit(c, world);
@@ -233,6 +235,7 @@ async function fbxTree(buf) {
     const end = u(pos), nProps = u(pos + W), propLen = u(pos + W * 2);
     const nameLen = dv.getUint8(pos + W * 3);
     if (end === 0) return { node: null, next: pos + W * 3 + 1 };
+    if (end <= pos || end > buf.byteLength) throw new Error('fbx-prop');   // a damaged file: it would go round forever
     const name = new TextDecoder().decode(new Uint8Array(buf, pos + W * 3 + 1, nameLen));
     let p = pos + W * 3 + 1 + nameLen;
     const props = [];
@@ -296,10 +299,22 @@ export async function readFbx(file, files, { scale = 1 } = {}) {
   const conns = (roots.find(r => r.name === 'Connections')?.children || []).map(c => ({ kind: c.props[0], from: c.props[1], to: c.props[2] }));
   const parentsOf = (id) => conns.filter(c => c.from === id).map(c => byId.get(c.to)).filter(Boolean);
   const childrenOf = (id) => conns.filter(c => c.to === id).map(c => byId.get(c.from)).filter(Boolean);
+  // The place of a node as the FBX SDK puts it: the translation, the rotation between its pre and post rotations, around its pivot, and the
+  // scale around its own pivot (3ds Max and Maya use them)
+  const move = (v, sign = 1) => trs((v || [0, 0, 0]).map(x => x * sign));
+  const turned = (v, order = 'XYZ') => [...order].reduce((m, ax) => mul(trs([0, 0, 0], eulerXYZ([..."XYZ"].map((c, i) => (c === ax ? v[i] : 0)))), m), ident());
+  const unturned = (v) => { const m = turned(v); return [m[0], m[4], m[8], 0, m[1], m[5], m[9], 0, m[2], m[6], m[10], 0, 0, 0, 0, 1]; };
   const localOf = (model) => {
-    const pr = props70(model);
-    return trs(pr['Lcl Translation'] || [0, 0, 0], eulerXYZ(pr['Lcl Rotation'] || [0, 0, 0]), pr['Lcl Scaling'] || [1, 1, 1]);
+    const pr = props70(model), active = !!pr.RotationActive?.[0], zero = [0, 0, 0];
+    const order = (active && ['XYZ', 'XZY', 'YZX', 'YXZ', 'ZXY', 'ZYX'][pr.RotationOrder?.[0] | 0]) || 'XYZ';
+    return [
+      move(pr.RotationOffset), move(pr.RotationPivot), active ? turned(pr.PreRotation || zero) : ident(), turned(pr['Lcl Rotation'] || zero, order),
+      active ? unturned(pr.PostRotation || zero) : ident(), move(pr.RotationPivot, -1), move(pr.ScalingOffset), move(pr.ScalingPivot),
+      trs(zero, [0, 0, 0, 1], pr['Lcl Scaling'] || [1, 1, 1]), move(pr.ScalingPivot, -1),
+    ].reduce(mul, move(pr['Lcl Translation']));
   };
+  // What moves the mesh inside its own node (the nodes under it do not get it)
+  const insideOf = (model) => { const pr = props70(model); return trs(pr.GeometricTranslation || [0, 0, 0], eulerXYZ(pr.GeometricRotation || [0, 0, 0]), pr.GeometricScaling || [1, 1, 1]); };
   const worldOf = (model) => {
     let m = localOf(model);
     let cur = model;
@@ -316,7 +331,7 @@ export async function readFbx(file, files, { scale = 1 } = {}) {
     const index = child(geo, 'PolygonVertexIndex')?.props[0];
     if (!verts || !index) continue;
     const model = parentsOf(geo.props[0]).find(o => o.name === 'Model');
-    const world = model ? worldOf(model) : ident();
+    const world = model ? mul(worldOf(model), insideOf(model)) : ident(), flip = mirrors(world);
     const mats = model ? childrenOf(model.props[0]).filter(o => o.name === 'Material') : [];
     const matIds = await Promise.all(mats.map(async (m) => {
       const pr = props70(m);
@@ -348,7 +363,7 @@ export async function readFbx(file, files, { scale = 1 } = {}) {
       poly.push(out.vertex(p[0], p[1], p[2], u, v));
       if (last) {
         const m = matIds[(allSame || !polyMats ? polyMats?.[0] : polyMats[polyNo]) | 0] ?? matIds[0];
-        for (let i = 1; i + 1 < poly.length; i++) out.tri(poly[0], poly[i], poly[i + 1], m);
+        for (let i = 1; i + 1 < poly.length; i++) out.tri(poly[0], poly[flip ? i + 1 : i], poly[flip ? i : i + 1], m);
         poly = []; polyNo++;
       }
     }

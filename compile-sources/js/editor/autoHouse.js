@@ -6,7 +6,7 @@
 // The slab between two floors is a ceiling tile and a floor tile one over the other, with a hole where the flight goes through. The holes follow the grid of the
 // tiles, so no tile is cut or put over another one.
 import { makeRng } from './autoTrack.js';
-import { UNIT, HEIGHT, ceilingZ, ROOM_TYPES, TILE, wallModel, smallModel, layoutSized, inside, touching, furnish, applyTheme, placeWallRuns, tileLevel, doorCutter, carveCorridor, connectDoors, CEILING_STYLES } from './autoInterior.js';
+import { UNIT, HEIGHT, ceilingZ, ROOM_TYPES, TILE, wallModel, smallModel, layoutSized, furnish, applyTheme, placeWallRuns, tileLevel, doorCutter, carveCorridor, connectDoors, CEILING_STYLES } from './autoInterior.js';
 
 const D2R = Math.PI / 180;
 const PITCH = HEIGHT + 0.3;             // from a floor to the next one (the slab is two tiles of 0.18, the ceiling goes 4 cm into the walls and the floor over it 2 cm into the ceiling)

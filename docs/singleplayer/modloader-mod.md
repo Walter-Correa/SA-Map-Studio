@@ -21,7 +21,7 @@ original game files are never changed and removing the mod is deleting its folde
 Generates a mod folder with what was done in the project: install, uninstall, export as ZIP and open the folder from the
 editor. The window counts what goes into the mod (New objects, Parked vehicles, Entrances and exits, Models with new
 texture, Original objects moved, Original objects removed, IPL files changed and, when the project has them, Fixed NPCs,
-Pickups, Radar icons, Checkpoints, Moving objects, Textures replaced in the map, Handlings changed, View distances and
+Pickups, Radar icons, Checkpoints, Moving objects, Attached objects, Removed vegetation patches, Modified COL files, Textures replaced in the map, Handlings changed, View distances and
 Weapons changed), lists the files of the last generated mod with their size and shows the state of the mod in the game.
 
 **Path:** Top menu > Export\
@@ -43,12 +43,13 @@ Install again to update it (the old folder will be removed).* or *The game is al
 **Notes:**
 - The project is saved before the mod is generated.
 - After generating, the same line says what was left out of the mod, because the game cannot take it: NPCs with a skin that
-  does not exist in singleplayer, "Give a vehicle" actions with a model that is not a car of the game, pickups with a model
+  does not exist in singleplayer (the SA-MP-only skins, 300 to 311), "Give a vehicle" actions with a model that is not a car of the game, pickups with a model
   the game does not have, NPC animations whose name is longer than 15 letters (the NPC stays without animation), models with
   a new texture that stayed without collision, texture swaps that could not be applied, game files that could not be read
   (their removals are left out) and items with no equivalent in the original game.
 - Installing and uninstalling need the game closed. A mod is swapped whole: the new one is copied next to the old one
-  first, so a failure never leaves a broken mod.
+  first, so a failure never leaves a broken mod. The folder of the mod may be open in File Explorer; when a file of it is
+  open in another program, the editor names the file and changes nothing.
 - Installing is refused when a folder with the same name in the Modloader was not made by the editor, or holds the mod of
   another project (then rename the project).
 
@@ -64,10 +65,11 @@ The mods that this editor installed in the game (the ones with its marker file),
 | State | Meaning |
 |---|---|
 | Up to date | The mod has what its project has now |
-| Out of date | The project changed after the mod was installed (or a newer editor writes the mod in another way): install it again from the project |
+| Out of date | Something of the project that goes into the mod changed after the mod was installed (items, races and every option of them, doors, NPCs, spawn point, world, game data, own models), or a newer editor writes the mod in another way: install it again from the project |
 | No project | No project of the editor has this mod |
 
-**Uninstall** asks *Uninstall the mod "\<name\>" from the game?* and deletes its folder. With no mod, the list says *No mod
+**Uninstall** asks *Uninstall the mod "\<name\>" from the game?* and deletes its folder. The records of its races, when it has any, go to
+the Recycle Bin of Windows, and the question says so. With no mod, the list says *No mod
 installed by this editor.*
 
 **Notes:** mods installed by the first versions straight inside `modloader` are listed too, and move to
@@ -87,7 +89,8 @@ computer), and nothing is installed.
 | GTA San Andreas (gta_sa.exe) | Always | `gta_sa.exe`, `gta-sa.exe` or `gta.exe` |
 | CLEO Library | When the mod has scripts (see [Scripts](#scripts)) | `CLEO.asi` |
 | ASI Loader | Always | `dinput8.dll`, `vorbisFile.dll`, `vorbisHooked.dll`, `d3d9.dll` or `ddraw.dll` |
-| CLEO+ | When the mod has NPCs, pickups, checkpoints, radar icons or moving objects (gates included), once CLEO is there | `CLEO+.cleo` or `CLEOPlus.cleo` in `cleo` or in `cleo\cleo_plugins` |
+| CLEO+ | When the mod has NPCs, pickups, checkpoints, races, radar icons, moving objects (gates included) or objects attached to
+vehicles or to moving objects, once CLEO is there | `CLEO+.cleo` or `CLEOPlus.cleo` in `cleo` or in `cleo\cleo_plugins` |
 | ModLoader | Always | `modloader.asi` and the `modloader\.data` folder |
 
 Other checks at the same moment:
@@ -106,7 +109,7 @@ Other checks at the same moment:
 
 - **Map**: new objects go to an IPL of the mod. Original buildings are removed by burying them in a copy of the IPL that
   holds them (text and binary IPLs), which keeps every index and LOD link intact; game objects that were only moved or
-  turned are changed in place. The doors go into the same IPL (see [Entrances and exits](entrances.md)).
+  turned are changed in place. The doors go into the same IPL (see [Entrances and exits](../both-modes/entrances.md)).
 - **Vehicles**: each parked vehicle is made by a script when the player comes near. It is unique (it stays where the
   player leaves it) and comes back at its place a time after it is destroyed, with its tuning, paintjob and protection
   (see [Vehicles](../both-modes/vehicles.md)).
@@ -119,6 +122,9 @@ Other checks at the same moment:
   the other mods of this editor in the game use.
 - **Game data**: only what was changed goes into the mod (see [Game data](game-data.md)).
 - **World**: the spawn point, the weather and the time (see [World](world.md)).
+- **NPCs, pickups, checkpoints, races, radar icons, moving objects and gates**: CLEO scripts (see [Scripts](#scripts)).
+- **Ground vegetation**: the COL files of the terrain models with removed patches (see
+  [Ground vegetation](ground-vegetation.md#removing-vegetation)).
 - **SA-MP objects**: available when SA-MP is installed in the game folder; the mod brings their files, so they are mod
   objects.
 
@@ -140,13 +146,18 @@ The files of the mod are kept by what they do, with the `README.txt` at the top.
 | `npcs` | The scripts of the NPCs |
 | `pickups` | The scripts of the pickups |
 | `checkpoints` | The scripts of the checkpoints |
+| `races` | The scripts of the races, one for each, and the records the game keeps of each one (see [The records of a race](../both-modes/races.md#the-records-of-a-race)) |
 | `mapicons` | The scripts of the radar icons |
 | `world` | The script of the spawn point, the weather and the time |
 | `weapons` | The `weapon.dat` |
 | `textures` | The texture files that are not of the mod's own models: the ones of the game with textures replaced in the whole map, and the ones of the SA-MP objects |
 
 Only the folders the project needs are made. The scripts and the IDE and IPL of the mod are named `samsp_`, the name of
-the project and a tag of the mod, so two mods never share a file name; the files of the game keep their names.
+the project and a tag of the mod, so two mods never share a file name; the files of the game keep their names. A race goes
+by its own name: `samsp_<name of the race>_<code>.cs`. The code is 4 letters and digits that are always the same for a
+project: the Modloader finds the files by name in every mod, and without it two projects with a "Race 1" would swap races.
+A name loses its accents in the file (`São João` is `samsp_Sao_Joao_<code>.cs`), and one without a letter from A to Z is
+`race` and its number.
 
 ## Scripts
 
@@ -157,12 +168,15 @@ needs them (CLEO is required in the game only then).
 **Since:** 4.0.0
 
 **Notes:**
-- Scripts are used by vehicles, NPCs, pickups, checkpoints, radar icons, moving objects, gates and the
-  [World](world.md) settings.
+- Scripts are used by vehicles, NPCs, pickups, checkpoints, races, radar icons, moving objects, gates, the objects attached to
+  vehicles or to moving objects and gates, and the [World](world.md) settings.
 - The CLEO+ plugin (`CLEO+.cleo` or `CLEOPlus.cleo` in the cleo folder, next to the other `.cleo` plugins, or in
-  `cleo/cleo_plugins`, depending on the CLEO version) is needed when the mod has moving objects, pickups, checkpoints,
-  radar icons or NPCs: just before the game is saved the scripts take away what they keep in the world and make it again
+  `cleo/cleo_plugins`, depending on the CLEO version) is needed when the mod has moving objects, objects attached to vehicles, pickups, checkpoints, races, radar icons or NPCs: just before the game is saved the scripts take away what they keep in the world and make it again
   right after, so the saved games stay free of the mod.
+- The scripts are only for the Singleplayer: when the game of that folder is opened with SA-MP, every script of the mod
+  ends as soon as it starts, so the mod's races, NPCs and the rest do nothing on a server (before, a race of the mod could
+  stop the game with a CLEO error window). A mod installed by an older version does not do that: install it again from
+  its project.
 - The assembler is `compile-sources/js/formats/cleo.js` (see [Code structure](../development/code-structure.md)).
 
 ## Installed mods follow their project

@@ -428,34 +428,33 @@ export function birthCenter(files, name) {
 }
 
 // ---------- The pictures of the catalog ----------
-// The effects of a model (models.effects) at the moment they show most, in the model's own coordinates. The chance comes from a
-// fixed seed, so the picture is always the same. Null when none of them is known or nothing of them is seen.
-// draw(camera) turns the particles to that camera (its matrix up to date) and returns the space they take; mesh is what is
-// drawn. There is one mesh for all of them: draw one picture at a time.
-const stills = new WeakMap();
-export function stillEffects(files, list) {
-  const known = (list || []).map(e => ({ def: files?.names.get(String(e.name).toLowerCase()), at: e.at })).filter(e => e.def);
-  if (!known.length) return null;
-  const DT = 0.05, ROOM = 3000, m = new THREE.Matrix4();
-  let paint = stills.get(files);
-  if (!paint) stills.set(files, paint = painter(files.pictures, ROOM, true));
+// The effects known in the file of the game, each { def, at, m }
+const stills = new WeakMap(), ROOM = 3000, NO_TURN = new THREE.Matrix4();
+const known = (files, list) => (list || []).map(e => ({ def: files?.names.get(String(e.name).toLowerCase()), at: e.at, m: e.m || NO_TURN })).filter(e => e.def);
+// The camera of the thumbnails, looking at the middle of the model
+function thumbEye() {
   const eye = new THREE.PerspectiveCamera();
   eye.position.set(0.75, -1.0, 0.65).multiplyScalar(30);
   eye.up.set(0, 0, 1);
   eye.lookAt(0, 0, 0);
   eye.updateMatrixWorld();
+  return eye;
+}
+// The effects (each { def, at, m }) run with a fixed chance up to the moment they show most, seen by eye. Null when nothing of them is seen
+function atTheirMost(list, paint, eye) {
+  const DT = 0.05;
   // one that plays once is seen while it is still being made (an explosion with its fire); the others once they are going
-  const steps = known.every(e => e.def.once) ? Math.min(60, Math.ceil(Math.max(...known.map(e => e.def.length)) / DT) + 1) : 60;
+  const steps = list.every(e => e.def.once) ? Math.min(60, Math.ceil(Math.max(...list.map(e => e.def.length)) / DT) + 1) : 60;
   const run = (upTo, measure) => {
     let seed = 20261203;
     random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
     try {
-      const all = known.map(e => ({ ...e, fx: new Effect(e.def, '') }));
+      const all = list.map(e => ({ ...e, fx: new Effect(e.def, '') }));
       let alive = 0, most = 0, best = 0;
       for (let s = 1; s <= upTo; s++) {
         let room = ROOM - alive;
         alive = 0;
-        for (const e of all) { room = e.fx.step(DT, e.at, m, 0, room); alive += e.fx.count; }
+        for (const e of all) { room = e.fx.step(DT, e.at, e.m, 0, room); alive += e.fx.count; }
         if (!measure) continue;
         paint.begin(eye);
         for (const e of all) paint.effect(e.fx);
@@ -465,11 +464,56 @@ export function stillEffects(files, list) {
     } finally { random = Math.random; }
   };
   const best = run(steps, true).best;
-  if (!best) return null;
-  const { all } = run(best, false);
+  return best ? run(best, false).all : null;
+}
+
+// The effects of a model (models.effects) at the moment they show most, in the model's own coordinates. The chance comes from a
+// fixed seed, so the picture is always the same. Null when none of them is known or nothing of them is seen.
+// draw(camera) turns the particles to that camera (its matrix up to date) and returns the space they take; mesh is what is
+// drawn. There is one mesh for all of them: draw one picture at a time.
+export function stillEffects(files, list) {
+  const mine = known(files, list);
+  if (!mine.length) return null;
+  let paint = stills.get(files);
+  if (!paint) stills.set(files, paint = painter(files.pictures, ROOM, true));
+  const all = atTheirMost(mine, paint, thumbEye());
+  if (!all) return null;
   const box = new THREE.Box3();
   return {
     mesh: paint.mesh,
     draw(camera) { paint.begin(camera); for (const e of all) paint.effect(e.fx); paint.end(); return paint.box(box); },
+  };
+}
+
+// ---------- The turning picture of the catalog ----------
+// The effects going on as in the map, for the hover preview (spinPreview.js). list: as in models.effects, each with m, the
+// matrix of its object in the picture (none: in the model's own coordinates). They start at the moment of the still picture
+// and box is the space they take then, seen from the side of the thumbnails. step(dt, camera) moves them on and turns
+// them to that camera (its matrix up to date). Null when none of them is known or nothing of them is seen.
+// There is one mesh for all of them: one turning picture at a time.
+const turning = new WeakMap();
+export function liveEffects(files, list) {
+  const mine = known(files, list);
+  if (!mine.length) return null;
+  let paint = turning.get(files);
+  if (!paint) turning.set(files, paint = painter(files.pictures, ROOM));
+  const eye = thumbEye();
+  const all = atTheirMost(mine, paint, eye);
+  if (!all) return null;
+  paint.begin(eye);
+  for (const e of all) paint.effect(e.fx);
+  const box = paint.box(new THREE.Box3());
+  let alive = all.reduce((n, e) => n + e.fx.count, 0);
+  return {
+    mesh: paint.mesh,
+    box,
+    step(dt, camera) {
+      let room = ROOM - alive;
+      alive = 0;
+      for (const e of all) { room = e.fx.step(dt, e.at, e.m, 0, room); alive += e.fx.count; }
+      paint.begin(camera);
+      for (const e of all) paint.effect(e.fx);
+      paint.end();
+    },
   };
 }

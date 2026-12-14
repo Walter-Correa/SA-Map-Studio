@@ -2,7 +2,7 @@
 // Skin Picker Modal for Actors with Visual Preview and Categories
 // Supports all 312 game skins (IDs 0 to 311)
 import { app, $, $$, esc, plural, toast } from './common.js';
-import { ALL_SKINS, POPULAR_SKINS, getSkinLabel } from '../world/actors.js';
+import { ALL_SKINS, POPULAR_SKINS } from '../world/actors.js';
 
 let selectedSkinId = 0;
 let onSelectCallback = null;

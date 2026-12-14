@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: MPL-2.0
 // Modal Animation Picker with Split View (Video Preview Panel and Offline Cache)
-import { $, $$, esc, toast } from './common.js';
+import { $, esc, toast, app } from './common.js';
 import { POPULAR_ANIMATIONS, ALL_ANIMATIONS, ANIM_CATEGORIES, classifyAnim } from '../world/actors.js';
+import { pedTryAnim } from '../world/pedAnim.js';
+
+// The animation under the mouse (or the one clicked) plays on the selected actor, behind the window; null: it goes back to its own
+const actorNode = () => app.editor?.nodes?.get(app.editor.selection?.[0]);
+const tryOnActor = (anim) => pedTryAnim(actorNode(), anim);
 
 let activeCategory = 'todas';
 let currentSearch = '';
@@ -24,6 +29,7 @@ export function setupAnimPicker() {
 
   // Fechar dialog
   const closeBtns = dlg.querySelectorAll('#btnCloseAnimPicker, #btnCloseAnimPickerX, [value="close"]');
+  dlg.addEventListener('close', () => pedTryAnim(null, null));
   closeBtns.forEach(b => {
     b.onclick = (e) => {
       e.preventDefault();
@@ -109,6 +115,19 @@ export function setupAnimPicker() {
       }
     });
 
+    let over = null;
+    listContainer.addEventListener('mouseover', (e) => {
+      const card = e.target.closest('[data-anim-idx]');
+      if (!card || card === over) return;
+      over = card;
+      const anim = getAnimFromCard(card);
+      if (anim) tryOnActor(anim);
+    });
+    listContainer.addEventListener('mouseleave', () => {
+      over = null;
+      tryOnActor(previewedAnim);
+    });
+
     listContainer.addEventListener('dblclick', (e) => {
       const card = e.target.closest('[data-anim-idx]');
       if (!card) return;
@@ -163,8 +182,9 @@ function setPreview(anim, activeCard = null) {
     btnApply.innerHTML = `<svg><use href="#i-check"/></svg>Aplicar "${esc(anim.label || anim.name)}"`;
   }
 
-  // Loads the video in the player
+  // Loads the video in the player, and the actor behind the window plays it too
   playVideo(anim.lib, anim.name);
+  tryOnActor(anim);
   // The ones right after it in the list are already being downloaded when the user goes to the next
   const list = getFilteredList();
   const at = list.findIndex(it => it.lib === anim.lib && it.name === anim.name);
@@ -181,7 +201,7 @@ function playVideo(lib, name) {
   if (!video || !overlay) return;
 
   overlay.style.display = 'flex';
-  overlay.innerHTML = '<span style="color:var(--gold-400);">Carregando prévia do vídeo</span>';
+  overlay.innerHTML = '<span style="color:var(--sodium);">Carregando prévia do vídeo</span>';
   video.style.display = 'none';
 
   const videoUrl = `/api/anim_video?lib=${encodeURIComponent(lib)}&name=${encodeURIComponent(name)}`;
@@ -300,10 +320,10 @@ function renderList() {
     return `
       <div class="anim-card ${isActive ? 'active' : ''}" data-anim-idx="${it.idx}" data-anim-source="${it.source}" data-anim-lib="${esc(it.lib)}" data-anim-name="${esc(it.name)}">
         <div style="display: flex; align-items: center; justify-content: space-between; gap: 6px;">
-          <span style="font-weight: 600; font-size: 12.5px; color: var(--paper); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${esc(it.label || it.name)}</span>
-          <span style="font-size: 9.5px; font-weight: 700; padding: 2px 5px; border-radius: 4px; background: var(--asphalt-600); color: var(--gold-400); font-family: monospace;">${esc(it.lib)}</span>
+          <span style="font-weight: 600; font-size: 12.5px; color: var(--paper); min-width: 0; overflow-wrap: anywhere;">${esc(it.label || it.name)}</span>
+          <span style="font-size: 9.5px; font-weight: 700; padding: 2px 5px; border-radius: 4px; background: var(--asphalt-600); color: var(--sodium); font-family: monospace;">${esc(it.lib)}</span>
         </div>
-        <div style="font-size: 11px; color: var(--paper-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
+        <div style="font-size: 11px; color: var(--paper-dim); overflow-wrap: anywhere;">
           ${it.label ? `<span style="color:var(--paper-mute);">${esc(it.lib)}:</span> ` : ''}<code style="color: var(--paper);">${esc(it.name)}</code>
         </div>
         ${it.desc ? `<div style="font-size: 10.5px; color: var(--paper-mute); line-height: 1.25; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;">${esc(it.desc)}</div>` : ''}
@@ -342,7 +362,7 @@ async function refreshCacheStatusUI() {
   if (badge) {
     if (status.isDownloading) {
       badge.textContent = `📥 Baixando offline: ${status.progress}/${total} (${pct}%)`;
-      badge.style.background = 'var(--gold-400)';
+      badge.style.background = 'var(--sodium)';
       badge.style.color = '#000';
     } else if (cached >= total) {
       badge.textContent = `💾 100% Offline (${cached} vídeos salvos)`;

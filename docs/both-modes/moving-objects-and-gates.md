@@ -41,26 +41,34 @@ Attach objects with direct editing of the child object's position and rotation i
 vehicles are exported next to the vehicle.
 
 **Path:** Select an object > Right panel > Attach (AttachObject) > Enable attachment\
-**Modes:** `MP`
+**Modes:** `MP` `SP`\
+**Since:** 4.5.0 (in Singleplayer)
 
 | Option | What it does | Default |
 |---|---|---|
 | Enable attachment | Attaches the object to the nearest project object or vehicle (it takes away the movement and the gate of the object) | Off |
-| Attach to | Vehicle (AttachObjectToVehicle - max. 25) or Object (AttachObjectToObject) | The nearest |
-| Target Vehicle / Parent Object | The parent; a vehicle with 25 attached objects cannot be chosen | The nearest |
+| Attach to | Vehicle (AttachObjectToVehicle - max. 25) or Object (AttachObjectToObject); `SP` Vehicle (max. 20) or Object (max. 20) | The nearest |
+| Target Vehicle / Parent Object | The parent; a vehicle with 25 attached objects (`SP` a vehicle or object with 20) cannot be chosen | The nearest |
 | Offset X / Offset Y / Offset Z | Position relative to the parent | Calculated |
 | Rot X / Rot Y / Rot Z | Rotation relative to the parent | Calculated |
-| Sync rotation (SyncRotation) | Object parent only: the object turns with the parent | On |
+| Sync rotation (SyncRotation) | `MP` Object parent only: the object turns with the parent (in Singleplayer it always does) | On |
 | Calculate position | Calculates the offsets from the current position of the object in the 3D world | |
 | Detach | Takes the object off its parent | |
 
-**Export:** `AttachObjectToObject` / `AttachObjectToVehicle` (`AttachDynamicObjectToObject` /
-`AttachDynamicObjectToVehicle` with the streamer).
+**Export:** `MP` `AttachObjectToObject` / `AttachObjectToVehicle` (`AttachDynamicObjectToObject` /
+`AttachDynamicObjectToVehicle` with the streamer). `SP` an object attached to a vehicle, or to an object that moves or is a
+gate, is made by the script of that vehicle or object and goes with it: it has no collision on a vehicle, it is made again
+with the vehicle after it is destroyed, and it is taken away just before the game saves (CLEO and the CLEO+ plugin are
+needed, see [The Modloader mod](../singleplayer/modloader-mod.md#scripts)). An object attached to an object that stays
+in place is a plain object of the map, where the editor shows it.
 
 **Notes:** the object can be moved and turned on the map (gizmo or arrows) to adjust the attachment in real time. A line
 links each attached object to its parent while one of the two is selected and the camera is near
 (Top menu > View > Show the links of the attached objects). An object that is the parent of others cannot be attached
-to anything. A vehicle lists its attached objects (see [Vehicles](vehicles.md#attached-objects)).
+to anything. A vehicle lists its attached objects (see [Vehicles](vehicles.md#attached-objects)). In Singleplayer the
+section is called **Attach**, an attached object cannot be the parent of others, and a map imported into Singleplayer keeps
+its attachments (an object attached to an attached object goes to the first parent, and objects past the limit of 20 stay
+where they are).
 
 ## Gates and doors
 

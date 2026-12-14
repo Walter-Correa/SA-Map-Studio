@@ -36,6 +36,7 @@ import shutil
 import socket
 import struct
 import sqlite3
+import stat
 import subprocess
 import tempfile
 import threading
@@ -326,6 +327,60 @@ def replace_retry(src, dst, tries=40, delay=0.05):
             if attempt == tries - 1:
                 raise
             time.sleep(delay)
+
+
+def has_files(folder):
+    return any(names for _, _, names in os.walk(folder))
+
+
+def drop_empty_dirs(folder):
+    """Removes the empty folders of a folder, and itself when nothing is left in it."""
+    for d, _, _ in os.walk(folder, topdown=False):
+        try:
+            os.rmdir(d)  # only when nothing is inside
+        except OSError:
+            pass
+
+
+def move_dir(src, dst, first=(), last=(), keep=False):
+    """Renames a folder. Windows refuses it while something is open anywhere inside it, even a window of File Explorer in one of its folders: what is in
+    it then goes piece by piece, which such a window does not stop. dst may be there only without files. All or nothing: on an error everything goes back.
+    first, last: names that go before and after the others; keep: the folders that could not be renamed stay in src, empty (for new files to come in)."""
+    if os.path.exists(dst):
+        if has_files(dst):
+            raise FileExistsError(17, "The folder exists", dst)
+    else:
+        try:
+            return replace_retry(src, dst, 8)
+        except PermissionError:
+            pass
+    done = []
+
+    def inside(a, b):
+        os.makedirs(b, exist_ok=True)
+        for n in sorted(os.listdir(a), key=lambda n: (n in last, n not in first)):
+            x, y = os.path.join(a, n), os.path.join(b, n)
+            if os.path.isdir(x):
+                try:
+                    if not keep and not os.path.exists(y):
+                        replace_retry(x, y, 2)
+                        done.append((x, y))
+                        continue
+                except PermissionError:
+                    pass
+                inside(x, y)
+            else:
+                replace_retry(x, y, 20)
+                done.append((x, y))
+    try:
+        inside(src, dst)
+    except OSError:
+        for x, y in reversed(done):
+            replace_retry(y, x)
+        drop_empty_dirs(dst)
+        raise
+    if not keep:
+        drop_empty_dirs(src)
 
 
 GTA_EXES =("gta_sa.exe", "gta-sa.exe", "gta.exe", "samp.exe")
@@ -659,6 +714,7 @@ SP_MAX_ASSET = 64 * 1024 * 1024
 SP_MARK = ".samapstudio-mod"
 SP_MAX_BYTES = 300 * 1024 * 1024
 SP_TEMP = ".~"  # prefix of the folders an install uses while it swaps a mod (never listed as mods)
+SP_OLD, SP_NEW, SP_GONE = SP_TEMP + "old-", SP_TEMP + "new-", SP_TEMP + "del-"  # the mod being replaced, the one taking its place, one being removed
 # The only kinds of file the editor puts in a mod (scripts, models, collisions, textures, IDE/IPL, vehicle and weapon data)
 SP_FILE_EXTS = (".cs", ".dff", ".txd", ".col", ".ide", ".ipl")
 SP_FILE_NAMES = ("handling.cfg", "weapon.dat", "readme.txt")
@@ -730,11 +786,11 @@ def sp_adopt(folder, name):
     dst = sp_install_dir(name)
     if not dst or os.path.normcase(os.path.abspath(folder)) == os.path.normcase(os.path.abspath(dst)):
         return folder
-    if os.path.exists(dst):
+    if os.path.exists(dst) or sp_game_running(sp_game_exe()):  # (the scripts of a running game still look for the old name)
         return folder
     try:
         os.makedirs(os.path.dirname(dst), exist_ok=True)
-        os.rename(folder, dst)
+        move_dir(folder, dst, first=(SP_MARK,))
     except OSError:
         return folder
     mark = sp_marker(dst)
@@ -812,6 +868,8 @@ def sp_game_exe():
 
 
 def sp_game_running(exe):
+    if not exe:
+        return False
     name = os.path.basename(exe).lower()
     try:
         out = subprocess.run(["tasklist", "/FI", "IMAGENAME eq " + name, "/NH"], capture_output=True, text=True, errors="replace",
@@ -887,6 +945,7 @@ def sp_readme(name, info):
         "",
         "Install: put this folder inside 'modloader' in the GTA San Andreas folder (the editor can do it for you).",
         "Remove: delete this folder. The original game files are never changed.",
+    ] + (["Records of the races: the game writes one .ini file for each race, in the folder 'races'."] if info.get("races") else []) + [
         "",
         "New objects: %s, new parked vehicles: %s" % (info.get("objects", 0), info.get("vehicles", 0)),
         "Original objects removed (buried below the map): %s, IPL files patched: %s" % (info.get("buried", 0), info.get("patched", 0)),
@@ -905,6 +964,118 @@ def sp_marker(folder):
         return {}
 
 
+# The records of the races (js/formats/cleoRaceStats.js): the game writes <script of the race>.ini beside the script, and <...>_old.ini for one it could
+# not read. They are the player's: an install keeps the ones of the races that are still in the project, and the others go to the Recycle Bin
+SP_RECORDS_RE = re.compile(r"samsp_.+\.ini", re.I)
+
+
+def sp_records(folder):
+    """The records of the races in a mod folder (full paths)."""
+    d = os.path.join(folder, "races") if folder else ""
+    if not d or not os.path.isdir(d):
+        return []
+    return [os.path.join(d, n) for n in sorted(os.listdir(d)) if SP_RECORDS_RE.fullmatch(n) and os.path.isfile(os.path.join(d, n))]
+
+
+def sp_rmtree(folder):
+    """Deletes a mod folder of this program. Windows does not delete a read-only file, so the files in it stop being it first
+    (one left behind would stop the next installs)."""
+    for root, _, names in os.walk(folder):
+        for n in names:
+            try:
+                os.chmod(os.path.join(root, n), stat.S_IREAD | stat.S_IWRITE)
+            except OSError:
+                pass
+    shutil.rmtree(folder, ignore_errors=True)
+
+
+def sp_record_owner(path, races):
+    """(the uid of the race a file of records belongs to, whether it is one the game put aside). The file tells it; one without it (changed by hand) goes by
+    its name, with the races of the mod it is in."""
+    stem = os.path.basename(path)[:-4]
+    aside = stem.lower().endswith("_old")
+    if aside:
+        stem = stem[:-4]
+    try:
+        with open(path, "rb") as f:
+            m = re.search(rb"^Id=([\w-]+)[ \t]*\r?$", f.read(4096), re.M)
+        if m:
+            return m.group(1).decode("ascii"), aside
+    except (OSError, UnicodeDecodeError):
+        pass
+    return next((r["uid"] for r in races if r["file"].lower() == stem.lower()), ""), aside
+
+
+def sp_races(value):
+    """The races of a mod, as its marker tells them: [{uid, file, name}]."""
+    out = []
+    for r in value if isinstance(value, list) else []:
+        if isinstance(r, dict) and re.fullmatch(r"[\w-]{1,40}", str(r.get("uid") or "")) and re.fullmatch(r"samsp_[\w-]{1,80}", str(r.get("file") or "")):
+            out.append({"uid": str(r["uid"]), "file": str(r["file"]), "name": str(r.get("name") or "")})
+    return out
+
+
+def sp_record_rename(path, name):
+    """The name of the race inside its records (the top of the file keeps its size: the game writes over it)."""
+    try:
+        with open(path, "r+b") as f:
+            m = re.search(rb"^Name=([^\r\n]*)", f.read(4096), re.M)
+            if not m:
+                return
+            new = name.encode("utf-8")[:len(m.group(1))].decode("utf-8", "ignore").encode("utf-8").ljust(len(m.group(1)))
+            if new != m.group(1):
+                f.seek(m.start(1))
+                f.write(new)
+    except OSError:
+        pass  # only the name shown in it
+
+
+def sp_carry_records(old_dirs, new):
+    """Copies to the new mod (a folder not in use yet) the records of the races it still has, each with the name its race has now. Returns the names of
+    the ones left out."""
+    races = {r["uid"]: r for r in sp_races(sp_marker(new).get("races"))}
+    found, left = {}, []
+    for d in old_dirs:
+        had = sp_races(sp_marker(d).get("races"))
+        for path in sp_records(d):
+            uid, aside = sp_record_owner(path, had)
+            if uid in races:
+                found.setdefault((uid, aside), []).append(path)
+            else:
+                left.append(path)
+    for (uid, aside), paths in found.items():
+        paths.sort(key=os.path.getmtime, reverse=True)  # two of one race (one given back from the Recycle Bin): the last one written
+        left += paths[1:]
+        dst = os.path.join(new, "races", races[uid]["file"] + ("_old" if aside else "") + ".ini")
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        shutil.copy2(paths[0], dst)
+        os.chmod(dst, stat.S_IREAD | stat.S_IWRITE)  # (one made read-only would stay behind, or stop the game from writing it)
+        sp_record_rename(dst, races[uid]["name"] or races[uid]["file"])
+    return left
+
+
+def sp_recycle_records(paths, folder):
+    """Sends records to the Recycle Bin from the folder of their mod: the place where the Recycle Bin gives them back."""
+    for path in paths:
+        if not os.path.isfile(path):
+            continue
+        d = os.path.join(folder, "races")
+        os.makedirs(d, exist_ok=True)
+        stem = os.path.basename(path)[:-4]
+        here = next(p for p in (os.path.join(d, stem + (" (%d)" % n if n else "") + ".ini") for n in range(1000)) if not os.path.exists(p))
+        shutil.move(path, here)
+        try:
+            recycle(here)
+        except OSError as err:  # in use: it stays there, and the next install sends it
+            print("Race records: %r" % err)
+
+
+def sp_only_records(folder):
+    """A folder without our marker that only has records (given back by the Recycle Bin after the mod was uninstalled), or nothing at all (one that
+    was open in another program when its mod left)."""
+    return sorted(os.path.join(r, f) for r, _, fs in os.walk(folder) for f in fs) == sorted(sp_records(folder))
+
+
 def sp_list_installed():
     """The mods of this editor inside the game's modloader folder (the ones with its marker). A mod whose id belongs
     to a project is renamed to that project's current name first."""
@@ -920,7 +1091,7 @@ def sp_list_installed():
         if not any(o["folder"] == n for o in out):
             mod_id = sp_clean_id(m.get("id"))
             row = {"folder": n, "name": m.get("name") or n, "hash": m.get("hash") or "", "id": mod_id,
-                   "project": ids.get(mod_id, ""), "time": os.path.getmtime(os.path.join(d, SP_MARK))}
+                   "project": ids.get(mod_id, ""), "raceRecords": len(sp_records(d)), "time": os.path.getmtime(os.path.join(d, SP_MARK))}
             if isinstance(m.get("npcs"), int):
                 row.update({k: m.get(k) if isinstance(m.get(k), int) else 0 for k in ("npcs", "guards", "enemies")})
             else:
@@ -947,13 +1118,16 @@ def sp_write_files(root, files, meta=None):
         if total > SP_MAX_BYTES:
             raise ValueError("Arquivos grandes demais")
         clean[os.path.join(root, *parts)] = data
-    if os.path.isdir(root):
-        shutil.rmtree(root)
+    # (only the files go first: the folders may be open in File Explorer, by the button of this window that shows them)
+    for d, _, names in os.walk(root):
+        for n in names:
+            os.remove(os.path.join(d, n))
     os.makedirs(root, exist_ok=True)
     for full, data in clean.items():
         os.makedirs(os.path.dirname(full), exist_ok=True)
         with open(full, "wb") as f:
             f.write(data)
+    drop_empty_dirs(root)
     mark = {"app": "SA Map Studio", "note": "Created by SA Map Studio. Delete this folder to remove the mod.",
             "name": str((meta or {}).get("name") or ""), "hash": str((meta or {}).get("hash") or ""),
             "id": sp_clean_id((meta or {}).get("id"))}
@@ -961,6 +1135,10 @@ def sp_write_files(root, files, meta=None):
     for k in ("npcs", "guards", "enemies"):
         if isinstance((meta or {}).get(k), int):
             mark[k] = meta[k]
+    # which script is of which race: their records follow them when the mod is installed again
+    races = sp_races((meta or {}).get("races"))
+    if races:
+        mark["races"] = races
     with open(os.path.join(root, SP_MARK), "w", encoding="utf-8") as f:
         json.dump(mark, f)
     return len(clean)
@@ -1226,7 +1404,7 @@ def recycle(path):
     keep = keep or os.path.join(DATA_DIR, "removed-models")
     os.makedirs(keep, exist_ok=True)
     dest = os.path.join(keep, "%s %s" % (os.path.basename(path), time.strftime("%Y-%m-%d %H%M%S")))
-    os.rename(path, next(d for d in [dest] + ["%s-%d" % (dest, n) for n in range(2, 1000)] if not os.path.exists(d)))
+    shutil.move(path, next(d for d in [dest] + ["%s-%d" % (dest, n) for n in range(2, 1000)] if not os.path.exists(d)))  # (it may be another drive)
 
 
 def _lib_born(path, born):
@@ -1764,7 +1942,7 @@ def lib_move(mode, old, new):
         src, dst = (os.path.join(projects_dir(mode), safe_name(str(n))) for n in (old, new))
         if not os.path.isdir(os.path.join(src, "models")) or (os.path.exists(dst) and src.lower() != dst.lower()):
             return False
-        os.rename(src, dst)
+        move_dir(src, dst) if src.lower() != dst.lower() else os.rename(src, dst)
         a, b = lib_key([mode, old]), lib_key([mode, new])
         _LIBS.pop(a, None)
         _LIBS.pop(b, None)
@@ -2074,22 +2252,58 @@ def sp_check_game_closed():
 
 
 def sp_remove_dir(folder):
-    """Removes a mod folder: it is first renamed to a temporary name (fails whole when the game holds a file),
-    so a mod is never left half deleted and without its marker."""
+    """Removes a mod folder: it first moves to a temporary name (fails whole when a file is in use), so a mod is never
+    left half deleted and without its marker. The records of its races go to the Recycle Bin."""
     if not os.path.isdir(folder):
         return
-    trash = os.path.join(os.path.dirname(folder), SP_TEMP + "old-" + os.path.basename(folder))
-    shutil.rmtree(trash, ignore_errors=True)
-    os.rename(folder, trash)
-    shutil.rmtree(trash, ignore_errors=True)
+    trash = os.path.join(os.path.dirname(folder), SP_GONE + os.path.basename(folder))
+    if os.path.isdir(trash):
+        sp_drop_temp(trash)
+    move_dir(folder, trash, last=(SP_MARK,))
+    sp_drop_temp(trash)
+
+
+def sp_drop_temp(trash):
+    """Deletes a temporary folder; the records in it go to the Recycle Bin, as from the folder the mod was in."""
+    base = os.path.basename(trash)
+    records = sp_records(trash)
+    if records and not base.startswith(SP_NEW):  # (the ones of a new folder are copies)
+        home = os.path.join(os.path.dirname(trash), base[len(SP_OLD):])
+        sp_recycle_records(records, home)
+        for d in (os.path.join(home, "races"), home):
+            try:
+                os.rmdir(d)  # only when nothing else is inside
+            except OSError:
+                break
+    sp_rmtree(trash)
 
 
 def sp_clear_temp(group):
-    """Temporary folders an interrupted install left behind."""
+    """Temporary folders an interrupted install left behind. The mod it was replacing goes back to its place when the new one never got there."""
     if group and os.path.isdir(group):
         for n in os.listdir(group):
-            if n.startswith(SP_TEMP):
-                shutil.rmtree(os.path.join(group, n), ignore_errors=True)
+            if not n.startswith(SP_TEMP):
+                continue
+            full, home = os.path.join(group, n), os.path.join(group, n[len(SP_OLD):])
+            if n.startswith(SP_OLD) and not has_files(home) and os.path.isfile(os.path.join(full, SP_MARK)):
+                move_dir(full, home, first=(SP_MARK,))
+            elif n.startswith(SP_OLD) and os.path.isdir(home):
+                # the new mod is there, with the records of its races (the ones that did not get to it go now)
+                races = sp_races(sp_marker(home).get("races"))
+                had = sp_races(sp_marker(full).get("races")) or races
+                has, there = {r["uid"] for r in races}, {sp_record_owner(p, races) for p in sp_records(home)}
+                gone = []
+                for p in sp_records(full):
+                    owner = sp_record_owner(p, had)
+                    if owner[0] not in has:
+                        gone.append(p)
+                    elif owner not in there:
+                        os.makedirs(os.path.join(home, "races"), exist_ok=True)
+                        replace_retry(p, os.path.join(home, "races", os.path.basename(p)))
+                sp_recycle_records(gone, home)
+                sp_rmtree(full)
+            else:
+                sp_drop_temp(full)
 
 
 def sp_install(name, was="", mod_id=""):
@@ -2102,37 +2316,51 @@ def sp_install(name, was="", mod_id=""):
     sp_check_game_closed()
     mod_id = sp_clean_id(mod_id)
     cur = sp_installed_dir(name, mod_id)  # by id: a mod installed under an older name moves to this one
-    if os.path.exists(dst) and not os.path.isfile(os.path.join(dst, SP_MARK)):
+    if os.path.exists(dst) and not os.path.isfile(os.path.join(dst, SP_MARK)) and not sp_only_records(dst):
         raise ValueError("Já existe uma pasta do Modloader com esse nome que não foi criada por este programa")
     if os.path.isdir(dst) and not sp_same_mod(dst, mod_id):
         raise ValueError("Já existe um mod de outro projeto com esse nome no Modloader. Renomeie o projeto.")
     group = os.path.dirname(dst)
     os.makedirs(group, exist_ok=True)
     sp_clear_temp(group)
-    # The new mod is copied beside the old one and only then swapped in, so a failure never leaves a broken mod
-    tmp = os.path.join(group, SP_TEMP + "new-" + os.path.basename(dst))
-    shutil.copytree(src, tmp)
-    trash = os.path.join(group, SP_TEMP + "old-" + os.path.basename(dst))
-    try:
-        if os.path.isdir(dst):
-            replace_retry(dst, trash)
-        try:
-            replace_retry(tmp, dst)
-        except OSError:
-            if os.path.isdir(trash) and not os.path.exists(dst):
-                replace_retry(trash, dst)
-            raise
-    finally:
-        shutil.rmtree(tmp, ignore_errors=True)
-        if os.path.isdir(dst):  # the old copy goes only once a mod is in place again: never both lost
-            shutil.rmtree(trash, ignore_errors=True)
-    old = sp_legacy_dir(name)
-    if os.path.isfile(os.path.join(old, SP_MARK)) and sp_same_mod(old, mod_id):
-        sp_remove_dir(old)  # installed by an older version straight inside modloader: it moves to the editor's folder
-    # The project was renamed: the mod installed with the old name goes away (found by id, or by the old name)
+    # The folders this mod takes the place of: the one with its name, one of an older version straight inside modloader, and one with the name the project had
+    legacy = sp_legacy_dir(name)
+    if not (os.path.isfile(os.path.join(legacy, SP_MARK)) and sp_same_mod(legacy, mod_id)):
+        legacy = ""
+    if not cur or not os.path.isdir(cur):
+        cur = sp_installed_dir(name, mod_id)  # (one that was just put back)
     old = cur if cur and os.path.isdir(cur) else (sp_installed_dir(was) if was and was != name else "")
-    if old and os.path.normcase(os.path.abspath(old)) != os.path.normcase(os.path.abspath(dst)) and sp_same_mod(old, mod_id):
-        sp_remove_dir(old)
+    same = lambda a, b: os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))
+    if old and (same(old, dst) or (legacy and same(old, legacy)) or not sp_same_mod(old, mod_id)):
+        old = ""
+    # The new mod is copied beside the old one and only then swapped in, so a failure never leaves a broken mod
+    tmp = os.path.join(group, SP_NEW + os.path.basename(dst))
+    trash = os.path.join(group, SP_OLD + os.path.basename(dst))
+    try:
+        shutil.copytree(src, tmp)
+        left = sp_carry_records([d for d in (dst, legacy, old) if d and os.path.isdir(d)], tmp)
+        if os.path.isdir(dst):
+            move_dir(dst, trash, last=(SP_MARK,), keep=True)
+        try:
+            move_dir(tmp, dst, first=(SP_MARK,))
+        except OSError:
+            if os.path.isdir(trash) and not has_files(dst):
+                move_dir(trash, dst, first=(SP_MARK,))
+            raise
+        drop_empty_dirs(dst)  # (folders of the old mod that the new one does not have)
+    finally:
+        sp_rmtree(tmp)
+    # The mod is in place, with the records of its races. The ones of the races that left the project go to the Recycle Bin (from the new folder), and only
+    # then the old folders go: never both lost
+    gone = [os.path.join(trash, os.path.relpath(p, dst)) if same(os.path.dirname(os.path.dirname(p)), dst) else p for p in left]
+    sp_recycle_records(gone, dst)
+    sp_rmtree(trash)
+    for d in (legacy, old):
+        if d:
+            for p in sp_records(d):
+                os.chmod(p, stat.S_IREAD | stat.S_IWRITE)
+                os.remove(p)  # copied to the new folder
+            sp_remove_dir(d)
     sp_tidy_group()
     return dst
 
@@ -2585,7 +2813,7 @@ def build_info():
         pass
     # Running from source: uses the date of the editor's most recent file
     newest = 0
-    for root, _dirs, files in os.walk(os.path.join(APP_DIR, "js")):
+    for root, _dirs, files in os.walk(os.path.join(COMPILE_SOURCES_DIR, "js")):
         for n in files:
             try:
                 newest = max(newest, os.path.getmtime(os.path.join(root, n)))
@@ -3236,6 +3464,33 @@ def _invoker_env(exe):
     return env
 
 
+def _client_env(client):
+    """The environment of a SA-MP client of a game folder (samp.exe), whose launcher marks it "run as administrator": RunAsInvoker
+    with the compatibility layers of the client and of the gta_sa.exe of its folder. The game the client opens inherits this
+    environment, so it runs as the user too (an elevated game takes no keys from the editor and closes only as administrator)."""
+    words = []
+    for exe in (client, resolve_ci(os.path.dirname(client), "gta_sa.exe")):
+        if exe and os.path.isfile(exe):
+            for w in _invoker_env(exe)["__COMPAT_LAYER"].split():
+                if w.lower() != "runasinvoker" and w.lower() not in (x.lower() for x in words):
+                    words.append(w)
+    env = dict(os.environ)
+    env["__COMPAT_LAYER"] = " ".join(words + ["RunAsInvoker"])
+    return env
+
+
+def wait_game_closed(seconds=6.0):
+    """GTA San Andreas runs only once: a second gta_sa.exe closes at once, so no SA-MP could be loaded into it (the error the
+    test showed, and that went away when the test was started again). True when no game is open, after waiting a few seconds
+    for one that is still closing (the game of the last test)."""
+    end = time.time() + seconds
+    while sp_game_running("gta_sa.exe"):
+        if time.time() >= end:
+            return False
+        time.sleep(0.5)
+    return True
+
+
 def open_game_with_samp(folder, dll, port):
     """Opens the gta_sa.exe of a GTA folder connecting to the test server, with the samp.dll of the chosen SA-MP version loaded
     from where it is kept (the editor's versions or another GTA folder). Nothing in the GTA folder is copied, replaced or deleted:
@@ -3268,6 +3523,8 @@ def open_game_with_samp(folder, dll, port):
             proc.kill()  # without SA-MP the game would open in single player
         except OSError:
             pass
+        if error == "the process closed" and sp_game_running(game):
+            return "O jogo já está em execução. Feche-o antes de testar."  # a game opened in the meantime: this one closed at once
         return "Não consegui carregar essa versão do SA-MP no jogo."
     return ""
 
@@ -3583,10 +3840,97 @@ def port_free(port):
         sock.close()
 
 
+def write_sqlite(tables):
+    """A SQLite file made from {name: {columns: [[name, type]], rows: [[...]]}} (the .db of Texture Studio). A cell
+    {"blob": base64} is written as bytes. Returns the bytes of the file."""
+    fd, tmp = tempfile.mkstemp(suffix=".db")
+    os.close(fd)
+    try:
+        con = sqlite3.connect(tmp)
+        try:
+            for name, t in tables.items():
+                cols = [(str(c[0]), str(c[1]) if len(c) > 1 else "") for c in t.get("columns") or []]
+                if not cols or not re.fullmatch(r"\w+", name) or any(not re.fullmatch(r"\w+", c) or not re.fullmatch(r"\w*", ty) for c, ty in cols):
+                    raise ValueError("bad table %r" % name)
+                con.execute("CREATE TABLE `%s` (%s)" % (name, ", ".join(("%s %s" % c).strip() for c in cols)))
+                rows = []
+                for r in t.get("rows") or []:
+                    rows.append([base64.b64decode(v["blob"]) if isinstance(v, dict) and "blob" in v else v for v in r][:len(cols)])
+                if rows:
+                    con.executemany("INSERT INTO `%s` VALUES (%s)" % (name, ", ".join("?" * len(cols))), rows)
+            con.commit()
+        finally:
+            con.close()
+        with open(tmp, "rb") as f:
+            return f.read()
+    finally:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+
+
+_PAWNCC_MSG = re.compile(r"^(.*?)\((\d+)(?:\s*--\s*(\d+))?\)\s*:\s*(fatal error|error|warning)\s+(\d+)\s*:\s*(.*)$")
+
+
+def compile_export(content, ansi=True):
+    """Compiles the code of the export window with the test server's compiler, in a folder of its own that is removed
+    afterwards. Returns the messages of the compiler, each with its line in the code."""
+    pawncc = find_pawncc()
+    if not pawncc:
+        return {"ok": False, "error": "Não achei o compilador do servidor de teste (pawno\\pawncc.exe)."}
+    work = tempfile.mkdtemp(prefix="samap-pawn-")
+    try:
+        src = os.path.join(work, "map.pwn")
+        with open(src, "w", encoding="cp1252" if ansi else "utf-8", errors="replace", newline="\r\n") as f:
+            f.write(content)
+        inc = os.path.join(os.path.dirname(pawncc), "include")
+        try:
+            r = subprocess.run([pawncc, "map.pwn", "-omap.amx", "-i" + inc, "-d0", "-Z+"], cwd=work, capture_output=True,
+                               text=True, errors="replace", timeout=90, creationflags=0x08000000 if IS_WINDOWS else 0)
+            out = (r.stdout or "") + (r.stderr or "")
+        except Exception as err:
+            return {"ok": False, "error": str(err)}
+        messages = []
+        for line in out.splitlines():
+            m = _PAWNCC_MSG.match(line.strip())
+            if m:
+                messages.append({"file": os.path.basename(m.group(1)), "line": int(m.group(2)), "end": int(m.group(3) or m.group(2)),
+                                 "kind": "error" if "error" in m.group(4) else "warning", "code": int(m.group(5)), "text": m.group(6).strip()})
+        built = os.path.isfile(os.path.join(work, "map.amx"))
+        return {"ok": True, "built": built and not any(x["kind"] == "error" for x in messages), "messages": messages[:200],
+                "output": out[-3000:]}
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
 # ---------------------------------------------------------------- open.mp NPCs
 # The NPCs of the test are the exported NPC code itself, compiled as a side script with the server's own compiler (pawno).
 NPC_NODES_URL = "https://assets.open.mp/npc_nodes/NODES%d.DAT"
 NPC_SCRIPT = "samapnpc"
+GAME_SCRIPT = "samapgame"  # the races and the entrances of the project, as the editor exports them (editor/gameScripts.js)
+
+
+def game_tracks():
+    """The rails of the game (data/Paths/tracks*.dat of the GTA folder): each file is a line of points (x y z flag) the trains follow.
+    In the order the game numbers them: tracks.dat, tracks3.dat (the tram of San Fierro), tracks2.dat, tracks4.dat."""
+    gta = State.detected_gta or detect_gta(load_config().get("gta_path") or "")
+    out = []
+    for i, name in enumerate(("tracks.dat", "tracks3.dat", "tracks2.dat", "tracks4.dat")):
+        full = os.path.join(gta, "data", "Paths", name) if gta else ""
+        pts = []
+        if full and os.path.isfile(full):
+            with open(full, "r", encoding="latin-1", errors="replace") as f:
+                lines = f.read().split("\n")
+            for line in lines[1:]:
+                parts = line.split()
+                if len(parts) >= 3:
+                    try:
+                        pts.extend(round(float(c), 3) for c in parts[:3])
+                    except ValueError:
+                        pass
+        out.append({"id": i, "file": name, "tram": i == 1, "points": pts})
+    return out
 
 
 def find_pawncc():
@@ -3598,15 +3942,75 @@ def find_pawncc():
     return None
 
 
+def npc_node_dirs():
+    """Folders that may have the street nodes (NODES0.DAT to NODES63.DAT), in the order they are used: the test server's own,
+    the open.mp server that comes with the source code, the ones the editor downloaded and data/Paths of the GTA folder (the
+    open.mp files are the game's own, byte for byte). Nothing of the game goes with the editor: the test server takes them
+    from the GTA folder of the user."""
+    gta = State.detected_gta or detect_gta(load_config().get("gta_path") or "")
+    dirs = [os.path.join(TEST_DIR, "scriptfiles", "NPCs", "nodes"),
+            os.path.join(ROOT_DIR, "omp-server-source", "scriptfiles", "NPCs", "nodes"),
+            os.path.join(BASE_DIR, "omp-server-source", "scriptfiles", "NPCs", "nodes"),
+            os.path.join(CACHE_DIR, "npc_nodes")]
+    if gta:
+        dirs.append(os.path.join(gta, "data", "Paths"))
+    return dirs
+
+
+def npc_node_path(n, dirs=None):
+    """Path of NODES<n>.DAT in the first folder that has it, or None."""
+    for d in (npc_node_dirs() if dirs is None else dirs):
+        full = resolve_ci(d, "NODES%d.DAT" % n) if os.path.isdir(d) else None
+        if full and os.path.isfile(full) and os.path.getsize(full) > 20:
+            return full
+    return None
+
+
+def fill_test_nodes(folder):
+    """Puts the 64 street nodes in scriptfiles/NPCs/nodes of a test server. Without a file there, the open.mp NPC component
+    downloads it when a script opens that area (NPC_OpenNode), and the download holds the whole server while it lasts: with
+    no internet each file takes about 20 s to fail, and the NPCs of the editor open the 64 areas, so the server stopped
+    for minutes (the player could not join and the NPCs stood still)."""
+    dst_dir = os.path.join(folder, "scriptfiles", "NPCs", "nodes")
+    dirs = [d for d in npc_node_dirs() if os.path.normcase(os.path.abspath(d)) != os.path.normcase(os.path.abspath(dst_dir))]
+    missing = []
+    for n in range(64):
+        dst = os.path.join(dst_dir, "NODES%d.DAT" % n)
+        if os.path.isfile(dst) and os.path.getsize(dst) > 20:
+            continue
+        src = npc_node_path(n, dirs)
+        if src:
+            copy_if_newer(src, dst)
+        if not (os.path.isfile(dst) and os.path.getsize(dst) > 20):
+            missing.append(n)
+    if missing:
+        print("[SA Map Studio] %d street node files (NODES*.DAT) are missing in the test server, the first one NODES%d.DAT." % (len(missing), missing[0]))
+    return missing
+
+
+# A NPC script that uses the street nodes (NPC_OpenNode, NPC_PlayNode...): with a node file missing, the server would download it
+NPC_NODE_CALL = re.compile(r"\bNPC_\w*Node\w*\s*\(")
+
+
+def nodes_missing_text(missing):
+    """Why the test opened without the NPCs: which street node file is missing and where the editor looks for it."""
+    gta = State.detected_gta or detect_gta(load_config().get("gta_path") or "")
+    where = os.path.join(gta, "data", "Paths") if gta else os.path.join(TEST_DIR, "scriptfiles", "NPCs", "nodes")
+    # one literal each: the interface translates the whole sentence (i18n_check reads it from here)
+    one = "Falta o arquivo de ruas {0} na pasta {1}. O teste abriu sem os NPCs do open.mp, para o servidor não ficar parado tentando baixá-lo. Esse arquivo vem com o GTA San Andreas: copie-o de outra instalação do jogo e teste de novo."
+    many = "Faltam {0} arquivos de ruas (o primeiro é {1}) na pasta {2}. O teste abriu sem os NPCs do open.mp, para o servidor não ficar parado tentando baixá-los. Esses arquivos vêm com o GTA San Andreas: copie-os de outra instalação do jogo e teste de novo."
+    first = "NODES%d.DAT" % missing[0]
+    return one.format(first, where) if len(missing) == 1 else many.format(len(missing), first, where)
+
+
 def npc_node_file(n):
     """The street nodes of an area of the map (NODES<n>.DAT, 0 to 63): the open.mp files the NPC component uses."""
     name = "NODES%d.DAT" % n
     cache_dir = os.path.join(CACHE_DIR, "npc_nodes")
-    for d in (cache_dir, os.path.join(TEST_DIR, "scriptfiles", "NPCs", "nodes")):
-        full = os.path.join(d, name)
-        if os.path.isfile(full) and os.path.getsize(full) > 20:
-            with open(full, "rb") as f:
-                return f.read()
+    full = npc_node_path(n)
+    if full:
+        with open(full, "rb") as f:
+            return f.read()
     try:
         import urllib.request
         req = urllib.request.Request(NPC_NODES_URL % n, headers={"User-Agent": "SAMapStudio/" + VERSION})
@@ -3619,23 +4023,18 @@ def npc_node_file(n):
             return data
     except Exception as err:
         print(f"[SA Map Studio] NPC nodes {name}: {err}")
-    gta = State.detected_gta or detect_gta(load_config().get("gta_path") or "")
-    full = os.path.join(gta, "data", "Paths", name) if gta else ""
-    if full and os.path.isfile(full):
-        with open(full, "rb") as f:
-            return f.read()
     return None
 
 
-def compile_npc_script(script):
-    """Compiles the NPC side script in the test-server folder. Returns (amx path or None, compiler output)."""
+def compile_npc_script(script, name=NPC_SCRIPT):
+    """Compiles a side script (the NPCs, or the races and entrances) in the test-server folder. Returns (amx path or None, compiler output)."""
     pawncc = find_pawncc()
     if not pawncc:
-        return None, "Não achei o compilador do open.mp (pawno\\pawncc.exe) para testar os NPCs."
+        return None, "Não achei o compilador do servidor de teste (pawno\\pawncc.exe)."
     fs = os.path.join(TEST_DIR, "filterscripts")
     os.makedirs(fs, exist_ok=True)
-    src = os.path.join(fs, NPC_SCRIPT + ".pwn")
-    amx = os.path.join(fs, NPC_SCRIPT + ".amx")
+    src = os.path.join(fs, name + ".pwn")
+    amx = os.path.join(fs, name + ".amx")
     with open(src, "w", encoding="cp1252", errors="replace", newline="\r\n") as f:
         f.write(script)
     try:
@@ -3742,12 +4141,25 @@ def _start_test(body):
     npc_script = body.get("npcScript") or ""
     npc_count = max(0, min(900, int(body.get("npcCount") or 0)))
     npc_amx = None
+    # The street nodes go to the test server before it opens, so the server never downloads them: a download holds the whole
+    # server while it lasts (minutes without internet). With a file still missing, a script that uses them stays out of the test
+    missing_nodes = fill_test_nodes(TEST_DIR) if is_omp else []
+    npc_warning = ""
+    if npc_script and npc_count and is_omp and missing_nodes and NPC_NODE_CALL.search(npc_script):
+        print("[SA Map Studio] The NPC script opens street nodes and some are missing: the test opens without the NPCs.")
+        npc_script, npc_warning = "", nodes_missing_text(missing_nodes)
     if npc_script and npc_count and is_omp:
         npc_amx, npc_log = compile_npc_script(npc_script)
         if not npc_amx:
             return {"ok": False, "error": "O código dos NPCs não compilou.", "log": npc_log}
+    # Races and entrances: the exported code as a side script too (open.mp server; the names it calls are the open.mp ones)
+    game_script = body.get("gameScript") or ""
+    game_amx = None
+    if game_script and is_omp:
+        game_amx, game_log = compile_npc_script(game_script, GAME_SCRIPT)
+        if not game_amx:
+            return {"ok": False, "error": "O código das corridas e das entradas não compilou.", "log": game_log}
     recordings = body.get("recordings") or {}
-    node_cache = os.path.join(CACHE_DIR, "npc_nodes")
     for td in target_dirs:
         try:
             os.makedirs(os.path.join(td, "gamemodes"), exist_ok=True)
@@ -3779,12 +4191,15 @@ def _start_test(body):
                     if clean:
                         with open(os.path.join(rec_dir, clean + ".rec"), "wb") as f:
                             f.write(base64.b64decode(rdata))
-                # Street nodes already downloaded by the editor: the server does not need to download them again
-                if os.path.isdir(node_cache):
-                    for n in os.listdir(node_cache):
-                        copy_if_newer(os.path.join(node_cache, n), os.path.join(td, "scriptfiles", "NPCs", "nodes", n))
             elif os.path.isfile(fs_amx):
                 os.remove(fs_amx)
+            game_dst = os.path.join(td, "filterscripts", GAME_SCRIPT + ".amx")
+            if game_amx:
+                os.makedirs(os.path.dirname(game_dst), exist_ok=True)
+                if os.path.normcase(os.path.abspath(game_amx)) != os.path.normcase(os.path.abspath(game_dst)):
+                    shutil.copy2(game_amx, game_dst)
+            elif os.path.isfile(game_dst):
+                os.remove(game_dst)
             # open.mp reads config.json; server.cfg is only written for a classic SA-MP server
             if not is_omp:
                 plugins_line = "plugins streamer.dll\n" if load_streamer else "plugins\n"
@@ -3800,7 +4215,7 @@ def _start_test(body):
                 "name": "SA Map Studio - Testing server", "max_players": 10 + (npc_count if npc_amx else 0),
                 "max_bots": npc_count if npc_amx else 0, "announce": False, "enable_query": True,
                 "network": {"port": TEST_PORT},
-                "pawn": {"main_scripts": ["samapstudio"], "side_scripts": ["filterscripts/" + NPC_SCRIPT] if npc_amx else [],
+                "pawn": {"main_scripts": ["samapstudio"], "side_scripts": ["filterscripts/" + n for n, a in ((NPC_SCRIPT, npc_amx), (GAME_SCRIPT, game_amx)) if a],
                          "legacy_plugins": ["streamer"] if load_streamer else []},
                 "rcon": {"enable": False, "password": rcon},
                 "game": {"use_entry_exit_markers": False, "use_player_ped_anims": bool(body.get("pedAnims", True)), "use_all_animations": True},
@@ -3835,14 +4250,19 @@ def _start_test(body):
             started = True
             break
     chosen = chosen_test_client()
+    warn = {"npcWarning": npc_warning} if npc_warning else {}  # the test opened without the NPCs (street nodes missing)
     launched = False
+    if body.get("launch", True) and chosen and IS_WINDOWS and not wait_game_closed():
+        # the game that is open connects again by itself (the server restarted); a second one would close at once
+        return {"ok": True, "started": started, **warn, "launched": False, "address": "127.0.0.1:%d" % TEST_PORT, "log": tail_log(),
+                "launchError": "O jogo já está em execução. Feche-o antes de testar."}
     versions = samp_versions()
     version = chosen_samp_version(chosen, versions) if chosen else ""
     if body.get("launch", True) and chosen and version and IS_WINDOWS:
         # Another SA-MP version than the folder's own: the game of the folder opens with the samp.dll of that version loaded
         # from where it is kept, as the open.mp launcher does (the folder's samp.dll stays as it is)
         error = open_game_with_samp(chosen["folder"], samp_version_file(version, versions), TEST_PORT)
-        res = {"ok": True, "started": started, "launched": not error, "version": version, "address": "127.0.0.1:%d" % TEST_PORT,
+        res = {"ok": True, "started": started, **warn, "launched": not error, "version": version, "address": "127.0.0.1:%d" % TEST_PORT,
                "log": tail_log()}
         if error:
             res["launchError"] = error
@@ -3868,12 +4288,13 @@ def _start_test(body):
                 launched = int(r) > 32
             except Exception:
                 launched = False
-            return {"ok": True, "started": started, "launched": launched, "address": "127.0.0.1:%d" % TEST_PORT, "log": tail_log()}
+            return {"ok": True, "started": started, **warn, "launched": launched, "address": "127.0.0.1:%d" % TEST_PORT, "log": tail_log()}
         try:
-            subprocess.Popen([client, "127.0.0.1:%d" % TEST_PORT], cwd=os.path.dirname(client))
+            subprocess.Popen([client, "127.0.0.1:%d" % TEST_PORT], cwd=os.path.dirname(client),
+                             env=_client_env(client) if IS_WINDOWS else None)
             launched = True
         except OSError as err:
-            # samp.exe that requires administrator (error 740): Windows opens it with its own prompt (UAC)
+            # samp.exe that still requires administrator (error 740): Windows opens it with its own prompt (UAC)
             launched = False
             if IS_WINDOWS and getattr(err, "winerror", None) == 740:
                 try:
@@ -3883,7 +4304,7 @@ def _start_test(body):
                     launched = int(r) > 32
                 except Exception:
                     launched = False
-    return {"ok": True, "started": started, "launched": launched, "address": "127.0.0.1:%d" % TEST_PORT, "log": tail_log()}
+    return {"ok": True, "started": started, **warn, "launched": launched, "address": "127.0.0.1:%d" % TEST_PORT, "log": tail_log()}
 
 
 # ---------------------------------------------------------------------------
@@ -4960,6 +5381,8 @@ class Handler(SimpleHTTPRequestHandler):
             return self.send_json(test_info())
         if path == "/api/npc/recordings":
             return self.send_json({"ok": True, "recordings": test_recordings()})
+        if path == "/api/game/tracks":
+            return self.send_json({"ok": True, "tracks": game_tracks()})
         if path.startswith("/api/npc/nodes/"):
             try:
                 n = int(path.rsplit("/", 1)[1])
@@ -5131,6 +5554,26 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.send_json({"ok": False}, 500)
             lib_prefabs()
             return self.send_json({"ok": True})
+        if path == "/api/export/sqlite":
+            # The .db of Texture Studio: saved in exported (save) or sent back to be downloaded
+            body = self.read_json() or {}
+            try:
+                data = write_sqlite(body.get("tables") or {})
+            except (ValueError, TypeError, KeyError, sqlite3.Error) as err:
+                return self.send_json({"ok": False, "error": str(err)}, 400)
+            if not body.get("save"):
+                return self.send_json({"ok": True, "data": base64.b64encode(data).decode("ascii")})
+            full = os.path.join(EXPORTS_DIR, safe_name(body.get("filename") or "mapa.db"))
+            try:
+                os.makedirs(EXPORTS_DIR, exist_ok=True)
+                with open(full, "wb") as f:
+                    f.write(data)
+            except OSError as err:
+                return self.send_json({"ok": False, "error": str(err)}, 500)
+            return self.send_json({"ok": True, "path": full})
+        if path == "/api/export/compile":
+            body = self.read_json() or {}
+            return self.send_json(compile_export(str(body.get("content") or ""), bool(body.get("ansi", True))))
         if path == "/api/export":
             body = self.read_json()
             if not body or "content" not in body:
@@ -5329,7 +5772,7 @@ class Handler(SimpleHTTPRequestHandler):
                     files = dict(body.get("files") or {})
                     files["README.txt"] = base64.b64encode(sp_readme(name, body.get("info")).encode("utf-8")).decode("ascii")
                     meta = body.get("meta") or {}
-                    n = sp_write_files(sp_build_dir(name), files, {"name": name, "hash": meta.get("hash"), "id": meta.get("id"), "npcs": meta.get("npcs"), "guards": meta.get("guards"), "enemies": meta.get("enemies")})
+                    n = sp_write_files(sp_build_dir(name), files, {"name": name, "hash": meta.get("hash"), "id": meta.get("id"), "npcs": meta.get("npcs"), "guards": meta.get("guards"), "enemies": meta.get("enemies"), "races": meta.get("races")})
                     return self.send_json({**sp_status(name, "", meta.get("id")), "files": n})
                 if action == "install":
                     missing = sp_missing()
@@ -5359,6 +5802,9 @@ class Handler(SimpleHTTPRequestHandler):
                         os.startfile(target)
                         return self.send_json({"ok": True})
                     return self.send_json({"ok": False, "error": "Gere o mod primeiro"}, 400)
+            except PermissionError as e:
+                print("Mod: %r" % e)
+                return self.send_json({"ok": False, "error": "Outro programa está usando um arquivo do mod: %s. Feche esse programa e tente de novo." % os.path.basename(e.filename or name)}, 400)
             except Exception as e:
                 return self.send_json({"ok": False, "error": str(e)}, 400)
             return self.send_error(HTTPStatus.NOT_FOUND)

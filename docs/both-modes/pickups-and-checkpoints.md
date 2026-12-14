@@ -46,8 +46,8 @@ placed by clicking the map or in front of the camera, with size and comment.
 | Race Checkpoint Type (0 to 4) | `MP` 0 - Normal (Cylinder with Arrow), 1 - Finish (Final Cylinder), 2 - No Arrow (Cylinder Only), 3 - Air Normal (Ring with Arrow), 4 - Air Finish (Final Ring) | 0 |
 | Size (size) | Size of the checkpoint (1 to 100) | 4 |
 | Comment | `MP` A comment written next to the checkpoint in the Pawn code (**Comment / Note (Pawn)** in the right panel) | Empty |
-| Click the Map to Place | Places the checkpoint where the map is clicked (`Esc` cancels) | |
-| Create in Front of the Camera | Places the checkpoint in front of the camera | |
+| Click the Map to Place | Places the checkpoint where the map is clicked, on the ground or on the [water](editing.md#items-on-the-water) (`Esc` cancels) | |
+| Create in Front of the Camera | Places the checkpoint in front of the camera (up to 14 m), on the ground or on the [water](editing.md#items-on-the-water) there | |
 | Duplicate / Delete | Copies (`Ctrl+D`) or deletes the checkpoint | |
 | Virtual world | `MP` Virtual world of the checkpoint | -1 |
 | Next X / Next Y / Next Z | `MP` Race: the point the arrow points to | |
@@ -60,8 +60,9 @@ placed by clicking the map or in front of the camera, with size and comment.
 checkpoints are the red mission cylinder with an optional radar point (off by default) and are created only near the
 player.
 
-**Notes:** Singleplayer has only normal checkpoints: there is no way to create a race checkpoint, and one brought from
-Multiplayer (a prefab, an import or a copy) becomes a normal one, with the same position and size.
+**Notes:** Singleplayer has only normal checkpoints, apart from the points of a [race](races.md): there is no other way to
+create a race checkpoint, and one brought from Multiplayer (a prefab, an import or a copy) becomes a normal one, with the
+same position and size. The points of a race are edited in [Races](races.md) and are not exported as ordinary checkpoints.
 
 ## Actions of pickups and checkpoints
 

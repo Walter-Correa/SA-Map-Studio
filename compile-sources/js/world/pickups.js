@@ -143,7 +143,12 @@ export function getPickupLabel(model) {
   return p ? p.name : `Pickup ID ${model}`;
 }
 
-// Creates a stylized fallback mesh (floating Diamond)
+// The game turns every pickup about its height, all of them together: the angle at this moment, one turn in PICKUP_TURN_MS (by the clock,
+// not by the frames, which go at 30 or 60 a second)
+export const PICKUP_TURN_MS = 2048;
+export const pickupSpin = (now = performance.now()) => (now % PICKUP_TURN_MS) / PICKUP_TURN_MS * Math.PI * 2;
+
+// The stand-in of a pickup whose model is not there (yet): a floating diamond over a ring on the ground
 export function createPickupFallbackMesh(model) {
   const group = new THREE.Group();
   const geo = new THREE.OctahedronGeometry(0.38, 0);
@@ -165,7 +170,7 @@ export function createPickupFallbackMesh(model) {
   });
 
   const mesh = new THREE.Mesh(geo, mat);
-  mesh.scale.set(0.8, 1.2, 0.8);
+  mesh.scale.set(0.8, 0.8, 1.2);
   mesh.position.set(0, 0, 0.4);
   group.add(mesh);
 
@@ -173,8 +178,8 @@ export function createPickupFallbackMesh(model) {
   const ringGeo = new THREE.RingGeometry(0.3, 0.38, 24);
   const ringMat = new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide, transparent: true, opacity: 0.75 });
   const ring = new THREE.Mesh(ringGeo, ringMat);
-  ring.rotation.x = Math.PI / 2;
   ring.position.set(0, 0, 0.05);
+  ring.renderOrder = 3; // after the water (2), which would show through it the ground under the water
   group.add(ring);
 
   return group;

@@ -157,21 +157,22 @@ export const gateVar = (id, k) => `${gateIdent(id)}_Obj[${k}]`;
 // The gate system for the export: settings, state and the functions that open and close.
 // gates: the gate objects in export order; id: the map name for the identifiers; dynamic: streamer objects;
 // center: subtracted from positions (relative export); fmt: number formatting; server: for each gate, true when it is a server
-// object even with the Streamer (a NPC surfs on it).
+// object even with the Streamer (a NPC surfs on it); tr: the comments in the language of the Pawn (pawnText.js).
+// A key pressed near it opens it (OnPlayerKeyStateChange); the end of each move comes in OnObjectMoved / OnDynamicObjectMoved, and
+// only the wait before it closes is a timer. hooks: the lines of those callbacks (see gameScripts.js).
 export function gatePawn(gates, { id, dynamic, server = [], center, fmt, tr }) {
-  if (!gates.length) return { decl: '', code: '', usage: [] };
+  if (!gates.length) return { decl: '', code: '', usage: [], hooks: {} };
   const G = gateIdent(id), n = gates.length;
   const mixed = dynamic && gates.some((o, k) => server[k]);
+  const anySrv = !dynamic || gates.some((o, k) => server[k]), anyDyn = dynamic && gates.some((o, k) => !server[k]);
   // Streamer and server gates together: each one moves with the functions of its kind
   const srvObj = mixed ? `_:${G}_Obj[gate]` : `${G}_Obj[gate]`;
   const byKind = (srv, dyn) => (mixed ? [`if (${G}_Srv[gate]) ${srv}`, `else ${dyn}`] : [dynamic ? dyn : srv]);
   const L = [];
   L.push('// ================================================================');
   L.push(`// ${tr('Portões e portas: abrem com uma tecla perto deles e fecham sozinhos.')}`);
-  L.push(`// ${tr('Fica fora das funções, antes da que cria os objetos. Em OnPlayerKeyStateChange chame:')}`);
-  L.push(`//   ${G}_Key(playerid, newkeys, oldkeys);`);
   L.push('// ================================================================');
-  L.push('// Closed X, Y, Z, RX, RY, RZ, open X, Y, Z, RX, RY, RZ, speed, range');
+  L.push(`// ${tr('Fechado X, Y, Z, RX, RY, RZ, aberto X, Y, Z, RX, RY, RZ, velocidade, alcance')}`);
   L.push(`stock const Float:${G}_Pos[${n}][14] = {`);
   gates.forEach((o, k) => {
     const g = o.gate, r = gateOpenRot(o);
@@ -185,7 +186,7 @@ export function gatePawn(gates, { id, dynamic, server = [], center, fmt, tr }) {
     L.push(`    {${v.join(', ')}}${k < n - 1 ? ',' : ''}${o.comment ? ` // ${o.comment}` : ''}`);
   });
   L.push('};');
-  L.push('// Key on foot and key in a vehicle (0 = it does not open there): the constant, or the sum of the keys that must be held together');
+  L.push(`// ${tr('Tecla a pé e tecla num veículo (0 = não abre assim): a constante, ou a soma das teclas apertadas juntas')}`);
   L.push(`stock const ${G}_Keys[${n}][2] = {`);
   gates.forEach((o, k) => {
     const v = gateKeyValues(o.gate), one = (x) => (x ? (MP_KEY.has(mpKey(x)) ? `_:${mpKey(x)}` : String(x)) : '0');
@@ -193,22 +194,22 @@ export function gatePawn(gates, { id, dynamic, server = [], center, fmt, tr }) {
     L.push(`    {${one(v.foot)}, ${one(v.car)}}${k < n - 1 ? ',' : ''}${sums.length ? ` // ${sums.join(', ')}` : ''}`);
   });
   L.push('};');
-  L.push('// Move time (ms), close delay (ms), sound (1 = on)');
+  L.push(`// ${tr('Tempo do movimento (ms), espera para fechar (ms), som (1 = sim)')}`);
   L.push(`stock const ${G}_Cfg[${n}][3] = {`);
   gates.forEach((o, k) => L.push(`    {${o.gate.time}, ${o.gate.closeDelay}, ${o.gate.sound ? 1 : 0}}${k < n - 1 ? ',' : ''}`));
   L.push('};');
   L.push(`stock ${dynamic ? 'STREAMER_TAG_OBJECT:' : ''}${G}_Obj[${n}];`);
-  L.push(`stock ${G}_State[${n}]; // 0 closed, 1 opening, 2 open, 3 closing`);
-  if (mixed) L.push(`stock const bool:${G}_Srv[${n}] = {${gates.map((o, k) => (server[k] ? 'true' : 'false')).join(', ')}}; // true: server object (a NPC surfs on it)`);
+  L.push(`stock ${G}_State[${n}]; // ${tr('0 fechado, 1 abrindo, 2 aberto, 3 fechando')}`);
+  if (mixed) L.push(`stock const bool:${G}_Srv[${n}] = {${gates.map((o, k) => (server[k] ? 'true' : 'false')).join(', ')}}; // ${tr('true: objeto do servidor (um NPC anda em cima dele)')}`);
   const decl = L.splice(0).join('\n');
   L.push(`stock ${G}_Key(playerid, {KEY, _}:newkeys, {KEY, _}:oldkeys)`);
   L.push('{');
   L.push('    new where = IsPlayerInAnyVehicle(playerid) ? 1 : 0;');
   L.push(`    for (new i = 0; i < sizeof(${G}_Obj); i++)`);
   L.push('    {');
-  L.push(`        if (${G}_State[i] != 0) continue; // only a closed gate opens`);
+  L.push(`        if (${G}_State[i] != 0) continue; // ${tr('só um portão fechado abre')}`);
   L.push(`        new key = ${G}_Keys[i][where];`);
-  L.push('        if (key == 0 || (_:newkeys & key) != key || (_:oldkeys & key) == key) continue; // all of it held, now');
+  L.push(`        if (key == 0 || (_:newkeys & key) != key || (_:oldkeys & key) == key) continue; // ${tr('todas as teclas apertadas, agora')}`);
   L.push(`        if (!IsPlayerInRangeOfPoint(playerid, ${G}_Pos[i][13], ${G}_Pos[i][0], ${G}_Pos[i][1], ${G}_Pos[i][2])) continue;`);
   L.push(`        ${G}_Move(i, true);`);
   L.push('    }');
@@ -222,11 +223,10 @@ export function gatePawn(gates, { id, dynamic, server = [], center, fmt, tr }) {
   L.push(`    ${G}_State[gate] = open ? 1 : 3;`);
   const to = `${G}_Pos[gate][p], ${G}_Pos[gate][p + 1], ${G}_Pos[gate][p + 2], ${G}_Pos[gate][12], ${G}_Pos[gate][p + 3], ${G}_Pos[gate][p + 4], ${G}_Pos[gate][p + 5]`;
   for (const l of byKind(`MoveObject(${srvObj}, ${to});`, `MoveDynamicObject(${G}_Obj[gate], ${to});`)) L.push(`    ${l}`);
-  L.push(`    SetTimerEx("${G}_Arrive", ${G}_Cfg[gate][0], false, "i", gate);`);
   L.push('    return 1;');
   L.push('}');
   L.push('');
-  L.push('// The sound plays where the gate is when it starts and when it stops');
+  L.push(`// ${tr('O som toca onde o portão está quando ele começa e quando para')}`);
   L.push(`stock ${G}_Sound(gate, soundid)`);
   L.push('{');
   L.push('    new Float:x, Float:y, Float:z;');
@@ -238,17 +238,23 @@ export function gatePawn(gates, { id, dynamic, server = [], center, fmt, tr }) {
   L.push('    return 1;');
   L.push('}');
   L.push('');
-  L.push(`forward ${G}_Arrive(gate);`);
-  L.push(`public ${G}_Arrive(gate)`);
+  // The end of a move: OnObjectMoved (server object) or OnDynamicObjectMoved (Streamer); server: which of the two called
+  L.push(`// ${tr('Fim de um movimento (OnObjectMoved ou OnDynamicObjectMoved): aberto, espera e fecha; fechado, pronto para abrir de novo')}`);
+  L.push(`stock ${G}_Moved(${['objectid', ...(mixed ? ['bool:server'] : [])].join(', ')})`);
   L.push('{');
-  L.push(`    if (${G}_Cfg[gate][2]) ${G}_Sound(gate, 1154);`);
-  L.push(`    if (${G}_State[gate] == 1)`);
+  L.push(`    for (new gate = 0; gate < sizeof(${G}_Obj); gate++)`);
   L.push('    {');
-  L.push(`        ${G}_State[gate] = 2;`);
-  L.push(`        SetTimerEx("${G}_Close", ${G}_Cfg[gate][1], false, "i", gate);`);
+  L.push(`        if (_:${G}_Obj[gate] != objectid${mixed ? ` || ${G}_Srv[gate] != server` : ''}) continue;`);
+  L.push(`        if (${G}_Cfg[gate][2]) ${G}_Sound(gate, 1154);`);
+  L.push(`        if (${G}_State[gate] == 1)`);
+  L.push('        {');
+  L.push(`            ${G}_State[gate] = 2;`);
+  L.push(`            SetTimerEx("${G}_Close", ${G}_Cfg[gate][1], false, "i", gate);`);
+  L.push('        }');
+  L.push(`        else ${G}_State[gate] = 0;`);
+  L.push('        return 1;');
   L.push('    }');
-  L.push(`    else ${G}_State[gate] = 0;`);
-  L.push('    return 1;');
+  L.push('    return 0;');
   L.push('}');
   L.push('');
   L.push(`forward ${G}_Close(gate);`);
@@ -257,7 +263,10 @@ export function gatePawn(gates, { id, dynamic, server = [], center, fmt, tr }) {
   L.push(`    if (${G}_State[gate] == 2) ${G}_Move(gate, false);`);
   L.push('    return 1;');
   L.push('}');
-  return { decl, code: L.join('\n'), usage: [`OnPlayerKeyStateChange(): ${G}_Key(playerid, newkeys, oldkeys);`] };
+  const hooks = { OnPlayerKeyStateChange: [`${G}_Key(playerid, newkeys, oldkeys);`] };
+  if (anySrv) hooks.OnObjectMoved = [`${G}_Moved(${['objectid', ...(mixed ? ['true'] : [])].join(', ')});`];
+  if (anyDyn) hooks.OnDynamicObjectMoved = [`${G}_Moved(${['_:objectid', ...(mixed ? ['false'] : [])].join(', ')});`];
+  return { decl, code: L.join('\n'), usage: [], hooks };
 }
 
 // Import: reads the settings arrays of exported gates and gives the gate to the objects created into Gate_<id>_Obj[k].

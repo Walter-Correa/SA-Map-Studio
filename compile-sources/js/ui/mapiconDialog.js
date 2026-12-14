@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: MPL-2.0
 // 2D visual MapIcon editor (similar to the GangZone one) + Visual MapIcon List Window (IDs 0 to 63)
-import { MAP_ICONS, MAPICON_STYLES, getMapIconInfo, getMapIconUrl, getNextMapIconName } from '../world/mapicons.js';
+import { MAP_ICONS, getMapIconInfo, getMapIconUrl, getNextMapIconName } from '../world/mapicons.js';
 import { makeMapIcon, nextMapIconSlot, mapIconSlots } from '../editor/project.js';
-import { app, $, $$, esc, toast, copyText, arrowStep, themeVar, wrapSelect } from './common.js';
+import { app, esc, toast, copyText, arrowStep, themeVar, wrapSelect, withFieldDone } from './common.js';
+import { parseAndNormalizeHexColor } from './gangzoneDialog.js';
+import { matches as keyIs } from './keymap.js';
 import { t } from './i18n.js';
+import { scheduleSave } from './projects.js';
 
 let dialogEl = null;
 let canvasEl = null;
@@ -70,6 +73,10 @@ function miSnapshot() {
 function miRestore(str) {
   const st = JSON.parse(str);
   app.project.mapIcons = st.mapIcons || [];
+  miRestoreSelection(st);
+}
+
+function miRestoreSelection(st) {
   const ids = new Set(app.project.mapIcons.map(m => m.uid));
   const multi = (st.multi || []).filter(u => ids.has(u));
   if (multi.length > 1) {
@@ -85,44 +92,88 @@ function miRestore(str) {
 export function resetMapIconHistory() {
   miUndoStack = [];
   miRedoStack = [];
+  miBase = null;
   selectedUid = null;
   multiUids = new Set();
   updateMiUndoButtons();
 }
 
+// Every change is a step: the MapIcons as they were at the last step (miBase) are compared with the MapIcons now, and what differs
+// becomes a step (the selection alone does not). It is compared before each change the window knows of (miPushUndo), after each
+// click, choice or key of the user while the window is open (miWatch: typing a name is one step until a pause) and before undoing
+const MI_UNDO_MAX = 100;
+let miBase = null;          // { key, state } of the last step
+let miCommitTimer = 0;
+const miKey = () => JSON.stringify(app.project?.mapIcons || []);
+function miRebase() { miBase = app.project ? { key: miKey(), state: miSnapshot() } : null; }
+
 function miPushUndo() {
-  const current = miSnapshot();
-  if (miUndoStack.length > 0 && miUndoStack[miUndoStack.length - 1] === current) return;
-  miUndoStack.push(current);
-  if (miUndoStack.length > 50) miUndoStack.shift();
-  miRedoStack = [];
+  if (!app.project) return;
+  const key = miKey();
+  if (miBase && miBase.key !== key) {
+    // the step is one of the project too: it can be undone on the map after the window closes, and the map, the map list and the
+    // panels follow it (a MapIcon deleted here left the selection of the map holding it)
+    const op = app.project.recordList('mapIcons', miBase.key, 'Editor de MapIcons');
+    miUndoStack.push({ state: miBase.state, op });
+    if (miUndoStack.length > MI_UNDO_MAX) miUndoStack.shift();
+    miRedoStack = [];
+    app.project.modified = true;
+    scheduleSave(app.project);
+  }
+  miBase = { key: miKey(), state: miSnapshot() };
   updateMiUndoButtons();
 }
+// (a drag compares with the state when it began: the same as the last step, since the press made it a step)
+const miPushUndoSnapshot = () => miPushUndo();
 
-function miPushUndoSnapshot(snapshotStr) {
-  if (!snapshotStr) return;
-  if (miUndoStack.length > 0 && miUndoStack[miUndoStack.length - 1] === snapshotStr) return;
-  miUndoStack.push(snapshotStr);
-  if (miUndoStack.length > 50) miUndoStack.shift();
-  miRedoStack = [];
-  updateMiUndoButtons();
+function miWatch(e) {
+  if (!dialogEl?.open) return;
+  const typing = e.type === 'input' || e.type === 'keyup';
+  clearTimeout(miCommitTimer);
+  miCommitTimer = setTimeout(function commit() {
+    if (!dialogEl?.open) return;
+    if (isDraggingIcon || isPanning) { miCommitTimer = setTimeout(commit, 300); return; }
+    miPushUndo();
+  }, typing ? 800 : 30);
 }
+for (const ev of ['input', 'change', 'click', 'pointerup', 'keyup']) document.addEventListener(ev, miWatch, true);
 
+// Undoing or redoing here is the same step of the project when it is still the last one there; otherwise (the map changed since) the
+// MapIcons go back here and that becomes a step of its own
+let miLeftAt;                // the last step of the project when the window closed
 function miUndo() {
-  if (miUndoStack.length === 0) return;
-  miRedoStack.push(miSnapshot());
-  miRestore(miUndoStack.pop());
-  app.editor?.syncAll();
-  updateSidebarList();
-  updateSidebarFields();
-  redrawCanvas();
-  updateMiUndoButtons();
+  miPushUndo();
+  const step = miUndoStack.pop();
+  if (!step) return;
+  miRedoStack.push({ state: miSnapshot(), op: miStepBack(step, 'undo') });
+  miAfterHistory();
 }
 
 function miRedo() {
-  if (miRedoStack.length === 0) return;
-  miUndoStack.push(miSnapshot());
-  miRestore(miRedoStack.pop());
+  miPushUndo();
+  const step = miRedoStack.pop();
+  if (!step) return;
+  miUndoStack.push({ state: miSnapshot(), op: miStepBack(step, 'redo') });
+  miAfterHistory();
+}
+
+function miStepBack(step, how) {
+  const p = app.project, stack = how === 'undo' ? p.undoStack : p.redoStack;
+  if (step.op && stack[stack.length - 1] === step.op) {
+    p[how]();
+    miRestoreSelection(JSON.parse(step.state));
+    return step.op;
+  }
+  const before = JSON.parse(miSnapshot()).mapIcons;
+  miRestore(step.state);
+  p.recordList('mapIcons', before, 'Editor de MapIcons');
+  return null;
+}
+
+function miAfterHistory() {
+  miRebase();
+  app.project.modified = true;
+  scheduleSave(app.project);
   app.editor?.syncAll();
   updateSidebarList();
   updateSidebarFields();
@@ -187,6 +238,13 @@ export function initMapIconDialog() {
   setupDialogEvents();
   setupPickerModalEvents();
   app.on?.('project-closing', resetMapIconHistory);
+  // a change still waiting to be compared (typing) becomes a step before the window closes (X, Esc, Done)
+  dialogEl.addEventListener('close', () => {
+    dialogEl.classList.remove('open');
+    miPushUndo();
+    miLeftAt = app.project?.undoStack.at(-1);
+  });
+  new ResizeObserver(() => { if (dialogEl.open) { resizeCanvas(); redrawCanvas(); } }).observe(dialogEl.querySelector('#miCanvasWrap'));
 }
 
 // The slot of the icon (SetPlayerMapIcon 0 to 99): a field under the style one, and a warning above the list past 100 icons
@@ -194,7 +252,7 @@ function addSlotField() {
   const stylePair = dialogEl.querySelector('#miFieldStyle')?.closest('.pair');
   if (stylePair && !dialogEl.querySelector('#miFieldSlot')) {
     const pair = document.createElement('div');
-    pair.className = 'pair';
+    pair.className = 'pair mp-only';
     pair.style.marginTop = '6px';
     pair.innerHTML = `<label>${esc(t('Slot (0 a 99)'))} <input type="number" id="miFieldSlot" min="0" max="99" step="1"></label>`;
     stylePair.after(pair);
@@ -212,19 +270,7 @@ function addSlotField() {
 function getSelectedMapIcon() {
   if (isMulti()) return null;
   if (!app.project?.mapIcons || !app.project.mapIcons.length) return null;
-  if (selectedUid) {
-    const found = app.project.mapIcons.find(m => m.uid === selectedUid);
-    if (found) return found;
-  }
-  const sel3d = app.editor?.selection || [];
-  for (const uid of sel3d) {
-    const found = app.project.mapIcons.find(m => m.uid === uid);
-    if (found) {
-      selectedUid = found.uid;
-      return found;
-    }
-  }
-  return app.project.mapIcons[0] || null;
+  return app.project.mapIcons.find(m => m.uid === selectedUid) || null;
 }
 
 function findIconAtCanvas(cx, cy) {
@@ -249,11 +295,7 @@ function setupDialogEvents() {
   const addBtn = dialogEl.querySelector('#miBtnAdd');
   if (addBtn) {
     addBtn.onclick = () => {
-      const pos = app.editor ? app.editor.pointInFront(12) : { x: 0, y: 0, z: 15 };
-      if (app.editor?.getSurfaceZAt) {
-        const gz = app.editor.getSurfaceZAt(pos.x, pos.y, Math.max(pos.z + 50, 100));
-        if (gz !== null) pos.z = gz;
-      }
+      const pos = app.editor ? app.editor.surfaceAhead(12).point : { x: 0, y: 0, z: 15 };
       miPushUndo();
       const item = makeMapIcon({
         iconid: nextMapIconSlot(app.project.mapIcons || []),
@@ -263,7 +305,7 @@ function setupDialogEvents() {
         z: Math.round(pos.z * 100) / 100,
         color: 0xFF0000FF,
         style: 0,
-        comment: getMapIconInfo(defaultMarkerType).label,
+        comment: t(getMapIconInfo(defaultMarkerType).name),
       });
       if (!app.project.mapIcons) app.project.mapIcons = [];
       app.project.mapIcons.push(item);
@@ -364,8 +406,13 @@ function setupDialogEvents() {
   }
 
   dialogEl.addEventListener('keydown', (e) => {
-    e.stopPropagation();
-    if (['INPUT', 'TEXTAREA'].includes(e.target?.tagName)) return;
+    if (keyIs('undo', e) || keyIs('redo', e)) {
+      e.preventDefault();
+      e.stopPropagation();
+      withFieldDone(keyIs('undo', e) ? miUndo : miRedo);
+      return;
+    }
+    if (['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target?.tagName)) return;
     const arrow = !e.ctrlKey && !e.metaKey && arrowStep(e);
     if (arrow) {
       const targets = selectedIcons();
@@ -379,22 +426,19 @@ function setupDialogEvents() {
       app.project.modified = true;
       app.editor?.syncAll();
       updateSidebarFields();
+      updateSidebarList();
       redrawCanvas();
       return;
     }
-    if (e.key === 'Delete' || e.key === 'Backspace') {
+    // undo, redo, delete and duplicate: the same keys as on the map (Shortcuts window)
+    if (keyIs('sel.delete', e)) {
       if (!selectedIcons().length) return;
       e.preventDefault();
+      e.stopPropagation();
       deleteSelectedMapIcons();
-    } else if ((e.ctrlKey || e.metaKey) && (e.key === 'z' || e.key === 'Z')) {
+    } else if (keyIs('sel.duplicate', e)) {
       e.preventDefault();
-      if (e.shiftKey) miRedo();
-      else miUndo();
-    } else if ((e.ctrlKey || e.metaKey) && ((e.key === 'y' || e.key === 'Y') || (e.shiftKey && (e.key === 'z' || e.key === 'Z')))) {
-      e.preventDefault();
-      miRedo();
-    } else if ((e.ctrlKey || e.metaKey) && (e.key === 'c' || e.key === 'C' || e.key === 'd' || e.key === 'D')) {
-      e.preventDefault();
+      e.stopPropagation();
       duplicateSelectedMapIcon();
     }
   });
@@ -409,10 +453,8 @@ function setupDialogEvents() {
       if (prop === 'comment') {
         m.comment = el.value.trim();
       } else if (prop === 'color') {
-        let s = el.value.trim().replace(/^#/, '0x');
-        if (!s.startsWith('0x') && !s.startsWith('0X')) s = '0x' + s;
-        const num = parseInt(s, 16);
-        if (Number.isFinite(num)) m.color = num >>> 0;
+        const res = parseAndNormalizeHexColor(el.value, 1);   // (#RRGGBB is an opaque color)
+        if (res) m.color = res.num;
       } else {
         const v = parseFloat(el.value);
         if (Number.isFinite(v)) {
@@ -499,6 +541,7 @@ function deleteSelectedMapIcons() {
   updateSidebarList();
   updateSidebarFields();
   redrawCanvas();
+  miPushUndo();                // (a step at once: the map and its selection let go of the deleted icons now)
   toast(targets.length > 1 ? `${targets.length} MapIcons removidos` : 'MapIcon removido', 'info');
 }
 
@@ -526,8 +569,8 @@ function duplicateSelectedMapIcon() {
   }
 
   let zGuess = m.z ?? 15.0;
-  if (app.editor?.getSurfaceZAt) {
-    const gz = app.editor.getSurfaceZAt(bestPos.x, bestPos.y);
+  if (app.editor) {
+    const gz = app.editor.surfaceZAt(bestPos.x, bestPos.y);
     if (gz !== null) zGuess = Math.round(gz * 100) / 100;
   }
 
@@ -541,7 +584,7 @@ function duplicateSelectedMapIcon() {
     color: m.color ?? 0xFF0000FF,
     style: m.style ?? 0,
     streamDist: m.streamDist ?? 200,
-    comment: getNextMapIconName(m.comment || getMapIconInfo(m.type ?? 0).label, app.project.mapIcons || []),
+    comment: getNextMapIconName(m.comment || t(getMapIconInfo(m.type ?? 0).name), app.project.mapIcons || []),
   });
 
   if (!app.project.mapIcons) app.project.mapIcons = [];
@@ -590,6 +633,7 @@ function setupCanvasEvents() {
       if (additive) {
         // Shift/Ctrl on empty ground does nothing (no accidental new icon)
         if (!hit) return;
+        miPushUndo();
         dragStartMiSnapshot = miSnapshot();
         toggleIconSelection(hit.uid);
         if (isMulti() && multiUids.has(hit.uid)) {
@@ -602,6 +646,7 @@ function setupCanvasEvents() {
         return;
       }
       if (hit) {
+        miPushUndo();
         dragStartMiSnapshot = miSnapshot();
         // Plain click on an icon of the multi-selection keeps it and drags them all
         if (isMulti() && multiUids.has(hit.uid)) {
@@ -621,8 +666,8 @@ function setupCanvasEvents() {
       // Creating a new icon by clicking is not allowed with several icons selected
       if (isMulti()) { toast('Indisponível com vários itens selecionados', 'info'); return; }
       let zGuess = 15.0;
-      if (app.editor?.getSurfaceZAt) {
-        const gz = app.editor.getSurfaceZAt(w.x, w.y);
+      if (app.editor) {
+        const gz = app.editor.surfaceZAt(w.x, w.y);
         if (gz !== null) zGuess = Math.round(gz * 100) / 100;
       }
       miPushUndo();
@@ -634,7 +679,7 @@ function setupCanvasEvents() {
         z: zGuess,
         color: 0xFF0000FF,
         style: 0,
-        comment: getMapIconInfo(defaultMarkerType).label,
+        comment: t(getMapIconInfo(defaultMarkerType).name),
       });
       if (!app.project.mapIcons) app.project.mapIcons = [];
       app.project.mapIcons.push(item);
@@ -716,7 +761,7 @@ function updateDefaultPickerButton() {
   const btn = dialogEl?.querySelector('#miBtnPickDefault');
   if (!btn) return;
   const info = getMapIconInfo(defaultMarkerType);
-  btn.innerHTML = `<img src="${getMapIconUrl(defaultMarkerType)}" width="20" height="20" style="image-rendering:pixelated; vertical-align:middle;"> <span>Ícone Padrão: #${defaultMarkerType}${info.label ? ` (${esc(info.label)})` : ''}</span>`;
+  btn.innerHTML = `<img src="${getMapIconUrl(defaultMarkerType)}" width="20" height="20" style="image-rendering:pixelated; vertical-align:middle;"> <span translate="no">${esc(t('Ícone Padrão: #{0}{1}', defaultMarkerType, ` (${t(info.name)})`))}</span>`;
 }
 
 export function openMapIconDialog() {
@@ -725,19 +770,15 @@ export function openMapIconDialog() {
   if (!dialogEl.open) dialogEl.showModal();
   dialogEl.classList.add('open');
 
+  // the project got other steps while the window was closed: the old ones would put the icons back as they were before them
+  if (miLeftAt !== app.project?.undoStack.at(-1)) { miUndoStack = []; miRedoStack = []; }
   updateMiUndoButtons();
+  resizeCanvas();
 
-  const wrap = dialogEl.querySelector('#miCanvasWrap');
-  if (wrap && canvasEl) {
-    canvasEl.width = wrap.clientWidth || 800;
-    canvasEl.height = wrap.clientHeight || 600;
-    view.width = canvasEl.width;
-    view.height = canvasEl.height;
-  }
-
-  if (!selectedUid && !isMulti() && app.project?.mapIcons?.length) {
-    selectedUid = app.project.mapIcons[0].uid;
-  }
+  // What is selected on the map is selected here too
+  const icons = app.project?.mapIcons || [], onMap = icons.filter(m => app.editor?.selection?.includes(m.uid));
+  if (onMap.length) setSelection(new Set(onMap.map(m => m.uid)));
+  else if (!isMulti() && !icons.some(m => m.uid === selectedUid)) selectedUid = icons[0]?.uid || null;
 
   updateDefaultPickerButton();
 
@@ -750,12 +791,22 @@ export function openMapIconDialog() {
 
   updateSidebarList();
   updateSidebarFields();
+  miRebase();                  // (a change made outside the window, like undoing on the map, is not a step here)
 }
 
 export function closeMapIconDialog() {
   if (!dialogEl) return;
   if (dialogEl.open) dialogEl.close();
   dialogEl.classList.remove('open');
+}
+
+function resizeCanvas() {
+  const wrap = dialogEl.querySelector('#miCanvasWrap');
+  if (!wrap || !canvasEl) return;
+  canvasEl.width = wrap.clientWidth || 800;
+  canvasEl.height = wrap.clientHeight || 600;
+  view.width = canvasEl.width;
+  view.height = canvasEl.height;
 }
 
 function fitMapToView() {
@@ -827,11 +878,11 @@ function updateSidebarList() {
   const list = app.project?.mapIcons || [];
   const warnEl = dialogEl?.querySelector('#miSlotWarn');
   if (warnEl) {
-    warnEl.hidden = list.length <= 100;
-    warnEl.textContent = list.length > 100 ? t('{0} MapIcons: o jogador vê no máximo 100 (slots 0 a 99), os outros repetem slots e somem.', list.length) : '';
+    warnEl.hidden = list.length <= 100 || app.project.mode === 'sp';
+    warnEl.textContent = list.length > 100 ? t('{0} MapIcons: o jogador vê até 100 por vez. Com o Streamer todos entram no código; sem ele, só 100.', list.length) : '';
   }
   if (!list.length) {
-    listEl.innerHTML = '<div style="color:var(--text-muted); font-size:12px; padding:12px; text-align:center;">Nenhum MapIcon criado.<br>Clique em qualquer ponto do mapa ao lado para posicionar.</div>';
+    listEl.innerHTML = '<div style="color:var(--paper-dim); font-size:12px; padding:12px; text-align:center;">Nenhum MapIcon criado.<br>Clique em qualquer ponto do mapa ao lado para posicionar.</div>';
     return;
   }
 
@@ -842,8 +893,8 @@ function updateSidebarList() {
     item.innerHTML = `
       <img src="${getMapIconUrl(m.type ?? 0)}" width="24" height="24" style="image-rendering:pixelated; flex-shrink:0;">
       <div class="gz-info">
-        <span class="gz-title">#${m.type ?? 0} · ${esc(m.comment || info.label)}</span>
-        <span class="gz-sub">Slot ${m.iconid ?? idx} · (${m.x.toFixed(1)}, ${m.y.toFixed(1)}, ${m.z.toFixed(1)})</span>
+        <span class="gz-title" translate="no">#${m.type ?? 0} · ${esc(m.comment || t(info.name))}</span>
+        <span class="gz-sub"><span class="mp-only" translate="no">${esc(t('Slot {0}', m.iconid ?? idx))} · </span>(${m.x.toFixed(1)}, ${m.y.toFixed(1)}, ${m.z.toFixed(1)})</span>
       </div>
     `;
     item.onclick = (e) => {
@@ -899,7 +950,7 @@ function updateSidebarFields() {
   const info = getMapIconInfo(m.type ?? 0);
   const btnPickSel = dialogEl.querySelector('#miBtnPickSelected');
   if (btnPickSel) {
-    btnPickSel.innerHTML = `<img src="${getMapIconUrl(m.type ?? 0)}" width="22" height="22" style="image-rendering:pixelated;"> <span>#${m.type ?? 0} - ${esc(info.label)} (Trocar)</span>`;
+    btnPickSel.innerHTML = `<img src="${getMapIconUrl(m.type ?? 0)}" width="22" height="22" style="image-rendering:pixelated;"> <span translate="no">${esc(t('#{0} - {1} (Trocar)', m.type ?? 0, t(info.name)))}</span>`;
   }
 
   const setVal = (sel, v) => {
@@ -961,17 +1012,17 @@ function renderPickerGrid(query = '') {
 
   const filtered = MAP_ICONS.filter(ic => {
     if (!q) return true;
-    return String(ic.id).includes(q) || ic.name.toLowerCase().includes(q) || ic.label.toLowerCase().includes(q);
+    return String(ic.id).includes(q) || [ic.name, t(ic.name), ic.en].some(s => s.toLowerCase().includes(q));
   });
 
   grid.innerHTML = filtered.map(ic => `
-    <button type="button" class="mi-picker-card ${ic.id === currentPickerType ? 'active' : ''}" data-mi-id="${ic.id}" title="ID ${ic.id}: ${esc(ic.label)} (${esc(ic.name)})">
+    <button type="button" class="mi-picker-card ${ic.id === currentPickerType ? 'active' : ''}" data-mi-id="${ic.id}" title="${esc(`ID ${ic.id}: ${t(ic.name)}. ${t(ic.desc)}`)}" translate="no">
       <div class="mi-picker-img-wrap">
         <img src="${getMapIconUrl(ic.id)}" width="32" height="32" alt="Icon ${ic.id}" style="image-rendering:pixelated;">
         <span class="mi-picker-id">#${ic.id}</span>
       </div>
-      <div class="mi-picker-title">${esc(ic.label)}</div>
-      <div class="mi-picker-sub">${esc(ic.name)}</div>
+      <div class="mi-picker-title">${esc(t(ic.name))}</div>
+      <div class="mi-picker-sub">${esc(ic.en)}</div>
     </button>
   `).join('');
 

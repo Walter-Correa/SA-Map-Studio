@@ -253,6 +253,7 @@ export class GameData {
     for (const d of this.models.values()) {
       if (d.type === 'hier' || d.hidden) continue;                                  // (hidden: an own model of a prefab or of another project)
       if (!this.entries.has(d.model + '.dff')) continue;
+      if (d.id === 569 || d.id === 570 || d.id === 590) continue;                   // carriages: made only behind their train (editor/trains.js)
       let category = objectCategory(d);
       if (d.type === 'weap' || isWeaponModelId(d.id)) {
         category = 'Armas';

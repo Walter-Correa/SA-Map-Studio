@@ -74,7 +74,7 @@ export class PivotMarker {
 // ------------------------------------------------------------------------------------------------ coplanar faces
 
 // The six faces of a node's box in the world: { n (normal), d (n . point), center, axes [u, v], half [hu, hv] }
-function facesOf(node) {
+export function facesOf(node) {
   const lb = getLocalBox(node);
   const m = node.matrixWorld;
   const rot = new THREE.Matrix3().setFromMatrix4(m);
@@ -95,7 +95,7 @@ function facesOf(node) {
 }
 
 // Do two faces on the same plane overlap? (each one tested against the other's rectangle, in the plane)
-function facesOverlap(a, b) {
+export function facesOverlap(a, b) {
   const sepAxes = [...a.axes, ...b.axes];
   for (const axis of sepAxes) {
     const ra = Math.abs(a.axes[0].dot(axis)) * a.half[0] + Math.abs(a.axes[1].dot(axis)) * a.half[1];
@@ -107,7 +107,8 @@ function facesOverlap(a, b) {
 }
 
 // For each selected object, the direction to push it so its faces stop sharing a plane with another object of the
-// project (same plane, facing the same way and covering each other). Returns [{ uid, dir }] for the ones in contact.
+// project (same plane, facing the same way and covering each other). Returns [{ uid, dir, with }] for the ones in contact
+// (with: the objects each one shares a plane with).
 export function findCoplanar(ed, items, tolerance = 0.003) {
   const out = [];
   const others = [];
@@ -123,7 +124,7 @@ export function findCoplanar(ed, items, tolerance = 0.003) {
     const mine = facesOf(node);
     const sphere = new THREE.Sphere();
     selectionBox(ed, [s]).getBoundingSphere(sphere);
-    const dir = new THREE.Vector3();
+    const dir = new THREE.Vector3(), mates = new Set();
     let first = null;                                                   // two equal boxes on the same spot: the faces cancel out, the first one decides
     for (const o of others) {
       if (o.uid === s.uid) continue;
@@ -134,21 +135,29 @@ export function findCoplanar(ed, items, tolerance = 0.003) {
       for (const fb of facesOf(o.node)) {
         for (const fa of mine) {
           if (fa.n.dot(fb.n) < 0.9999 || Math.abs(fa.d - fb.d) > tolerance) continue;
-          if (facesOverlap(fa, fb)) { dir.add(fa.n); first = first || fa.n; }
+          if (facesOverlap(fa, fb)) { dir.add(fa.n); first = first || fa.n; mates.add(o.uid); }
         }
       }
     }
-    if (dir.lengthSq() > 1e-6) out.push({ uid: s.uid, dir: dir.normalize() });
-    else if (first) out.push({ uid: s.uid, dir: first.clone() });
+    if (dir.lengthSq() > 1e-6) out.push({ uid: s.uid, dir: dir.normalize(), with: mates });
+    else if (first) out.push({ uid: s.uid, dir: first.clone(), with: mates });
   }
   return out;
 }
 
 // Pushes the selected objects that share a plane with another one by `step` meters along that plane's normal
-// (one undo step). Returns how many moved.
+// (one undo step). Two that share a plane do not go the same way together: the first one stays and the other moves, a third one on the
+// same plane goes two steps, and so on. Returns how many moved.
 export function separateCoplanar(ed, step = 0.01) {
   const items = ed.selectedItems().filter(s => s.kind === 'objects' && !s.item.attach?.to);
-  const found = findCoplanar(ed, items);
+  const all = findCoplanar(ed, items), here = new Set(all.map(f => f.uid)), steps = new Map();
+  for (const f of all) {
+    const taken = new Set([...f.with].map(u => (here.has(u) ? steps.get(u) : 0)));   // (an object that is not selected stays where it is)
+    let n = 0;
+    while (taken.has(n)) n++;
+    steps.set(f.uid, n);
+  }
+  const found = all.filter(f => steps.get(f.uid) > 0);
   if (!found.length) return 0;
   const byProject = new Map();
   for (const f of found) {
@@ -159,8 +168,8 @@ export function separateCoplanar(ed, step = 0.01) {
   for (const [p, list] of byProject) {
     const move = new Map(list.map(f => [f.uid, f.dir]));
     p.updateItems('Separar faces', list.map(f => f.uid), (o) => {
-      const d = move.get(o.uid);
-      o.x = round(o.x + d.x * step); o.y = round(o.y + d.y * step); o.z = round(o.z + d.z * step);
+      const d = move.get(o.uid), k = step * steps.get(o.uid);
+      o.x = round(o.x + d.x * k); o.y = round(o.y + d.y * k); o.z = round(o.z + d.z * k);
     });
   }
   return found.length;
@@ -187,7 +196,7 @@ export function itemsInLasso(ed, poly, onlyObjects = false) {
   for (const [uid, node] of ed.nodes) {
     if (!node.visible || !node.parent) continue;
     const p = ed.findProjectOf(uid);
-    if (!p || ed.isProjectReadonly(p) || !p.find(uid)) continue;
+    if (!p || ed.isProjectReadonly(p) || !p.find(uid) || ed.listLocked(uid)) continue;
     const kind = p.kindOf(uid);
     if (onlyObjects && kind !== 'objects') continue;
     if (!MOVABLE.has(kind)) continue;

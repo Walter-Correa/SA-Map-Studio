@@ -230,15 +230,19 @@ function parseGeometry(r, end) {
   return g;
 }
 
-export function parseDff(buffer) {
+// body: the clothes of the player (models/player.img) carry three clumps, one per body (the frame of the atomic is "normal", "fat" or
+// "ripped") and the game mixes them by the fat and the muscle of CJ; with a name, the clump of that body is read (else the first)
+export function parseDff(buffer, body = '') {
   const r = new BinaryReader(buffer);
-  const result = { frames: [], geometries: [], atomics: [], uvAnims: [] };
+  let result = { frames: [], geometries: [], atomics: [], uvAnims: [] };
+  let first = null;
   // Some files have extra chunks before the clump (the sliding textures are there): we look for the first CLUMP
   while (r.pos + 12 <= r.length) {
     const h = header(r);
     const end = Math.min(r.pos + h.size, r.length);
     if (h.type === RW.ANIM_DICT) { try { result.uvAnims = parseUvAnims(r, end); } catch { /* only the movement is lost */ } }
     if (h.type !== RW.CLUMP) { r.pos = end; continue; }
+    if (first) result = { frames: [], geometries: [], atomics: [], uvAnims: first.uvAnims };
     eachChild(r, end, (ch, r2, stop) => {
       if (ch.type === RW.FRAMELIST) result.frames = parseFrameList(r2, stop);
       else if (ch.type === RW.GEOMLIST) {
@@ -254,9 +258,11 @@ export function parseDff(buffer) {
         });
       }
     });
-    break;
+    first ||= result;
+    if (!body || String(result.frames[result.atomics[0]?.frame]?.name || '').trim().toLowerCase() === body) return result;
+    r.pos = end;
   }
-  return result;
+  return first || result;
 }
 
 // Converts a geometry into index lists per material.

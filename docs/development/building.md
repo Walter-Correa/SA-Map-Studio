@@ -30,8 +30,7 @@
 | `build.bat` | `compiled\SA Map Studio\` | Day-to-day use: updates the program **keeping** projects, exports, settings, cache and thumbnails. |
 | `build-clean.bat` | `compiled\SA Map Studio\` | **Clean** copy, with no loaded data, ready to send to someone else. |
 
-Both create a separate Python environment (`compile-sources\.venv-build`), install the latest PyInstaller and
-pywebview, record the build date and time (shown in *Update History* inside the program), check that every interface text
+Both create a separate Python environment (`compile-sources\.venv-build`), install the fixed versions of PyInstaller and pywebview written in `build.bat`, record the build date and time (shown in *Update History* inside the program), check that every interface text
 is translated into every language (a missing translation stops the build) and assemble the `test-server` folder with the
 gamemode and your open.mp / SA-MP server. The program files go into the executable as one package
 (`compile-sources\package_bundle.py`), each file compressed with LZMA (files that are already compressed go as they are).
@@ -57,8 +56,7 @@ Before building, `build.bat` runs:
 - `compile-sources\docs_check.py`: the links of `README.md` and `docs\` and the interface paths of the docs (see
   [Writing the docs](documentation.md)). It only warns: the build goes on.
 
-The GitHub Actions workflow `build.yml` checks the translations and builds on every push to `main` (pushes that only
-change the README, the docs or the license do not build); `release.yml` publishes a release and reads its notes from the
+The GitHub Actions workflow `build.yml` checks the translations and builds on every push to `main` (pushes that only change the README, `ai-rules.md`, the docs or the license do not build); `release.yml` publishes a release and reads its notes from the
 version history of the README. Below them, `.github/release-prs.ps1` adds an open "Pull requests merged" block with
 every pull request merged since the previous release ("Title by @author in #number"); GitHub shows the people
 mentioned there in the Contributors section of the release. A release without pull requests gets no block.

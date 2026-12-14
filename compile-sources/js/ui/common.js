@@ -42,10 +42,20 @@ export function arrowStep(e) {
   return { dx: d[0] * step, dy: d[1] * step, first: !e.repeat };
 }
 
+// Undoing from a field being typed in: what was typed becomes a step first, and the field shows the value it gets back
+export function withFieldDone(fn) {
+  const el = document.activeElement, field = ['INPUT', 'TEXTAREA', 'SELECT'].includes(el?.tagName) ? el : null;
+  field?.blur();
+  fn();
+  if (field?.isConnected && !field.disabled) field.focus();
+}
+
+// The weather typed in a field: 0 to 45 (10 when it is empty)
+export const weatherOf = (v) => { const n = parseInt(v, 10); return Number.isFinite(n) ? Math.max(0, Math.min(45, n)) : 10; };
+
+const TOASTS_MAX = 6;   // notices on screen at once: a new one takes the place of the oldest
+
 export function toast(msg, kind = 'ok', ms = 2800) {
-  const el = document.createElement('div');
-  el.className = 'toast ' + kind;
-  el.textContent = msg;
   // A modal dialog sits in the top layer above #toasts, so while one is open the notice goes inside it.
   const dlg = document.querySelector('dialog[open]');
   let box = $('#toasts');
@@ -53,8 +63,26 @@ export function toast(msg, kind = 'ok', ms = 2800) {
     box = [...dlg.children].find(c => c.classList.contains('toasts'));
     if (!box) { box = document.createElement('div'); box.className = 'toasts'; dlg.appendChild(box); }
   }
+  // The same notice while it is still on screen (undoing many steps of one kind, a warning repeated): a single notice that
+  // says how many times it came ("Desfeito: Distribuir 7x"), moved to the end as the newest and shown for its whole time again
+  const same = [...box.children].find(c => c.toastMsg === msg && c.toastKind === kind);
+  if (same) {
+    same.toastCount++;
+    let n = same.querySelector('.toast-count');
+    if (!n) { n = document.createElement('b'); n.className = 'toast-count'; same.append(' ', n); }
+    n.textContent = same.toastCount + 'x';
+    if (same !== box.lastElementChild) box.appendChild(same);
+    clearTimeout(same.toastTimer);
+    same.toastTimer = setTimeout(() => same.remove(), ms);
+    return;
+  }
+  const el = document.createElement('div');
+  el.className = 'toast ' + kind;
+  el.textContent = msg;
+  Object.assign(el, { toastMsg: msg, toastKind: kind, toastCount: 1 });
   box.appendChild(el);
-  setTimeout(() => el.remove(), ms);
+  while (box.children.length > TOASTS_MAX) box.firstElementChild.remove();
+  el.toastTimer = setTimeout(() => el.remove(), ms);
 }
 
 export async function copyText(text) {

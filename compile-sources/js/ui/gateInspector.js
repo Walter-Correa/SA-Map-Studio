@@ -125,7 +125,7 @@ function keyFields(g, sp) {
 export function gateSection(o) {
   const g = o.gate;
   const sp = app.project?.mode === 'sp';
-  const blocked = o.attach ? '<div class="insp-note" style="color: var(--gold-400);">Objetos acoplados não podem virar portão. Somente o objeto pai pode.</div>' : '';
+  const blocked = o.attach ? '<div class="insp-note" style="color: var(--sodium);">Objetos acoplados não podem virar portão. Somente o objeto pai pode.</div>' : '';
   const when = [['key', 'Tecla, a pé ou no veículo'], ['foot', 'Tecla, só a pé'], ['vehicle', 'Tecla, só no veículo']];
   return `
     <div class="insp-section">

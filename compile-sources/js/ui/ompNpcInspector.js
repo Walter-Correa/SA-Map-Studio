@@ -3,9 +3,10 @@
 // (see editor/ompNpc.js). SA-MP projects show the option locked: the NPC component only exists in open.mp.
 import { app, $, $$, esc, fmt, toast, modelLabel } from './common.js';
 import { tGame } from './i18n.js';
+import { addMapBar } from './mapBars.js';
 import {
   normalizeNpc, newNpc, normalizeAction, NPC_ACTIONS, actionInfo, FIGHT_STYLES, SPECIAL_ACTIONS, WEAPON_SKILLS, WEAPON_STATES,
-  isMeleeWeapon, cleanNpcName, uniqueNpcName, projectNpcs,
+  isMeleeWeapon, cleanNpcName, projectNpcs,
 } from '../editor/ompNpc.js';
 import { WEAPONS } from '../world/spWeapons.js';
 import { ALL_WEAPONS } from '../world/weapons.js';
@@ -343,7 +344,7 @@ function setPick(next, rerender) {
     bar = document.createElement('div');
     bar.id = 'npcPickBar';
     bar.className = 'npc-pick-bar';
-    document.body.appendChild(bar);
+    addMapBar(bar);
   }
   const what = pick.kind === 'add' ? 'Pondo pontos do caminho do NPC: clique no chão.' : pick.kind === 'route' ? 'Rota do NPC: clique no destino.'
     : pick.kind === 'area' ? (pick.first ? 'Área do NPC: clique no outro canto.' : 'Área do NPC: clique no primeiro canto.') : 'Clique no mapa para escolher o ponto.';
@@ -386,7 +387,6 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && pick) { 
 export function bindOmpNpc(a, rerender) {
   const uid = a.uid;
   if (pick && pick.uid !== uid) setPick(null);
-  if (!app.editor.selection.includes(uid)) stopNpcPreview();
   const chk = $('#chkOmpNpc');
   if (chk) chk.onchange = () => {
     const used = new Set(projectNpcs(app.project).map(x => x.npc.name.toLowerCase()));
