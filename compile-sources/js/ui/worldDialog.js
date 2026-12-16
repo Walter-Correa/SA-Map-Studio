@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 // Singleplayer world settings: the spawn point of the player, fixed weather and fixed time of the day.
 import { app, $ } from './common.js';
+import { showWeathers } from './weather.js';
 import { makeWorld } from '../editor/project.js';
 import { spawnItem, createSpawn, focusSpawn, cameraSpot } from './spawnPoint.js';
 
@@ -20,6 +21,7 @@ function render() {
   $('#wsWeatherOn').checked = w.weather >= 0;
   $('#wsWeather').value = w.weather >= 0 ? w.weather : 10;
   $('#wsWeather').disabled = w.weather < 0;
+  showWeathers();
   $('#wsHourOn').checked = w.hour >= 0;
   $('#wsTime').value = `${String(Math.max(0, w.hour)).padStart(2, '0')}:${String(w.minute || 0).padStart(2, '0')}`;
   $('#wsTime').disabled = w.hour < 0;

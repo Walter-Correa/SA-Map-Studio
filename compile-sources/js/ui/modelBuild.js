@@ -2,7 +2,9 @@
 // Turns what the user brings into game files: a 3D model from another program (formats/meshImport.js), a picture or a
 // model of the installed game becomes a DFF (with its collision inside), a TXD and a COL, made in the browser by
 // formats/rwbuild.js.
-import { buildDff, buildTxd, buildCol3, collisionFor, computeNormals, txdJoin, txdNatives, dffHasCollision, dffWithCollision, dffMaterials } from '../formats/rwbuild.js';
+import { buildDff, buildTxd, buildCol3, collisionFor, computeNormals, txdJoin, txdNatives, dffHasCollision, dffWithCollision, dffWithoutCollision, dffMaterials } from '../formats/rwbuild.js';
+import { cloneColBlock } from '../formats/rwwrite.js';
+import { modelCol } from '../world/collision.js';
 import { readModel } from '../formats/meshImport.js';
 import { parseDff } from '../formats/dff.js';
 
@@ -214,7 +216,8 @@ function dffMesh(dff) {
 
 // A model of the installed game (its .dff and the textures of its .txd and of the TXDs it takes textures from, in one
 // TXD) for AddSimpleModel. The game keeps the collisions apart, in .col files, and SA-MP reads it from inside the DFF:
-// one is made from the shape of the model (collision: 'mesh' | 'box' | 'none').
+// the one of the game goes in there too (collision: 'game'), or one is made from the shape of the model ('mesh' | 'box'), or none is ('none').
+// made: how the collision was made, '' for the one of the game
 export async function gameModelFiles(gd, id, { collision = 'mesh', name = 'model' } = {}) {
   const def = gd.models.get(id);
   if (!def) throw new Error('read');
@@ -226,13 +229,24 @@ export async function gameModelFiles(gd, id, { collision = 'mesh', name = 'model
   const txds = [];
   for (const n of chain) { const b = await gd.readEntry(n + '.txd'); if (b) txds.push(new Uint8Array(b)); }
   const txd = txds.length ? txdJoin(txds) : buildTxd([]);
-  let stats = { verts: 0, tris: 0 }, col = null;
-  if (collision !== 'none') {
+  let stats = { verts: 0, tris: 0 }, col = null, made = collision;
+  if (collision === 'game') {
+    const c = await modelCol(gd, def).catch(() => null);
+    if (c) {
+      col = cloneColBlock(c.buffer, c.block, name, 0);
+      made = '';
+      if (dffHasCollision(dff)) dff = dffWithoutCollision(dff);
+      // (SA-MP does not read the oldest kind of collision inside a DFF: there it is made from the shape)
+      const inside = col[3] === 50 || col[3] === 51 ? col : collisionFor(name, dffMesh(parseDff(dff.slice().buffer)), 'mesh');
+      if (inside) dff = dffWithCollision(dff, inside);
+    } else collision = made = 'mesh';
+  }
+  if (collision === 'mesh' || collision === 'box') {
     const mesh = dffMesh(parseDff(dff.slice().buffer));
     stats = { verts: mesh.positions.length / 3, tris: mesh.tris.length };
     col = mesh.tris.length ? collisionFor(name, mesh, collision) : null;
     if (col && !dffHasCollision(dff)) dff = dffWithCollision(dff, col);
   }
   // (the COL apart is the one the Singleplayer mod uses)
-  return { dff, txd, col, textures: txdNatives(txd).map(n => n.name).filter(Boolean), stats, def };
+  return { dff, txd, col, textures: txdNatives(txd).map(n => n.name).filter(Boolean), stats, def, made };
 }

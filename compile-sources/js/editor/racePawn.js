@@ -837,7 +837,7 @@ static MsRc_Size(model, &Float:sx, &Float:sy, &Float:sz)
     if (model) GetVehicleModelInfo(model, VEHICLE_MODEL_INFO_SIZE, sx, sy, sz);
 }
 
-// ${tr('A apresentação da largada, em três movimentos da câmera: do alto, à frente da grade; rente ao chão, na frente da primeira fila; e descendo de cima e de trás até o lugar da câmera normal, atrás do veículo de cada corredor. Os movimentos ficam sobre a pista (à frente e atrás da grade) e longe das laterais, onde podem estar os prédios; o tamanho deles segue o da grade e o dos veículos')}
+// ${tr('A apresentação da largada, em três movimentos da câmera: do alto, à frente da grade; rente à superfície, na frente da primeira fila; e descendo de cima e de trás até o lugar da câmera normal, atrás do veículo de cada corredor. Os movimentos ficam sobre a pista (à frente e atrás da grade) e longe das laterais, onde podem estar os prédios; o tamanho deles segue o da grade e o dos veículos')}
 // ${tr('who: só para esse corredor, o movimento de agora de novo')}
 static MsRc_Intro(r, now, who = -1)
 {
@@ -891,7 +891,7 @@ static MsRc_Intro(r, now, who = -1)
         }
         case 1:
         {
-            // ${tr('rente ao chão, na frente da primeira fila, passando de um lado para o outro e olhando para trás ao longo da grade')}
+            // ${tr('rente à superfície, na frente da primeira fila, passando de um lado para o outro e olhando para trás ao longo da grade')}
             if (half < sx + 1.0) half = sx + 1.0;
             u = fr + sy / 2.0 + (sy * 0.7 > 3.0 ? sy * 0.7 : 3.0);
             v = sz * 0.6 > 1.0 ? sz * 0.6 : 1.0;

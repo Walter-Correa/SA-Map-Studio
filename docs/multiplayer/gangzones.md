@@ -46,7 +46,7 @@ zones are drawn by dragging the mouse; duplicate and add place the new zone in t
 | Mouse wheel | Zoom |
 | `Shift` or `Ctrl` + click | Selects several zones: they are moved, resized or deleted together |
 | Arrows | Move the selected zones 1 unit (`Shift` = 0.1) |
-| `Ctrl+C` or `Ctrl+D` | Duplicates the selected zone |
+| `Ctrl+D` | Duplicates the selected zone |
 | `Delete` | Deletes the selected zones |
 
 **Export:** `GangZoneCreate`, shown with `GangZoneShowForPlayer` to each player (in the `Map_<name>_Player(playerid)`
@@ -62,8 +62,8 @@ and in the *Pawn* button of the editor, `GangZoneShowForAll` (it only reaches th
 ## Drawing on the radar
 
 Makes GangZones that draw a picture on the radar: the selected objects seen from above, a PNG or JPG picture or a text.
-The picture becomes a grid of squares, and the squares of the same colour are joined into as few rectangles as possible
-(no two zones overlap, so a translucent colour stays even). The result shows over the map before it is made.
+The picture becomes a grid of squares, and the squares of the same color are joined into as few rectangles as possible
+(no two zones overlap, so a translucent color stays even). The result shows over the map before it is made.
 
 **Path:** Top menu > GangZones > Draw on the radar\
 **Modes:** `MP`\
@@ -73,14 +73,14 @@ The picture becomes a grid of squares, and the squares of the same colour are jo
 |---|---|---|
 | Objects / Picture / Text | What is drawn. *Objects* takes the objects selected in the 3D editor before opening the GangZones, seen from above | *Objects* when there is a selection, otherwise the last one used |
 | Choose picture (PNG or JPG) | The picture to draw | |
-| Colors | How many colours the picture is reduced to (1 to 16), shown as swatches | 6 |
-| Leave out the background (corner colour) | Leaves empty the colour of the corners (the background of a JPG); a PNG with transparency already has its background out | On for a picture without transparency |
+| Colors | How many colors the picture is reduced to (1 to 16), shown as swatches | 6 |
+| Leave out the background (corner color) | Leaves empty the color of the corners (the background of a JPG); a PNG with transparency already has its background out | On for a picture without transparency |
 | Text / font / Bold | The text (several lines allowed) and its font: Windows fonts (Sans serif, Serif, Monospace, Condensed, Wide, Technical, Cursive, Handwriting, Comic) or the TextDraw fonts of the game (Pricedown, Gothic, Bank Gothic, Chalet, read from the GTA folder, without bold) | Sans serif, bold |
 | Detail | Squares on the longer side (objects and picture, 4 to 200) or per line of text (4 to 60) | 64 / 16 |
 | Fit in N zones | Lowers the detail until the drawing fits in that many zones | Off, 200 (or what is left of the 1024) |
 | Center X / Center Y / Width (m) | Place and size of the drawing (a text keeps the height of its letters when the detail changes) | Picture and text: center of the view, 800 m. Objects: where they are, at their real size (the zones are based on their place and size) |
 | Real size and place | Puts the objects back where they are, at their size, after moving or resizing the preview | Already so when the panel opens |
-| Colour / Opacity | Colour of the zones of objects and text; the opacity (5 to 100%) also applies to the colours of a picture | Red, 70% |
+| Color / Opacity | Color of the zones of objects and text; the opacity (5 to 100%) also applies to the colors of a picture | Red, 70% |
 | Make GangZones (N) | Makes the zones in a group of their own, named `Drawing 1: <picture or text>` | |
 
 | Key / mouse | What it does |

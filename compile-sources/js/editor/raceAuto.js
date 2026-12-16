@@ -25,14 +25,15 @@ const groundUnder = surfaceZ;
 
 // The ground under the places of a starting grid, for what goes into the game (the export, the test, the mod): the collision of the whole
 // map, whether that part of it is loaded here or not (world/groundCol.js), and the objects of the project. Gives the groundZ(x, y, z) of
-// raceGrid; `waiting` is called when a collision there is still being read (that place takes the ground of the loaded map)
-export function gridGroundZ(project, waiting = null) {
+// raceGrid; `waiting` is called when a collision there is still being read (that place takes the ground of the loaded map, or null when
+// drawn is false: only reading it)
+export function gridGroundZ(project, waiting = null, drawn = true) {
   const ground = sharedGround(app.gd, app.streamer), ed = app.editor;
   if (!ground || !ed) return surfaceZ;
   const nodes = (project.objects || []).map(o => ed.nodes.get(o.uid)).filter(Boolean);
   return (x, y, z) => {
     const zs = ground.surfacesAt(x, y, z + 3, Math.min(z, 0) - 300);
-    if (!zs) { waiting?.(); return surfaceZ(x, y, z); }
+    if (!zs) { waiting?.(); return drawn ? surfaceZ(x, y, z) : null; }
     const own = nodes.length ? ed.getSurfaceZAt(x, y, z + 3, nodes) : null;
     if (own !== null) zs.push(own);
     return zs.length ? Math.max(...zs) : null;
@@ -124,6 +125,7 @@ export const hasWater = () => Boolean(findWater());
 // objects up to 80 m wide (not the pieces of ground, whose box reaches over the water by the shore: for the water races).
 const COARSE = 16;
 let coarse = null;
+app.on('game-data', () => { coarse = null; });
 async function coarseTops() {
   if (coarse) return coarse;
   const gd = app.streamer?.gd;

@@ -6,12 +6,14 @@
 import * as THREE from 'three';
 import { colIndex } from './colIndex.js';
 import { listColBlocks, colFaces } from '../formats/rwwrite.js';
+import { colParts } from './collision.js';
 import { iplQuaternion } from './models.js';
 
 // How far the collision of a model reaches from the place of its instance: the largest pieces of land of the map are a bit less
 // than 250 m from their center to a corner
 export const COL_REACH = 260;
 const CELL = 200;   // the cells of the streamer's grid of instances (world/streamer.js)
+const FINE = 16;    // m: the squares of the index of the instances whose collision reaches each place (many places asked, as a whole map)
 
 // The boxes of one collision block (min and max corners in model space), after its spheres
 function colBoxes(buffer, block) {
@@ -52,6 +54,7 @@ function slab(o, d, mn, mx, len) {
 // Every place the segment crosses a collision (faces and boxes), as distances from its start
 function crossings(col, o, d, len, out) {
   const b = col.bounds;
+  if (!b) return;
   if (!slab(o, d, [b[0] - 0.01, b[1] - 0.01, b[2] - 0.01], [b[3] + 0.01, b[4] + 0.01, b[5] + 0.01], len)) return;
   const { verts, faces, boxes } = col;
   if (faces) {
@@ -76,7 +79,8 @@ function crossings(col, o, d, len, out) {
   }
   if (boxes) for (let i = 0; i < boxes.length; i += 6) {
     const hit = slab(o, d, [boxes[i], boxes[i + 1], boxes[i + 2]], [boxes[i + 3], boxes[i + 4], boxes[i + 5]], len);
-    if (hit) out.push(hit[0], hit[1]);
+    // (a ray that starts inside the box does not cross its top: the place is inside something solid, a wall, a step)
+    if (hit) { if (hit[0] > 1e-6) out.push(hit[0]); out.push(hit[1]); }
   }
 }
 
@@ -84,17 +88,57 @@ export class GroundCol {
   constructor(gd, streamer, onReady) {
     this.gd = gd; this.streamer = streamer; this.onReady = onReady;
     this.index = null; this.indexing = null;
-    this.cols = new Map();    // lowercase model name -> { verts, faces, boxes, bounds } | null (no collision)
+    this.cols = new Map();    // lowercase model name -> { verts, faces, boxes, bounds } (the last three null when it only has spheres) | null (no collision)
     this.files = new Set();   // archives asked for
     this.pending = 0;
     this._q = new THREE.Quaternion(); this._v = new THREE.Vector3(); this._d = new THREE.Vector3();
+  }
+
+  // The files of the game are other ones now (the mods of the Modloader that are shown changed)
+  reset() { this.index = this.indexing = null; this.cols.clear(); this.files.clear(); this.fine = null; }
+
+  // The instances whose collision may reach the square of FINE m of (x, y), once every collision near it is read (else null). Each cell of
+  // the streamer is put in the index when all of its collisions are read; the index starts again when the streamer's grid changes
+  near(x, y) {
+    const st = this.streamer;
+    if (!this.fine || this.fine.grid !== st.grid) this.fine = { grid: st.grid, cells: new Map(), built: new Map(), ready: new Set() };
+    const F = this.fine, fx = Math.floor(x / FINE), fy = Math.floor(y / FINE), key = fx * 100000 + fy;
+    if (!F.ready.has(key)) {
+      const r = Math.ceil(COL_REACH / CELL) + 1, cx = Math.floor(x / CELL), cy = Math.floor(y / CELL);
+      for (let gx = cx - r; gx <= cx + r; gx++) for (let gy = cy - r; gy <= cy + r; gy++) if (!this.built(gx, gy)) return null;
+      F.ready.add(key);
+    }
+    return F.cells.get(key) || NONE;
+  }
+  built(gx, gy) {
+    const F = this.fine, list = this.streamer.grid.get(gx + ',' + gy) || NONE, k = gx * 100000 + gy, was = F.built.get(k);
+    if (was !== undefined) {
+      if (was === list.length) return true;
+      this.fine = { grid: this.streamer.grid, cells: new Map(), built: new Map(), ready: new Set() };   // (the grid changed: everything again)
+      return false;
+    }
+    for (const inst of list) if (!inst.isLod && this.col(inst.def.model) === undefined) return false;
+    for (const inst of list) {
+      if (inst.isLod) continue;
+      const col = this.col(inst.def.model), b = col?.bounds;
+      if (!b) continue;
+      const rad = Math.sqrt(Math.max(b[0] * b[0], b[3] * b[3]) + Math.max(b[1] * b[1], b[4] * b[4]) + Math.max(b[2] * b[2], b[5] * b[5])) + 0.5;
+      for (let i = Math.floor((inst.x - rad) / FINE); i <= Math.floor((inst.x + rad) / FINE); i++) for (let j = Math.floor((inst.y - rad) / FINE); j <= Math.floor((inst.y + rad) / FINE); j++) {
+        const key = i * 100000 + j;
+        let c = F.cells.get(key);
+        if (!c) F.cells.set(key, c = []);
+        c.push(inst);
+      }
+    }
+    F.built.set(k, list.length);
+    return true;
   }
 
   get busy() { return !this.index || this.pending > 0; }
 
   // The collision of a model: undefined while it is being read (the reading starts), null when it has none
   col(name) {
-    if (!this.index) { this.indexing ||= colIndex(this.gd).then((ix) => { this.index = ix; this.onReady?.(); }); return undefined; }
+    if (!this.index) { const asked = this.indexing ||= colIndex(this.gd).then((ix) => { if (this.indexing === asked) { this.index = ix; this.onReady?.(); } }); return undefined; }
     const key = String(name || '').toLowerCase();
     if (this.cols.has(key)) return this.cols.get(key);
     const ref = this.index.get(key);
@@ -107,17 +151,18 @@ export class GroundCol {
     if (this.files.has(file)) return;
     this.files.add(file);
     this.pending++;
+    const index = this.index;
     try {
       const buf = await this.gd.readEntry(file);
-      if (buf) for (const block of listColBlocks(buf)) {
+      if (buf && index === this.index) for (const block of listColBlocks(buf)) {
         if (this.cols.has(block.name) || this.index.get(block.name)?.file !== file) continue;
         const f = colFaces(buf, block), boxes = colBoxes(buf, block);
         const bounds = f?.bounds || (boxes ? [...boxBounds(boxes)] : null);
-        this.cols.set(block.name, f || boxes ? { verts: f?.verts || null, faces: f?.faces || null, boxes, bounds } : null);
+        this.cols.set(block.name, f || boxes || colParts(buf, block).spheres.length ? { verts: f?.verts || null, faces: f?.faces || null, boxes, bounds } : null);
       }
     } catch { /* an archive that cannot be read is skipped */ }
     // the models of an archive that did not come are taken as without collision, so nothing waits for them forever
-    for (const [name, ref] of this.index) if (ref.file === file && !this.cols.has(name)) this.cols.set(name, null);
+    if (index === this.index) for (const [name, ref] of index) if (ref.file === file && !this.cols.has(name)) this.cols.set(name, null);
     if (--this.pending === 0) this.onReady?.();
   }
 
@@ -128,9 +173,10 @@ export class GroundCol {
     const st = this.streamer, len = zTop - zBottom, zs = [];
     let waiting = false;
     const r = Math.ceil(COL_REACH / CELL) + 1, cx = Math.floor(x / CELL), cy = Math.floor(y / CELL), hits = [];
-    const o = [0, 0, 0], d = [0, 0, 0];
-    for (let gx = cx - r; gx <= cx + r; gx++) for (let gy = cy - r; gy <= cy + r; gy++) {
-      for (const inst of st.grid.get(gx + ',' + gy) || []) {
+    const o = [0, 0, 0], d = [0, 0, 0], near = this.near(x, y);
+    // (with the index, only the instances that may reach the place; while it is not ready there, every one around)
+    for (let gx = near ? 0 : cx - r; gx <= (near ? 0 : cx + r); gx++) for (let gy = near ? 0 : cy - r; gy <= (near ? 0 : cy + r); gy++) {
+      for (const inst of near || st.grid.get(gx + ',' + gy) || NONE) {
         if (inst.isLod || st.hidden.has(inst.index)) continue;
         const dx = inst.x - x, dy = inst.y - y;
         if (dx * dx + dy * dy > COL_REACH * COL_REACH) continue;
@@ -159,6 +205,8 @@ export class GroundCol {
     return waiting ? null : zs;
   }
 }
+
+const NONE = [];
 
 // The one ground of the editor: every part that asks reads each collision archive once between them all
 let shared = null;

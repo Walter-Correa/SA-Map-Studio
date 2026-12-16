@@ -33,13 +33,25 @@ export class WorldStreamer {
     this._m = new THREE.Matrix4();
     this._sphere = new THREE.Sphere();
     this.hidden = new Set();    // hidden instances (the project's RemoveBuilding)
+    this.hiddenIpls = new Set(); // map files turned off in the editor only (ui/gameMods.js)
     this.hour = 10;             // the hour of the map (setHour)
     this.settings = { drawScale: 1.0, maxDistance: 500, showLod: true, enabled: true };
     this.lastPos = new THREE.Vector3(1e9, 0, 0);
     this.dirty = true;
     this.stats = { shown: 0, pending: 0 };
     this._q = new THREE.Quaternion();
-    for (const inst of gamedata.instances) {
+    this.readInstances();
+  }
+
+  // Takes the instances of the game data: when the editor opens and when other mods of the Modloader are shown (ui/gameMods.js)
+  readInstances() {
+    const gamedata = this.gd, instances = gamedata.instances;
+    this.root.clear();
+    this.shown.clear();
+    this.grid.clear();
+    this.pendingOrder = [];
+    this.dirty = true;
+    for (const inst of instances) {
       const k = this.key(inst.x, inst.y);
       let c = this.grid.get(k);
       if (!c) this.grid.set(k, (c = []));
@@ -49,7 +61,7 @@ export class WorldStreamer {
     // own short distance (the interiors are crowded: all of them far away halved the frame rate). The sizes come from the collisions,
     // read a moment after the map opens.
     setTimeout(() => modelSizes(gamedata).then(sizes => {
-      for (const inst of gamedata.instances) {
+      for (const inst of instances) {
         const s = isInteriorInst(inst) && !inst.isLod && sizes.get(inst.id);
         if (s && Math.max(s[0], s[1], s[2]) >= 6) inst.interiorFar = true;
       }
@@ -69,7 +81,7 @@ export class WorldStreamer {
 
   instanceVisibleByFilter(inst) {
     // the open world and the interiors are always shown together (the interiors are high above the map)
-    return !this.hidden.has(inst.index) && inHours(inst.def, this.hour);
+    return !this.hidden.has(inst.index) && !this.hiddenIpls.has(inst.ipl) && inHours(inst.def, this.hour);
   }
 
   drawDistance(inst) {

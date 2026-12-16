@@ -2,6 +2,7 @@
 // Singleplayer inspector parts: what a NPC carries and does, and what happens when a checkpoint or a pickup is used.
 import { app, $, esc, toast, wrapSelect } from './common.js';
 import { t } from './i18n.js';
+import { showWeathers } from './weather.js';
 import { makeAction, makeMenu, menuText, MENU_BAD_CHARS, MENU_MAX, MENU_TEXT_MAX, STAT_RANGE, npcLimit, npcRole, spSkinOk } from '../editor/project.js';
 import { NPC_WEAPONS, WEAPONS, optionsHtml } from '../world/spWeapons.js';
 import { npcHealth, NPC_HEALTH_MAX, plainLetters } from '../formats/cleo.js';
@@ -123,7 +124,7 @@ function paramsHtml(act, P) {
   else if (t === 'vehicle') params = field(P + '-model', 'Modelo do veículo (400 a 611)', act.model, { min: 400, max: 611, step: 1 });
   else if (t === 'skin') params = field(P + '-skin', 'Skin (0 a 311)', act.skin, { min: 0, max: 311, step: 1 })
     + `<p class="insp-note warn" id="${P}-skinbad" ${spSkinOk(act.skin) ? 'hidden' : ''}>${SKIN_NOTE}</p>`;
-  else if (t === 'weather') params = field(P + '-weather', 'Clima (0 a 45)', act.weather, { min: 0, max: 45, step: 1 });
+  else if (t === 'weather') params = field(P + '-weather', 'Clima (0 a 45)', act.weather, { min: 0, max: 45, step: 1, 'data-weather': 1 });
   else if (t === 'time') params = `<div class="door-row">${field(P + '-hour', 'Hora', act.hour, { min: 0, max: 23, step: 1 })}${field(P + '-minute', 'Minuto', act.minute, { min: 0, max: 59, step: 1 })}</div>`;
   else if (t === 'explosion') params = `<label class="field">Tipo<select id="${P}-explosion">${[[0, 'Granada'], [1, 'Molotov'], [2, 'Foguete'], [4, 'Carro']].map(([v, n]) => `<option value="${v}" ${v === act.explosion ? 'selected' : ''}>${n}</option>`).join('')}</select></label>`;
   return params;
@@ -186,6 +187,7 @@ function bindFields(P, save) {
       save(() => ({ skin: v }));
     };
   }
+  showWeathers($('#' + P + '-weather')?.parentElement || undefined);
   bindNum('-weather', 'weather'); bindNum('-hour', 'hour'); bindNum('-minute', 'minute'); bindNum('-price', 'price');
   bindNum('-x', 'x', false); bindNum('-y', 'y', false); bindNum('-z', 'z', false); bindNum('-rot', 'rot', false);
   for (const [id, key] of [['-weapon', 'weapon'], ['-explosion', 'explosion']]) {

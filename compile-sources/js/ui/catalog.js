@@ -2,6 +2,7 @@
 // Objects tab: catalog with categories (Furniture, Beach, Buildings...), origin (SA-MP, Los Santos...),
 // favorites, recents and thumbnails stored on disk.
 import { attachHoverPreview } from './hoverPreview.js';
+import { brushTakes } from './brush.js';
 import { startSpin } from '../editor/spinPreview.js';
 import { OBJECT_CATEGORIES, REGIONS } from '../world/categories.js';
 import { getSkinLabel } from '../world/actors.js';
@@ -136,7 +137,9 @@ export function setupCatalog() {
       }
       return;
     }
+    if (e.target.closest('[data-extract]')) return;                // (ui/modelExport.js)
     if (e.target.closest('.fav')) { toggleFav(id); return; }
+    if (brushTakes(id)) return;
     if (app.editor.placing?.model === id) {
       app.editor.cancelPlacing();
     } else {
@@ -220,6 +223,15 @@ export function showSimilarInCatalog(modelId) {
   $('#catalogSearch').value = `txd:${String(d.txd).toLowerCase()}`;
   filterCatalog();
   return true;
+}
+
+// The catalog with only the models of one source (a mod of the game)
+export function showSource(name) {
+  app.emit('show-tab', 'catalog');
+  region = name; category = ''; shortcut = 'Todos';
+  store.set('catRegion', region); store.set('catCategory', '');
+  $('#catalogSearch').value = '';
+  setupCatalog();
 }
 
 let prefabRows = null;            // the prefabs shown (Prefabs shortcut), or null for the models
@@ -327,17 +339,17 @@ export function renderCatalogRows(force = true) {
       </div>
       <div class="row-actions">
         <button type="button" class="btn-alias${alias ? ' has-alias' : ''}" data-act="alias" title="${alias ? 'Apelido: ' + esc(alias) : 'Definir apelido'}" aria-label="Definir apelido"><svg><use href="#i-edit"/></svg></button>
+        ${c.id ? `<button type="button" class="btn-alias" data-extract="${c.id}" title="Exportar o modelo: arquivos do jogo, .glb para o Blender e texturas" aria-label="Exportar o modelo"><svg><use href="#i-download"/></svg></button>` : ''}
         <button type="button" class="fav${favs.has(c.id) ? ' on' : ''}" title="Favoritar" aria-label="Favoritar ${esc(c.name)}"><svg><use href="#i-star"/></svg></button>
       </div>`;
     // A picture that fails to load (on the very first run it may be asked for before it is drawn) is drawn and loaded again
     const thumbImg = row.firstElementChild;
     thumbImg.onerror = () => {
       thumbImg.onerror = null;
-      app.thumbs.have.delete(c.id);
-      app.thumbs.failed.delete(c.id);
+      app.thumbs.drop(c.id);
       app.thumbs.request(c.id, (url) => { if (url && thumbImg.isConnected) { thumbImg.src = url + (url.includes('?') ? '&' : '?') + 'r=1'; thumbImg.classList.remove('empty'); } });
     };
-    if (!known || app.thumbs.stale.has(c.id)) {
+    if (!known || (app.thumbs.stale.has(c.id) && !app.thumbs.modKey(c.id))) {
       // No thumbnail yet, or only an old low resolution one: draws it (again) and swaps it in when ready
       const img = row.firstElementChild;
       const swap = (url) => { if (url && img.isConnected) { img.src = url; img.classList.remove('empty'); } };

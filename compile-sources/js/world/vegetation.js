@@ -502,6 +502,23 @@ export class ProceduralVegetation {
     return this.initPromise;
   }
 
+  // The files of the game are other ones now (the mods of the Modloader that are shown changed): everything is read again
+  reset() {
+    const before = this.initPromise;
+    this.initPromise = null;
+    this.ready = false;
+    this.clearMeshes();
+    if (!before) return;
+    this.initPromise = before.then(() => {
+      this.ready = false;
+      this.clearMeshes();
+      for (const m of [...this.grassGeos.values(), ...this.grassMats.values(), ...this.grassTextures]) m.dispose();
+      this.grassTextures = [];
+      for (const m of [this.grassGeos, this.grassMats, this.plantsBySurf, this.procBySurf, this.wantedSurfaces, this.loadedCols, this.loadingCols, this.colByModel, this.pendingProcModels]) m.clear();
+      return this._init();
+    }).catch(() => { this.ready = false; });
+  }
+
   async _init() {
     const fs = this.gd.fs;
     const [surfText, plantsText, procText] = await Promise.all([
@@ -544,7 +561,7 @@ export class ProceduralVegetation {
       const [slot, modelId] = key.split('_').map(Number);
       const path = `models/grass/grass${slot}_${modelId + 1}.dff`;
       try {
-        const dff = await this.models.pool.run('dff', { img: path, offset: 0, size: 0 }, { ambient: 128 });
+        const dff = await this.models.pool.run('dff', { img: path, offset: 0, size: 0 });
         const g = dff?.geometries?.[0];
         if (!g || !g.positions || !g.index) return;
         const geo = new THREE.BufferGeometry();
@@ -586,8 +603,10 @@ export class ProceduralVegetation {
   async _loadColFile(file) {
     if (this.loadedCols.has(file) || this.loadingCols.has(file)) return;
     this.loadingCols.add(file);
+    const index = this.colIndex;
     try {
       const buf = await this.gd.readEntry(file);
+      if (index !== this.colIndex) return;                 // (of the files of before: see reset)
       if (buf) {
         const mine = (name) => this.colIndex.get(name)?.file === file;
         for (const [modelName, col] of vegFacesOf(buf, this.wantedSurfaces, file, mine)) this.colByModel.set(modelName, col);

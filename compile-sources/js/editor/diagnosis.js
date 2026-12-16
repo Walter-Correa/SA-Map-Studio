@@ -15,7 +15,7 @@
 // marks as ok is check + kind).
 import * as THREE from 'three';
 import { t } from '../ui/i18n.js';
-import { npcLimit, npcRole, doorSideSet, doorReady, doorLanding, doorCpSize, DOOR_PICKUP_REACH } from './project.js';
+import { npcLimit, npcRole, doorSideSet, doorReady, doorLanding, doorCpSize, DOOR_PICKUP_REACH, modelLibrary } from './project.js';
 import { isText } from './materials.js';
 import { gateDistance } from './gates.js';
 import { ascii, gameCodes, cutText, giveVehicleOk } from '../formats/cleo.js';
@@ -27,6 +27,7 @@ import { backToFirst } from './idChange.js';
 import { facesOf, facesOverlap, separateCoplanar } from './editTools.js';
 import { getLocalBox } from './editor.js';
 import { COL_REACH } from '../world/groundCol.js';
+import { particleKind } from '../world/particlePreview.js';
 
 const checks = new Map();
 export const LEVELS = ['error', 'warn', 'hint'];
@@ -164,7 +165,7 @@ registerCheck('model-missing', 'both', (ctx) => {
   const p = ctx.project, gd = ctx.gd, out = [];
   if (!gd) return out;
   const lost = new Set((p.lostModels || []).map(m => m.id));
-  const missing = (id) => !gd.models.has(id) && !lost.has(id);
+  const missing = (id) => !gd.models.has(id) && !lost.has(id) && !(p.mode === 'sp' && p.modModels[id] && p.modModels[id].mod !== 'SA-MP');   // (a model of a mod: modChecks.js)
   const objs = p.objects.filter(o => missing(o.model));
   const vehs = p.vehicles.filter(v => v.model < 400 || v.model > 611 || missing(v.model));
   const acts = (p.actors || []).filter(a => missing(a.skin));
@@ -229,7 +230,7 @@ registerCheck('exact-copy', 'both', (ctx) => {
   const p = ctx.project, refs = new Set();
   for (const o of [...p.objects, ...p.vehicles]) if (o.attach?.to) refs.add(o.attach.to);
   for (const a of p.actors || []) { if (a.npc?.surf?.uid) refs.add(a.npc.surf.uid); if (a.npc?.vehicle?.uid) refs.add(a.npc.vehicle.uid); }
-  const SKIP = new Set(['uid', 'comment', 'preComment', 'blankLinesBefore', 'projectId', 'raw', 'group', 'origin', 'firstModel', 'firstLook', 'spare', 'x', 'y', 'z', 'rx', 'ry', 'rz']);
+  const SKIP = new Set(['uid', 'comment', 'preComment', 'blankLinesBefore', 'projectId', 'raw', 'group', 'origin', 'lod', 'firstModel', 'firstLook', 'spare', 'x', 'y', 'z', 'rx', 'ry', 'rz']);
   const sig = (o) => JSON.stringify(Object.keys(o).filter(k => !SKIP.has(k)).sort().map(k => [k, o[k]]));
   const copies = [];
   for (const k of ['objects', 'vehicles', 'pickups', 'labels', 'actors']) {
@@ -408,12 +409,11 @@ registerCheck('material-index', 'both', (ctx) => {
 // next run. (It looked only 8 m up, so an item deeper than that was not seen)
 const BURIED_UP = 8, BURIED_FEET = 1.6;
 const BURIED_TOP = 700, BURIED_BOTTOM = -300;   // the vertical line goes from above the highest ground (Mount Chiliad, about 530 m) to below the sea floor
-registerCheck('buried', 'both', (ctx) => {
+// The objects of the project as ground: near(x, y) gives the ones around a place for surfacesAt of world/groundCol.js (null while one of them is being read)
+// and rays(x, y, top, bottom) the heights of the own models there, which have no collision in the files of the game
+export function projectCols(ctx) {
   const ed = ctx.editor, ground = ctx.ground, p = ctx.project;
-  if (!ed || !ground) return [];
-  const list = [...p.vehicles, ...(p.actors || []), ...p.pickups].filter(o => !o.attach?.to && Number.isFinite(o.z));
-  if (!list.length) return [];
-  // the project's objects by 200 m cell: their collision and where they are (the inverse of the placed model)
+  // by 200 m cell: their collision and where they are (the inverse of the placed model)
   const cells = new Map(), meshes = [], ck = (x, y) => Math.floor(x / 200) + ',' + Math.floor(y / 200);
   for (const o of p.objects) {
     const node = ed.nodes.get(o.uid);
@@ -427,7 +427,7 @@ registerCheck('buried', 'both', (ctx) => {
     if (!col) { if (ctx.gd?.models.get(o.model)?.source === 'samsp-custom') node.traverse(m => { if (m.isMesh && !m.isSprite && m.visible && !m.userData.noPick && !m.userData.isLabel) meshes.push(m); }); continue; }
     cells.get(k).push({ o, col, inverse: node.matrixWorld.clone().invert() });
   }
-  const objectsNear = (x, y) => {
+  const near = (x, y) => {
     const out = [], cx = Math.floor(x / 200), cy = Math.floor(y / 200);
     for (let gx = cx - 2; gx <= cx + 2; gx++) for (let gy = cy - 2; gy <= cy + 2; gy++) for (const e of cells.get(gx + ',' + gy) || []) {
       if (Math.hypot(e.o.x - x, e.o.y - y) > COL_REACH) continue;
@@ -438,16 +438,26 @@ registerCheck('buried', 'both', (ctx) => {
   };
   const rc = new THREE.Raycaster();
   rc.camera = ed.vp?.camera || null;
-  const buried = [];
+  const rays = (x, y, top, bottom) => {
+    if (!meshes.length) return [];
+    rc.set(new THREE.Vector3(x, y, top), new THREE.Vector3(0, 0, -1));
+    rc.far = top - bottom;
+    return rc.intersectObjects(meshes, false).map(h => h.point.z);
+  };
+  return { near, rays };
+}
+
+registerCheck('buried', 'both', (ctx) => {
+  const ed = ctx.editor, ground = ctx.ground, p = ctx.project;
+  if (!ed || !ground) return [];
+  const list = [...p.vehicles, ...(p.actors || []), ...p.pickups].filter(o => !o.attach?.to && Number.isFinite(o.z));
+  if (!list.length) return [];
+  const cols = projectCols(ctx), buried = [];
   for (const o of list) {
-    const objs = objectsNear(o.x, o.y), top = Math.max(o.z, 0) + BURIED_TOP, bottom = Math.min(o.z, 0) + BURIED_BOTTOM;
+    const objs = cols.near(o.x, o.y), top = Math.max(o.z, 0) + BURIED_TOP, bottom = Math.min(o.z, 0) + BURIED_BOTTOM;
     const zs = objs && ground.surfacesAt(o.x, o.y, top, bottom, objs);
     if (!zs) continue;
-    if (meshes.length) {
-      rc.set(new THREE.Vector3(o.x, o.y, top), new THREE.Vector3(0, 0, -1));
-      rc.far = top - bottom;
-      for (const h of rc.intersectObjects(meshes, false)) zs.push(h.point.z);
-    }
+    zs.push(...cols.rays(o.x, o.y, top, bottom));
     const above = zs.filter(z => z > o.z + 0.3);
     const under = zs.some(z => z >= o.z - BURIED_FEET && z <= o.z + 0.3);
     const below = zs.some(z => z <= o.z + 0.3);
@@ -455,14 +465,35 @@ registerCheck('buried', 'both', (ctx) => {
   }
   if (!buried.length) return [];
   const top = new Map(buried.map(b => [b.uid, b.top]));
-  return [{ level: 'warn', uids: buried.map(b => b.uid), text: t('Itens embaixo do chão: no jogo eles ficam escondidos ou caem.'),
-    fix: { label: t('Subir até o chão'), run: (keep) => p.updateItems(t('Subir até o chão'), pick([...top.keys()], keep), (o) => {
+  return [{ level: 'warn', uids: buried.map(b => b.uid), text: t('Itens embaixo da superfície: no jogo eles ficam escondidos ou caem.'),
+    fix: { label: t('Subir até a superfície'), run: (keep) => p.updateItems(t('Subir até a superfície'), pick([...top.keys()], keep), (o) => {
       const node = ed.nodes.get(o.uid);
       const box = p.kindOf(o.uid) === 'vehicles' && hasModel(node) ? new THREE.Box3().setFromObject(node) : null;
       // (a person stands 1 m above the ground in the game, as the Surface button puts it)
       const lift = box && !box.isEmpty() ? o.z - box.min.z : ['vehicles', 'actors'].includes(p.kindOf(o.uid)) ? 1 : 0.98;
       o.z = Math.round((top.get(o.uid) + Math.max(0.3, lift)) * 10000) / 10000;
     }) } }];
+}, { slow: true });
+
+// Objects of a model that nothing touches: the player walks through them. The particles and what is glued to another item are not
+// meant to be touched. A model whose collision is still being read waits for the next run.
+registerCheck('no-collision', 'both', (ctx) => {
+  const { gd, ground, project: p } = ctx, known = new Map(), uids = [], names = new Set();
+  if (!ground || !gd) return [];
+  const bare = (id) => {
+    const def = gd.models.get(id);
+    if (!def || particleKind(def.model)) return false;
+    if (def.source === 'samsp-custom') return !(modelLibrary.models.find(m => m.id === id)?.col);
+    return ground.col(def.model) === null;
+  };
+  for (const o of p.objects) {
+    if (o.attach?.to) continue;
+    if (!known.has(o.model)) known.set(o.model, bare(o.model));
+    if (known.get(o.model)) { uids.push(o.uid); const d = gd.models.get(o.model); names.add(d.source === 'samsp-custom' ? d.name : d.model); }
+  }
+  if (!uids.length) return [];
+  const list = [...names];
+  return [{ level: 'hint', uids, text: list.length > 7 ? t('Objetos sem colisão no jogo, o jogador passa por dentro deles: {0} e mais {1} modelos.', list.slice(0, 6).join(', '), list.length - 6) : t('Objetos sem colisão no jogo, o jogador passa por dentro deles: {0}.', list.join(', ')) }];
 }, { slow: true });
 
 // ---------------------------------------------------------------------------  checks the other parts of 4.5.0 asked for

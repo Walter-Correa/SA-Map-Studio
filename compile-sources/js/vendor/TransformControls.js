@@ -1633,6 +1633,8 @@ class TransformControlsGizmo extends Object3D {
 			handle.visible = true;
 			handle.rotation.set( 0, 0, 0 );
 			handle.position.copy( this.worldPosition );
+			// SA Map Studio: how much higher the handles are drawn than the plane of the drag (an item that follows the ground goes up and down under them)
+			if ( this.dragging ) handle.position.z += this.liftZ || 0;
 
 			let factor;
 
@@ -1883,9 +1885,10 @@ class TransformControlsGizmo extends Object3D {
 			handle.visible = handle.visible && ( handle.name.indexOf( 'E' ) === - 1 || ( this.showX && this.showY && this.showZ ) );
 
 			// Hide disabled plane helpers
-			handle.visible = handle.visible && ( handle.name.indexOf( 'XY' ) === - 1 || this.showXY );
-			handle.visible = handle.visible && ( handle.name.indexOf( 'YZ' ) === - 1 || this.showYZ );
-			handle.visible = handle.visible && ( handle.name.indexOf( 'XZ' ) === - 1 || this.showXZ );
+			// SA Map Studio: the names are compared whole (hiding YZ hid the middle too, whose name is XYZ)
+			handle.visible = handle.visible && ( handle.name !== 'XY' || this.showXY );
+			handle.visible = handle.visible && ( handle.name !== 'YZ' || this.showYZ );
+			handle.visible = handle.visible && ( handle.name !== 'XZ' || this.showXZ );
 
 			// Hide disabled rotation helpers
 			handle.visible = handle.visible && ( handle.name !== 'E' || this.showE );

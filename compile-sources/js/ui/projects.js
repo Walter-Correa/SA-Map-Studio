@@ -154,6 +154,7 @@ async function doSave(project, { force = false, closing = false, ask = false } =
     // (a change made while the file was written has its save on the way)
     if (app.project === project) { currentName = project.name; store.set(lastKey(), project.name); setSaveState(saveTimers.has(project) ? 'Salvando' : 'Salvo', saveTimers.has(project) ? 'dirty' : ''); }
     setBackup(project.name, null);
+    app.emit('project-saved', project);
     return true;
   } catch (err) {
     const why = logSaveError(project.name, String(err?.message || err));
@@ -292,7 +293,7 @@ async function followFile(project, name) {
   if (extra?.project === project) { app.editor.extraProjects.delete(old); app.editor.extraProjects.set(name, extra); }
   if (project === app.project) { showName(name); currentName = name; store.set(lastKey(), name); }
   setBackup(old, null);
-  await moveModels(project.mode, old, name);
+  await moveModels(project.mode, old, name, true);
   app.emit('project-renamed', project);
   syncModels(project);
   toast(t('O arquivo do projeto "{0}" foi renomeado fora do editor. O projeto agora se chama "{1}".', old, name), 'ok', 8000);
@@ -403,6 +404,20 @@ async function fetchProject(name) {
   p.fileRev = rev;
   p.savedText = textOf(p);
   return p;
+}
+
+// A project from the data of another file of it (a version), with the models of its folder
+export async function projectFromData(data, name) {
+  return Project.fromJSON(data, await readModels([Project.defaultMode, safeName(name)], (data.customModels || []).map(m => String(m?.asset || '')), false));
+}
+
+// Opens data as a new project. Returns the name it got
+export async function openAsNew(data, name) {
+  const p = await projectFromData(data, app.project.name);
+  p.name = await uniqueName(name);
+  p.modId = newModId();                                      // (the installed mod stays with the original)
+  p.example = '';
+  return (await switchTo(p)).name;
 }
 
 // A save that failed left a copy in the browser: when it is still newer than the file (or the file is gone), it is saved back

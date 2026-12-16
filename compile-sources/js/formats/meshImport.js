@@ -184,7 +184,9 @@ export async function readGltf(file, files, { scale = 1 } = {}) {
     const f = pbr.baseColorFactor || [1, 1, 1, 1];
     let { blob, name, uri } = pbr.baseColorTexture ? imageOf(pbr.baseColorTexture.index) : { blob: null, name: '' };
     if (uri) { blob = await (await fetch(uri)).blob(); name = `${m.name || 'mat' + mi}.png`; }
-    return out.material(m.name || `material${mi}`, f.map((v, k) => Math.round(Math.max(0, Math.min(1, v)) * 255)), blob, name);
+    // (the colors of the format are of light; those of the game are the ones of the screen)
+    const screen = (v) => (v <= 0.0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - 0.055);
+    return out.material(m.name || `material${mi}`, f.map((v, k) => Math.round((k < 3 ? screen : Number)(Math.max(0, Math.min(1, v))) * 255)), blob, name);
   };
   const S = [scale, scale, scale];
   const visit = async (ni, parent) => {

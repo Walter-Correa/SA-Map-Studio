@@ -255,12 +255,12 @@ The ammunition and the *Weapon settings (NPC_SetWeapon…)* only appear for a gu
 
 | Option | What it does | Default |
 |---|---|---|
-| Radar color | Colour of the NPC on the radar | White |
+| Radar color | Color of the NPC on the radar | White |
 | Radar icon | Shows the NPC on the radar | Off |
 | Special action | None / Crouched / Jetpack / Dance 1 to 4 / Hands up / Using the phone / Sitting / Put the phone away / Drinking beer / Smoking / Drinking wine / Drinking Sprunk / Cuffed / Carrying a box / Urinating | None |
 | Interior | Interior of the NPC (0 to 255) | 0 |
 | Chat bubble (empty = none) | A text over its head (up to 120 characters) | Empty |
-| Bubble color | Colour of the bubble | White |
+| Bubble color | Color of the bubble | White |
 | Seen from up to (m) | How far the bubble is seen (1 to 200) | 20 |
 
 **Notes:** the radar icon shows when the gamemode shows the markers (`ShowPlayerMarkers`). The game shows no name tag,

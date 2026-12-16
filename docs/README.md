@@ -17,8 +17,8 @@ Each feature is described once, with the path to it in the interface, its shortc
 
 * **[🗺️ Map, camera and view](both-modes/map-and-camera.md)** — the whole of San Andreas with LOD and interiors, the free camera, the region sign, Go to (`Ctrl+G`) with the reference points, the View menu and the click coordinates.
 * **[📦 Catalog](both-modes/catalog.md)** — categories, sources, sizes, search (`txd:` / `tex:`), favorites, recent items, thumbnails and the hover preview.
-* **[✋ Editing objects](both-modes/editing.md)** — placing, the gizmo, grid / magnetic / track snapping, the selection loop, the turning point, Ctrl+D in series, align, distribute and push, map buildings, faces on the same plane and the tape measure.
-* **[🧱 Build and Auto Create](both-modes/build-and-auto-create.md)** — pieces along a path, copies in a line, grid, ring, stairs or spiral, and furnished interiors, houses, mazes and round or square maps built by the editor.
+* **[✋ Editing objects](both-modes/editing.md)** — placing, the gizmo, grid / magnetic / track snapping, following the ground, copy and paste between projects, the selection loop, the turning point, Ctrl+D in series, align, distribute and push, map buildings, faces on the same plane and the tape measure.
+* **[🧱 Build and Auto Create](both-modes/build-and-auto-create.md)** — pieces along a path, copies in a line, grid, ring, stairs or spiral, the object brush for trees and rocks, and furnished interiors, houses, mazes and round or square maps built by the editor.
 * **[🧩 Groups and prefabs](both-modes/groups-and-prefabs.md)** — groups selected with one click and prefabs kept for every project, also made from Pawn code.
 * **[🎨 Textures and materials](both-modes/textures-and-materials.md)** — material indexes, texture, color and text of a material, the Textures tab, trying a texture and the brush.
 * **[🚗 Vehicles](both-modes/vehicles.md)** — compatible tuning, paintjobs and colors, trains on the rails, and the Singleplayer protections.
@@ -29,8 +29,10 @@ Each feature is described once, with the path to it in the interface, its shortc
 * **[📍 MapIcons](both-modes/map-icons.md)** — the radar map editor with the 64 official icons.
 * **[🚪 Moving objects, attached objects and gates](both-modes/moving-objects-and-gates.md)** — MoveObject, AttachObject and gates opened by a key.
 * **[🧊 Custom models](both-modes/custom-models.md)** — game files, 3D models and pictures as objects: AddSimpleModel in Multiplayer, models of the mod in Singleplayer.
+* **[🧱 Collision view](both-modes/collision-view.md)** — what players, vehicles and shots hit, with a color for each kind of surface, and the models without collision.
+* **[📤 Export models](both-modes/export-models.md)** — the files of a model of the game, a `.glb` for Blender and the textures as `.png`; several items as one scene.
 * **[📥 Import](both-modes/import.md)** — Pawn (with `#define`, `const`, arithmetic and `for` loops), SQLite, JSON, MTA and IPL maps, replaced or merged.
-* **[🗂️ Projects](both-modes/projects.md)** — saved automatically with the save state in the top bar, the example project of each version, several open at the same time, editable or not, the project list and the map list with layers, hide and lock.
+* **[🗂️ Projects](both-modes/projects.md)** — saved automatically with the save state in the top bar, the versions with what changed since each one, the example project of each version, several open at the same time, editable or not, the project list and the map list with layers, hide and lock.
 * **[🩺 Map diagnosis](both-modes/map-diagnosis.md)** — errors, warnings and hints checked for the server, the Streamer plugin and the mod, one-click fixes, the summary before export and test, and the streaming density view.
 * **[🖥️ Interface](both-modes/interface.md)** — top bar in two rows or with categories, themes, 15 languages, animated objects, particles, Update History and logs.
 
@@ -48,9 +50,13 @@ Each feature is described once, with the path to it in the interface, its shortc
 
 ## Singleplayer
 
-* **[🛠️ The Modloader mod](singleplayer/modloader-mod.md)** — what goes into the mod, the CLEO scripts, installing and managing the mods, and the test in game.
+* **[🛠️ The Modloader mod](singleplayer/modloader-mod.md)** — what goes into the mod, the CLEO scripts, and installing and managing the mods.
+* **[🎮 Test in game](singleplayer/test-in-game.md)** — starts the game where the camera is looking, and shows in the open game what you change in the map.
 * **[🌤️ World](singleplayer/world.md)** — the spawn point, fixed weather and fixed time.
 * **[🌿 Ground vegetation](singleplayer/ground-vegetation.md)** — the grass, bushes and rocks the game places on the ground, shown in the editor and removed by the mod.
+* **[🚦 Traffic](singleplayer/traffic.md)** — the streets, sidewalks and boat routes of the cars and people of the game: see them, change them and make new ones.
+* **[🌊 Water](singleplayer/water.md)** — new lakes and pools, holes of the ground filled, and the game's own water moved, reshaped, dried or deleted.
+* **[🧩 Game mods and map files](singleplayer/game-mods.md)** — the other mods of the Modloader shown on the map, their models in the catalog, and each map file shown, hidden, isolated or selected.
 * **[📊 Game data](singleplayer/game-data.md)** — vehicle handling, weapons, view distance of a model and textures replaced in the whole map.
 
 ## Development
@@ -69,9 +75,9 @@ The tools of the top bar in each mode:
 
 | Tool | Multiplayer | Singleplayer |
 |---|---|---|
-| Projects, Move / Rotate / Texture, Axis, Snap, Go to, View, Diagnosis, Measure, Build, Auto Create, Entrances, Races, Checkpoints, MapIcons, Models, Import | ✓ | ✓ |
+| Projects, Move / Rotate / Texture, Axis, Snap, Go to, View, Diagnosis, Versions, Measure, Build, Brush, Auto Create, Entrances, Races, Checkpoints, MapIcons, Models, Import | ✓ | ✓ |
 | GangZones, TextDraws, 3DTexts, Sounds, Colors, Cameras tab | ✓ | |
-| World, Data | | ✓ |
+| Water, Traffic, World, Data, Mods | | ✓ |
 | Export | Pawn, IPL, Texture Studio and MTA | The Modloader mod |
 | Test | Test server | Test in game (installs the mod) |
 

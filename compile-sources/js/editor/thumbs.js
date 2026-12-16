@@ -9,6 +9,7 @@ import { particleKind } from '../world/particlePreview.js';
 import { writingGhost, freeModelParts } from '../world/models.js';
 import { isWritingObject } from '../world/categories.js';
 import { effectFiles, stillEffects } from '../world/objectEffects.js';
+import { filesKey } from '../world/gameMods.js';
 
 const SIZE = 192;                    // drawn big and anti-aliased: shown at 72 px they stay sharp
 const COLS = 4, ROWS = 4;            // batch of up to 16 thumbnails per read
@@ -47,6 +48,31 @@ export class Thumbnails extends EventTarget {
   keep = new Set();           // ids whose model stays in memory after its thumbnail (the panel is about to show them)
   canRelease(id) { return !this.keep.has(id) && (this.releasable ? this.releasable(id) : true); }
 
+  // A model that a mod of the Modloader adds or changes has its thumbnail under a key made from its files: the thumbnail of the model
+  // the game has with the same id stays as it is, and the one of the mod is ready the next time
+  modKeys = new Map();        // id -> key ('' for the models as they are in the game)
+  modHave = new Set();        // keys on the disk
+  modKey(id) {
+    const gd = this.models?.gd;
+    if (!gd?.layer) return '';
+    if (!this.modKeys.has(id)) {
+      const d = gd.models.get(id), files = [gd.entry((d?.model || '') + '.dff')];
+      for (let t = d?.txd, n = 0; t && n < 8; t = gd.txdParents.get(t), n++) files.push(gd.entry(t + '.txd'));
+      this.modKeys.set(id, d && (d.mod || files.some(f => f?.mod)) ? filesKey(files.filter(Boolean), d.model) : '');
+    }
+    return this.modKeys.get(id);
+  }
+  // Whether the thumbnail is ready
+  known(id) { const k = this.modKey(id); return this.custom.has(id) || (k ? this.modHave.has(k) : this.have.has(id)); }
+  // The thumbnail of a model is drawn again (its picture did not load)
+  drop(id) { const k = this.modKey(id); if (k) this.modHave.delete(k); else this.have.delete(id); this.failed.delete(id); }
+  // The files of the game are other ones now (the mods that are shown changed)
+  forgetGame() {
+    this.modKeys.clear();
+    this.failed.clear();
+    for (const id of this.drawing) this.again.add(id);
+  }
+
   // The files of an own model changed: what was drawn of it is dropped
   forget(id) {
     const u = this.custom.get(id);
@@ -61,6 +87,7 @@ export class Thumbnails extends EventTarget {
       const data = await (await fetch('/api/thumbs/index')).json();
       for (const id of data.obj || []) this.have.add(id);
       for (const id of data.stale || []) this.stale.add(id);
+      for (const k of data.mod || []) this.modHave.add(k);
       // Effects drawn before with a marker (or with their name) are drawn again once, as old thumbnails
       const fixed = this.fxFixed();
       for (const id of [...this.have]) if (!fixed.has(id) && (this.isFx(id) || isWritingObject(id))) { this.have.delete(id); this.stale.add(id); }
@@ -102,6 +129,8 @@ export class Thumbnails extends EventTarget {
   url(id) {
     if ((id === 0 || id === '0') && this.have.has(0)) return '/thumbs/obj/0.webp?v=4';
     if (this.custom.has(id)) return this.custom.get(id);
+    const k = this.modKey(id);
+    if (k) return this.modHave.has(k) ? `/thumbs/mod/${k}.webp` : null;
     if (this.have.has(id)) return `/thumbs/obj/${id}.webp?v=5`;
     return this.stale.has(id) ? `/thumbs/obj/${id}.webp?v=3` : null;
   }
@@ -118,8 +147,7 @@ export class Thumbnails extends EventTarget {
 
   request(id, cb) {
     if ((id === 0 || id === '0') && this.have.has(0)) { cb('/thumbs/obj/0.webp?v=4'); return; }
-    if (this.custom.has(id)) { cb(this.custom.get(id)); return; }
-    if (this.have.has(id)) { cb(`/thumbs/obj/${id}.webp?v=5`); return; }
+    if (this.known(id)) { cb(this.url(id)); return; }
     if (this.failed.has(id)) { cb(null); return; }
     if (this.waiting.has(id)) { this.waiting.get(id).push(cb); return; }
     this.waiting.set(id, [cb]);
@@ -144,7 +172,7 @@ export class Thumbnails extends EventTarget {
         const batch = [];
         while (batch.length < BATCH && this.queue.length) {
           const id = this.queue.shift();
-          if (this.have.has(id)) { this.finish(id, this.url(id)); continue; }
+          if (this.known(id)) { this.finish(id, this.url(id)); continue; }
           if (!this.waiting.has(id) && !this.background.ids?.has(id)) continue;
           batch.push(id);
         }
@@ -164,13 +192,15 @@ export class Thumbnails extends EventTarget {
           if (blob && this.isCustom(id)) {
             this.custom.set(id, URL.createObjectURL(blob));
           } else if (blob) {
+            const k = this.modKey(id);
             try {
-              const res = await fetch(`/api/thumbs/obj/${id}`, { method: 'POST', body: blob });
-              if (res.ok) { this.have.add(id); this.stale.delete(id); this.markFx(id); }
+              const res = await fetch(k ? `/api/thumbs/mod/${k}` : `/api/thumbs/obj/${id}`, { method: 'POST', body: blob });
+              if (res.ok && k) this.modHave.add(k);
+              else if (res.ok) { this.have.add(id); this.stale.delete(id); this.markFx(id); }
             } catch (_) {}
           }
-          if (!this.have.has(id) && !this.custom.has(id)) this.failed.add(id);
-          const diskUrl = this.custom.get(id) || (this.have.has(id) ? `/thumbs/obj/${id}.webp?v=5` : null);
+          if (!this.known(id)) this.failed.add(id);
+          const diskUrl = this.known(id) ? this.url(id) : null;
           if (this.background.ids?.delete(id)) { this.background.done++; this.dispatchEvent(new Event('progress')); }
           this.finish(id, diskUrl);
           // Models loaded only for the thumbnail leave memory immediately

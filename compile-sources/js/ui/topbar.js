@@ -18,7 +18,10 @@ const isLight = () => document.documentElement.dataset.theme === 'light';
 // other one); key: its shortcut (ui/keymap.js)
 const TOOLS = {
   btnBuilder: { menu: 'create', group: () => t('Construção'), name: () => t('Montar'), desc: () => t('Peças ao longo de um caminho e cópias em série') },
+  btnBrush: { menu: 'create', group: () => t('Construção'), name: () => t('Pincel'), desc: () => t('Pinta árvores, pedras e outros objetos na superfície') },
   btnAutoCreate: { menu: 'create', group: () => t('Construção'), name: () => t('Auto Criar'), desc: () => t('Interiores, casas, labirintos e mapas montados sozinhos') },
+  btnTraffic: { menu: 'create', group: () => t('Construção'), only: 'sp', name: () => t('Trânsito'), desc: () => t('Ruas e calçadas por onde andam os carros e as pessoas do jogo') },
+  btnWater: { menu: 'create', group: () => t('Construção'), only: 'sp', name: () => t('Água'), desc: () => t('Cria lagos e piscinas e muda a água do jogo') },
   btnDoors: { menu: 'create', group: () => t('Jogo'), name: () => t('Entradas'), desc: () => t('Marcadores que levam para dentro e para fora') },
   btnRaces: { menu: 'create', group: () => t('Jogo'), name: () => t('Corridas'), desc: () => t('Trajeto, voltas, grade de largada e prêmios') },
   btnCheckpoints: { menu: 'create', group: () => t('Jogo'), name: () => t('Checkpoints'), desc: () => t('Pontos que o jogador precisa alcançar') },
@@ -29,7 +32,9 @@ const TOOLS = {
   btnGoto: { menu: 'map', group: () => t('Câmera e vista'), key: 'goto', name: () => t('Ir para'), desc: () => t('Locais, interiores, pontos de referência e coordenadas') },
   btnView: { menu: 'map', group: () => t('Câmera e vista'), name: () => t('Visão'), desc: () => t('Distância, clima, hora e o que aparece no mapa') },
   btnDiagnosis: { menu: 'map', group: () => t('Conferir'), name: () => t('Diagnóstico'), desc: () => t('Confere o projeto e lista o que pode dar errado no jogo') },
+  btnVersions: { menu: 'map', group: () => t('Conferir'), name: () => t('Versões'), desc: () => t('Pontos de restauração e o que mudou desde cada um') },
   btnMeasure: { menu: 'map', group: () => t('Conferir'), key: 'tool.measure', name: () => t('Medir'), desc: () => t('Distâncias, alturas e inclinação no mapa') },
+  btnMods: { menu: 'map', group: () => t('Conferir'), only: 'sp', name: () => t('Mods do jogo'), desc: () => t('Os outros mods no mapa e os arquivos de que ele é feito') },
   btnModels: { menu: 'resources', group: () => t('Catálogos'), name: () => t('Modelos'), desc: () => t('Seus próprios modelos para usar como objetos') },
   btnSounds: { menu: 'resources', group: () => t('Catálogos'), only: 'mp', name: () => t('Sons'), desc: () => t('Catálogo de sons do jogo, com prévia') },
   btnColors: { menu: 'resources', group: () => t('Catálogos'), only: 'mp', name: () => t('Cores'), desc: () => t('Seletor e conversor de cores') },
@@ -52,7 +57,7 @@ const BAR = {
 const EDIT = ['barGizmo', 'btnAxis', 'btnSnap', 'btnUndo', 'btnRedo'], FILE = ['btnImport', 'btnExport', 'btnSpTest', 'btnTest'];
 // The buttons of the two rows as they come, in the order the bar always had
 const ORDER = [
-  ...EDIT, 'btnGoto', 'btnView', 'btnDiagnosis', 'btnMeasure', 'btnBuilder', 'btnAutoCreate',
+  ...EDIT, 'btnGoto', 'btnView', 'btnDiagnosis', 'btnVersions', 'btnMods', 'btnMeasure', 'btnBuilder', 'btnBrush', 'btnWater', 'btnTraffic', 'btnAutoCreate',
   'btnDoors', 'btnRaces', 'btnCheckpoints', 'btnMapIcons', 'btnGangZones', 'btnTextDraws', 'btn3DText', 'btnSounds', 'btnColors', 'btnWorld', 'btnData', 'btnModels',
   ...FILE, 'btnLanguage', 'btnTheme', 'btnHelp', 'btnAbout', 'btnLogs',
 ];

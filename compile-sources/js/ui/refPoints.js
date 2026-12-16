@@ -192,7 +192,7 @@ function formHtml() {
   const how = `<div class="ref-how">
       <button type="button" class="btn small${f.coords ? ' active' : ''}" data-ref-how="coords" title="Digite o X, o Y e o Z do ponto"><svg><use href="#i-edit"/></svg>Digitar a coordenada</button>
       <button type="button" class="btn small" data-ref-how="click" title="O ponto fica onde você clicar no mapa 3D"><svg><use href="#i-focus"/></svg>Clicar no mundo 3D</button>
-      <button type="button" class="btn small" data-ref-how="map" title="Abre o mapa de San Andreas: o ponto fica onde você clicar, no chão"><svg><use href="#i-map"/></svg>Escolher no mapa</button>
+      <button type="button" class="btn small" data-ref-how="map" title="Abre o mapa de San Andreas: o ponto fica onde você clicar, na superfície"><svg><use href="#i-map"/></svg>Escolher no mapa</button>
       ${r ? `<button type="button" class="btn small" data-ref-how="cancel"><svg><use href="#i-x"/></svg>Cancelar</button>` : ''}
     </div>`;
   let coords = '';

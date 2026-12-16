@@ -4,6 +4,8 @@
 import * as THREE from 'three';
 import { TransformControls } from 'three/addons/TransformControls.js';
 import { isTyping, isShown } from './viewport.js';
+import { GroundDrag, MouseHold, leanMark, startOf, groundUnder, slopeAt, leanOf, anglesOf, leanOnGround, notOf, isGhostly } from './groundFollow.js';
+import { lodFrom, othersOfLod, mpFar } from './lodLink.js';
 import { categoryOf } from './mapList.js';
 import { normalizeMaterial, isText, keepsTexture, parseColor, MAX_MATERIAL_INDEX } from './materials.js';
 import { CAR_COLORS } from '../world/vehicleMods.js';
@@ -48,10 +50,11 @@ const OWN_NODE_KINDS = new Set(['labels', 'checkpoints', 'spawns', 'mapIcons']);
 const MARKER_KINDS = new Set(['labels', 'pickups', 'checkpoints', 'spawns', 'mapIcons']); // not a surface to stand on
 // How high above the ground the game keeps a person standing: measured in the game, 1.000 m for every skin (CJ too), still or
 // playing an animation (sitting included). The feet of each skin are a few cm higher or lower than that, as in the game
-const PED_GROUND = 1.0;
+export const PED_GROUND = 1.0;
+export const MARK_HEIGHT = 0.98;                  // and the one of a pickup and of a 3D text
 // What a ray down to the ground stops at: not the markers drawn over the map. (The pieces of some markers carry only their kind: a race
 // point turned into an air ring found its own arrow as the ground under it)
-const isGround = ({ object: o }) => {
+export const isGround = ({ object: o }) => {
   const u = o.userData || {};
   return !(u.noPick || o.isSprite || u.isLabel || u.isPickup || u.isCheckpoint || u.isMapIcon || MARKER_KINDS.has(u.kind));
 };
@@ -112,7 +115,7 @@ export class Editor extends EventTarget {
     }
     this.mode = 'translate';
     this.space = 'local';
-    this.snap = { enabled: true, move: 0.1, rotate: 0.1, magnetic: true, magDist: 0.1, roads: true, roadDist: 8 };
+    this.snap = { enabled: true, move: 0.1, rotate: 0.1, magnetic: true, magDist: 0.1, roads: true, roadDist: 8, ground: false, tilt: false, groundEach: false };
     this.transformSpeed = { move: 1.0, rotate: 1.0 };
     this.placing = null;             // {model, ghost}
     this.matSel = [];                // chosen material indices (0 to 15)
@@ -149,6 +152,7 @@ export class Editor extends EventTarget {
     this.pivot.rotation.order = 'ZXY';
     viewport.scene.add(this.pivot);
     tc.addEventListener('dragging-changed', (e) => {
+      this.tc._gizmo.liftZ = 0;
       viewport.fly.enabled = !e.value;
       this.setGizmoButtonPassive(e.value);
       if (e.value) this.beginDrag(); else this.endDrag();
@@ -182,7 +186,8 @@ export class Editor extends EventTarget {
       if (this.externalGizmo) { this.externalGizmo.toggle(); return; }
       this.setMode(this.mode === 'translate' ? 'rotate' : 'translate');
     };
-    toggleBtn.addEventListener('pointerdown', (e) => { e.stopPropagation(); });
+    // (the button lies over the item: a drag that begins on it drags the item)
+    toggleBtn.addEventListener('pointerdown', (e) => { e.stopPropagation(); this.pressItem?.(e); });
     toggleBtn.addEventListener('mousedown', (e) => { e.stopPropagation(); });
     toggleBtn.addEventListener('click', doToggle);
     const vpDom = viewport.dom || viewport.container;
@@ -492,8 +497,15 @@ export class Editor extends EventTarget {
     const origin = new THREE.Vector3(x, y, startZ);
     const rc = new THREE.Raycaster(origin, new THREE.Vector3(0, 0, -1), 0, 2000);
     rc.camera = this.vp.camera;
-    const hits = rc.intersectObjects(targets || this.pickTargets(), true).filter(h => isGround(h) && (targets || isShown(h.object)));
+    const hits = rc.intersectObjects(targets || this.pickTargets(), true).filter(h => isGround(h) && (targets || isShown(h.object)) && !(this.seeThrough(h) && isGhostly(this, h)));
     return hits.length ? hits[0].point.z : null;
+  }
+
+  // Every surface under a place from startZ down to far meters under it (the ground, floors, roofs, bridges), from the highest
+  getSurfacesAt(x, y, startZ, far, targets = this.pickTargets()) {
+    const rc = new THREE.Raycaster(new THREE.Vector3(x, y, startZ), new THREE.Vector3(0, 0, -1), 0, far);
+    rc.camera = this.vp.camera;
+    return rc.intersectObjects(targets, true).filter(h => isGround(h) && isShown(h.object) && !(this.seeThrough(h) && isGhostly(this, h))).map(h => h.point.z);
   }
 
   // The surface under a place, from startZ down: the ground, what is built on it or the water over them (world/water.js)
@@ -516,7 +528,7 @@ export class Editor extends EventTarget {
     const cam = this.vp.camera, dir = cam.getWorldDirection(new THREE.Vector3());
     const rc = new THREE.Raycaster(cam.position.clone(), dir, 0, reach);
     rc.camera = cam;
-    const hit = rc.intersectObjects(this.pickTargets(), true).find(h => isGround(h) && isShown(h.object)), water = this.vp.water?.hit(rc);
+    const hit = rc.intersectObjects(this.pickTargets(), true).find(h => isGround(h) && isShown(h.object) && !(this.seeThrough(h) && isGhostly(this, h))), water = this.vp.water?.hit(rc);
     if (water && (!hit || water.distance < hit.distance)) return { point: water.point, found: true };
     const point = hit ? rc.ray.at(Math.max(0, hit.distance - 0.05), new THREE.Vector3()) : rc.ray.at(dist, new THREE.Vector3());
     // (nothing under a point in the air: the camera is under the ground, and the surface is looked for from above)
@@ -1388,6 +1400,7 @@ export class Editor extends EventTarget {
     const { move = 1, rotate = 1 } = this.transformSpeed || {};
     this.tc.setTranslationSnap(this.snap.enabled ? this.snap.move * Math.min(1, move) : null);
     this.tc.setRotationSnap(this.snap.enabled ? this.snap.rotate * Math.min(1, rotate) * D2R : null);
+    this.tc.showXZ = this.tc.showYZ = !this.snap.ground;             // (following the ground only the arrow that goes up and down changes the height)
   }
 
   // The items tied to this one by an attachment (what it is attached to, what is attached to it and the others on the same parent): they go together, so
@@ -1482,6 +1495,7 @@ export class Editor extends EventTarget {
     this.dragging = true;
     const items = this.selectedItems();
     this.dragStart = {
+      ground: this.snap.ground && this.mode === 'translate' ? new GroundDrag(this, items.map(s => startOf(this, s))) : null,
       pivotPos: this.mode === 'rotate' && this._gizmoHome ? this._gizmoHome.clone() : this.pivot.position.clone(),
       pivotQuat: this.pivot.quaternion.clone(),
       states: this.selection.map(u => this.findProjectOf(u).snapshot(u)),
@@ -1527,13 +1541,21 @@ export class Editor extends EventTarget {
     } else {
       // Joint movement preserving relative distances
       const dPos = this.pivot.position.clone().sub(C);
+      // (an arrow that points almost to the camera would take it kilometres away with a small move of the mouse)
+      const reach = Math.max(40, this.vp.camera.position.distanceTo(C) * 4);
+      if (dPos.length() > reach) { dPos.setLength(reach); this.pivot.position.copy(C).add(dPos); }
+      // Along the ground (the height is set by hand only with the arrow that goes up and down)
+      const ground = this.dragStart.ground?.ok && !/Z/.test(this.tc.axis || '') ? this.dragStart.ground : null;
+      if (ground) { ground.move(dPos.x, dPos.y); this.tc._gizmo.liftZ = ground.climbed; }
 
       for (const start of this.dragStart.nodes) {
         const { uid, kind, pos, quat } = start;
         const node = this.nodes.get(uid);
         if (!node) continue;
-        node.position.copy(pos).add(dPos);
-        node.quaternion.copy(quat);
+        if (!ground) {
+          node.position.copy(pos).add(dPos);
+          node.quaternion.copy(quat);
+        }
         node.scale.set(1, 1, 1);
         node.updateMatrixWorld(true);
 
@@ -1548,7 +1570,7 @@ export class Editor extends EventTarget {
             node.updateMatrixWorld(true);
             if (it) { it.rx = normDeg(roadHit.rot[0], it.rx); it.ry = normDeg(roadHit.rot[1], it.ry); it.rz = normDeg(roadHit.rot[2], it.rz); }
             start.roaded = true;
-          } else if (start.roaded && it) {
+          } else if (start.roaded && it && !ground) {
             it.rx = start.rot[0]; it.ry = start.rot[1]; it.rz = start.rot[2];                      // let go: the rotation it had
             start.roaded = false;
           }
@@ -1562,6 +1584,7 @@ export class Editor extends EventTarget {
             const candidates = [...this.nodes.values()].filter(n => n !== node && n.visible && !family.has(n));
             const snapDelta = findMagneticSnap(node, candidates, this.snap.magDist || 0.8);
             if (snapDelta) {
+              if (ground) snapDelta.z = 0;                                                        // (it stays on the ground)
               node.position.add(snapDelta);
               node.updateMatrixWorld(true);
             }
@@ -2058,6 +2081,15 @@ export class Editor extends EventTarget {
   // ------------------------------------------------------------------ mouse
   bindPointer() {
     const dom = this.vp.renderer.domElement;
+    // A press on the button that lies over the selected items: they are dragged if the mouse moves, and it is a click on the button if it does not
+    this.pressItem = (e) => {
+      if (e.button !== 0 || this.placing || this.clickHook || this.holdGizmo || this.externalGizmo || this.mode !== 'translate' || !this.selection.length) return;
+      const drag = { startX: e.clientX, startY: e.clientY, point: this.pivot.position.clone(), at: { clientX: e.clientX, clientY: e.clientY }, uid: this.selection[0], select: null, active: false };
+      if (!this.prepareDirectDrag(drag)) return;
+      down = { x: e.clientX, y: e.clientY, t: performance.now(), button: true };
+      directDrag = drag; lasso = null;
+      this.directDragging = true; this.tc.enabled = false; this.tc.axis = null; this.setGizmoButtonPassive(true);
+    };
     let down = null;
     let directDrag = null;
     let lasso = null;                // free-hand selection loop: a left drag that starts outside the project items (lassoHook, ui/editTools.js)
@@ -2081,14 +2113,17 @@ export class Editor extends EventTarget {
         // (Shift/Ctrl add to the selection). The manipulator (gizmo) area has priority: direct
         // dragging only applies when clicking the item outside it. During a direct drag the manipulator stays still.
         // A tool that takes the clicks on the map (tape measure, points of a path) takes them all: no item is dragged
-        if (!this.tc.dragging && !this.placing && !this.clickHook && !this.holdGizmo && this.mode === 'translate' && !this.gizmoUnderPointer(e)) {
-          const hit = this.vp.raycast(this.vp.ndc(e), this.pickTargets(), undefined, this.pickFilter);
-          const hitUid = hit?.object?.userData?.uid;
+        if (!this.tc.dragging && !this.placing && !this.clickHook && !this.holdGizmo && this.mode === 'translate' && !this.gizmoUnderPointer(e, true)) {
+          // (the middle of the manipulator is the same as the item under it)
+          const middle = this.gizmoUnderPointer(e), hit = middle ? null : this.vp.raycast(this.vp.ndc(e), this.pickTargets(), undefined, this.pickFilter);
+          const hitUid = middle ? this.selection[0] : hit?.object?.userData?.uid;
           if (hitUid && !this.isProjectReadonly(this.findProjectOf(hitUid))) {
             directDrag = {
               startX: e.clientX,
               startY: e.clientY,
-              ndc: this.vp.ndc(e),
+              point: hit?.point || this.pivot.position.clone(),
+              at: { clientX: e.clientX, clientY: e.clientY },
+              uid: hitUid,
               select: this.selection.includes(hitUid) ? null : { uid: hitUid, add: e.shiftKey || e.ctrlKey, alone: e.altKey },
               active: false
             };
@@ -2134,58 +2169,56 @@ export class Editor extends EventTarget {
         if (dist > 4) {
           directDrag.active = true;
           dom.style.cursor = 'move';
-          const ray = new THREE.Raycaster();
-          ray.setFromCamera(this.vp.ndc(e), this.vp.camera);
-          const curPlaneHit = new THREE.Vector3();
-          if (ray.ray.intersectPlane(directDrag.plane, curPlaneHit)) {
-            let dx = curPlaneHit.x - directDrag.startPlaneHit.x;
-            let dy = curPlaneHit.y - directDrag.startPlaneHit.y;
-            if (this.snap.enabled && this.snap.move > 0) {
-              const step = this.snap.move;
-              dx = Math.round(dx / step) * step;
-              dy = Math.round(dy / step) * step;
-            }
-            for (const it of directDrag.itemStarts) {
-              const proj = this.findProjectOf(it.uid);
-              const curItem = proj?.find(it.uid);
-              if (curItem) {
+          const onGround = !!directDrag.ground;
+          if (onGround) directDrag.ground.toMouse(e, this.snap.enabled ? this.snap.move : 0);
+          let { x: dx, y: dy } = onGround ? { x: 0, y: 0 } : directDrag.hold.to(e);
+          if (this.snap.enabled && this.snap.move > 0) {
+            const step = this.snap.move;
+            dx = Math.round(dx / step) * step;
+            dy = Math.round(dy / step) * step;
+          }
+          for (const it of directDrag.itemStarts) {
+            const proj = this.findProjectOf(it.uid);
+            const curItem = proj?.find(it.uid);
+            if (curItem) {
+              if (!onGround) {
                 curItem.x = round(it.x + dx);
                 curItem.y = round(it.y + dy);
-                curItem.z = it.z; // Z estritamente inalterado!
-                const node = this.nodes.get(it.uid);
-                if (node) {
-                  node.position.set(curItem.x, curItem.y, curItem.z);
-                  node.updateMatrixWorld(true);
-                  // Automatic snap of tracks, ramps and roads also when dragging the piece with the mouse (one piece at a time)
-                  if (directDrag.itemStarts.length === 1) {
-                    if (directDrag.rot0 === undefined) directDrag.rot0 = [curItem.rx || 0, curItem.ry || 0, curItem.rz || 0];
-                    const hit = this.roadSnapFor(it.uid, node, this.kindOf(it.uid));
-                    if (hit) {
-                      node.position.copy(hit.pos); node.quaternion.copy(hit.quat); node.updateMatrixWorld(true);
-                      curItem.x = round(hit.pos.x); curItem.y = round(hit.pos.y); curItem.z = round(hit.pos.z);
-                      curItem.rx = normDeg(hit.rot[0], curItem.rx); curItem.ry = normDeg(hit.rot[1], curItem.ry); curItem.rz = normDeg(hit.rot[2], curItem.rz);
-                      directDrag.roaded = true;
-                    } else if (directDrag.roaded) {
-                      [curItem.rx, curItem.ry, curItem.rz] = directDrag.rot0;                      // let go: the rotation it had
-                      node.quaternion.copy(new THREE.Quaternion().setFromEuler(eulerFromItem(curItem, 'objects')));
-                      node.updateMatrixWorld(true);
-                      directDrag.roaded = false;
-                    }
+                curItem.z = it.z;                                                             // (the height never changes, unless it follows the ground)
+              }
+              const node = this.nodes.get(it.uid);
+              if (node) {
+                node.position.set(curItem.x, curItem.y, curItem.z);
+                node.updateMatrixWorld(true);
+                // Automatic snap of tracks, ramps and roads also when dragging the piece with the mouse (one piece at a time)
+                if (directDrag.itemStarts.length === 1) {
+                  if (directDrag.rot0 === undefined) directDrag.rot0 = [curItem.rx || 0, curItem.ry || 0, curItem.rz || 0];
+                  const hit = this.roadSnapFor(it.uid, node, this.kindOf(it.uid));
+                  if (hit) {
+                    node.position.copy(hit.pos); node.quaternion.copy(hit.quat); node.updateMatrixWorld(true);
+                    curItem.x = round(hit.pos.x); curItem.y = round(hit.pos.y); curItem.z = round(hit.pos.z);
+                    curItem.rx = normDeg(hit.rot[0], curItem.rx); curItem.ry = normDeg(hit.rot[1], curItem.ry); curItem.rz = normDeg(hit.rot[2], curItem.rz);
+                    directDrag.roaded = true;
+                  } else if (directDrag.roaded && !onGround) {
+                    [curItem.rx, curItem.ry, curItem.rz] = directDrag.rot0;                      // let go: the rotation it had
+                    node.quaternion.copy(new THREE.Quaternion().setFromEuler(eulerFromItem(curItem, 'objects')));
+                    node.updateMatrixWorld(true);
+                    directDrag.roaded = false;
                   }
                 }
               }
             }
-            for (const it of directDrag.itemStarts) { const o = this.findProjectOf(it.uid)?.find(it.uid); if (o?.attach?.to) this.attachFromItem(o); }
-            this.updateAttachedChildren();
-            this.refreshSelectionBoxes(true);
-            this.vp.requestRender();
-            if (directDrag.itemStarts.some(it => this.kindOf(it.uid) === 'checkpoints')) {
-              this.refreshCheckpointsChain();
-            }
-            this.attachGizmo();
-            this.emit('change');
-            return;
           }
+          for (const it of directDrag.itemStarts) { const o = this.findProjectOf(it.uid)?.find(it.uid); if (o?.attach?.to) this.attachFromItem(o); }
+          this.updateAttachedChildren();
+          this.refreshSelectionBoxes(true);
+          this.vp.requestRender();
+          if (directDrag.itemStarts.some(it => this.kindOf(it.uid) === 'checkpoints')) {
+            this.refreshCheckpointsChain();
+          }
+          this.attachGizmo();
+          this.emit('change');
+          return;
         }
       }
     });
@@ -2228,6 +2261,7 @@ export class Editor extends EventTarget {
 
     dom.addEventListener('pointerup', (e) => {
       if (endDirectDrag()) return;
+      if (down?.button) { down = null; if (e.button === 0) this.setMode('rotate'); return; }
       if (e.button === 0 && down?.lock) {
         const { lock } = down;
         const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y) > 4;
@@ -2259,20 +2293,16 @@ export class Editor extends EventTarget {
     });
   }
 
-  // Direct drag data (on the horizontal plane at the height of the first selected item). False if not possible.
+  // Direct drag data (on the level of the base of the item that was grabbed, from any part of it: see MouseHold). False if not possible.
   prepareDirectDrag(drag) {
     const selItems = this.selectedItems();
     if (!selItems.length) return false;
-    const firstNode = this.nodes.get(this.selection[0]);
-    const startZ = firstNode ? firstNode.position.z : (selItems[0]?.item?.z || 0);
-    const plane = new THREE.Plane(new THREE.Vector3(0, 0, 1), -startZ);
-    const ray = new THREE.Raycaster();
-    ray.setFromCamera(drag.ndc, this.vp.camera);
-    const planeHit = new THREE.Vector3();
-    if (!ray.ray.intersectPlane(plane, planeHit)) return false;
-    drag.plane = plane;
-    drag.startPlaneHit = planeHit.clone();
+    const main = selItems.find(s => s.uid === drag.uid) || selItems[0], node = this.nodes.get(main.uid), box = node && solidBox(node);
+    const base = box && !box.isEmpty() ? box.getCenter(new THREE.Vector3()).setZ(box.min.z) : new THREE.Vector3(main.item.x, main.item.y, main.item.z);
+    drag.hold = new MouseHold(this.vp, drag.at, base, drag.point);
     drag.itemStarts = selItems.map(s => ({ uid: s.uid, x: s.item.x, y: s.item.y, z: s.item.z }));
+    const ground = this.snap.ground ? new GroundDrag(this, selItems.map(s => startOf(this, s)), drag.uid) : null;
+    if (ground?.ok) { ground.grab(drag.at, drag.point); drag.ground = ground; }
     drag.beforeStates = selItems.map(s => {
       const p = this.findProjectOf(s.uid);
       return p ? { proj: p, snap: p.snapshot(s.uid) } : null;
@@ -2290,17 +2320,18 @@ export class Editor extends EventTarget {
     return veg && veg.length ? [this.root, ...this.streamer.pickables(), ...veg] : this.pickTargets();
   }
 
-  // Is the mouse over a part of the manipulator (arrows, planes or center) that can be used?
-  gizmoUnderPointer(e) {
+  // Is the mouse over a part of the manipulator (arrows, planes or center) that can be used? arms: without the center, which drags as the item does
+  gizmoUnderPointer(e, arms = false) {
     if (!this.tc.object || !this.gizmo.visible || !this.tc.enabled) return false;
-    if (this.tc.axis) return true;
+    if (this.tc.axis) return !arms || this.tc.axis !== 'XYZ';
     const picker = this.tc._gizmo?.picker?.[this.tc.mode];
     if (!picker) return false;
     this.gizmo.updateMatrixWorld(true);
     const rc = new THREE.Raycaster();
     rc.setFromCamera(this.vp.ndc(e), this.vp.camera);
     // The group of grab areas is invisible on purpose; only the hidden parts (locked axis) do not count
-    return rc.intersectObject(picker, true).some(h => h.object.visible);
+    const part = rc.intersectObject(picker, true).find(h => h.object.visible)?.object;
+    return !!part && (!arms || part.name !== 'XYZ');
   }
 
   pick(e) {
@@ -2379,6 +2410,12 @@ export class Editor extends EventTarget {
     return this.vp.water?.hit(rc) || null;
   }
 
+  // (the wires of the poles are a see-through sheet over the street: an object goes to what is seen through it)
+  seeThrough({ object: o, face }) {
+    const m = Array.isArray(o.material) ? o.material[face?.materialIndex ?? 0] : o.material;
+    return !!m && (m.transparent || m.alphaTest > 0);
+  }
+
   // World point under the mouse (to place objects). The water is a surface, seen from above it: water says that the point is on it (object
   // is then what is under the water). ground: the markers (checkpoints, 3D texts, pickups...) do not count, as an item is not put on them
   surfacePoint(e, exclude, ground = false) {
@@ -2386,7 +2423,7 @@ export class Editor extends EventTarget {
     rc.setFromCamera(this.vp.ndc(e), this.vp.camera);
     rc.far = Math.max(3500, this.vp.camera.far);
     const hits = rc.intersectObjects(this.pickTargets(), true)
-      .filter(h => !h.object.userData.noPick && isShown(h.object) && (!exclude || !isDescendant(h.object, exclude)) && (!ground || isGround(h)));
+      .filter(h => !h.object.userData.noPick && isShown(h.object) && (!exclude || !isDescendant(h.object, exclude)) && (!ground || (isGround(h) && !(this.seeThrough(h) && isGhostly(this, h)))));
     const water = this.waterAt(e, hits[0]?.distance);
     if (water) return { point: water.point, normal: new THREE.Vector3(0, 0, 1), object: hits[0]?.object, water: true };
     if (hits.length) return { point: hits[0].point, normal: hits[0].face?.normal, object: hits[0].object };
@@ -2434,7 +2471,7 @@ export class Editor extends EventTarget {
           ghost.add(h);
         }
         if (options?.kind === 'pickups') {
-          this.placing.offsetZ = 0.98;
+          this.placing.offsetZ = MARK_HEIGHT;
         } else if (def?.type === 'peds') {
           this.placing.offsetZ = PED_GROUND;
         } else {
@@ -2466,7 +2503,21 @@ export class Editor extends EventTarget {
     pl.ghost.updateMatrixWorld(true);
 
     // Automatic snap of tracks, ramps and roads: the new piece shows where it would join the nearest one
-    pl.snapRot = null;
+    pl.snapRot = pl.lean = null;
+    // Leaning with the slope it is put on (the objects only)
+    if (this.snap.tilt && !water && pl.ready && !pl.options?.kind && !['peds', 'cars'].includes(this.gd.models.get(pl.model)?.type)) {
+      const g = groundUnder(this, p.x, p.y, point.z + 0.5);
+      if (g && !g.water) {
+        const half = getLocalBox(pl.ghost).getSize(new THREE.Vector3()).multiplyScalar(0.5), r = Math.min(half.x, half.y);
+        const lean = leanOf(slopeAt(this, p.x, p.y, g, r, r));
+        pl.ghost.quaternion.premultiply(lean);
+        pl.ghost.position.set(p.x, p.y, g.z).add(new THREE.Vector3(0, 0, pl.offsetZ).applyQuaternion(lean));
+        pl.ghost.updateMatrixWorld(true);
+        const { rx, ry, rz } = anglesOf(pl.ghost.quaternion);
+        pl.snapRot = [rx, ry, rz];
+        pl.lean = new THREE.Vector3(0, 0, 1).applyQuaternion(lean);
+      }
+    }
     // A train or a carriage goes onto the nearest rail of the game, turned along it (Alt held: not)
     if (!this.altDown && !pl.options?.kind && isRailModel(pl.model)) {
       const r = railPose(pl.model, p.x, p.y, p.z - pl.offsetZ, pl.rz, undefined, pl.offsetZ);
@@ -2475,6 +2526,7 @@ export class Editor extends EventTarget {
         pl.ghost.rotation.set(0, 0, r.rz * D2R, 'ZXY');
         pl.ghost.updateMatrixWorld(true);
         pl.snapRot = [0, 0, r.rz];
+        pl.lean = null;
         return;
       }
     }
@@ -2494,6 +2546,7 @@ export class Editor extends EventTarget {
         pl.ghost.quaternion.copy(roadHit.quat);
         pl.ghost.updateMatrixWorld(true);
         pl.snapRot = roadHit.rot;
+        pl.lean = null;
       }
     }
 
@@ -2525,6 +2578,7 @@ export class Editor extends EventTarget {
       type: 1, // Default type for pickups (1: always visible)
       world: 0,
       x: round(p.x), y: round(p.y), z: round(p.z),
+      lean: pl.lean ? leanMark(pl.lean, pl.ghost.quaternion, { rx: normDeg(pl.snapRot[0]), ry: normDeg(pl.snapRot[1]) }) : null,
       rx: pl.snapRot ? normDeg(pl.snapRot[0]) : 0, ry: pl.snapRot ? normDeg(pl.snapRot[1]) : 0, rz: pl.snapRot ? normDeg(pl.snapRot[2]) : pl.rz,
       interior: pl.interior ?? -1,
     };
@@ -2646,19 +2700,21 @@ export class Editor extends EventTarget {
     return createdUids;
   }
 
+  // A building of the map as the data of an object in its place
+  worldItem(inst) {
+    const e = new THREE.Euler().setFromQuaternion(new THREE.Quaternion(-inst.qx, -inst.qy, -inst.qz, inst.qw), 'ZXY');
+    return {
+      kind: 'objects', model: inst.id, x: round(inst.x), y: round(inst.y), z: round(inst.z),
+      rx: normDeg(e.x * R2D), ry: normDeg(e.y * R2D), rz: normDeg(e.z * R2D),
+      interior: inst.interior > 0 && inst.interior !== 13 ? inst.interior : -1,
+    };
+  }
+
   // Copy of map buildings in the same place (the originals stay there)
   copyWorldSelection() {
     const list = this.worldSelection;
     if (!list.length) return;
-    const items = list.map(inst => {
-      const q = new THREE.Quaternion(-inst.qx, -inst.qy, -inst.qz, inst.qw);
-      const e = new THREE.Euler().setFromQuaternion(q, 'ZXY');
-      return {
-        kind: 'objects', model: inst.id, x: round(inst.x), y: round(inst.y), z: round(inst.z),
-        rx: normDeg(e.x * R2D), ry: normDeg(e.y * R2D), rz: normDeg(e.z * R2D),
-        interior: inst.interior > 0 && inst.interior !== 13 ? inst.interior : -1
-      };
-    });
+    const items = list.map(inst => this.worldItem(inst));
     const label = items.length > 1 ? `Posicionar ${items.length} objetos iguais` : 'Posicionar outro igual';
     const uids = this.project.addItems(label, items);
     this.mode = 'translate';
@@ -2738,7 +2794,6 @@ export class Editor extends EventTarget {
   dropToGround() {
     const items = this.selectedItems();
     if (!items.length) return false;
-    const selectedUids = new Set(this.selection);
     const updates = new Map();
     for (const s of items) {
       const node = this.nodes.get(s.uid);
@@ -2750,21 +2805,13 @@ export class Editor extends EventTarget {
       if (s.kind === 'actors') {
         finalOffset = PED_GROUND;
       } else if (s.kind === 'pickups' || s.kind === 'labels') {
-        finalOffset = 0.98;
+        finalOffset = MARK_HEIGHT;
       } else if (s.kind === 'checkpoints' || s.kind === 'mapIcons' || s.kind === 'spawns') {
         finalOffset = 0;
       }
-      const origin = new THREE.Vector3(s.item.x, s.item.y, Math.max(s.item.z + 1.0, box.max.z + 0.1));
-      const rc = new THREE.Raycaster(origin, new THREE.Vector3(0, 0, -1), 0, 1000);
-      rc.camera = this.vp.camera;
-      const hits = rc.intersectObjects(this.pickTargets(), true).filter(h => {
-        if (!isGround(h) || isDescendant(h.object, node)) return false;
-        // not the selection, what hangs on it (it comes along) or what the map list hides
-        let hitUid = h.object.userData.uid;
-        for (let n = 0; hitUid && n < 16; n++) { if (selectedUids.has(hitUid)) return false; hitUid = this.findProjectOf(hitUid)?.find(hitUid)?.attach?.to; }
-        return isShown(h.object);
-      });
-      let z = hits.length ? hits[0].point.z : null;
+      // what is under the middle of it, as when it is dragged along the ground (an object may have its origin at a corner)
+      const at = s.kind === 'objects' ? box.getCenter(new THREE.Vector3()) : s.item;
+      let z = groundUnder(this, at.x, at.y, Math.max(s.item.z + 1.0, box.max.z + 0.1), notOf(this, this.selection), true)?.z ?? null;
       const water = this.vp.water?.levelUnder(s.item.x, s.item.y, s.item.z + 1.0) ?? null;
       const over = s.kind === 'checkpoints' ? this.waterOver(s.item.x, s.item.y, s.item.z) : null;
       if (over !== null) z = over;
@@ -2772,17 +2819,19 @@ export class Editor extends EventTarget {
         z = water;
         if (s.kind === 'vehicles' && isBoat(s.item.model)) finalOffset = boatFloat(-bottomOffset);
       }
-      if (z !== null) updates.set(s.uid, round(z + finalOffset));
+      if (z === null) continue;
+      const lean = this.snap.tilt && s.kind === 'objects' && !s.item.attach?.to && (z !== water || s.item.lean) ? leanOnGround(this, startOf(this, s), notOf(this, this.selection)) : null;
+      updates.set(s.uid, lean || { z: round(z + finalOffset) });
     }
     if (!updates.size) return false;
     const byProject = new Map();
-    for (const [uid, newZ] of updates.entries()) {
+    for (const uid of updates.keys()) {
       const p = this.findProjectOf(uid);
       if (!byProject.has(p)) byProject.set(p, []);
       byProject.get(p).push(uid);
     }
     for (const [p, uids] of byProject.entries()) {
-      p.updateItems('Colocar na superfície', uids, (o) => { o.z = updates.get(o.uid); this.keepAttached(o); });
+      p.updateItems('Colocar na superfície', uids, (o) => { Object.assign(o, updates.get(o.uid)); this.keepAttached(o); });
     }
     this.attachGizmo();
     this.refreshSelectionBoxes();
@@ -2870,7 +2919,15 @@ export class Editor extends EventTarget {
     if (!list.length) return;
     const items = [];
     const isNearby = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z) < 0.3;
+    const taken = new Set(list), withLod = new Set(), mp = this.project.mode !== 'sp';
+    let shared = 0;
     for (const inst of list) {
+      // the far version goes with the building (one of them, when the LOD is of several), unless others that stay need it
+      const lod = this.removeLodToo ? inst.lodRef : null, others = lod ? othersOfLod(inst, taken, this.project.removed) : [];
+      const carries = lod && !others.length && !withLod.has(lod);
+      if (carries) withLod.add(lod);
+      if (others.length) shared = Math.max(shared, others.length);
+      const far = mp && lod && !others.length ? mpFar(inst) : 0;
       const q = new THREE.Quaternion(-inst.qx, -inst.qy, -inst.qz, inst.qw);
       const e = new THREE.Euler().setFromQuaternion(q, 'ZXY');
       items.push({ kind: 'removed', model: inst.id, x: inst.x, y: inst.y, z: inst.z, radius: 0.25, name: inst.def.model });
@@ -2878,7 +2935,8 @@ export class Editor extends EventTarget {
         kind: 'objects', model: inst.id, x: round(inst.x), y: round(inst.y), z: round(inst.z),
         rx: normDeg(e.x * R2D), ry: normDeg(e.y * R2D), rz: normDeg(e.z * R2D),
         interior: inst.interior > 0 && inst.interior !== 13 ? inst.interior : -1,
-        origin: inst.src ? { file: inst.src.file, idx: inst.src.idx, x: inst.x, y: inst.y, z: inst.z } : null
+        origin: inst.src ? { file: inst.src.file, idx: inst.src.idx, x: inst.x, y: inst.y, z: inst.z } : null,
+        lod: carries ? lodFrom(inst) : null, drawDist: far, streamDist: far,
       });
       if (this.removeLodToo && inst.lodRef) {
         const l = inst.lodRef;
@@ -2892,6 +2950,7 @@ export class Editor extends EventTarget {
     this.worldSelection = [];
     const created = uids.filter(u => this.project.kindOf(u) === 'objects');
     if (created.length) this.select(created);
+    if (shared) this.emit('notice', { text: `De longe, este prédio e outros (${shared}) são um modelo só, que saiu do mapa. Para levar a versão de longe junto, desfaça e torne todos editáveis de uma vez.`, kind: 'warn' });
   }
 
   restoreRemoved(uids) { this.project.deleteItems('Restaurar prédio', uids); }
@@ -3199,6 +3258,7 @@ export class Editor extends EventTarget {
     if (is('space.toggle', e)) { this.setSpace(this.space === 'world' ? 'local' : 'world'); return true; }
     if (is('view.focus', e)) { this.focusSelection(); return true; }
     if (is('sel.drop', e)) { this.dropToGround(); return true; }
+    if (is('sel.follow', e)) { this.emit('toggle-ground'); return true; }
     if (is('sel.turn90', e) && this.selection.length) { this.rotateSelection('z', 90); return true; }
     if (this.selection.length && !this.vp.fly.looking && (is('sel.raise', e) || is('sel.lower', e))) {
       const s = e.shiftKey ? 0.05 : (this.snap.enabled ? this.snap.move : 0.25);
@@ -3277,7 +3337,7 @@ function effectCenter(node) {
 
 // The box of the parts of an item that can be clicked, without what only shows it (the name of a particle effect hangs
 // under its box and a dashed line joins the box to the object's origin, so they must not touch the ground)
-function solidBox(node) {
+export function solidBox(node) {
   node.updateWorldMatrix(true, true);
   // an invisible model (an effect) is its marker alone: the empty mesh of its file sits at the origin, under the marker
   let marker = null;

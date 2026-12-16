@@ -445,7 +445,11 @@ export class Viewport {
       for (const cb of this.frameCallbacks) cb(dt);
       this.fly.update(dt);
       this.renderer.setRenderTarget(null);                   // the map is always drawn on the screen
-      this.renderer.render(this.scene, this.camera);
+      if (this.gameLight) {
+        this.gameLight.update(this.camera);
+        this.gameLight.begin();
+        try { this.renderer.render(this.scene, this.camera); } finally { this.gameLight.end(); }
+      } else this.renderer.render(this.scene, this.camera);
       this._fpsT += dt; this._fpsN++;
       if (this._fpsT >= 0.5) { this.fps = Math.round(this._fpsN / this._fpsT); this._fpsT = 0; this._fpsN = 0; }
       this.renderRequested = false;
@@ -476,14 +480,30 @@ export class Viewport {
 
   setFogDistance(far) {
     this._baseFogFar = Math.max(3000, far * 1.25);
-    this.scene.fog.near = far * 0.45;
-    this.scene.fog.far = this._baseFogFar;
+    if (!this.gameLight) { this.scene.fog.near = far * 0.45; this.scene.fog.far = this._baseFogFar; }
     this.camera.far = Math.max(4000, far * 1.6);
     this.camera.updateProjectionMatrix();
   }
 
-  // The interiors of the game (high above the map) are seen with the same sky, weather and hour as the rest of the map
+  // The sky and the light of the game's own timecyc.dat (world/gameLight.js), when the file could be read
+  setGameLight(l) {
+    this.gameLight = l;
+    this.brightNight = this._brightNight ?? true;
+    this.scene.background = l ? null : this.skyTexture;
+    if (this._env) this.setEnvironment(...this._env);
+  }
+
+  // The night of the game is dark: with this on, the map is brighter by night than in the game, to see what is being edited
+  set brightNight(on) {
+    this._brightNight = on;
+    if (this.gameLight && this.gameLight.readable !== on) { this.gameLight.readable = on; this.gameLight.key = ''; this.requestRender(); }
+  }
+
+  // The interiors of the game (high above the map) are seen with the same sky, weather and hour as the rest of the map.
+  // Without the timecyc.dat of the game, the colors below (a plain sky and light for each kind of weather and part of the day)
   setEnvironment(weatherId = 10, hour = 10, minute = 0) {
+    this._env = [weatherId, hour, minute];
+    if (this.gameLight) { this.gameLight.set(weatherId, hour + minute / 60); this.requestRender(); return; }
     this.scene.background = this.skyTexture;
     const time = hour + minute / 60.0;
     const w = Math.max(0, Math.min(45, weatherId | 0));

@@ -6,8 +6,8 @@ import * as THREE from 'three';
 export const MAPICON_STYLES = [
   { id: 0, define: 'MAPICON_LOCAL', name: '0 - Local (Próximo ao jogador)' },
   { id: 1, define: 'MAPICON_GLOBAL', name: '1 - Global (Sempre visível no radar)' },
-  { id: 2, define: 'MAPICON_LOCAL_CHECKPOINT', name: '2 - Local + Marcador no chão' },
-  { id: 3, define: 'MAPICON_GLOBAL_CHECKPOINT', name: '3 - Global + Marcador no chão' },
+  { id: 2, define: 'MAPICON_LOCAL_CHECKPOINT', name: '2 - Local + Marcador na superfície' },
+  { id: 3, define: 'MAPICON_GLOBAL_CHECKPOINT', name: '3 - Global + Marcador na superfície' },
 ];
 
 export const MAP_ICONS = [

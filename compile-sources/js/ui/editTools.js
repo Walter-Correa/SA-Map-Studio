@@ -10,6 +10,9 @@ import { PIVOT_MODES, pivotFor, PivotMarker, separateCoplanar, itemsInLasso, Tap
 import { newGroupId } from '../editor/project.js';
 import { saveSelectionAsPrefab } from './prefabs.js';
 import { openBuilder, stopPathPicking } from './builder.js';
+import { brushOpen, closeBrush } from './brush.js';
+import { closeTraffic } from './trafficPanel.js';
+import { closeWater } from './waterTool.js';
 import { alignSection, bindAlign, setupAlign, repeatSection, bindRepeat, loadRepeatSettings } from './align.js';
 import { setupRefPoints, refPoints, refPoint } from './refPoints.js';
 import { snapNear } from '../editor/align.js';
@@ -52,6 +55,7 @@ function pickPivotPoint() {
   const ed = app.editor;
   stopMeasure();
   stopPathPicking();
+  closeBrush(); closeTraffic(); closeWater();
   cancelPick?.();
   const prev = ed.clickHook;
   toast('Clique no mapa para escolher o ponto de giro', 'ok', 3500);
@@ -298,6 +302,7 @@ function startMeasure() {
   ensureMeasureUi();
   if (measuring) return;
   stopPathPicking();
+  closeBrush(); closeTraffic(); closeWater();
   measuring = true;
   prevHook = ed.clickHook;
   const hook = ownHook = (pt, e) => {
@@ -468,6 +473,7 @@ export function setupEditTools() {
     const esc = e.key === 'Escape' && !e.ctrlKey && !e.metaKey && !e.altKey;
     if (measuring && esc) { stopMeasure(); return true; }
     if (cancelPick && esc) { cancelPick(); return true; }
+    if (brushOpen() && esc) { closeBrush(); return true; }
     if (measuring && is('tool.measureUndo', e)) { undoMeasure(); return true; }
     if (is('tool.measure', e)) { measuring ? stopMeasure() : startMeasure(); return true; }
     if (is('tool.pivot', e) && !ed.placing) { cyclePivot(); return true; }

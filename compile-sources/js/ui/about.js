@@ -10,6 +10,26 @@ const REPO_URL = 'https://github.com/Walter-Correa/SA-Map-Studio';
 // Update History: everything in this dialog is English and never translated (no keys in the language files)
 const CHANGELOG = [
   {
+    version: '4.6.0', date: '16/12/2026', items: [
+      'Brush: paints trees, rocks, bushes or any mix of objects on the surface by dragging the mouse, with radius, spacing, random turn, lean, a slope limit and only on one texture. Ready mixes or your own, and Shift erases what was painted.',
+      'Follow the surface (J): dragged items stay on the terrain, the water and the other objects, slopes included, alone, as a set or each one on its own ground, and can lean with the slope.',
+      'Versions: the project keeps versions by itself while you work. See what changed since one, in a list and on the map, bring back one item or everything, or Open as another project. Create versions automatically can be turned off, and Delete all versions clears them at once.',
+      'Copy and paste: Ctrl+C and Ctrl+V take items, with their textures, groups, attachments and own models, to the same place, in front of the camera or to another project, and Ctrl+Shift+V to the mouse. Copy the position and Copy the rotation work between items. Duplicate is now Ctrl+D.',
+      'Far buildings: a building of the game made editable takes its LOD along when it is moved, turned or copied, and in Multiplayer keeps its view distance.',
+      'Water (Singleplayer): make pools, lakes and seas by rectangle, outline or filling a basin up to its shore, and move, raise, reshape, dry or delete any water of the game, with waves, current and depth.',
+      'Traffic (Singleplayer): the streets, sidewalks and boat routes of the game on the map. Create new ones by clicking or over your road pieces, with lanes, junctions and traffic lights, and the cars and people of the game use them. Fit to the surface, Reverse direction and a Color legend help to fix them.',
+      'Traffic files and preview (Singleplayer): Open a nodes file of another mod (NODES*.DAT or GPS.dat) and edit it directly, and Show the movement to watch cars and people go along the paths, smoothly also on steep slopes.',
+      'Game mods (Singleplayer): the map shows the other mods of your Modloader as the game loads them. Show or hide each one, use their models, edit a map another mod changed without losing its changes and see which mod wins a conflict.',
+      'Test in game (Singleplayer): starts where the camera is looking, on the selected object or at the spawn point. With the game open, the changes of the map appear in it at once, and a button brings the player to the camera.',
+      'Collision: View > Show the collision paints what the player, the vehicles and the shots really hit, by kind of surface, and marks the models without collision.',
+      'Sky and light: the sky, sun, fog and light follow the game at every hour and weather, with an option to keep the night and the interiors readable, and the weathers are chosen by their names.',
+      'Export the model: any model of the game, or several items as one scene, as the original files, a .glb for Blender and the textures as .png.',
+      'Own models: the kind of surface of the collision in both modes, and transparency, glow, both sides, wind, breakable glass and hours of the day in Singleplayer.',
+      'New models in the mod (Singleplayer): a mod with four or more own models no longer closes the game. The Diagnosis and the install warn when the new models, counting the other mods, pass the limits of the game, and recommend Open Limit Adjuster.',
+      'Fixes: items dragged by any part of them, dark colors in imported .glb files, collisions made only of spheres, collisions of the SA-MP objects in Multiplayer, view distance and hours of models lost in the mod, two invisible waters drawn on the map, objects of a missing mod closing the game, the MapIcon color typed in the right panel, the police killing the player in a new game outside Los Santos, and Copy as Pawn of TextDraws and GangZones failing without a notice.',
+    ],
+  },
+  {
     version: '4.5.0', date: '14/12/2026', items: [
       'Races: land, air or sea races, as a sprint or a circuit with laps. The points are placed on the map, on the radar map or automatically between the start and the finish, with a starting grid, prizes, nitro, a presentation and a preview with the camera or a vehicle.',
       'Races in the game: in Multiplayer players join and manage them with /race, from a filterscript or an include; in Singleplayer each race is part of the mod, alone or against rivals of 5 levels, with traffic, wanted stars and records.',

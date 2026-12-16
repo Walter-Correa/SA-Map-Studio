@@ -42,7 +42,7 @@ const linksOf = (o) => { const out = []; relink(JSON.parse(JSON.stringify(o)), (
 
 // The selected items and what goes with them: what is attached to them (and to that, and so on) and the vehicles (or
 // what they stand on) that their NPCs use, with what is attached to those too
-function withLinked(sel) {
+export function withLinked(sel) {
   const all = new Map(), kids = new Map();
   for (const k of POS_KINDS) for (const item of app.project[k] || []) {
     all.set(item.uid, { uid: item.uid, kind: k, item });
@@ -62,8 +62,8 @@ function withLinked(sel) {
 // The name of the file a prefab is kept in (as the server cleans it up), to know when two names are the same file
 const fileKey = (name) => String(name).replace(/[^\p{L}\p{N}_\-. ()]+/gu, '_').replace(/^[ .]+|[ .]+$/g, '').slice(0, 80).toLowerCase();
 
-// The items relative to the middle of their floor, ready to save
-function relative(items) {
+// The items relative to the middle of their floor, ready to save (groups: they keep theirs)
+export function relative(items, groups = false) {
   const box = new THREE.Box3();
   for (const it of items) box.expandByPoint(new THREE.Vector3(it.x, it.y, it.z));
   const c = box.getCenter(new THREE.Vector3());
@@ -76,7 +76,7 @@ function relative(items) {
     relink(o, (u) => (inSet.has(u) ? u : null));                // the links to items out of the set do not travel
     if (o.move) { o.move.targetX -= c.x; o.move.targetY -= c.y; o.move.targetZ -= c.z; }
     if (o.gate) { o.gate.ox -= c.x; o.gate.oy -= c.y; o.gate.oz -= c.z; }
-    if (o.group) delete o.group;
+    if (!groups) delete o.group;
     return o;
   });
 }
@@ -363,7 +363,7 @@ const thumbId = (it) => { const k = it.kind || 'objects'; return k === 'actors' 
 
 // The picture that follows the mouse: the models of the set (shared with the cache, never disposed) and a small dot
 // for the items without one
-async function buildGhost(items) {
+export async function buildGhost(items) {
   const models = app.models;
   const ids = [...new Set(items.map(thumbId).filter(id => id !== null && id !== undefined))];
   await Promise.all(ids.map(id => Promise.race([models.getModel(id).catch(() => null), new Promise(r => setTimeout(r, 8000))])));
@@ -386,7 +386,13 @@ async function buildGhost(items) {
 
 export async function insertPrefab(name) {
   const pf = (await listPrefabs()).find(p => p.name === name);
-  if (!pf) return;
+  if (pf) await placeSet(pf);
+}
+
+// A set of items ({ name, items, models }) that follows the mouse until a click drops it. ownGroups: the items keep the groups they have, and do not
+// become one
+// here: it is dropped at once on the surface the camera looks at, without waiting for a click
+export async function placeSet(pf, { ownGroups = false, here = false } = {}) {
   const ed = app.editor, project = app.project;
   if (ed.isProjectReadonly(project)) { toast('Esse projeto está como não editável', 'warn'); return; }
   stopPlacingPrefab();
@@ -398,11 +404,13 @@ export async function insertPrefab(name) {
   const token = {};
   placing = token;
   const bottom = await setBottom(kept);
-  const ghost = await buildGhost(kept);
+  const ghost = here ? new THREE.Group() : await buildGhost(kept);
+  if (here) ghost.userData.dispose = () => {};
   if (placing !== token) { ghost.userData.dispose(); return; }
   // Until the mouse moves over the map, the set stands where the camera looks (a wall hit takes the ground at its foot)
   const at = ed.surfaceAhead(15, 300).point;
-  Object.assign(token, { pf, kept, left: pf.items.length - kept.length, lift: bottom === null ? 0 : -bottom, ghost, rz: 0, at, down: null });
+  Object.assign(token, { pf, ownGroups, kept, left: pf.items.length - kept.length, lift: bottom === null ? 0 : -bottom, ghost, rz: 0, at, down: null });
+  if (here) { dropPrefab(false); return; }
   ed.vp.scene.add(ghost);
   ed.clearSelection();                                          // no gizmo while placing (the dropped set is selected)
   ed.tc.detach();
@@ -418,10 +426,12 @@ export async function insertPrefab(name) {
   ed.addEventListener('placing', token.onPlacing);
   const h = document.getElementById('placingHint');
   if (h) {
-    h.innerHTML = `Posicionando <b>${esc(t('Conjunto: {0}', pf.name))}</b>. Clique para soltar, Shift + clique para soltar vários, R ou X para girar, Esc para cancelar.`;
+    h.innerHTML = `Posicionando <b>${esc(setName(token))}</b>. Clique para soltar, Shift + clique para soltar vários, R ou X para girar, Esc para cancelar.`;
     h.hidden = false;
   }
 }
+
+const setName = (pl) => (pl.ownGroups ? pl.pf.name : t('Conjunto: {0}', pl.pf.name));
 
 export function stopPlacingPrefab() {
   const pl = placing;
@@ -493,14 +503,15 @@ function dropPrefab(keep) {
   const d = { x: pl.at.x, y: pl.at.y, z: pl.at.z + pl.lift };
   const items = relinkItems(pl.kept.map(it => {
     const o = moveItem(JSON.parse(JSON.stringify(it)), pl.rz, d);
-    if ((o.kind || 'objects') === 'objects') o.group = { id, name: pl.pf.name };
+    if (!pl.ownGroups && (o.kind || 'objects') === 'objects') o.group = { id, name: pl.pf.name };
     return o;
   }));
   const mine = new Set(items.map(o => o.uid));
   for (const o of items) relink(o, (u) => (mine.has(u) ? u : null));   // (an item taken out of the set leaves nothing pointing to it)
-  const uids = project.addItems(t('Conjunto: {0}', pl.pf.name), items);
+  const uids = project.addItems(pl.ownGroups ? 'Colar' : setName(pl), items);
   const { pf, left } = pl;
   if (!keep) { stopPlacingPrefab(); ed.select(uids); }
+  if (pl.ownGroups) { toast(plural(items.length, 'item colado', 'itens colados') + (left ? '. ' + plural(left, 'item não existe neste modo e ficou de fora.', 'itens não existem neste modo e ficaram de fora.') : '')); return; }
   toast(left ? t('Conjunto "{0}" colocado. {1} itens não existem neste modo e ficaram de fora.', pf.name, left) : t('Conjunto "{0}" colocado', pf.name));
 }
 

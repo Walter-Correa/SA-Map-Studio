@@ -6,7 +6,7 @@ import { makeTextDraw, textDrawNative, progressBarPawn, progressBarVar, textDraw
 import { RULER, SNAP_PX, ZOOM_MAX, ASPECTS, DEFAULT_ASPECT, unitStretch, HUD_ZONES, drawRuler, snapTargets, bestSnap, edgesOf, unionBounds } from './tdLayout.js';
 import { TDFX_EFFECTS, TDFX_BY_ID, TDFX_INCLUDE, tdfxActive, tdfxAllowed, tdfxParams, tdfxFrame, tdfxLength, makeFx, newFx, letterboxBar, letterboxTopSize, letterboxBottomSize } from '../editor/tdfx.js';
 import { TD_SCREEN, TD_WIDTH, TD_HEIGHT, loadGtaFonts, drawTextDraw, textDrawRect, textDrawTextWidth, drawProgressBar, layoutTextDraw } from '../editor/tdrender.js';
-import { toast, arrowStep, themeVar, esc, wrapSelect, withFieldDone } from './common.js';
+import { toast, arrowStep, themeVar, esc, wrapSelect, withFieldDone, copyText, plural } from './common.js';
 import { scheduleSave } from './projects.js';
 import { matches as keyIs } from './keymap.js';
 import { modelPreviewImage } from '../editor/modelPreview.js';
@@ -3267,7 +3267,5 @@ function copyTextDrawsPawn() {
   });
 
   const fullText = lines.join('\n');
-  navigator.clipboard.writeText(fullText).then(() => {
-    toast(`${tds.length} TextDraw(s) copiados em formato Pawn`, 'ok');
-  });
+  copyText(fullText).then(() => toast(plural(tds.length, 'TextDraw copiado em formato Pawn.', 'TextDraws copiados em formato Pawn.'), 'ok'));
 }

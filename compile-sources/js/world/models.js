@@ -67,7 +67,7 @@ class LoaderPool {
     if (!this.workers.length) {
       // No worker (Node tests): same work, on the main thread
       const buf = await this.gd.fs.read(entry.img, entry.size ? entry.offset : undefined, entry.size || undefined);
-      return type === 'dff' ? prepDff(buf, extra.ambient ?? 56, extra.body).data : prepTxd(buf, this.s3tc).data;
+      return type === 'dff' ? prepDff(buf, extra.body).data : prepTxd(buf, this.s3tc).data;
     }
     let w = this.workers[0];
     for (const x of this.workers) if (x.busy < w.busy) w = x;
@@ -99,7 +99,6 @@ export class ModelCache {
     this.effects = new Map();   // id -> particle effects of the model ({ name, at }), in its own coordinates (see objectEffects.js)
     this.ifps = new Map();      // animation file -> Promise<Map(animation -> parts)>
     this.genericTxd = null;
-    this.ambient = 56;
     this.uploads = [];          // textures waiting to be sent to the graphics card
     this.placeholderGeo = new THREE.BoxGeometry(1, 1, 1);
     this.missingEdges = new THREE.EdgesGeometry(this.placeholderGeo);
@@ -137,7 +136,7 @@ export class ModelCache {
       p = (entry ? this.pool.run('txd', entry) : Promise.resolve([])).then(list => {
         const map = new Map();
         for (const t of list) {
-          try { const info = this.makeTexture(t); info.txd = key; info.name = t.name; map.set(t.name, info); } catch { /* ignora */ }
+          try { const info = this.makeTexture(t); info.txd = key; info.texture.name = info.name = t.name; map.set(t.name, info); } catch { /* ignora */ }
         }
         return map;
       }).catch(() => new Map());
@@ -235,8 +234,11 @@ export class ModelCache {
   getModel(id) {
     let p = this.models.get(id);
     if (!p) {
-      p = this.buildModel(id).then(t => { this.ready.set(id, t); if (t) this.sizes.set(id, this.measure(id, t)); return t; })
-        .catch(err => { console.warn('Modelo', id, err); this.ready.set(id, null); return null; });
+      const age = this.age;
+      p = this.buildModel(id).then(t => {
+        if (age !== this.age) { freeModelParts(t); return this.getModel(id); }      // made from the files of before (see reset)
+        this.ready.set(id, t); if (t) this.sizes.set(id, this.measure(id, t)); return t;
+      }).catch(err => { if (age === this.age) { console.warn('Modelo', id, err); this.ready.set(id, null); } return null; });
       this.models.set(id, p);
     }
     return p;
@@ -326,7 +328,7 @@ export class ModelCache {
   cjSkeleton() {
     if (this.cjBones === undefined) {
       const entry = this.gd.entry('player.dff');
-      this.cjBones = !entry ? Promise.resolve(null) : this.pool.run('dff', entry, { ambient: this.ambient }).then(dff => {
+      this.cjBones = !entry ? Promise.resolve(null) : this.pool.run('dff', entry).then(dff => {
         const root = dff.frames.find(f => f.hanim), skin = dff.geometries.find(g => g.skin)?.skin;
         if (!root || !skin || skin.numBones !== root.hanim.length) return null;
         return { frames: dff.frames, rig: ModelCache.cjRigFrames(dff.frames), hanim: root.hanim, inverse: skin.inverse,
@@ -400,7 +402,7 @@ export class ModelCache {
     const boneMatrix = bones && matrixOf(bones.frames);
     for (const [dffName, txdName, texNames, skin] of ModelCache.CJ_LOOK) {
       const [dff, texMap] = await Promise.all([
-        this.pool.run('dff', parts.get(dffName + '.dff'), { ambient: this.ambient, body: 'normal' }),
+        this.pool.run('dff', parts.get(dffName + '.dff'), { body: 'normal' }),
         skin ? this.cjOverSkin(txdName, texNames[0], skin) : this.loadTxdEntry('cj:' + txdName, parts.get(txdName + '.txd')),
       ]);
       const frameMatrix = matrixOf(dff.frames);
@@ -458,7 +460,7 @@ export class ModelCache {
     if (!entry) return null;
     const isVehicle = def.type === 'cars';
     const isCarMod = id >= 1000 && id <= 1193;
-    const [dff, chain] = await Promise.all([this.pool.run('dff', entry, { ambient: this.ambient }), this.txdChain(def.txd)]);
+    const [dff, chain] = await Promise.all([this.pool.run('dff', entry), this.txdChain(def.txd)]);
     const findTex = (name) => {
       if (!name) return null;
       for (const m of chain) { const t = m.get(name); if (t) return t; }
@@ -602,7 +604,11 @@ export class ModelCache {
     // The objects that SA-MP adds (SAMP.ide: the panels of the kit, the stunt pieces...) have colors painted in their vertices (a dark half) and normals that
     // shade a panel in a diagonal wedge, but in the game they are one color: the colors and the normals are not used for them (every face is shaded flat)
     const prelit = !!g.colors && !samp;
-    if (prelit) geo.setAttribute('color', new THREE.BufferAttribute(g.colors, 4, true));
+    if (prelit) {
+      // the light painted by day and by night (world/gameLight.js mixes them); a model with no night colors keeps the ones of the day, as in the game
+      geo.setAttribute('color', new THREE.BufferAttribute(g.colors, 4, true));
+      geo.setAttribute('saNight', g.night ? new THREE.BufferAttribute(g.night, 4, true) : geo.attributes.color);
+    }
     geo.setIndex(new THREE.BufferAttribute(g.index, 1));
     const modulate = (g.flags & 0x40) !== 0 || isVehicle || !prelit;
     const mats = [];
@@ -626,6 +632,7 @@ export class ModelCache {
     geo.computeBoundingBox();
     const mesh = new THREE.Mesh(geo, mats);
     mesh.userData.slots = slots;
+    mesh.userData.textures = slots.map(s => (g.materials[s]?.texture || '').toLowerCase());
     // The order of the game: the models marked to be drawn last (flags 4 and 8 of the IDE: shadows and stains laid on the floors,
     // glass, lights) come after everything else, the water included; other models with a see-through part come before them.
     // Drawn among the others, a shadow laid on a see-through floor could come first and keep the floor from being drawn under it
@@ -649,6 +656,18 @@ export class ModelCache {
       if (/_l/.test(d.f.name)) { w.scale.x *= -1; w.updateMatrix(); }
       group.add(w);
     }
+  }
+
+  // Forgets every model and texture: the files of the game are other ones now (the mods of the Modloader that are shown changed)
+  age = 0;
+  reset() {
+    this.age++;
+    for (const t of this.ready.values()) freeModelParts(t);
+    for (const m of [this.models, this.ready, this.sizes, this.clips, this.lights, this.effects, this.ifps]) m.clear();
+    const pinned = this.pinnedTxds;
+    this.pinnedTxds = null;
+    this.releaseTxds();
+    this.pinnedTxds = pinned;
   }
 
   // Releases the least recently used models when over the limit (optimized for low RAM use).
@@ -812,7 +831,7 @@ export class ModelCache {
         }
         // The new texture covers the whole piece evenly: without the shadows/colors painted into the
         // original model (precomputed light), which darkened parts of the object
-        if (m.vertexColors) { m.vertexColors = false; m.color.setRGB(0.92, 0.92, 0.92); }
+        if (m.vertexColors) { m.vertexColors = false; m.color.setRGB(0.92, 0.92, 0.92); m.defines = { SA_FLAT: 1 }; }   // (the even light of the hour: world/gameLight.js)
       }
       const c = parseColor(ov.color);
       if (c !== 0) {

@@ -10,6 +10,7 @@
 // the level of the water from it (editor/raceAuto.js, app.js). The waves are on a second mesh, inside it, that only draws, and so is
 // the water of the interiors (the pool of Madd Dogg's mansion): it is not the level of the open world under it.
 import * as THREE from 'three';
+import { parseWater, resolveWater } from '../editor/waterModel.js';
 
 const NEAR = 48;            // m around the camera where the water has waves (the rest of it is flat, as in the game)
 const FADE = 16;            // m at the end of those where the waves go down to nothing
@@ -33,25 +34,11 @@ const COVER = [0.8, 0.7];
 const TURN = 4100;
 const ROUND = 0.9;
 
-// The polygons of water.dat: each corner with x, y, z, the height of the big waves and of the small ones
-export function readWaterDat(text) {
-  const polys = [];
-  for (const raw of text.split(/\r?\n/)) {
-    const line = raw.trim();
-    if (!line || /^[a-z]/i.test(line)) continue;
-    const n = line.split(/\s+/).map(Number).filter(v => Number.isFinite(v));
-    const k = n.length >= 29 ? 4 : n.length >= 22 ? 3 : 0;
-    if (!k) continue;
-    const v = [];
-    for (let i = 0; i < k; i++) v.push({ x: n[i * 7], y: n[i * 7 + 1], z: n[i * 7 + 2], big: n[i * 7 + 5], small: n[i * 7 + 6] });
-    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-    for (const p of v) { x0 = Math.min(x0, p.x); y0 = Math.min(y0, p.y); x1 = Math.max(x1, p.x); y1 = Math.max(y1, p.y); }
-    const near = (cx, cy) => v.reduce((best, q) => (Math.abs(q.x - cx) + Math.abs(q.y - cy) < Math.abs(best.x - cx) + Math.abs(best.y - cy) ? q : best));
-    // the corners of a rectangle in order: (x0, y0), (x1, y0), (x0, y1), (x1, y1)
-    const c = k === 4 ? [near(x0, y0), near(x1, y0), near(x0, y1), near(x1, y1)] : null;
-    polys.push({ v, c, x0, y0, x1, y1, z: v.reduce((t, q) => t + q.z, 0) / k });
-  }
-  return polys;
+// A piece of water (editor/waterModel.js) as it is drawn here: v = its corners, c = the ones of a rectangle in order ((x0, y0), (x1, y0),
+// (x0, y1), (x1, y1)), its box and its middle level
+function polyOf({ v }) {
+  const xs = v.map(p => p.x), ys = v.map(p => p.y);
+  return { v, c: v.length === 4 ? v : null, x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys), z: v.reduce((t, q) => t + q.z, 0) / v.length };
 }
 
 // The water colors of timecyc.dat: for each weather, the 8 rows of the day with red, green, blue and alpha
@@ -196,38 +183,24 @@ function valuesAt(p, x, y, out) {
   return out;
 }
 
+function flatGeo(list) {
+  const pos = [];
+  for (const { v } of list) for (const p of v.length === 4 ? [v[0], v[1], v[2], v[1], v[3], v[2]] : v) pos.push(p.x, p.y, p.z);
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  return g;
+}
+
 // The water: the flat mesh of every polygon of water.dat and, inside it, the water with waves around the camera
 export class GameWater extends THREE.Mesh {
   constructor(text) {
-    const polys = readWaterDat(text);
-    const flatGeo = (list) => {
-      const pos = [];
-      for (const { v } of list) {
-        const q = v.map(p => [p.x, p.y, p.z]);
-        if (q.length === 4) pos.push(...q[0], ...q[1], ...q[2], ...q[1], ...q[3], ...q[2]);
-        else pos.push(...q[0], ...q[1], ...q[2]);
-      }
-      const g = new THREE.BufferGeometry();
-      g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-      return g;
-    };
-    // the water of each interior together (the polygons of one pool, near one another)
-    const rooms = [];
-    for (const p of polys) {
-      if (p.z < INSIDE) continue;
-      let r = rooms.find(o => p.x0 < o.x1 + 30 && p.x1 > o.x0 - 30 && p.y0 < o.y1 + 30 && p.y1 > o.y0 - 30 && Math.abs(p.z - o.z) < 30);
-      if (!r) rooms.push(r = { polys: [], x0: p.x0, y0: p.y0, x1: p.x1, y1: p.y1, z: p.z });
-      r.polys.push(p);
-      r.x0 = Math.min(r.x0, p.x0); r.y0 = Math.min(r.y0, p.y0); r.x1 = Math.max(r.x1, p.x1); r.y1 = Math.max(r.y1, p.y1);
-      p.room = r;
-    }
-    const geo = flatGeo(polys.filter(p => !p.room));
     const flat = material(false);
-    super(geo, flat);
+    super(new THREE.BufferGeometry(), flat);
+    this.file = parseWater(text);           // the water.dat of the game, the one the changes of a project are put on
     this.name = 'agua';
     this.renderOrder = 2;
     this.userData.noPick = true;
-    this.polys = polys;
+    this.polys = [];
     this.motion = true;
     this.table = null;
     this.clock = 0;
@@ -258,24 +231,50 @@ export class GameWater extends THREE.Mesh {
     this.add(this.outside);
     // the water of the interiors, shown only near them (each in order with the see-through things by its own middle)
     this.reach = 500;
-    this.rooms = rooms;
+    this.rooms = [];
+    this.outside.frustumCulled = false;
+    this.setWaters([]);
+    this.setEnvironment(10, 10, 0);
+  }
+
+  // Another water.dat (a mod of the game turned on or off)
+  setFile(text) { this.file = parseWater(text); this.setWaters(this.waters); }
+
+  // The water of the game with the changes of a project (its `waters`): what is drawn and what is a surface for the items. The pieces that
+  // are not seen in the game are neither. Called again while a piece is dragged
+  setWaters(waters) {
+    this.waters = waters;
+    this.resolved = resolveWater(this.file, waters);
+    const polys = this.resolved.pieces.filter(p => p.visible).map(polyOf), shown = new Set(this.rooms.filter(r => r.mesh.visible).map(r => r.key)), rooms = [];
+    for (const r of this.rooms) { this.remove(r.mesh); r.mesh.geometry.dispose(); r.mesh.material.dispose(); }
+    // the water of each interior together (the polygons of one pool, near one another)
+    for (const p of polys) {
+      if (p.z < INSIDE) continue;
+      let r = rooms.find(o => p.x0 < o.x1 + 30 && p.x1 > o.x0 - 30 && p.y0 < o.y1 + 30 && p.y1 > o.y0 - 30 && Math.abs(p.z - o.z) < 30);
+      if (!r) rooms.push(r = { polys: [], x0: p.x0, y0: p.y0, x1: p.x1, y1: p.y1, z: p.z, key: rooms.length });
+      r.polys.push(p);
+      r.x0 = Math.min(r.x0, p.x0); r.y0 = Math.min(r.y0, p.y0); r.x1 = Math.max(r.x1, p.x1); r.y1 = Math.max(r.y1, p.y1);
+      p.room = r;
+    }
     for (const r of rooms) {
-      const m = new THREE.Mesh(flatGeo(r.polys), material(false, flat));
-      m.material.uniforms.hole = flat.uniforms.hole;
+      const m = new THREE.Mesh(flatGeo(r.polys), material(false, this.material));
+      m.material.uniforms.hole = this.material.uniforms.hole;
       m.name = 'agua-interior';
       m.renderOrder = 2;
       m.userData.noPick = true;
       m.raycast = () => {};
-      m.visible = false;
+      m.visible = shown.has(r.key);
       r.mesh = m;
       this.add(m);
     }
-    // the three are put in order with the other see-through things of the map by the middle of the whole water, as the flat one always was
-    geo.computeBoundingSphere();
-    nearGeo.boundingSphere = outGeo.boundingSphere = geo.boundingSphere;
-    this.outside.frustumCulled = false;
+    this.polys = polys;
+    this.rooms = rooms;
+    this.geometry.dispose();
+    this.geometry = flatGeo(polys.filter(p => !p.room));
+    // the meshes are put in order with the other see-through things of the map by the middle of the whole water, as the flat one always was
+    this.geometry.computeBoundingSphere();
+    this.near.geometry.boundingSphere = this.outside.geometry.boundingSphere = this.geometry.boundingSphere;
     this.nearAt = null;
-    this.setEnvironment(10, 10, 0);
   }
 
   // The game's water picture and the water colors of its timecyc.dat

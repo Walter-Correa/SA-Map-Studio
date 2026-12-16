@@ -129,6 +129,31 @@ export function groundAhead(editor, cam) {
   return p;
 }
 
+// The ground right below a point (the water too), seen from it: for the player to stand on something chosen
+export function groundUnder(editor, x, y, top) {
+  const rc = new THREE.Raycaster(new THREE.Vector3(x, y, top), new THREE.Vector3(0, 0, -1), 0, 500);
+  rc.camera = editor.vp?.camera;
+  const hits = surfaceHits(editor, rc);
+  return (hits.find(h => !seeThrough(h)) || hits[0])?.point.z ?? null;
+}
+
+// Is there room for the player standing at a point: nothing above him, nor beside him at the height of his knees and of his chest?
+export function roomAt(editor, x, y, z) {
+  const rc = new THREE.Raycaster();
+  rc.camera = editor.vp?.camera;
+  const free = (h, dx, dy, dz, far) => {
+    rc.set(new THREE.Vector3(x, y, z + h), new THREE.Vector3(dx, dy, dz));
+    rc.far = far;
+    return !surfaceHits(editor, rc).some(hit => !seeThrough(hit));
+  };
+  if (!free(0.5, 0, 0, 1, 1.4)) return false;
+  for (let k = 0; k < 8; k++) {
+    const a = k * Math.PI / 4;
+    if (!free(0.6, Math.cos(a), Math.sin(a), 0, 0.5) || !free(1.3, Math.cos(a), Math.sin(a), 0, 0.5)) return false;
+  }
+  return true;
+}
+
 export function createSpawnNode(o) {
   const hex = 0x7bff6b;
   const r = MARKER_R;

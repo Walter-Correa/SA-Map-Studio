@@ -6,6 +6,7 @@ Models of your own used as objects: game files, 3D models from other programs an
 
 - [Custom models window](#custom-models-window)
 - [Lists of the models](#lists-of-the-models)
+- [Options of a custom model](#options-of-a-custom-model)
 - [In Multiplayer: AddSimpleModel](#in-multiplayer-addsimplemodel)
 - [In Singleplayer: models of the mod](#in-singleplayer-models-of-the-mod)
 - [Catalog and project copies](#catalog-and-project-copies)
@@ -33,7 +34,7 @@ The window has three tabs: **Game files**, **3D model** and **Picture**.
 | Model and its files | 3D model tab: `.obj` with its `.mtl`, `.gltf` with its `.bin`, `.glb` and binary `.fbx`, and the pictures of the textures; a preview shows the model (drag to turn) | |
 | Up axis in the file | 3D model tab: Y (glTF, Blender) or Z (like the game) | Y |
 | Scale | 3D model tab: Scale of the model | 1 |
-| Collision | Game files and 3D model tabs: By the shape of the model, A box around it or No collision | By the shape of the model |
+| Collision | Game files and 3D model tabs: By the shape of the model, A box around it or No collision; with a model taken from the game, also The same as the game object | By the shape of the model |
 | Put the picture in | Picture tab: A new model (a sign with the picture) or a model of the lists | A new model (a sign with the picture) |
 | On the model index | Picture tab: Index of the chosen model that shows the picture, or On none (only as a texture) | |
 | Picture (.png, .jpg) | Picture tab: The picture | |
@@ -73,6 +74,31 @@ The window lists the **Models of this project** and the **Catalog**. A click on 
 **Notes:** a model whose folder is gone stays in the list as **Removed model**; its objects stay in the project and show
 again if the folder comes back. The pictures of the models also become textures: they show up in the Textures tab under
 **My pictures** (see [Textures tab](textures-and-materials.md#textures-tab)).
+
+## Options of a custom model
+
+In the details of a model: how the mod shows it and what its collision is made of. Each change can be undone in the window
+and goes with the copies of the model.
+
+**Path:** Click a model in Top menu > Models\
+**Modes:** `MP` `SP`\
+**Since:** 4.6.0
+
+| Option | What it does | Default |
+|---|---|---|
+| Transparency | `SP` For glass, leaves, grids and cut-out pictures: the model is drawn last, and what is behind it shows | On when the model shows a texture with see-through parts |
+| Glow of light | `SP` The colors add to the background, like neon and beams of light; black disappears | Off |
+| See from both sides | `SP` Without it, the faces disappear when seen from behind | Off |
+| No shadows on top | `SP` The shadows of people and vehicles do not appear on the model | Off |
+| Only at some hours of the day | `SP` The hour it appears and the hour it goes. In the editor the objects of the project always show | Off |
+| Behavior | `SP` Nothing special, sways with the wind as a tree or as a palm tree, or Glass that breaks | Nothing special |
+| The collision is made of | The surface of a collision made by the editor: sound of the steps and shots, marks, dust and grip of the tires. Not shown for a `.col` of your own | Standard |
+
+**Notes:**
+
+- A copy of a model of the game brings the options and the hours of the original.
+- *Glass that breaks* is only for a flat, upright rectangle, such as a sign made from a picture: the game breaks only
+  panes like that. The mod then brings an `object.dat` with the lines of the game and one more for each pane.
 
 ## In Multiplayer: AddSimpleModel
 

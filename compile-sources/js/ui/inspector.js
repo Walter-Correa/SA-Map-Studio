@@ -26,6 +26,7 @@ import { MAPICON_STYLES, getMapIconInfo, getMapIconUrl } from '../world/mapicons
 import { openMapIconPickerModal } from './mapiconDialog.js';
 import { editToolsSection, bindEditTools } from './editTools.js';
 import { showSimilarInCatalog } from './catalog.js';
+import { extractButton } from './modelExport.js';
 import { makeCheckpoint } from '../editor/project.js';
 import { ATTACH_MAX } from '../formats/cleo.js';
 import { idOf, moveToId, backToFirst } from '../editor/idChange.js';
@@ -184,6 +185,7 @@ export function setupInspector() {
 export function renderInspector() {
   const el = $('#inspector');
   const ed = app.editor;
+  if (waterOpen()) { renderWaterPanel(el); return; }
   const items = ed.selectedItems();
   if (ed.worldSelection?.length > 1) { el.innerHTML = worldMultiInspector(ed.worldSelection); bindWorldMulti(); return; }
   if (ed.worldSel) { el.innerHTML = worldInspector(ed.worldSel); bindWorld(); return; }
@@ -471,7 +473,7 @@ const actionGrid = () => `<div class="btn-grid">
       <button type="button" class="btn" data-act="ground" title="Colocar em cima da superfície ou objeto logo abaixo"><svg><use href="#i-ground"/></svg>Superfície</button>
       <button type="button" class="btn" data-act="dup" title="Cria uma cópia no mesmo lugar, já com o gizmo de mover (Ctrl+D)"><svg><use href="#i-copy"/></svg>Duplicar</button>
       <button type="button" class="btn" data-act="focus"><svg><use href="#i-focus"/></svg>Focar</button>
-    </div>`;
+    </div>${extractButton()}`;
 
 // Speed with decimal places (always at least one: 1.0, 2.5, 0.125)
 const speedText = (v) => { const t = String(clampTransformSpeed(v)); return t.includes('.') ? t : t + '.0'; };
@@ -509,13 +511,13 @@ function objectInspector(o) {
   const sp = spProject();
   // (an own model goes by the catalog's category, not by the one its name would give)
   const category = def ? (def.source === 'samsp-custom' ? 'Modelos próprios' : categoryOf(def)) : lostModel(o.model) ? 'Modelo removido' : 'Não existe no jogo';
-  return `${titleBlock(o.model, `ID ${o.model} <span class="tag">${esc(category)}</span>`)}
+  return `${titleBlock(o.model, `ID ${o.model} <span class="tag">${esc(category)}</span>${def?.mod ? ` <span class="tag mod" title="${esc(t('Este modelo não é do jogo: quem instalar o seu mod precisa ter esse mod também.'))}">${esc(t('Mod: {0}', def.mod))}</span>` : ''}`)}
     ${idSection('objects', o)}
     <button type="button" class="btn danger block" data-act="del" style="margin: 8px 0 10px;"><svg><use href="#i-trash"/></svg>Apagar objeto</button>
     ${scopeSection()}
     ${first ? mats : ''}
-    <div class="insp-section"><div class="insp-label">Posição</div>${vecInputs('', ['x', 'y', 'z'], [o.x, o.y, o.z], 0.1)}</div>
-    <div class="insp-section"><div class="insp-label">Rotação (graus)</div>${vecInputs('r', ['x', 'y', 'z'], [o.rx, o.ry, o.rz], 1)}</div>
+    <div class="insp-section"><div class="insp-label"><span>Posição</span>${poseButtons('pos')}</div>${vecInputs('', ['x', 'y', 'z'], [o.x, o.y, o.z], 0.1)}</div>
+    <div class="insp-section"><div class="insp-label"><span>Rotação (graus)</span>${poseButtons('rot')}</div>${vecInputs('r', ['x', 'y', 'z'], [o.rx, o.ry, o.rz], 1)}</div>
     ${speedSection()}
     ${actionGrid()}
     ${editToolsSection(true)}
@@ -601,6 +603,7 @@ function objectInspector(o) {
       </div>
       <div class="insp-note">-1 significa todos.</div>
     </div>
+    ${app.project.mode === 'sp' && o.lod && o.lod.of === o.model ? `<div class="insp-section"><div class="stat-line" title="O modelo que aparece no lugar do prédio quando ele está longe. No mod, ele vai junto quando o prédio é movido, girado ou duplicado"><span>LOD</span><b>${esc(app.gd.models.get(o.lod.model)?.model || '')} (${o.lod.model})</b></div></div>` : ''}
     <div class="insp-section" data-mp><div class="insp-label">Distâncias (0 = padrão)</div>
       <div class="pair">
         <label>Stream distance<input type="number" step="10" min="0" data-field="streamDist" value="${o.streamDist}"></label>
@@ -625,7 +628,7 @@ function vehicleInspector(v) {
     ${idSection('vehicles', v)}
     <button type="button" class="btn danger block" data-act="del" style="margin: 8px 0 10px;"><svg><use href="#i-trash"/></svg>Apagar veículo</button>
     ${scopeSection()}
-    <div class="insp-section"><div class="insp-label">Posição</div>${vecInputs('', ['x', 'y', 'z'], [v.x, v.y, v.z], 0.1)}</div>
+    <div class="insp-section"><div class="insp-label"><span>Posição</span>${poseButtons('pos')}</div>${vecInputs('', ['x', 'y', 'z'], [v.x, v.y, v.z], 0.1)}</div>
     <div class="insp-section"><div class="insp-label">${app.project.mode === 'sp' ? 'Ângulo' : 'Ângulo e respawn'}</div>
       <div class="pair"><label><span>Ângulo Z</span>${angleZInput(v.rz)}</label><label data-mp>Respawn (s)<input type="number" step="10" min="-1" data-field="respawn" value="${v.respawn}"></label></div>
     </div>
@@ -756,7 +759,11 @@ function vehicleInspector(v) {
 import { npcSection, bindNpc, actionSection, bindAction, menuSection, bindMenu } from './spInspector.js';
 import { routeSection, bindRouteSection, pointKindName } from './raceDialog.js';
 import { gateSection, bindGate } from './gateInspector.js';
+import { waterOpen } from './waterTool.js';
+import { renderWaterPanel } from './waterPanel.js';
 import { ompNpcSection, bindOmpNpc } from './ompNpcInspector.js';
+import { poseButtons } from './clipboard.js';
+import { parseAndNormalizeHexColor } from './gangzoneDialog.js';
 
 function spawnInspector(s) {
   return `<div class="insp-title">
@@ -765,7 +772,7 @@ function spawnInspector(s) {
     </div>
     <button type="button" class="btn danger block" data-act="del" style="margin: 8px 0 10px;"><svg><use href="#i-trash"/></svg>Apagar o local de spawn</button>
     ${scopeSection()}
-    <div class="insp-section"><div class="insp-label">Posição</div>${vecInputs('', ['x', 'y', 'z'], [s.x, s.y, s.z], 0.1)}</div>
+    <div class="insp-section"><div class="insp-label"><span>Posição</span>${poseButtons('pos')}</div>${vecInputs('', ['x', 'y', 'z'], [s.x, s.y, s.z], 0.1)}</div>
     <div class="insp-section"><div class="insp-label">Direção</div>
       <div class="pair"><label><span>Ângulo Z</span>${angleZInput(s.rz)}</label></div>
     </div>
@@ -794,7 +801,7 @@ function actorInspector(a) {
     ${idSection('actors', a)}
     <button type="button" class="btn danger block" data-act="del" style="margin: 8px 0 10px;"><svg><use href="#i-trash"/></svg>Apagar actor</button>
     ${scopeSection()}
-    <div class="insp-section"><div class="insp-label">Posição</div>${vecInputs('', ['x', 'y', 'z'], [a.x, a.y, a.z], 0.1)}</div>
+    <div class="insp-section"><div class="insp-label"><span>Posição</span>${poseButtons('pos')}</div>${vecInputs('', ['x', 'y', 'z'], [a.x, a.y, a.z], 0.1)}</div>
     <div class="insp-section"><div class="insp-label">${app.project?.mode === 'sp' ? 'Ângulo' : 'Ângulo (FacingAngle)'}</div>
       <div class="pair"><label><span>Ângulo Z</span>${angleZInput(a.rz)}</label></div>
 
@@ -905,7 +912,7 @@ function multiInspector(items, objs) {
     </div>
     <p>Ajuste as coordenadas para mover tudo junto em tempo real ou use o gizmo.</p>
   </div>
-  <div class="insp-section"><div class="insp-label">Posição do conjunto (centro)</div>${vecInputs('', ['x', 'y', 'z'], [c.x, c.y, c.z], 0.1)}</div>
+  <div class="insp-section"><div class="insp-label"><span>Posição do conjunto (centro)</span>${poseButtons('pos')}</div>${vecInputs('', ['x', 'y', 'z'], [c.x, c.y, c.z], 0.1)}</div>
   <div class="insp-section"><div class="insp-label">Girar conjunto preso ao mesmo eixo</div>
     <div class="vec">
       <label data-axis="x"><span>X</span><input type="number" step="5" data-multi-rot="x" value="0">${invertBtn('rx', MULTI_INVERT)}</label>
@@ -953,6 +960,8 @@ function worldInspector(inst) {
   const q = new THREE.Quaternion(-inst.qx, -inst.qy, -inst.qz, inst.qw);
   const e = new THREE.Euler().setFromQuaternion(q, 'ZXY');
   const deg = (r) => fmt(((r * 180 / Math.PI) % 360 + 360) % 360, 2);
+  // the other mod that puts it there, or that brings its model
+  const gd = app.gd, fromMod = (inst.src?.bin ? gd.entries.get(inst.src.file)?.mod : gd.iplFiles.get(inst.ipl)?.mod) || inst.def.mod || gd.lookOf(inst.id);
   const lod = inst.lodRef ? `<div class="stat-line"><span>LOD</span><b>${esc(inst.lodRef.def.model)} (${inst.lodRef.id})</b></div>` : '';
   return `${titleBlock(inst.id, `ID ${inst.id} <span class="tag world">Objeto do mapa</span>`)}
     <button type="button" class="btn danger block" data-act="wremove" style="margin: 8px 0 10px;"><svg><use href="#i-demolish"/></svg>Remover do mapa</button>
@@ -960,6 +969,7 @@ function worldInspector(inst) {
       <div class="stat-line"><span>Posição</span><b>${fmt(inst.x, 3)}, ${fmt(inst.y, 3)}, ${fmt(inst.z, 3)}</b></div>
       <div class="stat-line"><span>Rotação</span><b>${deg(e.x)}, ${deg(e.y)}, ${deg(e.z)}</b></div>
       <div class="stat-line"><span>Arquivo</span><b>${esc(inst.ipl)}.ipl</b></div>
+      ${fromMod ? `<div class="stat-line"><span>Mod</span><b translate="no">${esc(fromMod)}</b></div>` : ''}
       ${inst.interior ? `<div class="stat-line"><span>Interior</span><b>${inst.interior}</b></div>` : ''}
       ${lod}
     </div>
@@ -969,6 +979,7 @@ function worldInspector(inst) {
     <button type="button" class="btn block" data-act="wcopy"><svg><use href="#i-copy"/></svg>Copiar código</button>
     <button type="button" class="btn block" data-act="wsimilar" title="Mostra no catálogo os modelos do mesmo TXD (a mesma família de objetos)"><svg><use href="#i-search"/></svg>Parecidos no catálogo</button>
     <button type="button" class="btn block" data-act="focus"><svg><use href="#i-focus"/></svg>Focar</button>
+    ${extractButton()}
     <div class="insp-note">"Tornar editável" remove o original e coloca uma cópia no projeto. "Posicionar cópia" deixa o original e cria a cópia no mesmo lugar.</div>`;
 }
 
@@ -993,6 +1004,7 @@ function worldMultiInspector(insts) {
     <button type="button" class="btn block" data-act="wconvert"><svg><use href="#i-edit"/></svg>Tornar editáveis (${insts.length})</button>
     <button type="button" class="btn block" data-act="wcopy"><svg><use href="#i-copy"/></svg>Copiar código de todos</button>
     <button type="button" class="btn block" data-act="focus"><svg><use href="#i-focus"/></svg>Focar</button>
+    ${extractButton()}
     <div class="insp-note">Segure Shift ou Ctrl e clique no mapa para selecionar múltiplos objetos. Aperte Delete para remover todos juntos.</div>`;
 }
 
@@ -2510,7 +2522,7 @@ function labelInspector(l) {
       </div>
     </div>
 
-    <div class="insp-section"><div class="insp-label">Posição</div>${vecInputs('', ['x', 'y', 'z'], [l.x, l.y, l.z], 0.1)}</div>
+    <div class="insp-section"><div class="insp-label"><span>Posição</span>${poseButtons('pos')}</div>${vecInputs('', ['x', 'y', 'z'], [l.x, l.y, l.z], 0.1)}</div>
     ${speedSection()}
     ${actionGrid()}
 
@@ -2944,7 +2956,7 @@ function pickupInspector(p) {
       </select>
     </div>
 
-    <div class="insp-section"><div class="insp-label">Posição</div>${vecInputs('', ['x', 'y', 'z'], [p.x, p.y, p.z], 0.1)}</div>
+    <div class="insp-section"><div class="insp-label"><span>Posição</span>${poseButtons('pos')}</div>${vecInputs('', ['x', 'y', 'z'], [p.x, p.y, p.z], 0.1)}</div>
     ${speedSection()}
     ${actionGrid()}
 
@@ -3346,7 +3358,7 @@ function checkpointInspector(cp) {
       <button type="button" class="btn danger" data-act="del" style="flex:1;" title="Apagar Checkpoint"><svg><use href="#i-trash"/></svg>Apagar</button>
     </div>
     ${scopeSection()}
-    <div class="insp-section"><div class="insp-label">Posição</div>${vecInputs('', ['x', 'y', 'z'], [cp.x, cp.y, cp.z], 0.1)}</div>
+    <div class="insp-section"><div class="insp-label"><span>Posição</span>${poseButtons('pos')}</div>${vecInputs('', ['x', 'y', 'z'], [cp.x, cp.y, cp.z], 0.1)}</div>
     ${speedSection()}
     ${actionGrid()}
 
@@ -3552,7 +3564,7 @@ function mapIconInspector(mi) {
     </div>
     <button type="button" class="btn danger block" data-act="del" style="margin: 8px 0 10px;"><svg><use href="#i-trash"/></svg>Apagar MapIcon</button>
     ${scopeSection()}
-    <div class="insp-section"><div class="insp-label">Posição</div>${vecInputs('', ['x', 'y', 'z'], [mi.x, mi.y, mi.z], 0.5)}</div>
+    <div class="insp-section"><div class="insp-label"><span>Posição</span>${poseButtons('pos')}</div>${vecInputs('', ['x', 'y', 'z'], [mi.x, mi.y, mi.z], 0.5)}</div>
     ${speedSection()}
     ${actionGrid()}
 

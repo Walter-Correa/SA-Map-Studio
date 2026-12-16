@@ -2,7 +2,7 @@
 // The project's spawn point (Singleplayer) is an item like the others (kind "spawns", at most one): it is selected, moved, turned,
 // copied into the undo history and deleted with the editor's own tools. This only creates it and takes the camera to it.
 import { app } from './common.js';
-import { frontView, groundAhead } from '../world/spawn.js';
+import { frontView, groundAhead, groundUnder, roomAt } from '../world/spawn.js';
 
 const r2 = (v) => Math.round(v * 100) / 100;
 const heading = (dir) => ((Math.atan2(-dir.x, dir.y) * 180 / Math.PI) % 360 + 360) % 360;
@@ -15,6 +15,40 @@ export function cameraSpot() {
   const dir = cam.getWorldDirection(new cam.position.constructor());
   const p = groundAhead(app.editor, cam);
   return { x: r2(p.x), y: r2(p.y), z: r2(p.z), rz: r2(heading(dir)) };
+}
+
+// ---------------------------------------------------------------------------  where the test in the game starts (spLive.js); the project is not changed
+// The interior of the game a place is in: the one of the pieces of map and of the project nearest to it (0 = the open world)
+function interiorAt(x, y, z) {
+  const near = [...app.streamer.instancesNear(x, y, z, 40), ...app.project.objects]
+    .map(o => ({ n: o.interior > 0 && o.interior !== 13 ? o.interior : 0, d: Math.hypot(o.x - x, o.y - y, o.z - z) })).filter(o => o.d <= 40).sort((a, b) => a.d - b.d).slice(0, 9);
+  const votes = new Map();
+  for (const o of near) votes.set(o.n, (votes.get(o.n) || 0) + 1);
+  return [...votes].sort((a, b) => b[1] - a[1])[0]?.[0] || 0;
+}
+
+// Where the camera looks, on the ground; where the player would be inside something, some steps back toward the camera
+export function cameraStart() {
+  const s = cameraSpot(), a = s.rz * Math.PI / 180;
+  let best = s;
+  for (let k = 0; k <= 12; k++) {
+    const x = s.x + Math.sin(a) * k * 0.75, y = s.y - Math.cos(a) * k * 0.75;
+    const z = k ? groundUnder(app.editor, x, y, s.z + 1.2) : s.z;
+    if (z === null || !roomAt(app.editor, x, y, z)) continue;
+    best = { x, y, z, rz: s.rz };
+    break;
+  }
+  return { ...best, interior: interiorAt(best.x, best.y, best.z) };
+}
+
+// On top of what is selected (an item of the project or an object of the game); null with nothing selected
+export function selectionStart() {
+  const ed = app.editor, s = ed.selectedItems()[0], o = s?.item || ed.worldSel;
+  if (!o || typeof o.x !== 'number') return null;
+  const node = s ? ed.nodes.get(s.uid) : app.streamer.shown.get(o.index), box = node && ed.boxOfNode(node);
+  const top = box && !box.isEmpty() ? box.max.z + 0.3 : o.z + 1;
+  const z = groundUnder(ed, o.x, o.y, top) ?? o.z;
+  return { x: o.x, y: o.y, z, rz: cameraSpot().rz, interior: o.interior > 0 && o.interior !== 13 ? o.interior : interiorAt(o.x, o.y, z) };
 }
 
 export function createSpawn() {

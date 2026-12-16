@@ -21,6 +21,8 @@ __pycache__/
 sa-map-studio.log
 sa-map-studio/
 data/
+# (the data folder of the code is source, not user data)
+!compile-sources/js/data/
 projects/
 exported/
 test-server/

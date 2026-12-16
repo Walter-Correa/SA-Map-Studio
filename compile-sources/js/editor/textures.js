@@ -2,6 +2,7 @@
 // Texture library: index of all the game textures (built in the background
 // by a Web Worker and cached on disk), categories and thumbnails.
 import { textureCategory } from '../world/categories.js';
+import { filesKey } from '../world/gameMods.js';
 
 const OBJECT_TYPES = new Set(['objs', 'tobj', 'anim']);
 
@@ -23,6 +24,27 @@ export class TextureLibrary extends EventTarget {
     this.thumbWorker = null;
     this.indexWorker = null;
   }
+
+  // The files of the game are other ones now (the mods of the Modloader that are shown changed). Returns whether the list must be read again
+  reset() {
+    const had = this.state === 'ready' || this.state === 'loading';
+    this.indexWorker?.terminate();
+    this.indexWorker = null;
+    this.stopThumbs();
+    this.txdModel = this.buildTxdModelMap();
+    for (const u of this.urls.values()) if (u?.startsWith('blob:')) URL.revokeObjectURL(u);
+    this.urls.clear();
+    this.items = this.items.filter(i => i.custom);
+    this.byKey = new Map(this.items.map(i => [i.key, i]));
+    this.age = (this.age || 0) + 1;
+    this.state = 'none';
+    this.emit('state');
+    return had;
+  }
+
+  // The name a TXD has in the folder of the thumbnails: the one a mod of the Modloader brings has its own
+  diskTxd(txd) { const e = this.gd.entry(txd + '.txd'); return e?.mod ? `${txd}~${filesKey([e])}` : txd; }
+  hasThumb(i) { return this.have.has(this.diskTxd(i.txd) + '/' + i.name); }
 
   setHave(keys) { for (const k of keys || []) this.have.add(k); }
 
@@ -46,7 +68,7 @@ export class TextureLibrary extends EventTarget {
       if (!name.endsWith('.txd')) continue;
       const txd = name.slice(0, -4);
       if (!this.txdModel.has(txd)) continue; // no object uses it: SA-MP cannot load it
-      out.push({ name: txd, img: e.img, offset: e.offset, size: e.size });
+      out.push({ name: txd, img: e.img, offset: e.offset, size: e.size, time: e.time });
     }
     return out;
   }
@@ -55,9 +77,11 @@ export class TextureLibrary extends EventTarget {
   // with the own models of a project, and counting them made the index be read again on every load and mode switch
   signature(entries) {
     let bytes = 0;
-    for (const e of entries) bytes += e.size;
+    for (const e of entries) bytes += e.size + (e.time || 0) % 1e6;
     return `v3-${entries.length}-${bytes}`;
   }
+  // In the Singleplayer the textures can be other ones (the first archive that has a file is the one used, and the mods): its own list
+  get cache() { return '/api/cache/textures' + (this.gd.singleplayer ? '-sp' : ''); }
 
   emit(type, detail) { this.dispatchEvent(new CustomEvent(type, { detail })); }
 
@@ -65,7 +89,7 @@ export class TextureLibrary extends EventTarget {
   async tryCache() {
     const sig = this.signature(this.txdEntries());
     try {
-      const res = await fetch('/api/cache/textures');
+      const res = await fetch(this.cache);
       if (!res.ok) return false;
       const data = await res.json();
       if (!data.items || data.signature !== sig) return false;
@@ -85,17 +109,19 @@ export class TextureLibrary extends EventTarget {
     this.state = 'loading';
     this.progress = { done: 0, total: entries.length };
     this.emit('state');
+    const age = this.age;
     try {
       const res = await fetch('/api/textures/index', { method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ entries: entries.map(e => ({ name: e.name, img: e.img, offset: e.offset, size: e.size })) }) });
       const data = await res.json();
+      if (age !== this.age) return;                        // (of the files of before: see reset)
       if (!data.ok) throw new Error('índice');
       const items = [];
       for (const t of data.data) for (const [name, w, h, a] of t.tex) items.push([t.txd, name, w, h, a]);
       this.progress = { done: entries.length, total: entries.length };
       this.setIndex(items);
       this.emit('indexed');
-      fetch('/api/cache/textures', { method: 'POST', body: JSON.stringify({ signature: sig, items }) }).catch(() => {});
+      fetch(this.cache, { method: 'POST', body: JSON.stringify({ signature: sig, items }) }).catch(() => {});
       return;
     } catch { /* old server: reads in the browser */ }
     this.indexWorker = new Worker(new URL('../world/textures.worker.js', import.meta.url), { type: 'module' });
@@ -108,7 +134,7 @@ export class TextureLibrary extends EventTarget {
         this.indexWorker.terminate(); this.indexWorker = null;
         this.setIndex(items);
         this.emit('indexed');
-        fetch('/api/cache/textures', { method: 'POST', body: JSON.stringify({ signature: sig, items }) }).catch(() => {});
+        fetch(this.cache, { method: 'POST', body: JSON.stringify({ signature: sig, items }) }).catch(() => {});
       } else if (m.type === 'cancelled') {
         this.state = wasReady ? 'ready' : 'none'; this.emit('state');
         this.indexWorker.terminate(); this.indexWorker = null;
@@ -122,7 +148,7 @@ export class TextureLibrary extends EventTarget {
   // One TXD at a time, and only when the map is not loading (to avoid competing for the connection).
   startThumbs() {
     const byTxd = new Map();
-    for (const it of this.items) if (!this.have.has(it.key)) { if (!byTxd.has(it.txd)) byTxd.set(it.txd, []); byTxd.get(it.txd).push(it.name); }
+    for (const it of this.items) if (!this.hasThumb(it)) { if (!byTxd.has(it.txd)) byTxd.set(it.txd, []); byTxd.get(it.txd).push(it.name); }
     this.bg = { queue: [...byTxd.keys()], done: 0, total: byTxd.size, running: byTxd.size > 0 };
     this.emit('thumbs');
     this.pumpBg();
@@ -133,7 +159,7 @@ export class TextureLibrary extends EventTarget {
   pumpBg() {
     const bg = this.bg;
     if (!bg || !bg.running || bg.busy) return;
-    if (!bg.queue.length) { bg.running = false; this.missingThumbs = this.items.filter(i => !this.have.has(i.key)).length; this.emit('thumbs'); return; }
+    if (!bg.queue.length) { bg.running = false; this.missingThumbs = this.items.filter(i => !this.hasThumb(i)).length; this.emit('thumbs'); return; }
     // Waits for the map to finish loading and for the thumbnails requested by the screen
     // (while the map is loading, does at most one TXD every 1.5 s)
     const busy = this.isBusy?.() || this.thumbQueue.length || this.thumbBusy;
@@ -146,8 +172,8 @@ export class TextureLibrary extends EventTarget {
     this.ensureThumbWorker();
     const id = ++this.thumbId;
     this.bgPending = id;
-    const skip = this.items.filter(i => i.txd === txd && this.have.has(i.key)).map(i => i.name);
-    this.thumbWorker.postMessage({ type: 'txdthumbs', id, entry: { img: entry.img, offset: entry.offset, size: entry.size }, txd, skip });
+    const skip = this.items.filter(i => i.txd === txd && this.hasThumb(i)).map(i => i.name);
+    this.thumbWorker.postMessage({ type: 'txdthumbs', id, entry: { img: entry.img, offset: entry.offset, size: entry.size }, txd: this.diskTxd(txd), skip });
   }
 
   onBgDone(m) {
@@ -181,7 +207,7 @@ export class TextureLibrary extends EventTarget {
     this.items.sort((a, b) => a.name.localeCompare(b.name) || a.txd.localeCompare(b.txd));
     for (const i of mine) this.byKey.set(i.key, i);
     this.items = [...mine, ...this.items];
-    this.missingThumbs = this.items.filter(i => !this.have.has(i.key)).length;
+    this.missingThumbs = this.items.filter(i => !this.hasThumb(i)).length;
     this.state = 'ready';
     this.emit('state');
   }
@@ -201,7 +227,8 @@ export class TextureLibrary extends EventTarget {
   // ---------------------------------------------------------------- miniaturas
   thumbUrl(txd, name) {
     const key = (txd + '/' + name).toLowerCase();
-    if (this.have.has(key)) return '/thumbs/tex/' + encodeURIComponent(txd.toLowerCase()) + '/' + encodeURIComponent(name.toLowerCase()) + '.webp';
+    const disk = this.diskTxd(txd.toLowerCase());
+    if (this.have.has(disk + '/' + name.toLowerCase())) return '/thumbs/tex/' + encodeURIComponent(disk) + '/' + encodeURIComponent(name.toLowerCase()) + '.webp';
     return this.urls.get(key) || null;
   }
 
@@ -267,7 +294,7 @@ export class TextureLibrary extends EventTarget {
           this.urls.delete(oldest);
         }
         this.urls.set(key, url);
-        if (m.blob) this.have.add(key);
+        if (m.blob) { const i = key.indexOf('/'); this.have.add(this.diskTxd(key.slice(0, i)) + key.slice(i)); }
         const cbs = this.thumbWaiting.get(key) || [];
         this.thumbWaiting.delete(key);
         for (const cb of cbs) cb(url);
@@ -285,7 +312,7 @@ export class TextureLibrary extends EventTarget {
       const id = ++this.thumbId;
       this.thumbPending.set(id, q.key);
       this.thumbBusy++;
-      this.thumbWorker.postMessage({ type: 'thumb', id, entry: { img: q.entry.img, offset: q.entry.offset, size: q.entry.size }, txd: q.txd, tex: q.name });
+      this.thumbWorker.postMessage({ type: 'thumb', id, entry: { img: q.entry.img, offset: q.entry.offset, size: q.entry.size }, txd: this.diskTxd(q.txd), tex: q.name });
     }
   }
 }

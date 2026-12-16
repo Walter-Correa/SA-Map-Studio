@@ -3,7 +3,8 @@
 // with search, names of the list's own and the count of each model. The eye hides an item in the editor only; the lock
 // makes a click and the selection loop go through it. Named layers, and whole categories, can be hidden or locked.
 // Nothing of it changes the export: it is kept in Project.list (editor/mapList.js) and saved with the project.
-import { app, $, $$, esc, store, toast, modelLabel, showConfirm, showPrompt } from './common.js';
+import { app, $, $$, esc, fmt, store, toast, modelLabel, showConfirm, showPrompt } from './common.js';
+import { waterBox } from '../editor/waterModel.js';
 import { t } from './i18n.js';
 import { isText } from '../editor/materials.js';
 import { Project } from '../editor/project.js';
@@ -29,6 +30,7 @@ const CATS = [
   { id: 'objectsText', kind: 'objects', title: 'Texto em objetos', icon: 'i-text', empty: 'Nenhum objeto com texto.', mp: true },
   { id: 'removed', kind: 'removed', title: 'Objetos removidos', icon: 'i-demolish', empty: 'Clique num objeto do mapa e use "Remover objeto".' },
   { id: 'vegRemoved', kind: 'vegRemoved', title: 'Vegetação removida', icon: 'i-map', empty: 'Ligue Mostrar vegetação do terreno e clique num arbusto (na grama, com Alt).', sp: true },
+  { id: 'waters', kind: 'waters', title: 'Água', icon: 'i-water', empty: 'Crie lagos ou mude a água do jogo em Água, na barra de cima.', sp: true },
 ];
 const VIEWS = ['kind', 'layer', 'model'];
 const isSp = () => Project.defaultMode === 'sp';
@@ -63,6 +65,7 @@ function itemLabel(kind, o) {
   else if (kind === 'gangZones') { name = o.name || 'GangZone'; id = `${o.minx},${o.miny}`; }
   else if (kind === 'textDraws') { name = o.text || 'TextDraw'; id = `Font ${o.font ?? 1}`; }
   else if (kind === 'removed') { name = modelLabel(o.model); id = o.model; }
+  else if (kind === 'waters') { name = o.gone ? t('Água do jogo apagada') : o.of ? t('Água do jogo') : t('Lago'); id = 'Z ' + fmt(waterBox(o).z, 1); }
   return [String(name), id];
 }
 
@@ -93,6 +96,7 @@ function itemRow(kind, o, sel) {
   const hidden = onMap(kind) && app.editor.listHidden(app.project, kind, o), locked = onMap(kind) && app.editor.listLockedItem(app.project, kind, o);
   const extra = kind === 'removed'
     ? `<button type="button" class="btn icon" data-restore="${o.uid}" title="Restaurar objeto" aria-label="Restaurar">${svg('i-restore')}</button>`
+    : kind === 'waters' && o.of ? `<button type="button" class="btn icon" data-restore-water="${o.uid}" title="Voltar à água do jogo" aria-label="Voltar à água do jogo">${svg('i-restore')}</button>`
     : `<button type="button" class="btn icon" data-del="${o.uid}" title="Apagar" aria-label="Apagar">${svg('i-trash')}</button>`;
   const mats = kind === 'objects' && o.materials?.length ? `<span class="ol-tag" title="${t('{0} trocas de material', o.materials.length)}">${o.materials.some(isText) ? 'Aa' : '◧'} ${o.materials.length}</span>` : '';
   const cmt = o.comment && kind !== 'gangZones' ? `<span class="ol-comment" title="${esc(o.comment)}">// ${esc(o.comment)}</span>` : '';
@@ -192,7 +196,7 @@ function kindView(q, sel) {
 function mapItems() {
   const p = app.project, out = [];
   for (const k of MAP_KINDS) {
-    if (k === 'labels' && isSp()) continue;
+    if (k === (isSp() ? 'labels' : 'waters')) continue;
     for (const o of p[k] || []) out.push([k, o]);
   }
   return app.outlineInverted ? out.reverse() : out;
@@ -268,7 +272,7 @@ function render() {
   $('#btnMlShowAll')?.classList.toggle('on', L.anyHidden);
   const p = app.project;
   const count = ['objects', 'vehicles', 'actors', 'labels', 'pickups', 'checkpoints', 'mapIcons', 'spawns', 'gangZones', 'textDraws', 'doors', 'removed']
-    .reduce((n, k) => n + (p[k]?.length || 0), 0) + (isSp() ? p.vegRemoved?.length || 0 : 0);
+    .reduce((n, k) => n + (p[k]?.length || 0), 0) + (isSp() ? (p.vegRemoved?.length || 0) + p.waters.length : 0);
   const c = $('#outlineCount');
   if (c) c.textContent = count;
 }
@@ -424,6 +428,7 @@ function onClick(e) {
     return;
   }
   if ((el = b('[data-restore]'))) { ed.restoreRemoved([el.dataset.restore]); toast('Objeto restaurado'); return; }
+  if ((el = b('[data-restore-water]'))) { project.deleteItems('Voltar à água do jogo', [el.dataset.restoreWater]); toast('Água do jogo restaurada'); return; }
   if ((el = b('[data-restore-veg]'))) { ed.restoreVegRemoved([el.dataset.restoreVeg]); toast('Vegetação restaurada'); return; }
   if ((el = b('[data-model]'))) {
     const [kind, id] = el.dataset.model.split(':');
@@ -446,6 +451,7 @@ function onClick(e) {
     if (r) ed.goTo(r.x - 30, r.y - 30, r.z + 25, Math.PI / 4);
     return;
   }
+  if (kind === 'waters') { app.emit('water-select', uid); return; }
   selectUids([uid], e.shiftKey || e.ctrlKey);
 }
 

@@ -18,30 +18,18 @@ export function concatIndices(lists, numVerts) {
   return { index: all, groups };
 }
 
-export function prepDff(buf, ambient, body = '') {
+export function prepDff(buf, body = '') {
   const d = parseDff(buf, body);
   const transfer = [];
   const geometries = d.geometries.map(g => {
     const { index, groups } = concatIndices(geometryGroups(g), g.numVerts);
-    let colors = null;
-    if (g.colors) {
-      // Precomputed light + daytime ambient light (the game adds the timecyc ambient)
-      const src = g.colors;
-      colors = new Uint8Array(src.length);
-      for (let i = 0; i < src.length; i += 4) {
-        colors[i] = Math.min(255, src[i] * 1.05 + ambient);
-        colors[i + 1] = Math.min(255, src[i + 1] * 1.05 + ambient);
-        colors[i + 2] = Math.min(255, src[i + 2] * 1.05 + ambient);
-        colors[i + 3] = src[i + 3];
-      }
-    }
     const out = {
       flags: g.flags, numVerts: g.numVerts,
-      positions: g.positions, normals: g.normals, uvs: g.uvs, colors,
+      positions: g.positions, normals: g.normals, uvs: g.uvs, colors: g.colors || null, night: g.colors && g.nightColors ? g.nightColors : null,   // (the light painted by day and by night: world/gameLight.js adds the ambient light)
       materials: g.materials, index, groups, skin: g.skin || null, lights: g.lights || null, particles: g.particles || null,
     };
     if (out.skin) transfer.push(out.skin.indices.buffer, out.skin.weights.buffer, out.skin.inverse.buffer);
-    for (const a of [out.positions, out.normals, out.uvs, out.colors, out.index]) if (a) transfer.push(a.buffer);
+    for (const a of [out.positions, out.normals, out.uvs, out.colors, out.night, out.index]) if (a) transfer.push(a.buffer);
     return out;
   });
   return { data: { frames: d.frames, atomics: d.atomics, geometries, uvAnims: d.uvAnims }, transfer };

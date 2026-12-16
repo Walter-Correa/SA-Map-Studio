@@ -17,10 +17,10 @@ compile-sources/
 ├── js/app.js                  startup
 ├── js/ui/                     tabs, inspector, color palette and converter, cameras, dialogs, hover preview, projects, map list, top bar, shortcuts (keymap.js), diagnosis, races, code editor, editors, translation (i18n.js)
 ├── js/lang/                   interface translations (one file per language)
-├── js/editor/                 core: editor, project, materials, editing tools, building in series, changes of id, own models, import, Pawn/IPL export, Texture Studio and MTA formats (mapFormats.js), map diagnosis, races (raceAuto.js, racePawn.js), entrances in Pawn (gameScripts.js), trains, open.mp NPCs (ompNpc.js, npcRoute.js, npcOverlay.js)
-├── js/world/                  game data, map streaming, models, animations and lights of the objects, water, ped animations (pedAnim.js), categories, workers
-├── js/formats/                readers for the GTA formats (IMG, IDE, IPL, DFF, TXD), CLEO script assembler (cleo.js, with cleoGates.js, cleoRace.js and cleoRaceStats.js), TXD/COL writers (rwwrite.js), 3D models of other programs (meshImport.js) and new DFF/TXD/COL files (rwbuild.js)
-├── js/data/                   static catalogs (sprites)
+├── js/editor/                 core: editor, project, materials, editing tools, building in series, changes of id, own models, import, Pawn/IPL export, Texture Studio and MTA formats (mapFormats.js), map diagnosis, races (raceAuto.js, racePawn.js), entrances in Pawn (gameScripts.js), collision view (collisionView.js), IDE options of the models (ideFlags.js), trains, open.mp NPCs (ompNpc.js, npcRoute.js, npcOverlay.js), traffic of the game (trafficNet.js: the network and its files, trafficView.js, trafficWay.js, trafficChecks.js; its panel is js/ui/trafficPanel.js and its preview js/world/trafficPreview.js)
+├── js/world/                  game data, map streaming, models, animations and lights of the objects, water, ped animations (pedAnim.js), sky and light of the game (timecyc.js, gameLight.js), the other mods of the Modloader (gameMods.js; its window is js/ui/gameMods.js and its checks js/editor/modChecks.js), collisions (collision.js), categories, workers
+├── js/formats/                readers for the GTA formats (IMG, IDE, IPL, DFF, TXD), path nodes of the traffic (pathNodes.js), CLEO script assembler (cleo.js, with cleoGates.js, cleoRace.js, cleoRaceStats.js and cleoLive.js, the script of the Singleplayer test; its page is js/ui/spLive.js), TXD/COL writers (rwwrite.js), 3D models of other programs (meshImport.js) new DFF/TXD/COL files (rwbuild.js) and exported .glb and .png (glbwrite.js)
+├── js/data/                   static catalogs (sprites, surfaces)
 ├── js/vendor/                 Three.js r186
 ├── fonts/                     Barlow font (SIL Open Font License)
 ├── cache/sounds/              short sounds for the preview of some PlayerPlaySound ids

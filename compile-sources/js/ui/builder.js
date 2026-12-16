@@ -9,6 +9,9 @@ import { newGroupId } from '../editor/project.js';
 import { pathCurve, pathPieces, pieceLength, fitDistance, REPEAT_TYPES, repeatDefaults, repeatMatrices, transformItem, MAX_PIECES } from '../editor/builder.js';
 import { streetRoute } from '../editor/npcRoute.js';
 import { stopMeasure } from './editTools.js';
+import { closeBrush } from './brush.js';
+import { closeTraffic } from './trafficPanel.js';
+import { closeWater } from './waterTool.js';
 
 const YAW_ONLY = new Set(['vehicles', 'actors', 'labels', 'pickups', 'checkpoints', 'mapIcons', 'spawns']);
 const TYPE_NAMES = { line: 'Linha', grid: 'Grade', ring: 'Anel', stairs: 'Escada', spiral: 'Caracol' };
@@ -474,7 +477,7 @@ function build() {
         <label class="check"><input type="checkbox" id="bpFollow" checked> Seguir a direção</label>
         <label class="check"><input type="checkbox" id="bpTilt"> Inclinar na subida</label>
         <label class="check"><input type="checkbox" id="bpBoth"> Nos dois lados</label>
-        <label class="check"><input type="checkbox" id="bpGround" checked> No chão</label>
+        <label class="check"><input type="checkbox" id="bpGround" checked> Na superfície</label>
         <label class="check" title="Cada ponto marcado ou arrastado vai para a distância certa para as peças terminarem nele, borda com borda (retas e curvas)"><input type="checkbox" id="bpFit"> Encaixe automático</label>
       </div>
       <label class="field">Traçado<select id="bpRoute"><option value="curve">Curva suave entre os pontos</option><option value="lines">Retas entre os pontos</option><option value="roads">Pelas ruas</option><option value="walks">Pelas calçadas</option></select></label>
@@ -569,6 +572,7 @@ function setTab(name) {
 }
 
 export function openBuilder(which) {
+  closeBrush(); closeTraffic(); closeWater();
   if (!panel) build();
   panel.hidden = false;
   $('#btnBuilder')?.setAttribute('aria-pressed', 'true');

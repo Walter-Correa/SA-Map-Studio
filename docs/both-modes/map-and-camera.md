@@ -12,6 +12,7 @@ The 3D map of San Andreas, moving around it and what the editor shows. Everythin
 - [Reference points](#reference-points)
 - [Pick on the map](#pick-on-the-map)
 - [View menu](#view-menu)
+- [Sky and light](#sky-and-light)
 - [Click coordinates](#click-coordinates)
 
 ---
@@ -190,8 +191,10 @@ What the editor shows and how the camera moves. The choices are remembered.
 |---|---|---|
 | View distance | How far the map is drawn (150 to 2500 m); it sets how far the LODs and the structures of the interiors of the game reach | 500 m |
 | Camera speed | Speed of the free camera (2 to 300) | 25 |
-| Weather (0 to 45) | Weather shown in the editor | 10 |
+| Weather (0 to 45) | Weather shown in the editor: the number, or its name in the list of the weathers of the game beside it | 10 |
 | Time (HH:MM) | Time of day shown in the editor (also the time of the lights of the models, and of the models of the game that are only there at some hours, such as the lit windows of the night and the beams of daylight of the interiors) | 10:00 |
+| Brighten the night and the interiors | The night and the interiors of the game are very dark. On, they are brighter, to see what is edited; off, they are as in the game (see [Sky and light](#sky-and-light)) | On |
+| Show the collision | What players, vehicles and shots hit, with a color for each kind of surface (see [Collision view](collision-view.md)) | Off |
 | Show LOD in the distance | Draws the LOD models far away | On |
 | Show water | Draws the water of the sea, the rivers and the lakes as the game does: its water texture in two layers, almost opaque, with the color the game gives it at the weather and the time of this menu (dark green by day, almost black at night); the sea goes on beyond the edges of the map up to the horizon. The water of an interior (the pool of Madd Dogg's mansion) appears, like the structures of the interiors, only within the view distance. Checkpoints, race checkpoints and the 3D texts of `MP` are drawn over the water, as in the game. The water is a surface for the [items](editing.md#items-on-the-water); off, what is placed goes to its floor | On |
 | Show the motion of the water | Near the camera the waves rise and fall (higher on the open sea and in windy weather, as in the game) and the texture of the water sways in a small circle (wider in windy weather); off, the water stays still | On |
@@ -206,7 +209,7 @@ What the editor shows and how the camera moves. The choices are remembered.
 | Show the animation of Actors and NPCs | Actors and NPCs move as in the game: they breathe while standing, play their animation and walk in the preview of a NPC; off, each one stands still in its pose (see [Actors that move as in the game](actors.md#actors-that-move-as-in-the-game)) | On |
 | Show the links of the attached objects | With the item selected and the camera near, a line joins an attached object to the vehicle or object it is fixed to | On |
 | Show streaming density | `MP` Colored squares over the map: how many objects a player has nearby in each place, against the limit (see [Streaming density](map-diagnosis.md#streaming-density)) | Off |
-| When removing an object, remove its LOD too | Removes the LOD together with a map building | On |
+| When removing a building or making it editable, take its LOD along | The LOD is removed with a map building, or goes with it when it is made editable (see [Map buildings](editing.md#map-buildings-remove-or-make-editable)) | On |
 | Show the performance counter | In the bottom right corner of the map: how many frames per second the 3D map draws and how many objects of the game are loaded around the camera (each number tells what it is under the mouse) | On |
 | Collapse side menus when moving the camera | The side menus collapse while the camera moves and come back when it stops | Off |
 | Top bar | The design of the top bar: **Two rows** or **Categories** (see [Interface](interface.md#top-bar)) | Two rows |
@@ -214,6 +217,23 @@ What the editor shows and how the camera moves. The choices are remembered.
 
 **Notes:** the animations, particles and lights are described in
 [Interface](interface.md#objects-that-move-as-in-the-game).
+
+## Sky and light
+
+The sky, the sun, the clouds, the fog and the light of the models follow the weather and the time of the
+[View menu](#view-menu) with the numbers of the game itself (`data\timecyc.dat` of the installed game, so a mod that
+replaces the file shows too).
+
+**Path:** Top menu > View > Weather (0 to 45)\
+**Modes:** `MP` `SP`\
+**Since:** 4.6.0
+
+- The colors go smoothly from one hour of the file to the next, as in the game, and the areas of the game with light of
+  their own are respected.
+- The rooms of the game have the light the game gives to each one (`SP`).
+- **Brighten the night and the interiors** keeps the dark hours readable. It only changes what the editor shows.
+- The editor does not draw the rain, the lightning or the glare of the sun.
+- If the file is missing or cannot be read, the editor uses the simple sky of the earlier versions.
 
 ## Click coordinates
 

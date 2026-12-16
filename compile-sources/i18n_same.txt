@@ -465,3 +465,13 @@ Bank Gothic (Font 2)
 Chalet (Font 1)
 btn small ghost
 None
+button, select
+input:not([type="checkbox"]), textarea, dialog
+step="0.05" min="0" max="{0}" {1}
+step="0.1" min="0" max="{0}" {1}
+step="2" min="2" {0}
+Rockstar Games (Grand Theft Auto: San Andreas)
+{0}, 9999.0, 99999.0, 0.99, 0.1, 50.0, 125.0, 1.0, 0, 4, 1, 0, 0, 0.0, 0.0, 0.0, none
+Control
+Meta
+Open Limit Adjuster

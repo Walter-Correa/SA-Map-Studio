@@ -10,6 +10,9 @@ import { normalizeGate } from './gates.js';
 import { normalizeNpc } from './ompNpc.js';
 import { idMemory } from './idChange.js';
 import { ListState } from './mapList.js';
+import { normalizeLod } from './lodLink.js';
+import { emptyTraffic, makeTraffic, trafficCount } from './trafficNet.js';
+import { makeWaterItem, waterItemOk } from './waterModel.js';
 
 let uidCounter = 1;
 let _globalOpSeq = 0;
@@ -94,6 +97,12 @@ export function relinkItems(items) {
   return items;
 }
 
+// { up, rx, ry }: the direction of the object that was up before it leaned with a slope, and the angles it got there (other angles: turned by hand since)
+function normalizeLean(l) {
+  const up = Array.isArray(l?.up) ? l.up.slice(0, 3).map(Number) : [];
+  return up.length === 3 && up.every(Number.isFinite) && Math.abs(Math.hypot(...up) - 1) < 0.01 ? { up, rx: +l.rx || 0, ry: +l.ry || 0 } : null;
+}
+
 export function makeObject(data) {
   return {
     uid: data.uid || newUid(),
@@ -124,6 +133,9 @@ export function makeObject(data) {
       targetRz: data.move.targetRz !== undefined ? +data.move.targetRz : -1000,
     } : null,
     gate: data.gate ? normalizeGate(data.gate, data) : null,
+    lean: normalizeLean(data.lean),                                // how it stood before it leaned with the ground (see groundFollow.js)
+    brush: !!data.brush,                                           // painted with the object brush: its eraser takes it away
+    lod: normalizeLod(data.lod),                                   // the far version of a building that was the game's (see lodLink.js)
     group: normalizeGroup(data.group),
     attach: data.attach ? {
       to: data.attach.to || '',
@@ -333,6 +345,8 @@ export function makeCustomModel(data) {
     mpId: Math.min(0, data.mpId | 0), baseId: Math.max(0, data.baseId | 0) || DEFAULT_BASE_ID, world: Number.isFinite(+data.world) ? Math.max(-1, data.world | 0) : -1,
     kind: data.kind === 'picture' ? 'picture' : 'model',
     textures: Array.isArray(data.textures) ? data.textures.map(s => String(s).slice(0, 31)).slice(0, 64) : [],
+    // Singleplayer: how the mod shows it (editor/ideFlags.js) and the hours of the day when it is there
+    ...(data.flags > 0 ? { flags: data.flags | 0 } : {}), ...(data.timeOn >= 0 && data.timeOff >= 0 && data.timeOn !== data.timeOff ? { timeOn: data.timeOn | 0, timeOff: data.timeOff | 0 } : {}),
     family: String(data.family || data.asset || ''), place: data.place || '',
     ...(data.missing ? { missing: true } : {}),
   };
@@ -363,6 +377,9 @@ export function makeVegRemoved(data) {
     x: +data.x || 0, y: +data.y || 0, z: +data.z || 0,
   };
 }
+
+// The water of the map the project changed, deleted or made (Singleplayer): see editor/waterModel.js
+export const makeWater = (data) => makeWaterItem(data, data.uid || newUid());
 
 // The first format kept one entry per face: those become one entry per model
 function groupVegRemoved(list) {
@@ -1136,10 +1153,17 @@ function makeDiag(d) {
   return out;
 }
 
-const EXTRAS = ['doors', 'world', 'retex', 'handling', 'weapons', 'drawDist'];
+// The models of other mods the map uses (Singleplayer): id -> { model, mod }
+function makeModModels(d) {
+  const out = {};
+  for (const [id, v] of Object.entries(d || {})) if (+id > 0 && v?.model && v.mod) out[+id] = { model: String(v.model).slice(0, 40), mod: String(v.mod).slice(0, 260) };
+  return out;
+}
+
+const EXTRAS = ['doors', 'world', 'retex', 'handling', 'weapons', 'drawDist', 'traffic'];
 const EXTRA_LABELS = {
   doors: 'Alterar entradas e saídas', world: 'Alterar o mundo', retex: 'Alterar texturas trocadas', handling: 'Alterar o handling',
-  weapons: 'Alterar armas', drawDist: 'Alterar distância de visão',
+  weapons: 'Alterar armas', drawDist: 'Alterar distância de visão', traffic: 'Alterar o trânsito',
 };
 // What else a touch() makes a step of: the camera shots and paths, the server, the map list (hidden, locked, names, layers), the
 // recordings of the NPCs and the marks of the diagnosis. Each one is kept as it was at the last change of the project (_states, taken
@@ -1151,7 +1175,7 @@ const STATES = {
   recordings: { label: 'Alterar gravações dos NPCs', get: (p) => ({ ...p.recordings }), set: (p, v) => { p.recordings = { ...v }; } },
   diagnosis: { label: 'Alterar o diagnóstico', get: (p) => JSON.parse(JSON.stringify(p.diag)), set: (p, v) => { p.diag = makeDiag(v); } },
 };
-const KINDS = ['objects', 'vehicles', 'actors', 'removed', 'vegRemoved', 'labels', 'pickups', 'gangZones', 'textDraws', 'checkpoints', 'mapIcons', 'spawns', 'races'];
+const KINDS = ['objects', 'vehicles', 'actors', 'removed', 'vegRemoved', 'labels', 'pickups', 'gangZones', 'textDraws', 'checkpoints', 'mapIcons', 'spawns', 'races', 'waters'];
 const MAKERS = {
   objects: makeObject,
   vehicles: makeVehicle,
@@ -1166,6 +1190,7 @@ const MAKERS = {
   mapIcons: makeMapIcon,
   spawns: makeSpawn,
   races: makeRace,
+  waters: makeWater,
 };
 
 export class Project {
@@ -1190,6 +1215,7 @@ export class Project {
     this.mapIcons = [];
     this.spawns = [];
     this.races = [];
+    this.waters = [];
     this.doors = [];
     this.world = makeWorld(null);
     this.ownModels = [];  // the project's copies of the own models its map uses (projects/<mode>/<project>/models)
@@ -1198,6 +1224,7 @@ export class Project {
     this.handling = {};  // vehicle name -> its changed handling values
     this.drawDist = {};  // model id -> view distance
     this.weapons = {};   // weapon.dat line key -> its changed values
+    this.traffic = emptyTraffic(); // Singleplayer: what changed in the streets of the game (editor/trafficNet.js)
     this.installedAs = ''; // Singleplayer: the name the mod was last installed with (the project may have been renamed since)
     this.modId = newModId(); // Singleplayer: permanent id of the project, written in its installed mod (survives renames)
     this.pwnHeader = '';
@@ -1206,6 +1233,7 @@ export class Project {
     this.lastSelection = [];   // items selected at the last save (to resume where it left off)
     this.cameras = emptyCameras();
     this.list = new ListState(); // the map list: hidden and locked items, layers and names (editor only)
+    this.modModels = {}; // Singleplayer: models of other mods the map uses, id -> { model, mod } (kept by ui/gameMods.js)
     this.diag = makeDiag(null);  // the map diagnosis: kinds of issue turned off in this project and items marked as ok (editor only)
     this.fileRev = '';    // the version of its file the editor knows, and what went into it (ui/projects.js)
     this.savedText = '';
@@ -1235,10 +1263,12 @@ export class Project {
     p.modId = MOD_ID_RE.test(data.modId || '') ? data.modId : ''; // old projects get one at the next install
     p.weapons = {};
     for (const [k, v] of Object.entries(data.weapons || {})) if (Array.isArray(v) && v.length >= 8) p.weapons[k] = v.map(String);
+    p.traffic = makeTraffic(data.traffic);
     p.tdLayout = makeTdLayout(data.tdLayout);
     p.drawDist = {};
     for (const [k, v] of Object.entries(data.drawDist || {})) if (Number.isFinite(+v) && +v >= 20) p.drawDist[k] = +v;
     for (const k of KINDS) p[k] = (k === 'vegRemoved' ? groupVegRemoved(data[k]) : data[k] || []).map(MAKERS[k]);
+    p.waters = p.waters.filter(waterItemOk);
     p.vehicles = p.vehicles.filter(v => !LOOSE_CARRIAGES.has(v.model));   // old projects could have one (it was never made)
     for (const cp of p.checkpoints) spCheckpoint(p, cp);
     repairAttachments(p.objects, p.vehicles);
@@ -1252,6 +1282,7 @@ export class Project {
     p.cameras = normalizeCameras(data.cameras);
     p.list = new ListState(data.list);
     p.diag = makeDiag(data.diag);
+    p.modModels = makeModModels(data.modModels);
     p.pwnHeader = data.pwnHeader || '';
     p.rawPawn = data.rawPawn || '';
     p.linkModels(data.customModels);
@@ -1312,9 +1343,10 @@ export class Project {
       camera: this.camera, lastSelection: this.lastSelection || [], cameras: this.cameras,
       objects: this.objects, vehicles: this.vehicles, actors: this.actors, removed: this.removed, vegRemoved: this.vegRemoved,
       labels: this.labels, pickups: this.pickups, gangZones: this.gangZones, textDraws: this.textDraws, tdLayout: this.tdLayout,
-      checkpoints: this.checkpoints, mapIcons: this.mapIcons, spawns: this.spawns, races: this.races, doors: this.doors, world: this.world, customModels: this.usedModels().map(modelRef),
-      retex: this.retex, handling: this.handling, drawDist: this.drawDist, weapons: this.weapons, installedAs: this.installedAs, modId: this.modId, ...(this.example ? { example: this.example } : {}),
+      checkpoints: this.checkpoints, mapIcons: this.mapIcons, spawns: this.spawns, races: this.races, waters: this.waters, doors: this.doors, world: this.world, customModels: this.usedModels().map(modelRef),
+      retex: this.retex, handling: this.handling, drawDist: this.drawDist, weapons: this.weapons, ...(trafficCount(this.traffic) ? { traffic: this.traffic } : {}), installedAs: this.installedAs, modId: this.modId, ...(this.example ? { example: this.example } : {}),
       list: this.list.toJSON(this._index ? new Set(this._index().keys()) : null),
+      ...(Object.keys(this.modModels).length ? { modModels: this.modModels } : {}),
       ...(Object.keys(this.diag.off).length || Object.keys(this.diag.ok).length ? { diag: this.diag } : {})
     };
   }
@@ -1326,6 +1358,27 @@ export class Project {
     if (EXTRAS.includes(what)) this.recordExtras(what, label);
     else if (STATES[what]) this.recordState(what);
     this.emit({ type: what, uids: [] });
+  }
+
+  // The states with these keys, as they are now
+  statesNow(keys) { return Object.fromEntries(keys.map(k => [k, STATES[k].get(this)])); }
+
+  // Takes items, settings (extras) and states to how they were in another state of the project, as one step of undo (see versions.js)
+  restoreStep(label, items, extras = {}, states = {}) {
+    const uids = items.map(s => s.uid), before = uids.map(u => this.snapshot(u)), was = this.snapshotExtras();
+    const st = Object.keys(states).map(key => ({ key, before: STATES[key].get(this), after: states[key], at: 0 }));
+    this.applyStates(items);
+    const op = { label, before, after: uids.map(u => this.snapshot(u)), _seq: ++_globalOpSeq };
+    if (Object.keys(extras).length) {
+      this.applyExtras(JSON.stringify({ ...JSON.parse(was), ...extras }));
+      op.extras = { key: 'restore', before: was, after: this._extras, at: 0 };
+    }
+    for (const s of st) this.applyState(s, 'after');
+    if (st.length) op.states = st;
+    this.undoStack.push(op);
+    if (this.undoStack.length > 200) this.undoStack.shift();
+    this.redoStack.length = 0;
+    this.emit({ type: 'transact', label, uids, ...(st.length ? { states: st[0].key } : {}) });
   }
 
   snapshotStates() { return Object.fromEntries(Object.entries(STATES).map(([k, s]) => [k, s.get(this)])); }
@@ -1373,6 +1426,7 @@ export class Project {
     this.handling = d.handling || {};
     this.drawDist = d.drawDist || {};
     this.weapons = d.weapons || {};
+    this.traffic = makeTraffic(d.traffic);
     this._extras = this.snapshotExtras();
     this.emit({ type: 'extras', uids: [] });
   }
@@ -1594,6 +1648,7 @@ export class Project {
     const extrasBefore = this.snapshotExtras(), metaBefore = this.metaFields();
     for (const k of KINDS) if (!keep.includes(k)) this[k].length = 0;
     this.doors = [];
+    if (!keep.includes('traffic')) this.traffic = emptyTraffic();
     if (!keep.includes('cameras')) this.cameras = emptyCameras();
     this.recordWhole(label, before, before.map(s => ({ uid: s.uid, kind: null, data: null })), extrasBefore, metaBefore);
     this.emit({ type: 'clear', uids: [] });
@@ -1606,6 +1661,7 @@ export class Project {
     n.npcs = this.actors.filter(a => a.npc).length;
     n.actors -= n.npcs;
     n.doors = this.doors.length;
+    n.traffic = trafficCount(this.traffic);
     n.cameras = this.cameras.shots.length + this.cameras.paths.length;
     return n;
   }
@@ -1616,13 +1672,13 @@ export class Project {
     this.applyStates(op.before);
     this.applyMeta(op.meta?.before);
     if (op.extras) this.applyExtras(op.extras.before);
-    if (op.states) this.applyState(op.states, 'before');
+    for (const s of [op.states || []].flat()) this.applyState(s, 'before');
     if (this.checkpoints && this.checkpoints.length) {
       updateRaceCheckpointsChain(this.checkpoints, this.races);
     }
     op._redoSeq = ++_globalOpSeq;
     this.redoStack.push(op);
-    this.emit({ type: 'undo', label: op.label, uids: op.before.map(s => s.uid), ...(op.states ? { states: op.states.key } : {}) });
+    this.emit({ type: 'undo', label: op.label, uids: op.before.map(s => s.uid), ...(op.states ? { states: [op.states].flat()[0].key } : {}) });
     return op.label;
   }
 
@@ -1632,13 +1688,13 @@ export class Project {
     this.applyStates(op.after);
     this.applyMeta(op.meta?.after);
     if (op.extras) this.applyExtras(op.extras.after);
-    if (op.states) this.applyState(op.states, 'after');
+    for (const s of [op.states || []].flat()) this.applyState(s, 'after');
     if (this.checkpoints && this.checkpoints.length) {
       updateRaceCheckpointsChain(this.checkpoints, this.races);
     }
     op._seq = ++_globalOpSeq;
     this.undoStack.push(op);
-    this.emit({ type: 'redo', label: op.label, uids: op.after.map(s => s.uid), ...(op.states ? { states: op.states.key } : {}) });
+    this.emit({ type: 'redo', label: op.label, uids: op.after.map(s => s.uid), ...(op.states ? { states: [op.states].flat()[0].key } : {}) });
     return op.label;
   }
 

@@ -8,6 +8,8 @@ import { WorldStreamer } from './world/streamer.js';
 import { ProceduralVegetation } from './world/vegetation.js';
 import { Viewport, isTyping, MODAL } from './editor/viewport.js';
 import { GameWater } from './world/water.js';
+import { setupWaterTool, watchWater } from './ui/waterTool.js';
+import { loadGameLight } from './world/gameLight.js';
 import { Editor } from './editor/editor.js';
 import { Project } from './editor/project.js';
 import { Thumbnails } from './editor/thumbs.js';
@@ -37,8 +39,18 @@ import { initAutoCreate } from './ui/autoCreate.js';
 import { setupEditTools, showAxis } from './ui/editTools.js';
 import { setupMapList, renderMapList, hideSelection, isolateSelection, showAll } from './ui/mapList.js';
 import { setupKeymap, openShortcuts, matches as keyIs, withKey } from './ui/keymap.js';
+import { setupBrush } from './ui/brush.js';
+import { setupTraffic, trafficFileStep, trafficFileSteps } from './ui/trafficPanel.js';
+import { setupTimePickers } from './ui/timePick.js';
+import './editor/trafficChecks.js';
+import './editor/waterChecks.js';
+import { setupVersions } from './ui/versions.js';
+import { setupClipboard, copySelection, askPaste, pasteAtMouse } from './ui/clipboard.js';
+import { setupWeathers, showWeathers } from './ui/weather.js';
 import { setupBuilder } from './ui/builder.js';
 import { setupMapBars } from './ui/mapBars.js';
+import { loadWithMods, setupGameMods } from './ui/gameMods.js';
+import './editor/modChecks.js';
 import { openTopbarLayout } from './ui/topbarLayout.js';
 import { setupTopbar, setupPopover, closePopovers } from './ui/topbar.js';
 import { setupPanelFit } from './ui/panelFit.js';
@@ -57,6 +69,8 @@ import { initColorDialog, openColorDialog } from './ui/colorDialog.js';
 import { installColorPicker } from './ui/colorPicker.js';
 import { chooseMode, setupMode } from './ui/singleplayer.js';
 import { setupDiagnosis, openDiagnosisPanel } from './ui/diagnosis.js';
+import { setupCollisionView } from './editor/collisionView.js';
+import { setupModelExport } from './ui/modelExport.js';
 import { startLibrary } from './ui/customModels.js';
 import { t, translateText, initI18n, setLanguage, getLanguage, getLanguages, onLanguageChange, uiLocale } from './ui/i18n.js';
 
@@ -201,11 +215,12 @@ async function start(cfg) {
   const gd = new GameData(new GameFS('/gta/'));
   loadZones();                                         // names of the regions and places for the sign (from the GTA folder)
   try {
-    await gd.load((msg, p) => {
+    const progress = (msg, p) => {
       status.textContent = msg;
       bar.style.width = Math.round(p * 100) + '%';
       setBootProgress(p);
-    }, { singleplayer: Project.defaultMode === 'sp' });
+    };
+    if (Project.defaultMode === 'sp') await loadWithMods(gd, progress); else await gd.load(progress);
   } catch (err) {
     // Goes back to the folder selection, showing the error, instead of freezing at startup
     setBootProgress(null);
@@ -226,6 +241,7 @@ async function start(cfg) {
   thumbs.isIdle = () => !(vp.fly.looking || vp.fly.panning || vp.fly.keys.size > 0);
   Object.assign(app, { gd, vp, models, streamer, vegetation, thumbs, cfg });
   vp.onFrame(() => vegetation.update(vp.camera));
+  loadGameLight(vp, gd).then(l => vp.setGameLight(l));        // the sky and the light of the game (without its file, a plain light)
   try {
     water = new GameWater(await gd.fs.text('data/water.dat'));
     vp.scene.add(water);
@@ -236,6 +252,7 @@ async function start(cfg) {
   app.project = new Project('Meu mapa');
   const editor = new Editor({ viewport: vp, streamer, models, gamedata: gd, project: app.project, vegetation });
   app.editor = editor;
+  watchWater();
   // TXDs of texture swaps and project models do not leave memory
   models.pinnedTxds = () => app.project.objects.flatMap(o => (o.materials || []).filter(m => !isText(m)).map(m => String(m.txd || '').toLowerCase())).filter(t => t && t !== 'none');
   streamer.keepModels = () => [...app.project.objects, ...app.project.vehicles, ...(app.project.actors || [])].map(o => o.model || o.skin).concat(editor.placing ? [editor.placing.model] : []).concat(vegetation.keepModelIds());
@@ -261,6 +278,8 @@ async function start(cfg) {
   setupImport();
   setupTest();
   setupDiagnosis();
+  setupCollisionView();
+  setupModelExport();
   initNpcOverlay();
   initTrainCars();
   setupKeys();
@@ -319,11 +338,13 @@ function setupToolbar(cfg) {
   setupPopover('#btnView', '#popView');
   setupPopover('#btnAxis', '#popAxis', showAxis);
   setupPopover('#btnDiagnosis', '#popDiagnosis', openDiagnosisPanel);
+  if (Project.defaultMode === 'sp') setupGameMods();
   $('#btnTopbarLayout')?.addEventListener('click', () => { closePopovers(); openTopbarLayout(); });
   const snap = store.get('snap', { enabled: true, move: 0.1, rotate: 0.1, magnetic: true, magDist: 0.1, roads: true, roadDist: 8 });
   $('#snapOn').checked = snap.enabled ?? true; $('#snapMove').value = snap.move; $('#snapRot').value = snap.rotate;
   $('#snapMagnetic').checked = snap.magnetic ?? true; $('#snapMagDist').value = snap.magDist ?? 0.1;
   $('#snapRoads').checked = snap.roads ?? true; $('#snapRoadDist').value = snap.roadDist ?? 8;
+  $('#snapGround').checked = !!snap.ground; $('#snapTilt').checked = !!snap.tilt; $('#snapEach').value = snap.groundEach ? '1' : '';
   const applySnap = () => {
     const s = {
       enabled: $('#snapOn').checked,
@@ -333,15 +354,22 @@ function setupToolbar(cfg) {
       magDist: Math.max(0.01, +$('#snapMagDist').value || 0.1),
       roads: $('#snapRoads').checked,
       roadDist: Math.min(30, Math.max(1, +$('#snapRoadDist').value || 8)),
+      ground: $('#snapGround').checked, tilt: $('#snapTilt').checked, groundEach: !!$('#snapEach').value,
     };
+    $('#snapEachRow').hidden = !s.ground;
     ed.setSnap(s);
     store.set('snap', s);
   };
-  ['#snapOn', '#snapMove', '#snapRot', '#snapMagnetic', '#snapMagDist', '#snapRoads', '#snapRoadDist'].forEach(s => {
+  ['#snapOn', '#snapMove', '#snapRot', '#snapMagnetic', '#snapMagDist', '#snapRoads', '#snapRoadDist', '#snapGround', '#snapTilt', '#snapEach'].forEach(s => {
     $(s).addEventListener('change', applySnap);
     $(s).addEventListener('input', applySnap);
   });
   applySnap();                                                                                    // the settings kept from the last time
+  ed.on('toggle-ground', () => {
+    $('#snapGround').checked = !$('#snapGround').checked;
+    applySnap();
+    toast($('#snapGround').checked ? 'Os itens acompanham a superfície ao arrastar' : 'Os itens ficam na mesma altura ao arrastar');
+  });
   const rawSpeed = store.get('transformSpeed', { move: 1.0, rotate: 1.0 });
   ed.setTransformSpeed({ move: rawSpeed?.move ?? 1.0, rotate: rawSpeed?.rotate ?? 1.0 });
   $('#btnUndo').onclick = doUndo;
@@ -354,10 +382,17 @@ function setupToolbar(cfg) {
   initAutoCreate();
   setupEditTools();
   setupBuilder();
+  setupBrush();
+  setupTimePickers();
+  setupWaterTool();
+  setupTraffic();
+  setupClipboard(); setupWeathers();
+  setupVersions();
   installLimitClamp();
   if ($('#btnTextDraws')) $('#btnTextDraws').onclick = () => openTextDrawEditor();
   app.on('project-change', updateUndoButtons);
   app.on('project', updateUndoButtons);
+  app.on('traffic-file', updateUndoButtons);
   ed.on('extra-project-change', updateUndoButtons);
   ed.on('selection', updateUndoButtons);
   onLanguageChange(updateUndoButtons);
@@ -410,6 +445,7 @@ function setupToolbar(cfg) {
       autoCollapseSidebars: $('#autoCollapseSidebars')?.checked ?? false,
       weather: weatherOf($('#viewWeather')?.value),
       time: $('#viewTime')?.value || '10:00',
+      brightNight: $('#brightNight')?.checked ?? true,
     };
     $('#viewDistOut').textContent = v.dist + ' m';
     $('#camSpeedOut').textContent = v.speed;
@@ -447,6 +483,7 @@ function setupToolbar(cfg) {
     const minute = isNaN(timeParts[1]) ? 0 : Math.max(0, Math.min(59, timeParts[1]));
     vp.setEnvironment(v.weather, hour, minute);
     water?.setEnvironment(v.weather, hour, minute);
+    vp.brightNight = v.brightNight;
     objectLights.hour = hour + minute / 60;
     streamer.setHour(hour);                                  // (the models of the game with hours)
 
@@ -455,7 +492,7 @@ function setupToolbar(cfg) {
     testSaved.weather = v.weather;
     testSaved.time = v.time;
     store.set('test', testSaved);
-    if ($('#testWeather') && document.activeElement !== $('#testWeather')) $('#testWeather').value = v.weather;
+    if ($('#testWeather') && document.activeElement !== $('#testWeather')) { $('#testWeather').value = v.weather; showWeathers(); }
     if ($('#testTime') && document.activeElement !== $('#testTime')) $('#testTime').value = v.time;
 
     store.set('view', v);
@@ -474,7 +511,8 @@ function setupToolbar(cfg) {
   if ($('#autoCollapseSidebars')) $('#autoCollapseSidebars').checked = view.autoCollapseSidebars ?? false;
   if ($('#viewWeather')) $('#viewWeather').value = view.weather !== undefined ? view.weather : 10;
   if ($('#viewTime')) $('#viewTime').value = view.time || '10:00';
-  ['#viewDist', '#camSpeed', '#showLod', '#showWater', '#waterMotion', '#showVegetation', '#showRegionSign', '#showSelectionBox', '#gizmoToCamera', '#showCrosshair', '#showClickMark', '#showFxNames', '#showAttachLines', '#showObjectAnims', '#showPedAnims', '#removeLod', '#autoCollapseSidebars', '#viewWeather', '#viewTime'].forEach(s => {
+  if ($('#brightNight')) $('#brightNight').checked = view.brightNight !== false;
+  ['#viewDist', '#camSpeed', '#showLod', '#showWater', '#waterMotion', '#showVegetation', '#showRegionSign', '#showSelectionBox', '#gizmoToCamera', '#showCrosshair', '#showClickMark', '#showFxNames', '#showAttachLines', '#showObjectAnims', '#showPedAnims', '#removeLod', '#autoCollapseSidebars', '#viewWeather', '#viewTime', '#brightNight'].forEach(s => {
     const el = $(s);
     if (el) el.addEventListener('input', applyView);
     if (el) el.addEventListener('change', applyView);
@@ -485,6 +523,7 @@ function setupToolbar(cfg) {
     if ($('#viewWeather') && $('#viewWeather').value !== $('#testWeather').value) {
       $('#viewWeather').value = $('#testWeather').value;
       applyView();
+      showWeathers();
     }
   });
   $('#testTime')?.addEventListener('input', () => {
@@ -930,6 +969,13 @@ function getTopRedo() {
 }
 
 function updateUndoButtons() {
+  const f = trafficFileSteps();                      // (the file of the traffic tool open: its own steps)
+  if (f) {
+    $('#btnUndo').disabled = !f.undo; $('#btnRedo').disabled = !f.redo;
+    $('#btnUndo').title = withKey(t('Desfazer: {0}{1} (Ctrl+Z)', f.name, ''), 'undo');
+    $('#btnRedo').title = withKey(t('Refazer: {0}{1} (Ctrl+Y)', f.name, ''), 'redo');
+    return;
+  }
   const { project: uProj, op: u } = getTopUndo();
   const { project: rProj, op: r } = getTopRedo();
   $('#btnUndo').disabled = !u;
@@ -942,6 +988,7 @@ function updateUndoButtons() {
 }
 
 function doUndo() {
+  if (trafficFileStep(false)) return;                 // (the open file of the traffic tool has its own steps)
   const { project: uProj } = getTopUndo();
   if (uProj) {
     const l = uProj.undo();
@@ -954,6 +1001,7 @@ function doUndo() {
 }
 
 function doRedo() {
+  if (trafficFileStep(true)) return;
   const { project: rProj } = getTopRedo();
   if (rProj) {
     const l = rProj.redo();
@@ -1074,9 +1122,9 @@ async function clearWholeProject() {
     ['spawns', c => plural(c, 'local de spawn', 'locais de spawn')], ['gangZones', c => plural(c, 'gangzone', 'gangzones')], ['textDraws', c => plural(c, 'textdraw', 'textdraws')],
     ['doors', c => plural(c, 'entrada e saída', 'entradas e saídas')], ['cameras', c => plural(c, 'câmera', 'câmeras')],
     ['removed', c => plural(c, 'objeto removido', 'objetos removidos')],
-    ['vegRemoved', c => plural(c, 'trecho de vegetação removido', 'trechos de vegetação removidos')],
+    ['vegRemoved', c => plural(c, 'trecho de vegetação removido', 'trechos de vegetação removidos')], ['waters', c => plural(c, 'mudança na água', 'mudanças na água')], ['traffic', c => plural(c, 'mudança no trânsito', 'mudanças no trânsito')],
   ];
-  const keep = sp ? ['labels', 'gangZones', 'textDraws', 'cameras'] : ['vegRemoved'];      // (kept by the project, but not of this mode: they stay)
+  const keep = sp ? ['labels', 'gangZones', 'textDraws', 'cameras'] : ['vegRemoved', 'waters', 'traffic'];      // (kept by the project, but not of this mode: they stay)
   for (const k of keep) n[k] = 0;
   const parts = KINDS.filter(([k]) => n[k] > 0).map(([k, count]) => count(n[k]));
   if (!parts.length) { toast('O projeto já está vazio', 'warn'); return; }
@@ -1135,6 +1183,9 @@ function setupKeys() {
     if (keyIs('list.hide', e)) { e.preventDefault(); hideSelection(); return; }
     if (keyIs('list.isolate', e)) { e.preventDefault(); isolateSelection(); return; }
     if (keyIs('list.showAll', e)) { e.preventDefault(); showAll(); return; }
+    if (keyIs('sel.copy', e) && !String(getSelection())) { if (copySelection()) e.preventDefault(); return; }
+    if (keyIs('sel.paste', e)) { e.preventDefault(); askPaste(); return; }
+    if (keyIs('sel.pasteAt', e)) { e.preventDefault(); pasteAtMouse(); return; }
     if (app.editor.handleKey(e, keyIs)) e.preventDefault();
   });
 }

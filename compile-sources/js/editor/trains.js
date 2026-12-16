@@ -195,6 +195,7 @@ export function trainAngle(v) {
 // ---------------------------------------------------------------------------------------------- the carriages in the 3D view
 let group = null, timer = 0;
 const boxes = new Map();     // model -> Box3 of the model (local), once loaded
+app.on('game-data', () => boxes.clear());
 
 function boxOf(id) {
   if (boxes.has(id)) return boxes.get(id);

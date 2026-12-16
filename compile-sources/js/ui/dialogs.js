@@ -20,7 +20,9 @@ import { isText, keepsTexture, parseColor } from '../editor/materials.js';
 import { positionCameraOverProject, switchTo, uniqueName } from './projects.js';
 import { toSingleplayerImport, isSampModel } from './singleplayer.js';
 import { app, $, esc, plural, store, toast, copyText, postJSON, weatherOf } from './common.js';
+import { showWeathers } from './weather.js';
 import { gameText } from '../editor/pawnText.js';
+import { makeTraffic, mergeTraffic, sameTraffic, trafficCount } from '../editor/trafficNet.js';
 
 // =====================================================================  exportar
 export function setupExport() {
@@ -302,11 +304,14 @@ function importSpExtras(p, parsed, merge, clone) {
     p.handling = clone(parsed.handling || {});
     p.weapons = clone(parsed.weapons || {});
     p.drawDist = clone(parsed.drawDist || {});
+    p.traffic = makeTraffic(clone(parsed.traffic || {}));
     p.world = makeWorld(clone(parsed.world || {}));
     return;
   }
   for (const r of parsed.retex || []) if (!p.retex.some(x => x.txd === r.txd && x.name === r.name)) p.retex.push(clone(r));
   for (const k of ['handling', 'weapons', 'drawDist']) for (const [key, v] of Object.entries(parsed[k] || {})) if (!(key in p[k])) p[k][key] = clone(v);
+  if (!sameTraffic(p.traffic, parsed.traffic)) toast(t('As ruas do outro projeto foram feitas sobre outros arquivos de trânsito e ficaram de fora.'), 'warn', 7000);
+  p.traffic = mergeTraffic(p.traffic, parsed.traffic);
   const w = makeWorld(clone(parsed.world || {})), cur = p.world;
   if (cur.weather < 0) cur.weather = w.weather;
   if (cur.hour < 0) { cur.hour = w.hour; cur.minute = w.minute; }
@@ -350,7 +355,8 @@ export function setupImport() {
     const mapIcons = parsed.mapIcons || [];
     const textDraws = parsed.textDraws || [];
     const sp = app.project.mode === 'sp';
-    const spExtra = sp ? (parsed.spawns?.length || 0) + (parsed.doors?.length || 0) + (parsed.customModels?.length || 0) + (parsed.retex?.length || 0) + Object.keys(parsed.handling || {}).length + Object.keys(parsed.weapons || {}).length + Object.keys(parsed.drawDist || {}).length : (parsed.doors?.length || 0);
+    const roads = sp ? trafficCount(makeTraffic(parsed.traffic)) : 0;
+    const spExtra = roads + (sp ? (parsed.spawns?.length || 0) + (parsed.doors?.length || 0) + (parsed.customModels?.length || 0) + (parsed.retex?.length || 0) + Object.keys(parsed.handling || {}).length + Object.keys(parsed.weapons || {}).length + Object.keys(parsed.drawDist || {}).length : (parsed.doors?.length || 0));
     const total = spExtra + objs.length + (parsed.vehicles || []).length + actors.length + (parsed.removed || []).length + cams + labels.length + pickups.length + gangZones.length + checkpoints.length + mapIcons.length + textDraws.length;
     const parts = sp ? [plural(objs.length, 'objeto', 'objetos'), plural(mats - texts, 'textura trocada', 'texturas trocadas'), plural((parsed.vehicles || []).length, 'veículo', 'veículos'), plural(actors.length, 'NPC', 'NPCs'), plural(pickups.length, 'pickup', 'pickups'), plural((parsed.removed || []).length, 'objeto removido', 'objetos removidos')]
       : [plural(objs.length, 'objeto', 'objetos'), plural(mats - texts, 'textura trocada', 'texturas trocadas'), plural(texts, 'texto', 'textos'),
@@ -364,6 +370,7 @@ export function setupImport() {
       if (parsed.retex?.length) parts.push(plural(parsed.retex.length, 'textura trocada no mapa todo', 'texturas trocadas no mapa todo'));
       const gd = Object.keys(parsed.handling || {}).length + Object.keys(parsed.weapons || {}).length + Object.keys(parsed.drawDist || {}).length;
       if (gd) parts.push(plural(gd, 'ajuste de dados do jogo', 'ajustes de dados do jogo'));
+      if (roads) parts.push(plural(roads, 'mudança no trânsito', 'mudanças no trânsito'));
     }
     if (labels.length) parts.push(plural(labels.length, 'texto 3D', 'textos 3D'));
     if (pickups.length) parts.push(plural(pickups.length, 'pickup', 'pickups'));
@@ -453,7 +460,7 @@ export function setupImport() {
     // Deep copy: what was read stays intact (it can be imported again) and nothing is shared
     const clone = (o) => JSON.parse(JSON.stringify(o));
     const sp = project.mode === 'sp';
-    const KIND_LISTS = ['objects', 'vehicles', 'actors', 'removed', 'labels', 'pickups', 'gangZones', 'checkpoints', 'mapIcons', 'textDraws', 'races', ...(sp ? ['spawns', 'vegRemoved'] : [])];
+    const KIND_LISTS = ['objects', 'vehicles', 'actors', 'removed', 'labels', 'pickups', 'gangZones', 'checkpoints', 'mapIcons', 'textDraws', 'races', ...(sp ? ['spawns', 'vegRemoved', 'waters'] : [])];
     // A project has at most one spawn point: when merging into one that has it, the one that was there stays
     const kept = (k) => (k === 'spawns' && merge && project.spawns?.length ? [] : (parsed[k] || []));
     const items = prepareImportItems(KIND_LISTS.flatMap(k => kept(k).map(o => ({ ...clone(o), kind: k }))));
@@ -771,6 +778,7 @@ export function setupTest() {
   if (saved.launch !== undefined) $('#testLaunch').checked = saved.launch;
   if (saved.weather !== undefined && $('#testWeather')) $('#testWeather').value = Math.max(0, Math.min(45, saved.weather));
   else if ($('#testWeather')) $('#testWeather').value = 10;
+  showWeathers();
   if (saved.time && $('#testTime')) $('#testTime').value = saved.time;
   else if ($('#testTime')) $('#testTime').value = '10:00';
   let info = null, poll = null;
@@ -860,7 +868,7 @@ export function setupTest() {
     if (n > 1999 && !isStreamer) notes.push(`O teste sem Streamer usa CreateObject, que aceita até 1999 objetos: ${n - 1999} vão ficar de fora. Ative a opção "Usar plugin Streamer (itens dinâmicos)" para carregar todos.`);
     // everything that goes into the test counts (a project with only races, checkpoints or entrances is not empty)
     const p = app.project;
-    const totalAny = ['objects', 'vehicles', 'actors', 'labels', 'pickups', 'gangZones', 'textDraws', 'removed', 'vegRemoved', 'checkpoints', 'mapIcons', 'races', 'doors']
+    const totalAny = ['objects', 'vehicles', 'actors', 'labels', 'pickups', 'gangZones', 'textDraws', 'removed', 'vegRemoved', 'waters', 'checkpoints', 'mapIcons', 'races', 'doors']
       .reduce((sum, k) => sum + (p[k]?.length || 0), 0);
     if (!totalAny) notes.push('O projeto ainda está vazio: você vai nascer no ponto escolhido, só com o mapa original.');
     $('#testWarn').innerHTML = notes.map(x => `<span class="warn">${esc(x)}</span>`).join('<br>');

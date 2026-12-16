@@ -22,7 +22,7 @@ onmessage = async (ev) => {
   if (msg.type === 'config') { base = msg.base || base; s3tc = msg.s3tc !== false; return; }
   try {
     const buf = msg.buffer || await read(msg.entry);
-    const r = msg.type === 'dff' ? prepDff(buf, msg.ambient ?? 56, msg.body) : prepTxd(buf, s3tc);
+    const r = msg.type === 'dff' ? prepDff(buf, msg.body) : prepTxd(buf, s3tc);
     postMessage({ id: msg.id, ok: true, data: r.data }, r.transfer);
   } catch (err) {
     postMessage({ id: msg.id, ok: false, error: String(err && err.message || err) });

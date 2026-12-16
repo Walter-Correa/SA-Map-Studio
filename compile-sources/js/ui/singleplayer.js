@@ -8,6 +8,7 @@ import * as THREE from 'three';
 import { app, $, esc, store, toast, postJSON, showConfirm, showAlert, plural } from './common.js';
 import { t, getLanguage } from './i18n.js';
 import { quatOfItem } from '../editor/editor.js';
+import { lodPose } from '../editor/lodLink.js';
 import { Project, MOD_ID_RE, newModId, MENU_TEXT_MAX, npcLimit, NPC_LIMIT_ENEMIES, NPC_LIMIT_GUARDS, NPC_LIMIT_NEUTRAL, racePrizeEmpty, doorReady } from '../editor/project.js';
 import { isText, isNoneTexture, keepsTexture, parseColor } from '../editor/materials.js';
 import { splitTxd, renameNative, recolorNative, buildTxd, listColBlocks, cloneColBlock } from '../formats/rwwrite.js';
@@ -22,16 +23,26 @@ import { raceRecords, raceName } from '../formats/cleoRaceStats.js';
 import { prizeText, racePrizes } from '../editor/racePawn.js';
 import { initWorldDialog } from './worldDialog.js';
 import { initCustomModels, customName } from './customModels.js';
+import { GLASS, flagsOf, addIdeLine, hasHours, paneOf, paneCol, paneLine } from '../editor/ideFlags.js';
+import { dffShape } from './modelBuild.js';
 import { signAgain } from './modelBuild.js';
 import { dffWithoutCollision } from '../formats/rwbuild.js';
 import { initDataDialog } from './dataDialog.js';
 import { startSpWords } from './spWords.js';
+import { liveBase, startLive, stopLive, liveOptions, setupLive, openLiveDialog } from './spLive.js';
 import { actionName, gameText } from './spInspector.js';
-import { ATTACH_MAX, usesMenuOrAction, vehiclesScript, pickupsScript, actorsScript, moversScript, checkpointsScript, blipsScript, taskGuardScript, worldScript, chunkByVars, ACTORS_BUDGET, npcVars, npcTravels, npcHealth, npcSkinOk, npcAnimOk, modSlots, tagSlots, giveVehicleOk } from '../formats/cleo.js';
+import { ATTACH_MAX, usesMenuOrAction, vehiclesScript, pickupsScript, actorsScript, moversScript, checkpointsScript, blipsScript, taskGuardScript, worldScript, chunkByVars, ACTORS_BUDGET, npcVars, npcTravels, npcHealth, npcSkinOk, npcAnimOk, modSlots, tagSlots, giveVehicleOk, setModNumber, LIVE_CATEGORIES } from '../formats/cleo.js';
 import { gatesScript, GATE_VARS } from '../formats/cleoGates.js';
+import { waterScript } from '../formats/cleoWater.js';
+import { roadblockScript } from '../formats/cleoRoadblocks.js';
+import { parseWater, writeWater, overLimits, EXTENDED } from '../editor/waterModel.js';
 import { isGate, gateOpenRot } from '../editor/gates.js';
 import { colIndex } from '../world/colIndex.js';
+import { fileName, filesAt, installOrder, modIds, readOrder, scanGameMods } from '../world/gameMods.js';
+import { iplQuaternion } from '../world/models.js';
+import { modScan, readEditorMods } from './gameMods.js';
 import { vegSurfaceSwaps, patchColFaces } from '../world/vegetation.js';
+import { loadNet, roadblockFile, trafficCount, trafficFiles } from '../editor/trafficNet.js';
 import { TRAIN_TYPES, TRAIN_CARS, isCarriage, trainPlan } from '../editor/trains.js';
 
 const BURIED_Z = -5000;
@@ -177,8 +188,17 @@ function modelName(id) { return app.gd.models.get(id)?.model || 'unknown'; }
 
 function isMapObject(o) {
   const def = app.gd.models.get(o.model);
-  return !!def && !NOT_OBJECTS.has(def.type);
+  return !!def && !NOT_OBJECTS.has(def.type) && !isGone(o.model, def);
 }
+// A model of a mod that is not in the game any more (its id shows the model of SA-MP with the same id, if there is one): the game closes while
+// loading when an IPL has an id no IDE has, so its objects are left out
+const isGone = (id, def) => {
+  const was = app.project.modModels[id];
+  return !!was && was.mod !== 'SA-MP' && def.model !== was.model && !def.mod && !modScan()?.mods.some(m => !m.off && m.folder === was.mod);
+};
+// The other mods whose models the project uses: they are needed with the one of the project
+export const neededMods = (project) => [...new Set([...project.objects, ...project.vehicles, ...(project.pickups || []), ...(project.actors || [])]
+  .map(o => o.skin ?? o.model).filter(id => !isGone(id, app.gd.models.get(id) || {})).map(id => project.modModels[id]?.mod || app.gd.models.get(id)?.mod).filter(m => m && m !== 'SA-MP'))].sort();
 
 // The game has car colors 0 to 126 (-1 is a random one)
 const carColor = (c) => (Number.isInteger(c) && c >= 0 && c <= 126 ? c : -1);
@@ -212,7 +232,10 @@ export const isMover = (o) => (!!o.move || !!o.gate) && !o.attach;
 export const worldSettings = (project) => { const w = project.world || {}; return !!(project.spawns?.length || w.weather >= 0 || w.hour >= 0); };
 export const usesCleo = (project) => project.vehicles.some(v => app.gd.models.get(v.model)?.type === 'cars')
   || project.pickups?.length > 0 || project.actors?.length > 0 || project.mapIcons?.length > 0 || project.checkpoints?.length > 0
-  || project.objects.some(isMover) || worldSettings(project);
+  || project.objects.some(isMover) || worldSettings(project) || waterNeedsScript(project)
+  || Object.values(project.traffic?.nodes || {}).some(n => n && 'police' in n); // (formats/cleoRoadblocks.js)
+// The water the game has no room for is put by a script (formats/cleoWater.js)
+const waterNeedsScript = (project) => { const file = project.waters?.length && app.vp?.water?.file; return !!file && ((w) => w.first.length + w.rest.length > 0)(writeWater(file, project.waters)); };
 // What stays in the world (objects, pickups, radar icons) is taken away by CLEO+ just before the game is saved: the saved games have nothing of the mod.
 // Any NPC needs it too: the script that watches the game for them (taskGuardScript) uses its events
 export const usesCleoPlus = (project) => project.pickups?.length > 0 || project.mapIcons?.length > 0 || project.checkpoints?.length > 0 || project.objects.some(isMover) || (project.actors || []).length > 0
@@ -220,14 +243,14 @@ export const usesCleoPlus = (project) => project.pickups?.length > 0 || project.
 
 // The version of what the editor writes into a mod: it goes up when the scripts or files made from the same project change, so the mods
 // installed by an older version show as out of date
-const MOD_FORMAT = 4;
+const MOD_FORMAT = 5;
 // A short fingerprint of what goes into the mod: the installed mod remembers it, to tell whether it is up to date
 // (what only the editor uses is left out: the groups and what an item keeps when its id changes do not go into the mod)
 const EDITOR_ONLY = new Set(['group', 'firstModel', 'firstLook', 'spare']);
 export function projectHash(project) {
   // the ids of the own models are only the editor's, and may be others another day: their codes take their place
   const used = project.usedModels(), codes = new Map(used.map(m => [m.id, m.asset]));
-  const own = used.map(({ asset, dff, txd, col, drawDist }) => ({ asset, dff, txd, col, drawDist }));
+  const own = used.map(({ asset, dff, txd, col, drawDist, flags, timeOn, timeOff }) => ({ asset, dff, txd, col, drawDist, flags, timeOn, timeOff }));
   const dist = Object.fromEntries(Object.entries(project.drawDist || {}).map(([k, v]) => [codes.get(+k) ?? k, v]));
   const byCode = (v) => { const m = typeof v === 'string' && codes.size ? /^samsp_c(\d+)$/i.exec(v) : null; return (m && codes.get(+m[1])) || v; };
   let text = 'v' + MOD_FORMAT + JSON.stringify([project.objects, project.vehicles, project.removed, project.vegRemoved || [], project.doors || [], project.actors, project.pickups, project.mapIcons, project.checkpoints, project.world, own, project.retex, project.handling, project.drawDist && dist, project.weapons, project.spawns, project.races || []],
@@ -237,6 +260,9 @@ export function projectHash(project) {
   // the texts of the menus, the "not enough money" message and the texts of the races are in the language of the editor
   const priced = items.some(i => i.action?.price > 0 || i.menu?.options?.some(o => o.price > 0));
   if (menus || priced || project.races?.length) text += getLanguage();
+  if (trafficCount(project.traffic)) text += JSON.stringify(project.traffic);
+  if (project.waters?.length) text += JSON.stringify(project.waters, (k, v) => (k === 'name' || k === 'uid' || k === 'seed' ? undefined : v));
+  text += modSources(project);
   let h = 0x811c9dc5;
   for (let i = 0; i < text.length; i++) { h ^= text.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
   return h.toString(16).padStart(8, '0') + '-' + text.length.toString(16);
@@ -258,7 +284,11 @@ export function buildNewIpl(project, clones = new Map(), skip = new Set(), carsD
     const q = quatOfItem(o);
     const interior = o.interior > 0 ? o.interior : 0;
     const c = clones.get(o.uid);
-    inst.push([c ? c.id : o.model, c ? c.name : modelName(o.model), interior, num(o.x), num(o.y), num(o.z), num(-q.x, 8), num(-q.y, 8), num(-q.z, 8), num(q.w, 8), -1].join(', '));
+    const line = (id, name, p, r, lod) => inst.push([id, name, interior, num(p.x), num(p.y), num(p.z), num(-r.x, 8), num(-r.y, 8), num(-r.z, 8), num(r.w, 8), lod].join(', '));
+    const l = lodPose(o, q), far = l && app.gd.models.get(l.model);
+    // (its LOD, if it has one, is the next line: the game links the two by the number of the line)
+    line(c ? c.id : o.model, c ? c.name : modelName(o.model), o, q, far ? inst.length + 1 : -1);
+    if (far) line(l.model, far.model, l, l.q, -1);
     objects++;
   }
   if (inst.length) lines.push('inst', ...inst, 'end');
@@ -277,7 +307,8 @@ export function buildNewIpl(project, clones = new Map(), skip = new Set(), carsD
 }
 
 // Text IPL: puts the Z of the chosen "inst" lines (by position among the inst lines) at BURIED_Z, and moves the others
-// (moves: position in the file -> { x, y, z, q: [qx, qy, qz, qw] }; the LOD link is cut, the LOD of a moved model would stay behind)
+// (moves: position in the file -> { x, y, z, q: [qx, qy, qz, qw], lod }; the LOD link is cut, as the LOD of a moved model would stay behind, but for
+// lod: true, whose LOD is moved too)
 export function buryInTextIpl(text, wanted, moves = new Map()) {
   const lines = text.split('\n');
   let section = null, n = 0;
@@ -301,7 +332,7 @@ export function buryInTextIpl(text, wanted, moves = new Map()) {
       const m = moves.get(n);
       [m.x, m.y, m.z].forEach((v, k) => { f[2 + o + k] = num(v); });
       m.q.forEach((v, k) => { f[5 + o + k] = num(v, 8); });
-      if (o) f[10] = '-1';
+      if (o && !m.lod) f[10] = '-1';
       lines[i] = f.join(', ') + (cr ? '\r' : '');
     }
     n++;
@@ -383,7 +414,7 @@ export function buryInBinaryIpl(buffer, wanted, moves = new Map()) {
     const at = offset + idx * 40;
     if (idx < 0 || idx >= count || at + 40 > out.byteLength) continue;
     [m.x, m.y, m.z, ...m.q].forEach((v, k) => dv.setFloat32(at + k * 4, v, true));
-    dv.setInt32(at + 36, -1, true); // no LOD
+    if (!m.lod) dv.setInt32(at + 36, -1, true); // no LOD
     done++;
   }
   return { buffer: out, done };
@@ -417,7 +448,7 @@ function movedOriginals(project, kids) {
 
 function removedTargets(project, kids = attachPlan(project).kids) {
   const byFile = new Map();
-  const gone = new Set();
+  const gone = new Set(), down = new Set();
   let total = 0;
   const entry = (inst) => {
     let e = byFile.get(inst.src.file);
@@ -427,29 +458,59 @@ function removedTargets(project, kids = attachPlan(project).kids) {
   const bury = (inst) => {
     if (!inst.src || gone.has(inst)) return;
     gone.add(inst);
+    down.add(inst);
     entry(inst).idx.add(inst.src.idx);
     total++;
   };
   const moved = movedOriginals(project, kids);
+  const buried = new Set();
+  for (const r of project.removed) for (const inst of app.streamer.instancesNear(r.x, r.y, r.z, Math.max(r.radius, 0.01), r.model)) buried.add(inst);
+  const lodsMoved = new Set();
   for (const [inst, o] of moved) {
-    const q = quatOfItem(o);
-    entry(inst).moves.set(inst.src.idx, { x: o.x, y: o.y, z: o.z, q: [-q.x, -q.y, -q.z, q.w] });
+    const q = quatOfItem(o), l = lodPose(o, q), lod = inst.lodRef, m = { x: o.x, y: o.y, z: o.z, q: [-q.x, -q.y, -q.z, q.w], lod: false };
+    // the LOD goes with its building, but not away from another one that is still there and needs it
+    if (l && lod?.src && lod.id === l.model && !lodsMoved.has(lod) && lod.children.every(c => c === inst || moved.has(c) || buried.has(c))) {
+      entry(lod).moves.set(lod.src.idx, { x: l.x, y: l.y, z: l.z, q: [-l.q.x, -l.q.y, -l.q.z, l.q.w], lod: true });
+      lodsMoved.add(lod);
+      m.lod = true;
+    }
+    entry(inst).moves.set(inst.src.idx, m);
   }
-  for (const r of project.removed) {
-    for (const inst of app.streamer.instancesNear(r.x, r.y, r.z, Math.max(r.radius, 0.01), r.model)) if (!moved.has(inst)) bury(inst);
-  }
+  for (const inst of buried) if (!moved.has(inst) && !lodsMoved.has(inst)) bury(inst);
   for (const inst of moved.keys()) gone.add(inst); // for the LOD below: a moved model does not stand in the old place any more
   // A LOD whose detailed models are all gone would stay visible in the distance, like a ghost of the building
   const lods = new Set();
   for (const inst of gone) if (inst.lodRef) lods.add(inst.lodRef);
-  for (const lod of lods) if (lod.children?.every(c => gone.has(c))) bury(lod);
-  return { byFile, total, moved: moved.size, movedObjects: new Set(moved.values()) };
+  for (const lod of lods) if (!lodsMoved.has(lod) && lod.children?.every(c => gone.has(c))) bury(lod);
+  return { byFile, total, moved: moved.size, movedObjects: new Set(moved.values()), insts: { moved, buried: down } };
+}
+
+// The files of the game (names in lower case) this project puts in its mod with changes: the map files of the buildings it removes or
+// moves, the collisions with vegetation removed and the textures replaced
+export function gameFilesOf(project) {
+  const out = new Set();
+  if (project.removed.length || project.objects.some(o => o.origin)) for (const f of removedTargets(project).byFile.keys()) out.add(fileBase(f).toLowerCase());
+  for (const r of project.vegRemoved || []) if (r.colFile) out.add(String(r.colFile).toLowerCase());
+  for (const r of project.retex || []) out.add(String(r.txd).toLowerCase() + '.txd');
+  if (project.waters?.length) out.add('water.dat');
+  for (const f of trafficFiles(project.traffic)) out.add(f);
+  return out;
+}
+// The versions of other mods among them, for the fingerprint: when one changes, the mod is out of date
+function modSources(project) {
+  const gd = app.gd;
+  if (!gd.layer || gd.layer.empty) return '';
+  return [...gameFilesOf(project)].sort().map((f) => {
+    const e = gd.entries.get(f), text = [...gd.fs.over].find(([p, o]) => o.path && p.endsWith('/' + f))?.[1];
+    return e?.mod ? `${e.img}|${e.size}|${e.time}` : text ? `${text.path}|${text.sign}` : '';
+  }).filter(Boolean).join(';');
 }
 
 // ---------------------------------------------------------------------------  textured copies of models
 // A texture swap only exists per object in SA-MP. In the game it belongs to the model, so each distinct texturing becomes
 // a copy of the model with its own id, DFF, TXD (only the swapped textures; the original TXD is its parent) and collision.
 const colArchives = new Map(); // COL archive -> its bytes, read once
+app.on('game-data', () => colArchives.clear());
 let colsSaid = false;
 
 async function findCollision(name, say) {
@@ -477,13 +538,14 @@ function swapsOf(o) {
 }
 
 // Objects of the same model with the same swaps share one textured copy
+const lookKey = (o) => o.model + '|' + swapsOf(o).map(w => `${w.index}:${w.txd}:${w.texture}:${w.color}`).sort().join(',');
 function texturedGroups(project) {
   const groups = new Map();
   for (const o of project.objects) {
     const def = app.gd.models.get(o.model);
     const swaps = swapsOf(o);
     if (!def || !swaps.length || !['objs', 'tobj'].includes(def.type)) continue;
-    const key = o.model + '|' + swaps.map(w => `${w.index}:${w.txd}:${w.texture}:${w.color}`).sort().join(',');
+    const key = lookKey(o);
     if (!groups.has(key)) groups.set(key, { model: o.model, def, swaps, objects: [] });
     groups.get(key).objects.push(o);
   }
@@ -502,7 +564,7 @@ async function buildClones(project, files, info, say, mod, customCols = new Map(
     }
     return txdCache.get(name);
   };
-  const ideObjs = info.ideObjs, ideParents = info.ideParents;
+  const ideParents = info.ideParents;
   for (const g of groups.values()) {
     const slots = await app.models.slots(g.model);
     const chunks = new Map(); // texture name of the model -> new texture chunk
@@ -529,7 +591,8 @@ async function buildClones(project, files, info, say, mod, customCols = new Map(
     files.set(name + '.txd', buildTxd([...chunks.values()], version));
     const col = customCols.get(g.def.model) || await findCollision(g.def.model, say);
     if (col) files.set(name + '.col', vegPatched(cloneColBlock(col.buffer, col.block, name, id), g.def.model, name, veg)); else info.noCol++;
-    ideObjs.push([id, name, name, g.def.drawDist, g.def.flags | 0].join(', '));
+    addIdeLine(info, [id, name, name, g.def.drawDist, g.def.flags | 0], g.def);
+    if (info.panes.has(mod.custom.get(g.model)?.name)) info.panes.add(name);
     ideParents.push([name, mod.renamed.get(g.def.txd) || g.def.txd].join(', ')); // an imported model has another name in the mod
     for (const o of g.objects) clones.set(o.uid, { id, name });
     info.cloned++;
@@ -540,11 +603,13 @@ async function buildClones(project, files, info, say, mod, customCols = new Map(
 // The objects of SA-MP that the project uses (their definitions come from SAMP/SAMP.ide): the mod brings the model, the texture and the collision with
 // the names SA-MP gives them, and a model line for each, so they are mod objects like the ones imported from files
 export const isSampModel = (def) => !!def && /^samp[\/]/i.test(def.source || '');
+// An id the project took from a mod that is hidden in the editor now shows the model of SA-MP with the same id: in the game it is still the one of the mod
+const fromSamp = (project, id) => isSampModel(app.gd.models.get(id)) && (project.modModels[id]?.mod || 'SA-MP') === 'SA-MP';
 // (the pickups too: a pickup of a model the game does not have waited for it for ever). info.sampIds: the ones that went into the mod
 async function addSampModels(project, files, info, say) {
   const ids = new Set();
   info.sampIds = new Set();
-  for (const o of [...project.objects, ...(project.pickups || [])]) if (isSampModel(app.gd.models.get(o.model))) ids.add(o.model);
+  for (const o of [...project.objects, ...(project.pickups || [])]) if (fromSamp(project, o.model)) ids.add(o.model);
   for (const id of ids) {
     const def = app.gd.models.get(id);
     const model = def.model.toLowerCase(), txd = String(def.txd || '').toLowerCase();
@@ -557,7 +622,7 @@ async function addSampModels(project, files, info, say) {
     }
     const col = await findCollision(model, say);
     if (col) files.set(model + '.col', cloneColBlock(col.buffer, col.block, model, id)); else info.noCol++;
-    info.ideObjs.push([id, model, txd || 'generic', def.drawDist, def.flags | 0].join(', '));
+    addIdeLine(info, [id, model, txd || 'generic', def.drawDist, def.flags | 0], def);
     info.sampObjects = (info.sampObjects || 0) + 1;
     info.sampIds.add(id);
   }
@@ -590,14 +655,17 @@ async function addCustomModels(project, files, info, mod) {
         const buf = raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength);
         const blocks = listColBlocks(buf);
         if (blocks.length) {
-          const out = cloneColBlock(buf, blocks[0], name, id);
+          // (a glass that breaks has the two triangles the game looks for)
+          const pane = flagsOf(m) & GLASS ? paneOf(dffShape(dff)) : null, made = pane && paneCol(name, pane);
+          if (pane) info.panes.add(name);
+          const out = made ? cloneColBlock(made.buffer, listColBlocks(made.buffer)[0], name, id) : cloneColBlock(buf, blocks[0], name, id);
           files.set(name + '.col', out);
           cols.set(customName(m.id), { buffer: out.buffer.slice(0), block: { pos: 0, size: out.length } }); // by the name the editor gives it
           hasCol = true;
         }
       }
       if (!hasCol) info.noCol++;
-      info.ideObjs.push([id, name, m.txd ? name : 'generic', m.drawDist, 0].join(', '));
+      addIdeLine(info, [id, name, m.txd ? name : 'generic', project.drawDist?.[m.id] ?? m.drawDist, flagsOf(m)], m);
       mod.custom.set(m.id, { id, name });
       if (m.txd) mod.renamed.set(customName(m.id), name);
       info.custom++;
@@ -674,15 +742,32 @@ async function addGameData(project, files, info) {
   // A model that the game already has, defined again with another distance (the last definition wins)
   for (const [id, dist] of Object.entries(project.drawDist || {})) {
     const def = app.gd.models.get(+id);
-    if (!def || def.type !== 'objs') continue;
+    if (!def || def.type !== 'objs' || def.source === 'samsp-custom') continue;       // (the own ones: addCustomModels)
     info.ideObjs.push([id, def.model, def.txd, dist, def.flags | 0].join(', '));
   }
+  // The panes of glass that break, with the windows of the game: its own file with a line more for each one, before the first line with a star
+  // (the game stops reading there)
+  if (info.panes.size) {
+    const text = latin1(await app.gd.fs.read('data/object.dat')), at = text.search(/^\*/m), lines = [...info.panes].map(paneLine).join('\r\n') + '\r\n';
+    files.set('object.dat', fromLatin1(at < 0 ? text.trimEnd() + '\r\n' + lines : text.slice(0, at) + lines + text.slice(at)));
+  }
+}
+
+// The water of the map: the game's own water.dat with the changes of the project, and the script that puts what the game has no room for
+async function addWater(project, files, info) {
+  if (!project.waters?.length) return;
+  const w = writeWater(parseWater(latin1(await app.gd.fs.read('data/water.dat'))), project.waters);
+  if (overLimits(w.used, EXTENDED).length) throw new Error(t('Água demais no projeto: nem o script do mod consegue colocar tudo no jogo. Apague ou simplifique alguns lagos.'));
+  files.set('water.dat', fromLatin1(w.text));
+  info.waters = project.waters.length;
+  if (w.first.length + w.rest.length) files.set(`samsp_${modBase(project)}_water.cs`, waterScript({ first: w.first, rest: w.rest, list: w.used.list }));
 }
 
 // One IDE with the model lines of the textured copies and of the imported models
 function writeIde(project, files, info) {
-  if (!info.ideObjs.length) return;
+  if (!info.ideObjs.length && !info.ideTimes?.length) return;
   const ide = ['# Generated by SA Map Studio', 'objs', ...info.ideObjs, 'end'];
+  if (info.ideTimes?.length) ide.push('tobj', ...info.ideTimes, 'end');
   if (info.ideParents.length) ide.push('txdp', ...info.ideParents, 'end');
   const ideName = 'samsp_' + modBase(project) + '.ide';
   files.set('data/maps/' + ideName, fromLatin1(ide.join('\r\n') + '\r\n'));
@@ -706,10 +791,16 @@ function categoryOf(path, races) {
     if (/_icons\d+\.cs$/.test(name)) return 'mapicons';
     if (/_world\.cs$/.test(name)) return 'world';
     if (/_(movers|gates)\d+\.cs$/.test(name)) return 'objects';
+    if (/_water\.cs$/.test(name)) return 'water';
+    if (/_roadblocks\.cs$/.test(name)) return 'traffic';
     return 'vehicles'; // the parked cars (tuning, paintjob, doors)
   }
   if (name === 'handling.cfg') return 'vehicles';
+  if (name === 'object.dat') return 'objects';
   if (name === 'weapon.dat') return 'weapons';
+  if (name === 'water.dat') return 'water';
+  if (/^nodes\d+\.dat$/.test(name)) return 'traffic/gta3.img'; // (the Modloader takes the paths only inside a folder that stands for an IMG)
+  if (name === 'roadblox.dat') return 'traffic';
   if (name.endsWith('.txd') && !name.startsWith('samsp_')) return 'textures'; // a game texture file with textures replaced
   return 'objects'; // models, collisions, IDE, IPL (new and the game's own that were changed)
 }
@@ -723,6 +814,33 @@ function organize(files, races) {
   }
   return out;
 }
+
+// Of two mods with the same IPL of the game, the Modloader uses the last one of its own table, and where a file goes in it depends on its
+// path (readOrder): when another mod has one of the files of this one, they go to a folder where this one is the last
+async function winningFolder(project, files) {
+  const mine = [...files.keys()].filter(f => /\.ipl$/i.test(f) && app.gd.layer?.paths.has(fileName(f).toLowerCase()));
+  if (!mine.length) return files;
+  const scan = await scanGameMods().catch(() => null);
+  const others = (scan?.mods || []).filter(m => !m.off && m.files.some(([rel, , , flag]) => !flag && mine.some(f => fileName(f).toLowerCase() === fileName(rel).toLowerCase())));
+  if (!others.length) return files;
+  for (let n = 1; n <= 500; n++) {
+    const dir = n === 1 ? '' : `${n}/`, out = new Map([...files].map(([f, bytes]) => [mine.includes(f) ? f.replace(/[^/]+$/, dir + '$&') : f, bytes]));
+    if (mine.every(f => sceneWinner(scan, project, fileName(f), [...out.keys()]) === EDITOR)) return out;
+  }
+  return files;
+}
+// The folder of the mod whose IPL of that name the game uses (the one of this editor: EDITOR), with these files in the mod of the project,
+// or with the ones that are installed. '': the file is not one of the game, or no mod has it
+const EDITOR = 'SA Map Studio';
+export function sceneWinner(scan, project, name, files = null) {
+  const folders = [project.name, project.installedAs || project.name].map(n => modFolder(n) + '/');
+  const group = { folder: EDITOR, priority: scan.group.priority, files: !files ? scan.group.files
+    : scan.group.files.filter(([rel]) => !folders.some(f => rel.startsWith(f))).concat(files.map(f => [folders[0] + f, 0, 0, /_stream\d+\.ipl$/i.test(f) ? 1 : 0])) };
+  const path = app.gd.layer?.paths.get(name.toLowerCase());
+  return (path && filesAt(readOrder([...scan.mods.filter(m => !m.off), group].sort(installOrder)), path).pop()?.mod.folder) || '';
+}
+// Whether the mod of the project that is in the game has that file
+export const hasInstalled = (scan, project, name) => scan.group.files.some(([rel]) => [project.name, project.installedAs || project.name].some(n => rel.startsWith(modFolder(n) + '/')) && fileName(rel).toLowerCase() === name);
 
 // The mod's own tag, from the permanent id of the project: `num` (a number that is not 0) for its shared variables, `str` (4 letters) for the names of its
 // files and models. Two mods never share a file name (the Modloader finds the files by name in every mod: "Minha casa" and "Minha_casa" had the same ones)
@@ -753,13 +871,53 @@ export function raceFiles(project, races) {
 // The ids of the models the mod brings (textured copies and imported models) are ids that no model of the game uses, and those are the same for every mod:
 // two mods with the same id swapped their models or brought the game down. Each mod starts at a place of its own among them (from its tag) and skips the
 // ids that the other mods of this editor installed in the game use (read from their IDE files)
+// and the ones of every other mod in the Modloader folder, on or off (read with the game data: see world/gameMods.js)
 async function otherModsIds(project) {
   const taken = new Set();
+  try { for (const id of (await modIds(await scanGameMods(), app.gd.fs)).keys()) taken.add(id); } catch { for (const id of app.gd.modIds.keys()) taken.add(id); }
+  for (const [m, ids] of await editorModsIds()) if (!isModOf(project, m)) for (const id of ids) taken.add(id);
+  return taken;
+}
+const isModOf = (project, m) => (m.id ? m.id === project.modId : [modFolder(project.name), modFolder(project.installedAs || project.name)].includes(m.folder));
+
+// The new models a mod takes to the game. gta_sa.exe keeps the common models in a list of 14000 places and its own ones use 13984; of the ones that
+// show at some hours it has 169 and uses 160. Each line of an IDE takes one more, the ones that define a model of the game again too, and past the
+// end the game writes over other data: with 25 it closes while loading, with 16 it opens. A limit adjuster takes the limit away
+export const MODEL_ROOM = { common: 16, timed: 9 };
+export function newModels(project) {
+  const n = { common: 0, timed: 0, parts: { own: 0, samp: 0, look: 0, dist: 0, mods: 0 } };
+  const add = (part, hours) => { n[hours ? 'timed' : 'common']++; n.parts[part]++; };
+  const used = new Set([...project.objects, ...(project.pickups || [])].map(o => o.model));
+  for (const m of project.customModels || []) if (used.has(m.id) && !m.missing) add('own', hasHours(m));
+  for (const id of used) if (fromSamp(project, id)) add('samp', hasHours(app.gd.models.get(id)));
+  for (const g of texturedGroups(project).values()) add('look', hasHours(g.def));
+  for (const id of Object.keys(project.drawDist || {})) { const def = app.gd.models.get(+id); if (def?.type === 'objs' && def.source !== 'samsp-custom') add('dist', false); }
+  n.mine = n.common > MODEL_ROOM.common || n.timed > MODEL_ROOM.timed;         // too many with this project alone
+  for (const d of app.gd.models.values()) if (d.mod && d.mod !== 'SA-MP' && (d.type === 'objs' || d.type === 'tobj')) add('mods', d.type === 'tobj');
+  for (const [m, ids] of idsInGame) if (!isModOf(project, m)) for (const id of ids) add('mods', ids.timed?.has(id));
+  n.over = n.common > MODEL_ROOM.common || n.timed > MODEL_ROOM.timed;
+  return n;
+}
+export const LIMITS_URL = 'https://github.com/GTAmodding/III.VC.SA.LimitAdjuster';
+export const LIMITS_NAME = 'Open Limit Adjuster';
+// The limits of the original game the project goes past (each one: what, how many, room), for the warnings. Open Limit Adjuster takes them
+// away (its AtomicModels and TimeModels): the water has its own script (formats/cleoWater.js)
+export const limitsHit = (n) => [
+  n.common > MODEL_ROOM.common && t('modelos novos: {0} (cabem {1})', n.common, MODEL_ROOM.common),
+  n.timed > MODEL_ROOM.timed && t('modelos que aparecem só em certas horas: {0} (cabem {1})', n.timed, MODEL_ROOM.timed),
+].filter(Boolean);
+
+// The ids the mods of this editor that are in the game use: [[mod, ids]]
+let idsInGame = [];
+export const installedIds = (project) => idsInGame.filter(([m]) => isModOf(project, m)).flatMap(([, ids]) => [...ids]);
+export const readInstalledIds = () => editorModsIds().then((list) => { idsInGame = list; });
+async function editorModsIds() {
+  const out = [];
   let mods = [];
-  try { mods = (await postJSON('/api/sp/list', {})).mods || []; } catch { return taken; }
-  const mine = new Set([modFolder(project.name), modFolder(project.installedAs || project.name)]);
+  try { mods = (await postJSON('/api/sp/list', {})).mods || []; } catch { return out; }
   for (const m of mods) {
-    if ((project.modId && m.id === project.modId) || (!m.id && mine.has(m.folder))) continue; // this project's own mod
+    const taken = new Set();
+    out.push([m, taken]);
     for (const root of ['modloader/SA Map Studio/' + m.folder, 'modloader/' + m.folder]) {
       const get = async (path) => {
         try {
@@ -771,18 +929,18 @@ async function otherModsIds(project) {
       if (readme == null) continue;
       for (const [, file] of readme.matchAll(/^IDE DATA\\MAPS\\(\S+)\s*$/gim)) {
         const ide = (await get('objects/' + file)) ?? (await get('data/maps/' + file));
-        let objs = false;
+        let objs = false;                                             // (the models with hours are in their own list)
         for (const line of (ide || '').split(/\r?\n/)) {
           const l = line.trim().toLowerCase();
-          if (l === 'objs') objs = true;
+          if (l === 'objs' || l === 'tobj') objs = l;
           else if (l === 'end') objs = false;
-          else if (objs && parseInt(l, 10) > 0) taken.add(parseInt(l, 10));
+          else if (objs && parseInt(l, 10) > 0) { taken.add(parseInt(l, 10)); if (objs === 'tobj') (taken.timed ||= new Set()).add(parseInt(l, 10)); }
         }
       }
       break;
     }
   }
-  return taken;
+  return out;
 }
 // Where the guards and the enemies of the other mods installed in the game are in the shared lists of the game (see modSlots): what each one
 // wrote after its hash when it was built (base.count of the guards, then of the enemies), or (built before that) the place of its tag
@@ -811,7 +969,7 @@ async function otherModsSlots(project) {
 const slotsOf = (info) => (info?.slots && (info.slots.guards || info.slots.enemies) ? `+${info.slots.gbase}.${info.slots.guards}.${info.slots.ebase}.${info.slots.enemies}` : '');
 async function modModels(project) {
   const tag = modTag(project);
-  const taken = await otherModsIds(project);
+  const taken = await otherModsIds(project), others = taken.size;
   const pool = [];
   for (let id = 18631; id <= 19999; id++) pool.push(id);
   for (let id = 18630; id >= 12000; id--) pool.push(id);
@@ -819,7 +977,7 @@ async function modModels(project) {
   const free = pool.filter(id => { const def = app.gd.models.get(id); return !def || def.source === 'samsp-custom'; });
   let k = free.length ? tag.num % free.length : 0, left = free.length;
   return {
-    custom: new Map(), renamed: new Map(),
+    custom: new Map(), renamed: new Map(), others, // (how many models the other mods add)
     alloc() {
       while (left-- > 0) {
         const id = free[k];
@@ -857,6 +1015,41 @@ function vegPatched(bytes, model, name, veg) {
   return faces ? patchColFaces(bytes, new Map([[name.toLowerCase(), faces]]), veg.swaps).bytes : bytes;
 }
 
+// The collisions of the models of the mod in one file, as the archives of the game. The game has 255 places for such files and uses 252: with a file
+// for each model it closed while loading from the fourth model on (seen in the game: its list of collisions was full)
+function joinCols(files, name) {
+  const cols = [...files].filter(([f]) => f.endsWith('.col'));
+  if (!cols.length) return;
+  const out = new Uint8Array(cols.reduce((n, [, b]) => n + b.length, 0));
+  let at = 0;
+  for (const [f, b] of cols) { out.set(b, at); at += b.length; files.delete(f); }
+  files.set(name + '.col', out);
+}
+
+// Room for the collisions of the mod: while it loads, the game fills 10145 of its 10150 places with the ones of its own map, and only then gives
+// back the ones of the far versions of the buildings (LODs), which take the collision of the near one (191 models, the same ones this finds:
+// read in the memory of the game). So the archives with most of them go into the mod without these collisions nobody uses.
+// need: the new models of this mod and of the other ones
+async function trimLodCols(files, need) {
+  const index = await colIndex(app.gd), far = new Set(), byFile = new Map();
+  for (const cell of app.streamer.grid.values()) for (const i of cell) if (i.lodRef) far.add(i.lodRef.def.model.toLowerCase());
+  for (const name of far) {
+    const file = index.get(name)?.file;
+    if (file) byFile.set(file, (byFile.get(file) || 0) + 1);
+  }
+  for (const [file] of [...byFile].sort((a, b) => b[1] - a[1])) {
+    if (need <= 0) break;
+    const made = files.get(fileBase(file)), raw = made ? made.slice().buffer : await app.gd.readEntry(file);
+    if (!raw) continue;
+    const all = listColBlocks(raw), keep = all.filter(b => !far.has(b.name));
+    const out = new Uint8Array(keep.reduce((n, b) => n + b.size, 0));
+    let at = 0;
+    for (const b of keep) { out.set(new Uint8Array(raw, b.pos, b.size), at); at += b.size; }
+    files.set(fileBase(file), out);
+    need -= all.length - keep.length;
+  }
+}
+
 // The COL archives of the terrain models whose vegetation was removed go into the mod with another surface on those faces
 async function patchVegetationCols(files, info, veg) {
   if (!veg) return;
@@ -877,14 +1070,31 @@ async function patchVegetationCols(files, info, veg) {
   }
 }
 
+// The streets of the game with the ones of the project: only the NODES files that change, and the list of the road blocks of the police
+async function addTraffic(project, files, info) {
+  if (!trafficCount(project.traffic)) return;
+  const net = await loadNet(app.gd);
+  if (!net || (project.traffic.base && project.traffic.base !== net.print)) throw new Error(t('As ruas deste projeto foram feitas sobre outros arquivos de trânsito (de outro mod). Elas não podem ser mudadas nem exportadas aqui.'));
+  net.setDiff(project.traffic);
+  const made = net.compile(await roadblockFile(app.gd));
+  if (made.full.length) throw new Error(t('Uma região do mapa tem mais trechos de rua do que o jogo aceita. Tire ruas dela na ferramenta Trânsito.'));
+  for (const [area, bytes] of made.files) files.set(`nodes${area}.dat`, bytes);
+  if (made.roadblocks) {
+    files.set('roadblox.dat', made.roadblocks);
+    files.set(`samsp_${modBase(project)}_roadblocks.cs`, roadblockScript(made.roadblocks));
+  }
+  info.traffic = trafficCount(project.traffic);
+}
+
 export async function buildFiles(project, say = () => {}) {
   const files = new Map(); // path inside the mod -> Uint8Array
-  const info = { objects: 0, vehicles: 0, skipped: 0, buried: 0, patched: 0, failed: 0, moved: 0, dataLines: [], ideObjs: [], ideParents: [], custom: 0, cloned: 0, retexed: 0, handling: 0, weapons: 0, noCol: 0, texMissing: 0, vegCols: 0, vegFaces: 0 };
+  const info = { limits: newModels(project).mine, objects: 0, vehicles: 0, skipped: 0, buried: 0, patched: 0, failed: 0, moved: 0, dataLines: [], ideObjs: [], ideParents: [], panes: new Set(), custom: 0, cloned: 0, retexed: 0, handling: 0, weapons: 0, noCol: 0, texMissing: 0, vegCols: 0, vegFaces: 0 };
   const mod = await modModels(project);
   const customCols = await addCustomModels(project, files, info, mod);
   await addSampModels(project, files, info, say);
   const veg = await vegPlan(project);
   const clones = await buildClones(project, files, info, say, mod, customCols, veg);
+  joinCols(files, mod.name('col', ''));
   // The objects of an imported model take its id and name in the mod; one whose model could not go into the mod is left out (the game has no such model)
   const lost = new Set(), own = new Set(project.customModels.map(m => m.id));
   for (const o of project.objects) {
@@ -893,6 +1103,9 @@ export async function buildFiles(project, say = () => {}) {
   }
   await addGameData(project, files, info);
   await patchVegetationCols(files, info, veg);
+  if (files.has(mod.name('col', '') + '.col')) await trimLodCols(files, info.ideObjs.length + (info.ideTimes?.length || 0) + mod.others);
+  await addWater(project, files, info);
+  await addTraffic(project, files, info);
   writeIde(project, files, info);
   const plan = attachPlan(project, lost);
   const { byFile, moved, movedObjects } = removedTargets(project, plan.kids);
@@ -936,12 +1149,30 @@ export async function buildFiles(project, say = () => {}) {
       info.patched++;
     } catch (err) { console.warn(file, err); }
   }
-  // Objects that move, pickups, characters, radar icons, checkpoints and the world settings: scripts of the same mod
+  setModNumber(modTag(project).num);
+  const { movers, gates } = await addScripts(project, files, info, { mod, clones, lost, plan });
+  const created = buildNewIpl(project, clones, new Set([...movedObjects, ...movers, ...gates, ...lost, ...plan.kids]), carsDone);
+  Object.assign(info, { objects: created.objects, vehicles: created.vehicles + carsDone.size, skipped: created.skipped });
+  if (created.objects || created.vehicles || created.doors) {
+    // The Modloader only loads an IPL that has a matching gta.dat line. A gta.dat file in the mod would REPLACE the game's own
+    // (the game then loads no models), so the line goes into the mod's readme, which the Modloader reads and merges
+    files.set('data/maps/' + newIplName(project), fromLatin1(created.text));
+    info.dataLines.push(dataLine('IPL', newIplName(project)));
+  }
+  // what the live test needs to know of this mod (see liveMap)
+  const looks = new Map([...texturedGroups(project)].map(([key, g]) => [key, clones.get(g.objects[0].uid)]).filter(([, c]) => c));
+  info.needs = neededMods(project);
+  return { files: await winningFolder(project, organize(files, new Set(info.races.map(r => r.file + '.cs')))), info, made: { mod, looks, sampIds: info.sampIds } };
+}
+
+// Objects that move, pickups, characters, radar icons, checkpoints and the world settings: scripts of the same mod.
+// live(category, make): the copies of them for the live test (see liveScripts), without the races and the world settings
+async function addScripts(project, files, info, { mod, clones, lost, plan, live = null }) {
   const base = modBase(project);
   const movers = project.objects.filter(o => isMover(o) && isMapObject(o) && !o.gate && !lost.has(o));
   const gates = project.objects.filter(o => isGate(o) && isMapObject(o) && !lost.has(o));
   const putScripts = (name, list, varsOf, make, budget) => {
-    chunkByVars(list, varsOf, budget).forEach((part, k) => files.set(`samsp_${base}_${name}${k + 1}.cs`, make(part)));
+    chunkByVars(list, varsOf, budget).forEach((part, k) => files.set(`samsp_${base}_${name}${k + 1}.cs`, live ? live(name, () => make(part)) : make(part)));
   };
   // The vehicles of the project: a script makes each one (unique; it comes back at its place when destroyed)
   // (the objects attached to a vehicle or to an object that moves go with it, made by the same script: see attachPlan)
@@ -997,7 +1228,7 @@ export async function buildFiles(project, say = () => {}) {
     const def = app.gd.models.get(m);
     if (!def) return 0;
     if (def.source === 'samsp-custom') return mod.custom.get(m)?.id || 0;
-    return isSampModel(def) && !info.sampIds.has(m) ? 0 : m;
+    return fromSamp(project, m) && !info.sampIds.has(m) ? 0 : m;
   };
   const pickups = (project.pickups || []).filter(p => pickupModel(p.model));
   info.badPickups = (project.pickups || []).length - pickups.length;
@@ -1028,10 +1259,11 @@ export async function buildFiles(project, say = () => {}) {
   putScripts('npcs', npcs.filter(n => !npcTravels(n)), npcVars, actorsScript, ACTORS_BUDGET);
   putScripts('followers', npcs.filter(npcTravels), npcVars, actorsScript, ACTORS_BUDGET);
   // The game keeps a table of 128 places for the tasks scripts give to characters and fails when it is full: this script watches it (see taskGuardScript)
-  if (npcs.length) files.set(`samsp_${base}_npcs0.cs`, taskGuardScript(modTag(project).num));
+  const guard = () => taskGuardScript(modTag(project).num);
+  if (npcs.length) files.set(`samsp_${base}_npcs0.cs`, live ? live('npcs', guard) : guard());
   // The races: one script each (start, countdown, laps and time); their points are not ordinary checkpoints
   const raceText = (key) => gameText(t(key), true).replace(/%/g, '');
-  const races = raceList(project), raceFile = raceFiles(project, races);
+  const races = live ? [] : raceList(project), raceFile = raceFiles(project, races);
   info.races = races.map(({ race }, k) => ({ uid: race.uid, file: raceFile[k], name: raceName(race, k) })); // the server keeps their records when the mod is installed again
   const gridZ = races.length ? await raceGround(project) : null;
   races.forEach(({ race, pts }, k) => {
@@ -1069,20 +1301,67 @@ export async function buildFiles(project, say = () => {}) {
   putScripts('checkpoints', (project.checkpoints || []).filter(c => !raceUids.has(c.route)).map(c => ({ x: c.x, y: c.y, z: c.z, radius: c.size, action: prep(c.action), menu: menuOf(c), blip: !!c.radarIcon })), () => 3, checkpointsScript, 21);
   const w = project.world || {};
   putScripts('icons', (project.mapIcons || []).map(m => ({ sprite: m.type, x: m.x, y: m.y, z: m.z })), () => 1, blipsScript);
-  if (worldSettings(project)) {
+  if (worldSettings(project) && !live) {
     files.set(`samsp_${base}_world.cs`, worldScript({
       spawn: project.spawns?.[0] ? { x: project.spawns[0].x, y: project.spawns[0].y, z: project.spawns[0].z, rot: project.spawns[0].rz } : null, weather: w.weather ?? -1, hour: w.hour ?? -1, minute: w.minute ?? 0,
     }));
   }
-  const created = buildNewIpl(project, clones, new Set([...movedObjects, ...movers, ...gates, ...lost, ...plan.kids]), carsDone);
-  Object.assign(info, { objects: created.objects, vehicles: created.vehicles + carsDone.size, skipped: created.skipped });
-  if (created.objects || created.vehicles || created.doors) {
-    // The Modloader only loads an IPL that has a matching gta.dat line. A gta.dat file in the mod would REPLACE the game's own
-    // (the game then loads no models), so the line goes into the mod's readme, which the Modloader reads and merges
-    files.set('data/maps/' + newIplName(project), fromLatin1(created.text));
-    info.dataLines.push(dataLine('IPL', newIplName(project)));
+  return { movers, gates };
+}
+
+// ---------------------------------------------------------------------------  the live test (spLive.js)
+// The model an object has in the game that is open: 0 when that game does not have it (a model or a texturing that came after it was opened)
+function liveModel(o, { mod, looks, sampIds }, plain = false) {
+  const def = app.gd.models.get(o.model), look = def && !plain && ['objs', 'tobj'].includes(def.type) && swapsOf(o).length ? lookKey(o) : '';
+  if (look) return looks.get(look)?.id || 0;
+  if (def?.source === 'samsp-custom') return mod.custom.get(o.model)?.id || 0;
+  return def && (!fromSamp(app.project, o.model) || sampIds.has(o.model)) ? o.model : 0;
+}
+const placeOf = (model, p, q, interior) => {
+  const e = new THREE.Euler().setFromQuaternion(q, 'ZXY');
+  return { model, x: p.x, y: p.y, z: p.z, rx: e.x * R2D, ry: e.y * R2D, rz: e.z * R2D, interior: interior > 0 ? interior : 0 };
+};
+export const instancePlace = (inst) => placeOf(inst.id, inst, iplQuaternion(inst), inst.interior);
+
+// What the mod of the project has in the map, for the live test to compare two moments of it: `objs` (uid -> place of each new object), `moved` (object
+// of the game -> place), `buried` (objects of the game) and `need` (the objects that only come in when the game is opened again).
+// made: what buildFiles says of the mod that is in the game
+export function liveMap(project, made) {
+  const clones = new Map(), lost = new Set(), need = [];
+  for (const o of project.objects) {
+    if (!isMapObject(o)) { lost.add(o); continue; }
+    let id = liveModel(o, made);
+    if (!id) { need.push(o.uid); id = liveModel(o, made, true); }        // without the new texture, till the game is opened again
+    if (!id) lost.add(o); else if (id !== o.model) clones.set(o.uid, { id });
   }
-  return { files: organize(files, new Set(info.races.map(r => r.file + '.cs'))), info };
+  const plan = attachPlan(project, lost);
+  const { moved, buried } = removedTargets(project, plan.kids).insts;
+  const own = new Set(moved.values()), objs = new Map();
+  const place = (o) => placeOf(clones.get(o.uid)?.id || o.model, o, quatOfItem(o), o.interior);
+  for (const o of project.objects) if (!own.has(o) && !lost.has(o) && !plan.kids.has(o) && !isMover(o)) objs.set(o.uid, place(o));
+  return { objs, moved: new Map([...moved].map(([inst, o]) => [inst, place(o)])), buried, need, scripts: { mod: made.mod, sampIds: made.sampIds, clones, lost, plan } };
+}
+
+// The scripts of the mod (vehicles, NPCs, pickups, checkpoints, radar icons, moving objects and gates) for the test to start copies of them:
+// category -> functions that make each one (see liveCopy in cleo.js)
+export async function liveScripts(project, { sampIds, ...parts }) {
+  const out = new Map(LIVE_CATEGORIES.map(c => [c, []]));
+  const live = (name, make) => { out.get(name === 'followers' ? 'npcs' : name).push(make); return null; };
+  setModNumber(modTag(project).num);
+  await addScripts(project, new Map(), { sampIds }, { ...parts, live });
+  return out;
+}
+
+// The parts of the project that only come into the game when it is opened again, each as a text to compare (scripts: only without CLEO 5)
+export function restSigns(project) {
+  const text = (...v) => JSON.stringify(v, (k, x) => (EDITOR_ONLY.has(k) ? undefined : x));
+  const races = new Set((project.races || []).map(r => r.uid));
+  return {
+    models: text(project.usedModels().map(({ asset, dff, txd, col, drawDist }) => [asset, dff, txd, col, drawDist]).sort()),
+    retex: text(project.retex), doors: text(project.doors), races: text(project.races, (project.checkpoints || []).filter(c => races.has(c.route))),
+    waters: text(project.waters), traffic: text(project.traffic), vegetation: text(project.vegRemoved), handling: text(project.handling, project.weapons), drawDist: text(project.drawDist),
+    start: text(project.spawns, project.world), scripts: text(project.vehicles, project.actors, project.pickups, project.checkpoints, project.mapIcons, project.objects.filter(isMover)),
+  };
 }
 
 // The prefix keeps it from ever having the name of one of the game's own IPL files
@@ -1133,12 +1412,15 @@ export async function warnMissing(st, needCleo = false, needPlus = false) {
   }).join('');
   const promise = showAlert(`<p style="margin:0 0 8px;">${esc(t('Ferramentas que faltam ser instaladas na pasta do jogo:'))}</p><ul style="margin:0; padding-left:18px;">${rows}</ul>`,
     { title: t('Falta algo no jogo'), html: true });
-  // The links open in the browser of the computer (the window of the program has none)
+  openLinks();
+  await promise;
+  return true;
+}
+// The links of a message open in the browser of the computer (the window of the program has none)
+function openLinks() {
   $('#confirmMsg')?.querySelectorAll('[data-open-url]').forEach((a) => {
     a.onclick = (e) => { e.preventDefault(); postJSON('/api/open_url', { url: a.dataset.openUrl }).catch(() => window.open(a.href, '_blank', 'noopener')); };
   });
-  await promise;
-  return true;
 }
 
 function setupSingleplayer() {
@@ -1199,7 +1481,8 @@ function setupSingleplayer() {
       + (p.retex?.length ? stat('Texturas trocadas no mapa', p.retex.length) : '') + (Object.keys(p.handling || {}).length ? stat('Handlings alterados', Object.keys(p.handling).length) : '') + (Object.keys(p.drawDist || {}).length ? stat('Distâncias de visão', Object.keys(p.drawDist).length) : '') + (Object.keys(p.weapons || {}).length ? stat('Armas alteradas', Object.keys(p.weapons).length) : '')
       + (p.objects.filter(isMover).length ? stat('Objetos em movimento', p.objects.filter(isMover).length) : '')
       + (p.objects.some(o => o.attach?.to) ? stat('Objetos acoplados', p.objects.filter(o => o.attach?.to).length) : '') + stat('Modelos com textura nova', texturedGroups(p).size) + stat('Objetos originais movidos', moved) + stat('Objetos originais removidos', total) + stat('Arquivos IPL alterados', byFile.size)
-      + (p.vegRemoved?.length ? stat('Trechos de vegetação removidos', p.vegRemoved.reduce((n, r) => n + r.faces.length, 0)) + stat('Arquivos COL alterados', new Set(p.vegRemoved.map(r => r.colFile)).size) : '');
+      + (p.vegRemoved?.length ? stat('Trechos de vegetação removidos', p.vegRemoved.reduce((n, r) => n + r.faces.length, 0)) + stat('Arquivos COL alterados', new Set(p.vegRemoved.map(r => r.colFile)).size) : '')
+      + (p.waters?.length ? stat('Mudanças na água', p.waters.length) : '') + (trafficCount(p.traffic) ? stat('Mudanças no trânsito', trafficCount(p.traffic)) : '');
     let st;
     try { st = await postJSON('/api/sp/status', { name: name(), was: app.project.installedAs || '', id: app.project.modId }); } catch { st = null; }
     $('#spOpen').disabled = !st?.built;
@@ -1217,7 +1500,8 @@ function setupSingleplayer() {
     if (!MOD_ID_RE.test(app.project.modId || '')) { app.project.modId = newModId(); app.project.touch('installed'); } // older projects get their id now
     await saveNow();
     say('Gerando os arquivos…');
-    const { files, info } = await buildFiles(app.project, say);
+    const { files, info, made } = await buildFiles(app.project, say);
+    const base = liveBase(app.project, made);
     const payload = {};
     for (const [path, bytes] of files) payload[path] = toBase64(bytes);
     const r = await postJSON('/api/sp/build', { name: name(), files: payload, info, meta: { hash: projectHash(app.project) + slotsOf(info), id: app.project.modId, npcs: (app.project.actors || []).length, guards: (app.project.actors || []).filter(a => a.role === 'guard').length, enemies: (app.project.actors || []).filter(a => a.role === 'enemy').length, races: info.races } });
@@ -1228,6 +1512,7 @@ function setupSingleplayer() {
       info.badSkins && t('{0} NPC(s) com skin que não existe no singleplayer ficaram de fora do mod.', info.badSkins),
       info.badVehicles && t('{0} ação(ões) "Dar um veículo" com um modelo que não é um carro do jogo foram ignoradas.', info.badVehicles),
       info.badPickups && t('{0} pickup(s) com modelo que o jogo não tem ficaram de fora do mod.', info.badPickups),
+      info.limits && t('O mod leva mais modelos novos do que cabem no jogo original: quem instalar precisa de um ampliador de limites, como o {0}, senão o jogo fecha ao carregar.', LIMITS_NAME),
       info.longAnims && t('{0} NPC(s) ficaram sem animação: o nome dela passa de 15 letras e o jogo não a aceita.', info.longAnims),
     ].filter(Boolean);
     if (left.length) say(left.join(' '), 'warn');
@@ -1236,7 +1521,7 @@ function setupSingleplayer() {
     else if (info.failed) say(`${info.failed} arquivo(s) do jogo não puderam ser lidos; as remoções deles ficaram de fora.`, 'warn');
     else if (info.skipped) say(`Mod gerado. Itens sem equivalente no jogo original ficaram de fora: ${info.skipped}.`, 'warn');
     else say('Mod gerado.');
-    return info;
+    return base;
   };
 
   const run = async (fn) => {
@@ -1297,6 +1582,26 @@ function setupSingleplayer() {
     await showAlert(html, { title: t('Limite de NPCs'), html: true });
     return true;
   };
+  // More new models than the game has room for, and no limit adjuster in its folder: the game would close while loading. Says what takes the places
+  const modelsOver = async (st) => {
+    if (st.hasLimits) return false;
+    await readInstalledIds();
+    const n = newModels(app.project);
+    if (!n.over) return false;
+    const li = (txt, k) => (k ? `<li style="margin: 4px 0;">${esc(txt)}: <b>${k}</b></li>` : '');
+    const done = showAlert(`<p style="margin:0 0 6px;">${esc(t('O mod passa destes limites do jogo original, e sem um ampliador de limites o jogo fecha ao carregar:'))}</p>`
+      + `<ul style="margin:0 0 8px; padding-left:18px;">${limitsHit(n).map(x => `<li style="margin: 4px 0;"><b>${esc(x[0].toUpperCase() + x.slice(1))}</b></li>`).join('')}</ul>`
+      + `<p style="margin:0 0 8px;">${esc(t('O que conta nesses limites:'))}</p>`
+      + `<ul style="margin:0 0 8px; padding-left:18px;">${li(t('Modelos próprios'), n.parts.own)}${li(t('Objetos do SA-MP'), n.parts.samp)}${li(t('Objetos com textura ou cor trocada (um por combinação)'), n.parts.look)}`
+      + `${li(t('Distâncias de visão alteradas'), n.parts.dist)}${li(t('Modelos dos outros mods instalados'), n.parts.mods)}</ul>`
+      + `<p style="margin:0 0 8px;">${esc(t('Para usar todos, coloque um ampliador de limites na pasta do jogo (na pasta principal ou em "scripts") e tente de novo:'))}</p>`
+      + `<ul style="margin:0 0 8px; padding-left:18px;"><li><a href="${LIMITS_URL}" data-open-url="${LIMITS_URL}" style="color:#f5a623; font-weight:700;">${LIMITS_NAME}</a></li></ul>`
+      + `<p style="margin:0;">${esc(t('Sem ele, use menos modelos novos: objetos com a mesma textura trocada contam como um só.'))}</p>`,
+    { title: t('Limite de modelos novos'), html: true });
+    openLinks();
+    await done;
+    return true;
+  };
   // Builds and copies the mod into modloader/ (asks first when it was not there yet); false when the user said no
   const installedAt = new Map(); // project name -> project.version of the last install (to know when it is out of date)
   const install = async (installed, ask = true) => {
@@ -1304,40 +1609,51 @@ function setupSingleplayer() {
       const ok = await showConfirm(`Vai criar a pasta "modloader/SA Map Studio/${name()}" dentro da pasta do GTA. Nada do jogo original é alterado e dá para remover depois.`, { confirmText: 'Instalar' });
       if (!ok) return false;
     }
-    await build();
+    const base = await build();
     const r = await postJSON('/api/sp/install', { name: name(), was: app.project.installedAs || '', id: app.project.modId });
     if (!r.ok) throw new Error(r.error || 'erro');
     app.project.installedAs = name();
     app.project.touch('installed');
     installedAt.set(name(), app.project.version);
-    return true;
+    readEditorMods();
+    return base;
   };
   $('#spInstall').onclick = () => run(async () => {
     const st = await postJSON('/api/sp/status', { name: name(), was: app.project.installedAs || '', id: app.project.modId });
     if (await warnMissing(st, usesCleo(app.project), usesCleoPlus(app.project))) return;
-    if (await npcsOver()) return;
+    if (await npcsOver() || await modelsOver(st)) return;
     if (!await install(st.installed)) return;
     toast('Mod instalado no jogo', 'ok', 4000);
     say('Mod instalado no jogo.');
   });
-  // Test in the game (top bar): installs the mod when it is not there or is out of date, then opens the game
-  $('#btnSpTest').onclick = async () => {
+  // Test in the game (top bar): the window asks where to start; then the mod is installed and the game opens, linked to the editor (spLive.js).
+  // Without CLEO in the game, it only opens
+  const test = async (what) => {
     if (busy) return;
     busy = true;
     try {
       const st = await postJSON('/api/sp/status', { name: name(), was: app.project.installedAs || '', id: app.project.modId });
       if (await warnMissing(st, usesCleo(app.project), usesCleoPlus(app.project))) return;
-      if (st.gameRunning) { toast('O jogo já está em execução. Feche-o antes de testar.', 'warn', 6000); return; }
-      if (await npcsOver()) return;
-      toast('Instalando o mod…', 'ok', 2500);
-      await install(st.installed, false);
-      const r = await postJSON('/api/sp/launch', { name: name() });
-      if (!r.ok) throw new Error(r.error || 'erro');
-      toast('Jogo iniciado.', 'ok', 3000);
+      if (st.gameRunning && !st.testOpen) { toast('O jogo já está em execução. Feche-o antes de testar.', 'warn', 6000); return; }
+      await what(st);
     } catch (err) {
       toast(String(err.message || err), 'error', 7000);
     } finally { busy = false; }
   };
+  const play = async (st, options) => {
+    if (await npcsOver() || await modelsOver(st)) return;
+    if (st.testOpen) await stopLive();
+    toast('Instalando o mod…', 'ok', 2500);
+    const base = await install(st.installed, false);
+    if (st.hasCleo) await startLive({ ...options, base, st, mod: modTag(app.project).num });
+    else {
+      const r = await postJSON('/api/sp/launch', { name: name() });
+      if (!r.ok) throw new Error(r.error || 'erro');
+    }
+    toast('Jogo iniciado.', 'ok', 3000);
+  };
+  $('#btnSpTest').onclick = () => test(openLiveDialog);
+  setupLive({ go: (options) => test(st => play(st, options)), again: () => test(st => play(st, liveOptions() || { start: null, env: false, skip: true })) });
   $('#spMods').addEventListener('click', (e) => {
     const b = e.target.closest('[data-sp-un]');
     if (!b) return;
@@ -1351,6 +1667,7 @@ function setupSingleplayer() {
       const r = await postJSON('/api/sp/uninstall', { name: folder });
       if (!r.ok) throw new Error(r.error || 'erro');
       if (app.project.installedAs === folder) { app.project.installedAs = ''; app.project.touch('installed'); }
+      readEditorMods();
       toast('Mod removido do jogo', 'ok', 4000);
     });
   });

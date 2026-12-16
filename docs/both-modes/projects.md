@@ -5,6 +5,7 @@
 - [Projects window](#projects-window)
 - [Renaming a project](#renaming-a-project)
 - [Save state](#save-state)
+- [Versions](#versions)
 - [Example project](#example-project)
 - [Several projects open](#several-projects-open)
 - [Project panel](#project-panel)
@@ -63,10 +64,43 @@ The name of the project and its save state share one card in the top bar, whose 
 **Notes:** the files of the projects and prefabs are written indented with tabs, with each opening brace on a line of
 its own (a file in a single line opens as before and changes at the next save).
 
+## Versions
+
+The editor keeps the project as it was at several moments. Choosing one of them lists what changed since then and shows it on
+the map: new items in a green box, deleted ones in red, and in blue how the changed ones were. One item, the ones of the list
+or the whole project can return to how it was.
+
+**Path:** Top menu > Versions\
+**Modes:** `MP` `SP`\
+**Since:** 4.6.0
+
+| Option | What it does | Default |
+|---|---|---|
+| Keep the current version | Makes a version with a name, such as *Before redoing the square* | |
+| Create versions automatically | Off: saving keeps no version by itself, only the ones made with Keep the current version. It is the same for every project | On |
+| Delete all versions | Sends all the versions of the project to the Recycle Bin at once (shown when there are two or more); the project does not change | |
+| Pencil of a version | Gives it a name (or takes the name away) | |
+| Bin of a version | Sends it to the Recycle Bin; the project does not change | |
+| All / New / Deleted / Changed | Filters the list and what is shown on the map | All |
+| Show on the map | Draws the differences (the 500 nearest to the camera) | On |
+| A click on a change | Takes the camera to it | |
+| Arrow of a change | Returns only that item. What it needs comes along: the vehicle it was attached to, the race of a point, the place of a building in the map | |
+| Return everything to this version | Returns the project (or only what the filter shows) in one step: `Ctrl+Z` brings the changes back | |
+| Open as another project | Opens a copy of the project as it was, without touching this one | |
+
+**Notes:**
+- A version is kept by itself at most every 10 minutes of work, when something changed, and also when the project suddenly
+  becomes much smaller. The last 20 stay, then the last of each day for 30 days, then one of each week (70 at most).
+  A version with a name is never deleted by itself.
+- They are compressed in one folder `versions` inside the projects folder of the mode, with a folder for each project, which
+  is renamed with the project. When the project is deleted, or its versions are, they go to the Recycle Bin, and the folders
+  left empty are removed. The versions of older editors, in a folder of each project, move there by themselves.
+- The camera, the selection and what is hidden in the map list are not part of the comparison.
+
 ## Example project
 
 Every version of the editor puts its own example project among the Multiplayer projects, named with the version at the
-end (*Example Project v4.5.0*), in new installations and in updates.
+end (*Example Project v4.6.0*), in new installations and in updates.
 
 **Path:** Top menu > Projects\
 **Modes:** `MP`\

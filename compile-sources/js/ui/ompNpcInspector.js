@@ -253,7 +253,7 @@ function pathEditor(a) {
         <button type="button" class="btn small" data-npc-act="reverse">Inverter</button>
         <button type="button" class="btn small danger" data-npc-act="clear">Apagar todos</button></div>
       <div class="insp-note">No mapa, clique num ponto para editá-lo e arraste para mudar o lugar dele.</div>`;
-  } else h += '<div class="insp-note">Clique em "Pôr pontos no mapa" e clique no chão para desenhar o caminho. Num veículo, o NPC dirige por ele.</div>';
+  } else h += '<div class="insp-note">Clique em "Pôr pontos no mapa" e clique na superfície para desenhar o caminho. Num veículo, o NPC dirige por ele.</div>';
   const p = n.points[sel];
   if (p) {
     h += `<div class="npc-pt-edit"><div class="insp-label">Ponto ${sel + 1}</div>
@@ -346,7 +346,7 @@ function setPick(next, rerender) {
     bar.className = 'npc-pick-bar';
     addMapBar(bar);
   }
-  const what = pick.kind === 'add' ? 'Pondo pontos do caminho do NPC: clique no chão.' : pick.kind === 'route' ? 'Rota do NPC: clique no destino.'
+  const what = pick.kind === 'add' ? 'Pondo pontos do caminho do NPC: clique na superfície.' : pick.kind === 'route' ? 'Rota do NPC: clique no destino.'
     : pick.kind === 'area' ? (pick.first ? 'Área do NPC: clique no outro canto.' : 'Área do NPC: clique no primeiro canto.') : 'Clique no mapa para escolher o ponto.';
   bar.innerHTML = `<span>${esc(what)}</span><button type="button" class="btn small primary">Sair (Esc)</button>`;
   bar.querySelector('button').onclick = () => { setPick(null); rerender?.(); };
@@ -491,7 +491,7 @@ async function onAction(a, act, rerender) {
     if (app.editor.selection.includes(uid)) rerender();
   } else if (act === 'add' || act === 'route') {
     setPick(pick?.kind === act && pick.uid === uid ? null : { uid, kind: act }, rerender);
-    if (pick) toast(act === 'add' ? 'Clique no chão para pôr pontos. Esc para parar.' : 'Clique no destino. Esc para parar.');
+    if (pick) toast(act === 'add' ? 'Clique na superfície para pôr pontos. Esc para parar.' : 'Clique no destino. Esc para parar.');
     rerender();
   } else if (act === 'clear') {
     edit(uid, 'Apagar caminho do NPC', (x) => { x.points = []; }, rerender); app.npcPoint = -1;

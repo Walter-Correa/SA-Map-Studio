@@ -57,8 +57,10 @@ const rooms = new Map();
 const volume = (b) => (b.max.x - b.min.x) * (b.max.y - b.min.y) * (b.max.z - b.min.z);
 // The boxes of the pieces are read once the map is open (the same reading as the sizes of the catalog), before any entrance is made
 (function askBoxes() {
-  if (app.streamer?.gd) modelBoxes(app.streamer.gd).then(b => { pieceBoxes = b; rooms.clear(); });
-  else setTimeout(askBoxes, 2000);
+  if (!app.streamer?.gd) { setTimeout(askBoxes, 2000); return; }
+  const read = () => modelBoxes(app.streamer.gd).then(b => { pieceBoxes = b; rooms.clear(); });
+  read();
+  app.on('game-data', read);
 })();
 
 // The box of the room of an interior down in the map, or null (the sizes of the pieces still being read, or no piece there): the
@@ -289,6 +291,7 @@ function startAdjust(uid, side, { bar = false, focus = false } = {}) {
   if (!d) return;
   if (!doorSideSet(d, side)) side = side === 'out' ? 'in' : 'out'; // (a side still to be set has no marker)
   if (!doorSideSet(d, side)) { current = uid; openDoors(); return; }
+  app.emit('map-tool', 'door');                                    // (the brush, the water and the traffic give way)
   adjust = { uid, side, bar: bar || (!!adjust?.bar && adjust.uid === uid) };
   current = uid;
   gizmoMode = app.editor.mode === 'rotate' ? 'rotate' : 'translate'; // starts in the mode chosen in the top bar
@@ -372,6 +375,7 @@ function setupMapClicks() {
   ed.selectWorld = (...a) => { if (adjust) endAdjust(false); selectWorld(...a); };
   // an item selected in any other way (the lists, the Go to...) takes the manipulator back
   ed.on('selection', () => { if (adjust && ed.selection.length) endAdjust(false); });
+  app.on('map-tool', (who) => { if (who !== 'door') endAdjust(false); });
   // The top bar buttons (Move / Rotate and World / Object) steer this gizmo while a marker is being adjusted
   const setMode = ed.setMode.bind(ed), setSpace = ed.setSpace.bind(ed);
   ed.setMode = (m) => {

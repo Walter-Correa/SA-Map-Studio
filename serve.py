@@ -27,6 +27,7 @@ Folders (inside sa-map-studio):
 """
 import argparse
 import base64
+import gzip
 import hashlib
 import hmac
 import json
@@ -47,7 +48,7 @@ from http import HTTPStatus
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import quote, unquote, urlparse, parse_qs
 
-VERSION = "4.5.0"
+VERSION = "4.6.0"
 FROZEN = getattr(sys, "frozen", False)
 # Root folder where the .exe lives (or the repository root in development)
 if FROZEN:
@@ -637,11 +638,12 @@ def browse_folder(initial="", title="Escolha uma pasta"):
 
 def browse_file(initial="", title="Escolha um arquivo", kind=("DLL", "*.dll")):
     """Opens the Windows dialog to choose one file."""
+    kinds = kind if isinstance(kind, list) else [kind]   # (one kind of file, or a list of them)
     if State.window is not None:
         try:
             import webview
             mode = getattr(getattr(webview, "FileDialog", None), "OPEN", None) or webview.OPEN_DIALOG
-            res = State.window.create_file_dialog(mode, directory=initial or "", file_types=("%s (%s)" % kind,))
+            res = State.window.create_file_dialog(mode, directory=initial or "", file_types=tuple("%s (%s)" % k for k in kinds))
             res = res[0] if isinstance(res, (list, tuple)) and res else res
             return os.path.normpath(res) if res else ""
         except Exception:
@@ -655,7 +657,7 @@ def browse_file(initial="", title="Escolha um arquivo", kind=("DLL", "*.dll")):
             root = tkinter.Tk()
             root.withdraw()
             root.attributes("-topmost", True)
-            result["path"] = filedialog.askopenfilename(title=title, initialdir=initial or None, filetypes=[kind]) or ""
+            result["path"] = filedialog.askopenfilename(title=title, initialdir=initial or None, filetypes=list(kinds)) or ""
             root.destroy()
         except Exception:
             result["path"] = ""
@@ -694,6 +696,7 @@ def migrate_projects():
             shutil.move(src, dst)
         except OSError:
             pass
+    migrate_versions()
 
 
 WINDOWS_RESERVED = {"con", "prn", "aux", "nul"} | {"com%d" % i for i in range(1, 10)} | {"lpt%d" % i for i in range(1, 10)}
@@ -717,7 +720,7 @@ SP_TEMP = ".~"  # prefix of the folders an install uses while it swaps a mod (ne
 SP_OLD, SP_NEW, SP_GONE = SP_TEMP + "old-", SP_TEMP + "new-", SP_TEMP + "del-"  # the mod being replaced, the one taking its place, one being removed
 # The only kinds of file the editor puts in a mod (scripts, models, collisions, textures, IDE/IPL, vehicle and weapon data)
 SP_FILE_EXTS = (".cs", ".dff", ".txd", ".col", ".ide", ".ipl")
-SP_FILE_NAMES = ("handling.cfg", "weapon.dat", "readme.txt")
+SP_FILE_NAMES = tuple("nodes%d.dat" % i for i in range(64)) + ("roadblox.dat", "water.dat", "handling.cfg", "weapon.dat", "object.dat", "readme.txt")
 
 
 def sp_build_dir(name):
@@ -853,6 +856,7 @@ def sp_tidy_group():
     if any(not n.startswith(SP_TEMP) and os.path.isfile(os.path.join(g, n, SP_MARK)) for n in os.listdir(g)):
         return
     sp_clear_temp(g)
+    sp_live_sweep()
     try:
         os.rmdir(g)  # only when nothing else is inside
     except OSError:
@@ -898,6 +902,36 @@ def sp_has_cleo_plus():
     return bool(gta) and any(resolve_ci(gta, p) for p in ("cleo/CLEO+.cleo", "cleo/CLEOPlus.cleo", "cleo/cleo_plugins/CLEO+.cleo", "cleo/cleo_plugins/CLEOPlus.cleo"))
 
 
+def sp_has_cleo5():
+    """CLEO 5: the live test starts scripts from outside the game folder, which CLEO 4 does not do."""
+    gta = State.gta_path or ""
+    return bool(gta) and any(resolve_ci(gta, p) for p in ("cleo/.config/sa.json", "cleo/cleo_plugins/SA.MemoryOperations.cleo"))
+
+
+def sp_has_limits():
+    """A limit adjuster (Open Limit Adjuster, fastman92's...): without one the game has room for 16 new models only (see MODEL_ROOM in singleplayer.js)."""
+    gta = State.gta_path or ""
+    base = resolve_ci(gta, "modloader") if gta else None
+    dirs = [gta] + [d for d in (resolve_ci(gta, n) for n in ("scripts", "plugins")) if d] if gta else []
+    try:
+        mods = [e.path for e in os.scandir(base) if e.is_dir() and not e.name.startswith(".")] if base else []
+    except OSError:
+        mods = []
+    for d in mods:                                    # (the Modloader also loads the plugins that are inside a mod)
+        dirs.append(d)
+        try:
+            dirs += [e.path for e in os.scandir(d) if e.is_dir()]
+        except OSError:
+            pass
+    for d in dirs:
+        try:
+            if any(f.lower().endswith(".asi") and "limitadjuster" in re.sub(r"[ ._-]", "", f.lower()) for f in os.listdir(d)):
+                return True
+        except OSError:
+            pass
+    return False
+
+
 def sp_sampfuncs():
     """SAMPFUNCS.asi in the game folder (it stops the scripts of the story of the game) while the user has not chosen to go on with it."""
     gta = State.gta_path or ""
@@ -929,12 +963,12 @@ def sp_status(name, was="", mod_id=""):
     inst = inst or sp_install_dir(name)
     return {
         "ok": True,
-        "hasModloader": sp_has_modloader(), "asiLoader": sp_has_asi_loader(), "missing": sp_missing(), "hasCleo": bool(gta and resolve_ci(gta, "CLEO.asi")), "hasCleoPlus": sp_has_cleo_plus(), "sampfuncs": sp_sampfuncs(),
+        "hasModloader": sp_has_modloader(), "asiLoader": sp_has_asi_loader(), "missing": sp_missing(), "hasCleo": bool(gta and resolve_ci(gta, "CLEO.asi")), "hasCleoPlus": sp_has_cleo_plus(), "hasCleo5": sp_has_cleo5(), "hasLimits": sp_has_limits(), "sampfuncs": sp_sampfuncs(),
         "built": os.path.isdir(built), "builtPath": built,
         "installed": bool(inst) and os.path.isfile(os.path.join(inst, SP_MARK)),
         "installPath": inst, "renamed": renamed,
         "builtHash": sp_marker(built).get("hash", ""), "installedHash": sp_marker(inst).get("hash", "") if inst else "",
-        "gameFound": bool(exe), "gameRunning": bool(exe) and sp_game_running(exe),
+        "gameFound": bool(exe), "gameRunning": bool(exe) and sp_game_running(exe), "testOpen": sp_live_open(),
     }
 
 
@@ -945,7 +979,9 @@ def sp_readme(name, info):
         "",
         "Install: put this folder inside 'modloader' in the GTA San Andreas folder (the editor can do it for you).",
         "Remove: delete this folder. The original game files are never changed.",
-    ] + (["Records of the races: the game writes one .ini file for each race, in the folder 'races'."] if info.get("races") else []) + [
+    ] + (["Needs these other mods in the 'modloader' folder too (without them the game closes while it loads): " + ", ".join(str(x)[:80] for x in info["needs"][:50])]
+         if isinstance(info.get("needs"), list) and info["needs"] else []) + (["Records of the races: the game writes one .ini file for each race, in the folder 'races'."] if info.get("races") else []) + [
+    ] + (["Needs a limit adjuster in the game folder (Open Limit Adjuster, for example: https://github.com/GTAmodding/III.VC.SA.LimitAdjuster): the mod adds more new models than the game has room for, and without it the game closes while it loads."] if info.get("limits") else []) + [
         "",
         "New objects: %s, new parked vehicles: %s" % (info.get("objects", 0), info.get("vehicles", 0)),
         "Original objects removed (buried below the map): %s, IPL files patched: %s" % (info.get("buried", 0), info.get("patched", 0)),
@@ -1100,6 +1136,260 @@ def sp_list_installed():
                                         for _, _, fs in os.walk(d) for f in fs)
             out.append(row)
     return out
+
+
+# --- the other mods of the player's Modloader folder: what is in each one, for the editor to show the game as it will be (js/world/gameMods.js) ---
+MODS_MAX_FILES = 200000
+MODS_KINDS = (".dff", ".txd", ".col", ".ifp", ".ipl", ".ide", ".img", ".dat", ".cfg", ".zon")  # the files the editor reads
+MODS_OTHER = {"scripts": (".cs", ".csa", ".csi", ".scm", ".fxt"), "plugins": (".asi", ".cleo", ".dll", ".lua"), "sounds": (".mp3", ".wav", ".ogg", ".flac")}
+MODS_DAT_RE = re.compile(r"^(?:IDE|IPL|IMG|CDIMAGE|COLFILE \d|TEXDICTION|MODELFILE|HIERFILE) [^\\/]+[\\/].*\.(?:IDE|IPL|ZON|IMG|COL|TXD|DFF)$", re.I)
+_mods_sniffed = {}  # (path, size, time) -> what was read of the file (binary IPL or not, lines of gta.dat in a text)
+
+
+def mods_ini(folder):
+    """The profile in use of modloader.ini (and .profiles/*.ini): {section: [(key, value)]} of it and of its parents, nearest first.
+    The sections and the keys are in lower case."""
+    sections = {}
+
+    def read(path):
+        try:
+            with open(path, "rb") as f:
+                text = f.read().decode("utf-8-sig", "replace")
+        except OSError:
+            return
+        new, cur = {}, None
+        for line in text.splitlines():
+            line = re.split(r"[;#]", line, maxsplit=1)[0].strip()
+            if line.startswith("[") and line.endswith("]"):
+                cur = new.setdefault(line[1:-1].strip().lower(), [])
+            elif line and cur is not None:
+                k, _, v = line.partition("=")
+                cur.append((k.strip().lower().replace("/", "\\").strip("\\"), v.strip()))
+        for k, v in new.items():
+            sections.setdefault(k, v)  # (a profile of modloader.ini comes before one of the same name in .profiles)
+
+    read(os.path.join(folder, "modloader.ini"))
+    extra = os.path.join(folder, ".profiles")
+    if os.path.isdir(extra):
+        for n in sorted(os.listdir(extra), key=str.lower):
+            if n.lower().endswith(".ini"):
+                read(os.path.join(extra, n))
+    main = dict(sections.get("folder.config") or [])
+    name = main.get("profile") or "Default"
+
+    def part(profile, what):
+        return sections.get("profiles.%s.%s" % (profile.lower(), what)) or []
+
+    parents = [p.strip() for p in dict(part(name, "config")).get("parents", "").split(",") if p.strip() and not p.strip().startswith("$")]
+    chain = [name] + [p for p in parents if p.lower() != name.lower()]
+    cfg = {}
+    for p in reversed(chain):
+        cfg.update(part(p, "config"))
+    lists = {}
+    for what in ("priority", "ignorefiles", "ignoremods", "includemods"):
+        rows = {}
+        for p in chain:
+            for k, v in part(p, what):
+                rows.setdefault(k, v)
+        lists[what] = rows
+    names = {k.split(".")[1] for k in sections if k.startswith("profiles.") and k.count(".") >= 2}
+    other = {k for p in names - {c.lower() for c in chain} for k, _ in part(p, "exclusivemods")}
+    yes = lambda k: str(cfg.get(k, "")).strip().lower() in ("1", "true", "yes", "on")
+    try:
+        limit = max(1, int(main.get("prioritylimit") or 100))
+    except ValueError:
+        limit = 100
+    return {"profile": name, "limit": limit, "none": yes("ignoreallmods") or yes("ignoreallfiles"), "listed": yes("excludeallmods"),
+            "exclusive": other - {k for p in chain for k, _ in part(p, "exclusivemods")}, **lists}
+
+
+def mods_match(patterns, *names):
+    """Whether one of the names fits one of the patterns (* and ?, as the Modloader reads them: * stays in its folder when the
+    pattern already named one, ** does not)."""
+    for p in patterns:
+        out, sub, i = "", False, 0
+        while i < len(p):
+            c = p[i]
+            if c == "*":
+                two = p[i:i + 2] == "**"
+                out += ".*" if two or not sub else r"[^\\]*"
+                i += 2 if two else 1
+                continue
+            sub = sub or c == "\\"
+            out += r"[^\\]" if c == "?" else re.escape(c)
+            i += 1
+        if any(re.fullmatch(out + r"\\?", n) for n in names):
+            return True
+    return False
+
+
+def mods_sniff(path, st, kind):
+    """What a file holds that its name does not tell: a binary IPL, or the lines of gta.dat written in a text."""
+    key = (path, st.st_size, st.st_mtime_ns)
+    if key not in _mods_sniffed:
+        with open(path, "rb") as f:
+            if kind == "ipl":
+                found = f.read(4) == b"bnry"
+            else:
+                found = []
+                for line in f.read().decode("cp1252", "replace").splitlines():
+                    line = " ".join(re.split(r"[;#]", line, maxsplit=1)[0].replace(",", " ").split())
+                    if MODS_DAT_RE.match(line):
+                        found.append(line)
+        if len(_mods_sniffed) > 50000:
+            _mods_sniffed.clear()
+        _mods_sniffed[key] = found
+    return _mods_sniffed[key]
+
+
+def mods_scan():
+    """The folders of modloader as it reads them, without the mods of this editor: their place in the order, whether they are on (and why
+    not), their files (path, size, time, 1 for the ones that go straight to the models of the game: binary IPL and path nodes) and
+    the lines for gta.dat written in their texts."""
+    base = resolve_ci(State.gta_path, "modloader") if State.gta_path else None
+    out = {"ok": True, "folder": bool(base and os.path.isdir(base)), "plugin": sp_has_modloader(), "limits": sp_has_limits(), "mods": [], "own": 0, "loose": 0}
+    if not out["folder"]:
+        return out
+    ini = mods_ini(base)
+    order = {}
+    for k, v in ini["priority"].items():
+        try:
+            order[k] = min(ini["limit"], max(0, int(v)))
+        except ValueError:
+            pass
+    out.update(profile=ini["profile"], group={"name": SP_GROUP, "priority": order.get(SP_GROUP.lower(), 50), "files": []}, limit=ini["limit"])
+    left = [MODS_MAX_FILES]
+
+    def walk(folder, rel, mod, above):
+        try:
+            entries = sorted(os.scandir(folder), key=lambda e: e.name.lower())
+        except OSError as e:
+            mod["errors"].append([rel, e.strerror or str(e)])
+            return
+        if any(e.name == SP_MARK for e in entries):
+            mod["own"] += 1
+            if mod["folder"].lower() == SP_GROUP.lower():
+                own_files(folder, rel)
+            return
+        for e in entries:
+            if e.name.startswith(".") or (e.name == SP_TEST and mod["folder"].lower() == SP_GROUP.lower()):  # (the script of a test that is open)
+                continue
+            here = rel + e.name
+            try:
+                if e.is_dir():
+                    real = os.path.normcase(os.path.realpath(e.path))
+                    if real in above or len(above) > 40:  # (a link to a folder above: it would never end)
+                        mod["errors"].append([here, "loop"])
+                    else:
+                        walk(e.path, here + "/", mod, above + (real,))
+                    continue
+                st = e.stat()
+            except OSError as err:
+                mod["errors"].append([here, err.strerror or str(err)])
+                continue
+            low = here.lower().replace("/", "\\")
+            if mods_match(ini["ignorefiles"], low, low.rsplit("\\", 1)[-1]):
+                mod["skipped"] += 1
+                continue
+            left[0] -= 1
+            if left[0] < 0:
+                mod["full"] = True
+                return
+            ext = os.path.splitext(low)[1]
+            if ext in MODS_KINDS:
+                flag = 0
+                try:
+                    if ext == ".ipl":
+                        flag = int(mods_sniff(e.path, st, "ipl"))
+                    elif ext == ".dat":
+                        flag = int(bool(re.search(r"\.img\\nodes\d+\.dat$", low)))
+                except OSError as err:
+                    mod["errors"].append([here, err.strerror or str(err)])
+                    continue
+                mod["files"].append([here, st.st_size, int(st.st_mtime), flag])
+                continue
+            if ext == ".txt" and st.st_size <= 60000:
+                try:
+                    lines = mods_sniff(e.path, st, "txt")
+                except OSError:
+                    lines = []
+                if lines:
+                    mod["dat"].append([here, lines])
+                    continue
+            kind = next((k for k, v in MODS_OTHER.items() if ext in v), "other")
+            mod["other"][kind] = mod["other"].get(kind, 0) + 1
+
+    def own_files(folder, rel):  # the data files of the mods of this editor: they count in the order of the files with the same name
+        for root, _, names in os.walk(folder):
+            for n in names:
+                path = os.path.join(root, n)
+                try:
+                    if os.path.splitext(n)[1].lower() in (".ide", ".ipl", ".dat", ".cfg") and not (n.lower().endswith(".ipl") and mods_sniff(path, os.stat(path), "ipl")):
+                        out["group"]["files"].append([rel + os.path.relpath(path, folder).replace("\\", "/"), 0, 0, 0])
+                except OSError:
+                    pass
+
+    for e in sorted(os.scandir(base), key=lambda e: e.name.lower()):
+        if e.name.startswith("."):
+            continue
+        if not e.is_dir():
+            out["loose"] += e.name.lower().endswith(MODS_KINDS[:7])
+            continue
+        low = e.name.lower()
+        mod = {"folder": e.name, "priority": order.get(low, 50), "off": "", "files": [], "dat": [], "other": {}, "errors": [], "skipped": 0, "own": 0}
+        if ini["none"]:
+            mod["off"] = "all"
+        elif mod["priority"] == 0:
+            mod["off"] = "priority"
+        elif ini["listed"] and not mods_match(ini["includemods"], low):
+            mod["off"] = "unlisted"
+        elif mods_match(ini["ignoremods"], low):
+            mod["off"] = "ignored"
+        elif mods_match(ini["exclusive"], low):
+            mod["off"] = "profile"
+        walk(e.path, "", mod, (os.path.normcase(os.path.realpath(e.path)),))
+        out["own"] += mod["own"]
+        if mod.pop("own") and not (mod["files"] or mod["dat"] or mod["other"]):
+            continue
+        out["mods"].append(mod)
+    return out
+
+
+def mods_priority(value):
+    """Writes the place of the editor's folder in the order of the Modloader: one line of modloader.ini, the rest stays as it is."""
+    base = resolve_ci(State.gta_path, "modloader") if State.gta_path else None
+    path = os.path.join(base, "modloader.ini") if base else ""
+    if not base or not os.path.isfile(path):
+        raise ValueError("O arquivo modloader.ini não foi encontrado na pasta do jogo.")
+    exe = sp_game_exe()
+    if exe and sp_game_running(exe):
+        raise ValueError("Feche o jogo antes: ele grava o modloader.ini quando está aberto.")
+    ini = mods_ini(base)
+    value = max(1, min(ini["limit"], int(value)))
+    with open(path, "rb") as f:
+        text = f.read().decode("latin-1")  # (byte by byte: the encoding of the file does not change)
+    eol = "\r\n" if "\r\n" in text or "\n" not in text else "\n"
+    lines = text.split(eol)
+    head = "profiles.%s.priority" % ini["profile"].lower()
+    row = "%s = %d" % (SP_GROUP, value)
+    at = next((i for i, l in enumerate(lines) if l.strip().lower() == "[%s]" % head.encode("utf-8").decode("latin-1")), None)
+    if at is None:
+        while lines and not lines[-1].strip():
+            lines.pop()
+        lines += ["", "[Profiles.%s.Priority]" % ini["profile"].encode("utf-8").decode("latin-1"), row, ""]
+    else:
+        i = at + 1
+        while i < len(lines) and not lines[i].strip().startswith("["):
+            if lines[i].partition("=")[0].strip().lower() == SP_GROUP.lower():
+                lines[i] = row
+                break
+            i += 1
+        else:
+            lines.insert(at + 1, row)
+    tmp = path + ".tmp"
+    with open(tmp, "wb") as f:
+        f.write(eol.join(lines).encode("latin-1"))
+    replace_retry(tmp, path)
 
 
 def sp_write_files(root, files, meta=None):
@@ -1294,7 +1584,7 @@ LIB_DIR = os.path.join(PROJECTS_DIR, "models")
 LIB_INDEX = os.path.join(DATA_DIR, "models-index.json")  # place -> folder -> its model.json, to bring it back when it is deleted
 LIB_JSON = "model.json"
 LIB_KINDS = ("dff", "txd", "col")
-LIB_KEYS = ("code", "family", "id", "mpId", "kind", "baseId", "world", "drawDist", "textures", "sign", "collision", "ok")
+LIB_KEYS = ("code", "family", "id", "mpId", "kind", "baseId", "world", "drawDist", "textures", "sign", "collision", "surface", "flags", "timeOn", "timeOff", "ok")
 LIB_CODE = re.compile(r"[0-9a-f]{8,32}")
 LIB_QUIET = 3.0      # seconds without changes before a folder is read (a copy may be going on)
 LIB_EMPTY = 120.0    # an empty folder that never was a model is left alone this long (files may be on their way)
@@ -1338,7 +1628,9 @@ def _lib_clean(d):
         "world": num("world", -1, 2 ** 31 - 1, -1), "drawDist": num("drawDist", 20, 3000, 300),
         "textures": [str(t)[:31] for t in d["textures"]][:64] if isinstance(d.get("textures"), list) else [],
         "sign": {"w": float(sign.get("w") or 0), "h": float(sign.get("h") or 0), "tex": str(sign.get("tex") or "")[:31]} if sign else None,
-        "collision": d.get("collision") if d.get("collision") in ("mesh", "box", "none") else "", "ok": str(d.get("ok") or "")[:200],
+        "collision": d.get("collision") if d.get("collision") in ("mesh", "box", "none") else "",
+        # what the collision the editor made is of, and how the Singleplayer mod shows the model (its line in the .ide: editor/ideFlags.js)
+        "surface": num("surface", 0, 178, 0), "flags": num("flags", 0, 2 ** 31 - 1, 0), "timeOn": num("timeOn", -1, 23, -1), "timeOff": num("timeOff", -1, 23, -1), "ok": str(d.get("ok") or "")[:200],
     }
 
 
@@ -1655,7 +1947,7 @@ class ModelLib:
                 files, info, _, _, _ = self.look(folder)
                 old = _lib_clean(_lib_read_json(os.path.join(full, info or LIB_JSON)) or {"code": code})
                 new = _lib_clean({**old, **{k: req[k] for k in LIB_KEYS if k in req}, "code": code, "family": old["family"]})
-                data = bool(blobs) or any(new[k] != old[k] for k in ("kind", "baseId", "world", "drawDist", "sign"))
+                data = bool(blobs) or any(new[k] != old[k] for k in ("kind", "baseId", "world", "drawDist", "sign", "surface", "flags", "timeOn", "timeOff"))
                 # (a model that just came in is put in order once, and a file with another date may have the same inside)
                 if (data and (step or old["ok"])) or (old["ok"] and new["ok"] != old["ok"] and not lib_same_files(code, self, folder)):
                     if self.key == "catalog":
@@ -1844,7 +2136,8 @@ def lib_all():
     out = [lib_at(), lib_at("prefabs")]
     for mode in PROJECT_FOLDERS:
         pdir = projects_dir(mode)
-        out += [lib_at([mode, n]) for n in sorted(os.listdir(pdir)) if os.path.isdir(os.path.join(pdir, n, "models"))] if os.path.isdir(pdir) else []
+        out += [lib_at([mode, n]) for n in sorted(os.listdir(pdir)) if os.path.isdir(os.path.join(pdir, n, "models"))
+                and (n.lower() != "versions" or os.path.isfile(os.path.join(pdir, n + ".json")))] if os.path.isdir(pdir) else []  # (versions: restore points)
     return out
 
 
@@ -1936,13 +2229,246 @@ def lib_prefabs():
         lib.tidy(used)
 
 
-def lib_move(mode, old, new):
-    """A project got another name: its models go with it."""
+# ---------------------------------------------------------------------------  versions of the projects
+#
+# Restore points, in projects/<mode>/versions/<project>: each one is the project's file as it was at a moment (.json.gz, named after that moment), with
+# an index of what the list shows. Saving keeps the file it takes the place of, at most one every VERSION_EVERY seconds (or when the project became
+# much smaller, whatever the time); the ones the user names are never thinned out.
+
+VERSION_EVERY = 600
+VERSION_AUTO_MAX = 70
+_VERSION_LOCK = threading.RLock()
+_VERSION_ID = re.compile(r"^\d{8}-\d{6}-\d{3}$")
+
+
+def versions_dir(mode, name):
+    """The restore points of a project: projects/<mode>/versions/<project>, all of a mode in one folder"""
+    return os.path.join(projects_dir(mode), "versions", safe_name(name))
+
+
+def versions_tidy(d):
+    """A project's folder of restore points that has none left goes away, and so does the folder of all of them when it is empty: nothing is left
+    behind (a damaged file, which the list does not show, keeps the folder)"""
+    with _VERSION_LOCK:
+        try:
+            names = os.listdir(d)
+        except OSError:
+            return
+        if any(n.endswith(".json.gz") for n in names):
+            return
+        for n in names:
+            if n in ("index.json", "index.json.tmp"):
+                os.remove(os.path.join(d, n))
+        for path in (d, os.path.dirname(d)):
+            try:
+                os.rmdir(path)
+            except OSError:
+                break
+
+
+def migrate_versions():
+    """Restore points of older versions, in projects/<mode>/<project>/versions, go to projects/<mode>/versions/<project>; the project's folder that
+    is left empty goes away"""
+    for mode in ("mp", "sp"):
+        pdir = projects_dir(mode)
+        try:
+            names = os.listdir(pdir)
+        except OSError:
+            continue
+        for n in names:
+            old = os.path.join(pdir, n, "versions")
+            if n.lower() == "versions" or not os.path.isdir(old):
+                continue
+            new = versions_dir(mode, n)
+            try:
+                with _VERSION_LOCK:
+                    if os.path.exists(new):  # (both: the ones of the old place go along with the others)
+                        for f in os.listdir(old):
+                            if not os.path.exists(os.path.join(new, f)) and f != "index.json":
+                                shutil.move(os.path.join(old, f), os.path.join(new, f))
+                        shutil.rmtree(old, ignore_errors=True)
+                    else:
+                        os.makedirs(os.path.dirname(new), exist_ok=True)
+                        move_dir(old, new)
+                    os.rmdir(os.path.join(pdir, n))
+            except OSError:
+                pass  # (still in use, or files of the user in it: next time)
+
+
+def version_content(data):
+    """What tells two states of a project apart (where the camera is and what is selected do not)."""
+    return hashlib.sha256(json.dumps({k: v for k, v in data.items() if k not in ("savedAt", "camera", "lastSelection", "name")},
+                                     sort_keys=True).encode("utf-8")).hexdigest()[:20]
+
+
+def version_about(data, at, note=""):
+    lists = [v for k, v in data.items() if isinstance(v, list) and k not in ("customModels", "recordings", "retex")]
+    models = [str(m["asset"]) for m in data.get("customModels") or [] if isinstance(m, dict) and m.get("asset")]
+    return {"at": at, "note": note, "items": sum(len(v) for v in lists), "objects": len(data.get("objects") or []), "hash": version_content(data),
+            "id": str(data.get("modId") or ""), **({"models": models} if models else {})}
+
+
+def version_models(where):
+    """The own models that only the restore points of a project use: they stay in its folder, for when one of them comes back."""
+    if not isinstance(where, (list, tuple)) or len(where) != 2:
+        return []
+    with _VERSION_LOCK:
+        return sorted({m for v in versions_index(versions_dir("sp" if where[0] == "sp" else "mp", str(where[1]))).values() for m in v.get("models") or []})
+
+
+def version_new_project(mode, name, body):
+    """A project is saved for the first time: restore points that are there are of another one with this name, deleted outside the editor."""
+    d = versions_dir(mode, name)
+    if not os.path.isdir(d):
+        return
+    try:
+        with _VERSION_LOCK:
+            ids, mine = {v.get("id") for v in versions_index(d).values()} - {"", None}, json.loads(body.decode("utf-8")).get("modId")
+            if mine and ids and mine not in ids:
+                recycle(d)
+    except (OSError, ValueError, AttributeError) as err:
+        print("Versions: %s: %s" % (name, err))
+
+
+def version_read(full):
+    with gzip.open(full, "rb") as f:
+        return f.read()
+
+
+def versions_index(d):
+    """The restore points of a folder, id -> what the list shows. The files rule: one that left is forgotten, one that is not in the index is read."""
+    try:
+        with open(os.path.join(d, "index.json"), "r", encoding="utf-8") as f:
+            index = json.load(f)
+        index = index if isinstance(index, dict) else {}
+    except (OSError, ValueError):
+        index = {}
+    out = {}
+    for n in sorted(os.listdir(d)) if os.path.isdir(d) else []:
+        key = n[:-8]
+        if not n.endswith(".json.gz") or not _VERSION_ID.match(key):
+            continue
+        if isinstance(index.get(key), dict) and "at" in index[key]:
+            out[key] = index[key]
+            continue
+        try:
+            full = os.path.join(d, n)
+            out[key] = version_about(json.loads(version_read(full).decode("utf-8")), os.path.getmtime(full))
+        except (OSError, ValueError, EOFError, AttributeError):
+            pass  # (damaged: it is not in the list, and stays in the folder)
+    return out
+
+
+def versions_save_index(d, index):
+    if not index:
+        return versions_tidy(d)
+    path = os.path.join(d, "index.json")
+    with open(path + ".tmp", "w", encoding="utf-8") as f:
+        json.dump(index, f, ensure_ascii=False, separators=(",", ":"))
+    replace_retry(path + ".tmp", path)
+
+
+def version_thin(index):
+    """The automatic points that go away: all of the last 20 stay, then the last one of each day for 30 days, then the last one of each week."""
+    autos = sorted((k for k, v in index.items() if not v.get("note")), reverse=True)
+    stay, seen, now = set(autos[:20]), set(), time.time()
+    for k in autos[20:]:
+        at = index[k]["at"]
+        slot = time.strftime("%Y%m%d", time.localtime(at)) if now - at < 30 * 86400 else "w%d" % (at // (7 * 86400))
+        if slot not in seen and len(stay) < VERSION_AUTO_MAX:
+            seen.add(slot)
+            stay.add(k)
+    return [k for k in autos if k not in stay]
+
+
+def version_keep(mode, name, body, at, note="", smaller=False):
+    """Makes a restore point of a project's file (body, as it was at `at`). Without a note it is an automatic one: only when it is time, and
+    different from the last. Returns its id, or None."""
+    with _VERSION_LOCK:
+        d = versions_dir(mode, name)
+        index = versions_index(d)
+        last = max(index, default=None)
+        if not note and last and not smaller and time.time() - index[last].get("made", index[last]["at"]) < VERSION_EVERY:
+            return None
+        data = json.loads(body.decode("utf-8"))
+        if not isinstance(data, dict):
+            return None
+        about = {**version_about(data, at, note), "made": time.time()}
+        if last and index[last]["hash"] == about["hash"]:
+            if not note:  # it is there already
+                return None
+            if not index[last].get("note"):
+                index[last]["note"] = note
+                versions_save_index(d, index)
+                return last
+        if not note and not about["items"]:
+            return None
+        key = time.strftime("%Y%m%d-%H%M%S", time.localtime(at)) + "-%03d" % (at * 1000 % 1000)
+        if key in index:
+            return None
+        os.makedirs(d, exist_ok=True)
+        full = os.path.join(d, key + ".json.gz")
+        with gzip.open(full + ".tmp", "wb", compresslevel=6) as f:
+            f.write(body)
+        replace_retry(full + ".tmp", full)
+        index[key] = about
+        for k in version_thin(index):
+            try:
+                os.remove(os.path.join(d, k + ".json.gz"))
+                index.pop(k)
+            except OSError:
+                pass
+        versions_save_index(d, index)
+        return key
+
+
+def version_before_save(mode, name, full, body):
+    """A project is about to be written over: the file that leaves may become a restore point. Never gets in the way of saving."""
+    if not load_config().get("versions_auto", True):  # (turned off by the user: only the versions they keep)
+        return
+    try:
+        size = os.path.getsize(full)
+        with _VERSION_LOCK:
+            index = versions_index(versions_dir(mode, name))
+            made = max((v.get("made", v["at"]) for v in index.values()), default=0)
+        age, smaller = time.time() - made, size > 4000 and len(body) < size * 0.8
+        if age < (60 if smaller else VERSION_EVERY):
+            return
+        with open(full, "rb") as f:
+            version_keep(mode, name, f.read(), os.path.getmtime(full), smaller=smaller)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as err:
+        print("Versions: %s: %s" % (name, err))
+
+
+def lib_move(mode, old, new, follow=False):
+    """A project got another name: its models and its restore points go with it. What is there with the new name without a project is of one that
+    was deleted outside the editor: it goes to the Recycle Bin. follow: the file has the new name already."""
     with _LIB_LOCK:
         src, dst = (os.path.join(projects_dir(mode), safe_name(str(n))) for n in (old, new))
-        if not os.path.isdir(os.path.join(src, "models")) or (os.path.exists(dst) and src.lower() != dst.lower()):
+        vsrc, vdst = versions_dir(mode, old), versions_dir(mode, new)
+        other = src.lower() != dst.lower()
+        models, versions = os.path.isdir(os.path.join(src, "models")), os.path.isdir(vsrc)
+        if (models or versions) and other and (os.path.isdir(dst) or os.path.isdir(vdst)) and (follow or not os.path.isfile(dst + ".json")):
+            lib_forget(mode, safe_name(str(new)))
+        if (not models and not versions) or (other and ((models and os.path.exists(os.path.join(dst, "models"))) or (versions and os.path.exists(vdst)))):
             return False
-        move_dir(src, dst) if src.lower() != dst.lower() else os.rename(src, dst)
+        with _VERSION_LOCK:
+            if versions:
+                if other:
+                    move_dir(vsrc, vdst)
+                else:
+                    os.rename(vsrc, vdst)
+            if models:
+                if not other:
+                    os.rename(src, dst)
+                elif not os.path.exists(dst) and set(os.listdir(src)) == {"models"}:
+                    move_dir(src, dst)
+                else:  # (files of the user in it)
+                    move_dir(os.path.join(src, "models"), os.path.join(dst, "models"))
+                    try:
+                        os.rmdir(src)
+                    except OSError:
+                        pass
         a, b = lib_key([mode, old]), lib_key([mode, new])
         _LIBS.pop(a, None)
         _LIBS.pop(b, None)
@@ -1957,14 +2483,22 @@ def lib_move(mode, old, new):
 
 
 def lib_forget(mode, name):
-    """A project was deleted: its models go to the Recycle Bin."""
+    """A project was deleted: its models and its restore points go to the Recycle Bin (its folder too, when nothing else of the user is in it)."""
     with _LIB_LOCK:
-        full = os.path.join(projects_dir(mode), name)
-        if os.path.isdir(os.path.join(full, "models")):
+        full, vers = os.path.join(projects_dir(mode), name), versions_dir(mode, name)
+        mine = os.path.isdir(os.path.join(full, "models"))
+        paths = ([full] if mine and set(os.listdir(full)) == {"models"} else [os.path.join(full, "models")] if mine else []) + ([vers] if os.path.isdir(vers) else [])
+        for path in paths:
             try:
-                recycle(full if os.listdir(full) == ["models"] else os.path.join(full, "models"))
+                with _VERSION_LOCK:
+                    recycle(path)
             except OSError as err:
                 print("Models: %s: %s" % (name, err))
+        if paths and paths[-1] == vers:
+            try:
+                os.rmdir(os.path.dirname(vers))  # (the folder of all of them, when it is empty)
+            except OSError:
+                pass
 
 
 def lib_to_catalog(where, code, over=None, step=None):
@@ -2375,6 +2909,318 @@ def sp_uninstall(name, mod_id=""):
     return dst
 
 
+# ---------------------------------------------------------------------------
+# Singleplayer: the game opened by "Test in game", linked to the editor
+# ---------------------------------------------------------------------------
+# The editor and the script of the test (js/formats/cleoLive.js) talk through a block of shared memory with a name of its own for each test. In the
+# game folder there is only the file of that script, in a folder that is not of the mod: it ends at once without the block, which exists only while
+# this program and the game it opened do, so a file left behind (the editor closed by force) does nothing. It is deleted when the game closes, and by
+# the next test, install or start of the editor.
+SP_TEST = "~test"                # modloader/SA Map Studio/~test/ (the Modloader does not look into a folder that starts with a dot)
+# The Modloader gives the game these empty files in the place of its opening videos: the player of videos of Windows closes the game now and then there
+SP_MOVIES = ("Logo.mpg", "GTAtitles.mpg")
+SP_LIVE_SIZE = 0x8000            # LIVE.size of cleoLive.js, and its fields
+SP_LIVE_MAGIC = 0x4C534D53
+SP_LIVE_REV, SP_LIVE_STATE, SP_LIVE_RUN, SP_LIVE_DIR, SP_LIVE_BUSY = 0x04, 0x80, 0x40, 0x7000, 0x118
+SP_LIVE_DIR_DATA = os.path.join(DATA_DIR, "live")  # the copies of the scripts of the mod that the test starts and replaces (<number>.cs)
+SP_LIVE_NAME_RE = re.compile(r"Local\\SAMapStudio-[0-9a-f]{16}")
+SP_END_SCRIPT = b"\x00\x00\x4e\x00"  # a script that only ends
+GAME_STATE, GAME_MENU, GAME_US = 0xC8D4C0, 0xBA6748, 0x82457C  # gGameState, FrontEndMenuManager and a value that tells the version 1.0 US
+
+
+class SpLive:
+    """The game opened by the test (one at a time) and its block of shared memory."""
+    lock = threading.RLock()
+    proc = None      # the game
+    mem = None       # the block
+    name = ""        # of the block
+    script = ""      # the file in the game folder
+    last_run = 0     # the number of the last script file written
+
+
+def sp_live_open():
+    return SpLive.proc is not None and SpLive.proc.poll() is None
+
+
+def sp_live_sweep():
+    """Takes away what a test left in the game folder (nothing while a game is open)."""
+    g = sp_group_dir()
+    d = os.path.join(g, SP_TEST) if g else ""
+    if sp_live_open() or not ((d and os.path.isdir(d)) or os.path.isdir(SP_LIVE_DIR_DATA)) or sp_game_running(sp_game_exe()):
+        return
+    for folder in (d, SP_LIVE_DIR_DATA):
+        if folder and os.path.isdir(folder):
+            shutil.rmtree(folder, ignore_errors=True)
+    if g and os.path.isdir(g) and not os.listdir(g):
+        try:
+            os.rmdir(g)
+        except OSError:
+            pass
+
+
+def sp_live_gone(proc):
+    """The game of the test ended: its block goes, and what it left in the game folder (Windows still lists a program for a moment after its end)."""
+    for _ in range(20):
+        if not sp_game_running(sp_game_exe()):
+            break
+        time.sleep(0.25)
+    with SpLive.lock:
+        if SpLive.proc is proc:
+            sp_live_drop()
+            sp_live_sweep()
+
+
+def sp_live_leave():
+    """The editor closes with the game of the test open: the game goes on without the link, and the file of the script is not needed any more."""
+    if not sp_live_open():
+        return
+    folder = os.path.dirname(SpLive.script)
+    try:
+        for f in ("samsp_test.cs",) + SP_MOVIES:
+            if os.path.isfile(os.path.join(folder, f)):
+                os.remove(os.path.join(folder, f))
+        os.rmdir(folder)
+    except OSError:
+        pass  # the next start of the editor does it (sp_live_sweep)
+
+
+def sp_ansi_path(path):
+    """The path as the game reads it (bytes of the ANSI code page of Windows), its short form when it has other letters. None when there is none."""
+    for p in (path, None):
+        if p is None:
+            import ctypes
+            buf = ctypes.create_unicode_buffer(600)
+            if not ctypes.windll.kernel32.GetShortPathNameW(path, buf, 600):
+                return None
+            p = buf.value
+        try:
+            raw = p.encode("mbcs", "strict")
+            if len(raw) < 200:
+                return raw
+        except UnicodeEncodeError:
+            pass
+    return None
+
+
+def sp_live_start(name, script, puts, runs, skip):
+    """Opens the game with the script of the test. `puts`: what goes into the block first ([[offset, bytes]]); `runs`: the copies of the scripts of the
+    mod to start. skip: goes into a new game by itself (the opening videos, the menu and the intro are passed with the keys a person would press)."""
+    import mmap
+    exe = sp_game_exe()
+    if not exe:
+        raise ValueError("Executável do jogo não encontrado")
+    if not SP_LIVE_NAME_RE.fullmatch(name) or len(script) > 1 << 16:
+        raise ValueError("JSON inválido")
+    with SpLive.lock:
+        if sp_game_running(exe):
+            raise ValueError("O jogo já está em execução. Feche-o antes de testar.")
+        sp_live_drop()
+        sp_live_sweep()
+        SpLive.mem = mmap.mmap(-1, SP_LIVE_SIZE, tagname=name)
+        SpLive.name, SpLive.last_run = name, 0
+        struct.pack_into("<i", SpLive.mem, 0, SP_LIVE_MAGIC)
+        os.makedirs(SP_LIVE_DIR_DATA, exist_ok=True)
+        raw = sp_ansi_path(os.path.abspath(SP_LIVE_DIR_DATA))
+        if raw:
+            SpLive.mem[SP_LIVE_DIR:SP_LIVE_DIR + len(raw)] = raw
+        sp_live_put(name, puts, runs, [])
+        folder = os.path.join(sp_group_dir(), SP_TEST)
+        os.makedirs(folder, exist_ok=True)
+        SpLive.script = os.path.join(folder, "samsp_test.cs")
+        with open(SpLive.script, "wb") as f:
+            f.write(script)
+        for movie in SP_MOVIES if skip else ():
+            open(os.path.join(folder, movie), "wb").close()
+        try:
+            SpLive.proc = subprocess.Popen([exe], cwd=os.path.dirname(exe), env=_invoker_env(exe))
+        except OSError:
+            sp_live_drop()
+            sp_live_sweep()
+            raise ValueError("Não consegui abrir o gta_sa.exe.")
+        threading.Thread(target=sp_live_watch, args=(SpLive.proc, SpLive.mem, skip), daemon=True).start()
+
+
+def sp_live_drop():
+    """The test is over: its block goes."""
+    with SpLive.lock:
+        if SpLive.mem is not None:
+            SpLive.mem.close()
+        SpLive.mem, SpLive.proc, SpLive.name = None, None, ""
+
+
+def sp_live_put(name, puts, runs, retired):
+    """Writes in the block of the test (the script takes the changes when the number at SP_LIVE_REV is even again). runs: script files to start, in
+    order; retired: the numbers of older ones, which become scripts that only end (a saved game loaded later starts every file again)."""
+    with SpLive.lock:
+        mem = SpLive.mem
+        if mem is None or name != SpLive.name:
+            return False
+        rev = struct.unpack_from("<i", mem, SP_LIVE_REV)[0]
+        struct.pack_into("<i", mem, SP_LIVE_REV, rev | 1)
+        try:
+            for data in runs:
+                SpLive.last_run += 1
+                with open(os.path.join(SP_LIVE_DIR_DATA, "%d.cs" % SpLive.last_run), "wb") as f:
+                    f.write(data)
+            for n in retired:
+                with open(os.path.join(SP_LIVE_DIR_DATA, "%d.cs" % int(n)), "wb") as f:
+                    f.write(SP_END_SCRIPT)
+            for at, data in puts:
+                if at < 8 or at + len(data) > SP_LIVE_DIR:
+                    raise ValueError("JSON inválido")
+                mem[at:at + len(data)] = data
+            struct.pack_into("<i", mem, SP_LIVE_RUN, SpLive.last_run)
+        finally:
+            struct.pack_into("<i", mem, SP_LIVE_REV, (rev | 1) + 1)
+        return True
+
+
+def sp_live_state(name=""):
+    """How the test goes: `open` (the game), `linked` (it is the test the editor page asks about) and the fields the script writes."""
+    with SpLive.lock:
+        out = {"ok": True, "open": sp_live_open(), "linked": bool(name) and name == SpLive.name and SpLive.mem is not None}
+        if out["open"] and out["linked"]:
+            m = SpLive.mem
+            state, tick, done = struct.unpack_from("<3i", m, SP_LIVE_STATE)
+            x, y, z, rot = struct.unpack_from("<4f", m, SP_LIVE_STATE + 0x0C)
+            area, made, failed, went = struct.unpack_from("<4i", m, SP_LIVE_STATE + 0x1C)
+            out.update(state=state, tick=tick, done=done, rev=struct.unpack_from("<i", m, SP_LIVE_REV)[0], pos=[x, y, z, rot, area], made=made, failed=failed, went=went,
+                       lastRun=SpLive.last_run)
+        return out
+
+
+def sp_live_window(proc):
+    """The window of the game (other windows of the same program do not take its keys)."""
+    import ctypes
+    from ctypes import wintypes
+    user = ctypes.WinDLL("user32")
+    found = []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def each(hwnd, _):
+        pid = wintypes.DWORD()
+        user.GetWindowThreadProcessId(wintypes.HWND(hwnd), ctypes.byref(pid))
+        if pid.value == proc.pid:
+            cls = ctypes.create_unicode_buffer(64)
+            user.GetClassNameW(wintypes.HWND(hwnd), cls, 64)
+            if cls.value.lower().startswith("grand theft auto"):
+                found.append(hwnd)
+        return True
+
+    user.EnumWindows(each, 0)
+    return found[0] if found else 0
+
+
+def sp_live_key(hwnd, vk, scan, extended=0):
+    """Presses a key in the window of the game, as the keyboard does (only that window gets it)."""
+    import ctypes
+    from ctypes import wintypes
+    post = ctypes.WinDLL("user32").PostMessageW
+    post.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+    bits = 1 | (scan << 16) | (extended << 24)
+    post(hwnd, 0x100, vk, bits)
+    time.sleep(0.15)
+    post(hwnd, 0x101, vk, ctypes.c_long(bits | 0xC0000000).value)
+
+
+def sp_live_watch(proc, mem, skip):
+    """Takes the game from its opening videos to a new game (skip), and clears up when it closes."""
+    try:
+        if skip:
+            sp_live_enter(proc, mem)
+    except Exception as err:  # the user goes on by himself from where it is
+        print("Test: %r" % err)
+    proc.wait()
+    sp_live_gone(proc)
+
+
+def sp_live_enter(proc, mem):
+    """Passes the videos, chooses Start Game > New Game in the menu and skips the scenes of the intro, looking (only looking) at where the game is.
+    It stops when the player is in the game, or when someone opens another page of the menu."""
+    import ctypes
+    read = ctypes.WinDLL("kernel32").ReadProcessMemory
+    read.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_size_t, ctypes.c_void_p]
+    buf = ctypes.create_string_buffer(4)
+
+    def peek(at, fmt="<i"):
+        return struct.unpack_from(fmt, buf)[0] if read(int(proc._handle), at, buf, 4, None) else None
+
+    end, other = time.time() + 240, 0
+    while time.time() < end and proc.poll() is None and not State.stopping:
+        time.sleep(0.35)
+        with SpLive.lock:
+            if SpLive.mem is not mem:
+                return
+            script = struct.unpack_from("<i", mem, SP_LIVE_STATE)[0]
+            busy = struct.unpack_from("<i", mem, SP_LIVE_BUSY)[0]
+        game = peek(GAME_STATE)
+        if script >= 3:
+            return
+        if not game:
+            continue
+        if peek(GAME_US) != 0x94BF:
+            return
+        hwnd = sp_live_window(proc)
+        if not hwnd:
+            continue
+        # Enter passes the videos and the scenes of the intro; when the player has his control it would get him in and out of a vehicle (the
+        # intro leaves him by a bike), so then nothing is pressed
+        if game in (2, 4) or (game == 9 and script == 2 and busy):
+            sp_live_key(hwnd, 0x0D, 0x1C)
+        elif game == 7 and peek(GAME_MENU + 0x5C, "<B"):
+            page, entry = peek(GAME_MENU + 0x15D, "<B"), peek(GAME_MENU + 0x54)
+            if page == 0:
+                continue
+            want = {34: 0, 1: 0, 6: 2}.get(page)  # the main menu, Start Game, and the question of New Game
+            if want is None:  # (while the menu opens it goes through another page for a moment: only one that stays is of the user)
+                other = other or time.time()
+                if time.time() - other > 2:
+                    return
+                continue
+            other = 0
+            if entry == want:
+                sp_live_key(hwnd, 0x0D, 0x1C)
+                time.sleep(0.4)
+            else:
+                sp_live_key(hwnd, *((0x26, 0x48) if entry > want else (0x28, 0x50)), extended=1)
+
+
+def sp_live_stop(name):
+    """Closes the game the test opened (no name: whichever it is, for a page opened after it)."""
+    with SpLive.lock:
+        proc = SpLive.proc if name in ("", SpLive.name) else None
+    if proc is None or proc.poll() is not None:
+        return
+    import ctypes
+    hwnd = sp_live_window(proc)
+    if hwnd:
+        ctypes.windll.user32.PostMessageW(hwnd, 0x10, 0, 0)  # WM_CLOSE
+    try:
+        proc.wait(8)
+    except subprocess.TimeoutExpired:
+        proc.terminate()
+        proc.wait(5)
+    sp_live_gone(proc)
+
+
+def sp_live_request(action, body):
+    """The calls of the page of the test (ui/spLive.js): live_start, live_put, live_state and live_stop."""
+    test = str(body.get("test") or "")
+
+    def raw(text):
+        return base64.b64decode(str(text or ""))
+
+    puts = [(int(at), raw(data)) for at, data in body.get("puts") or []]
+    runs = [raw(x) for x in body.get("runs") or []]
+    if action == "live_start":
+        sp_live_start(test, raw(body.get("script")), puts, runs, bool(body.get("skip")))
+    elif action == "live_put":
+        sp_live_put(test, puts, runs, body.get("retired") or [])
+    elif action == "live_stop":
+        sp_live_stop(test)
+    return sp_live_state(test)
+
+
 _GDI_FONTS = {}
 _GDI_LOCK = threading.Lock()
 
@@ -2651,8 +3497,10 @@ def asset_file(rel):
 
 
 def thumb_file(kind, key):
-    """Path of the thumbnail on disk. kind = obj | tex; key = model id or "txd/texture"."""
+    """Path of the thumbnail on disk. kind = obj | tex | mod; key = model id, "txd/texture" or 16 letters."""
     key = str(key).lower()
+    if kind == "mod":  # a model of a mod of the Modloader (key made from its files, see js/editor/thumbs.js)
+        return os.path.join(THUMBS_DIR, "mods", key + ".webp") if re.fullmatch(r"[0-9a-f]{16}", key) else None
     if kind in ("obj", "objects"):
         if not key.isdigit():
             return None
@@ -2699,6 +3547,8 @@ class State:
     window = None
     lock = threading.Lock()
     last_ping = 0.0   # last heartbeat from the page open in the browser
+    nodes_files = set()   # NODES*.DAT files opened by the traffic tool (the only ones it may write)
+    nodes_dir = ""
     stopping = False  # True when the program is closing on purpose
     test_proc = None  # test server running
     test_models = None  # models of the open project waiting for the test server to stop (mirror_test_models)
@@ -5342,6 +6192,8 @@ class Handler(SimpleHTTPRequestHandler):
             return self.list_projects()
         if path.startswith("/api/projects/"):
             return self.get_project(path[len("/api/projects/"):])
+        if path.startswith("/api/versions/"):
+            return self.get_versions(path[len("/api/versions/"):])
         if path == "/api/thumbs/index":
             return self.thumbs_index()
         if path == "/api/assets/status":
@@ -5527,6 +6379,8 @@ class Handler(SimpleHTTPRequestHandler):
                                    "problem": gta_problem(chosen) if chosen else ""})
         if path.startswith("/api/projects/"):
             return self.put_project(path[len("/api/projects/"):])
+        if path.startswith("/api/versions/"):
+            return self.post_versions(path[len("/api/versions/"):])
         if path == "/api/project_files":
             # [mode, name, mark] of each open project: what happened to its file
             opened = [o for o in (self.read_json() or {}).get("open") or [] if isinstance(o, list) and len(o) == 3]
@@ -5571,6 +6425,31 @@ class Handler(SimpleHTTPRequestHandler):
             except OSError as err:
                 return self.send_json({"ok": False, "error": str(err)}, 500)
             return self.send_json({"ok": True, "path": full})
+        if path == "/api/export/files":
+            # The files of a model taken out to other programs (ui/modelExport.js), in a folder of exported/extracted: the size of the
+            # request, the request ({folder, open, files: [[path, size]]}) and the files, one after the other
+            body = self.read_body()
+            try:
+                at = 4 + int.from_bytes(body[:4], "little")
+                req = json.loads(body[4:at].decode("utf-8"))
+                folder = os.path.join(EXPORTS_DIR, "extracted", safe_name(str(req.get("folder") or "modelo")))
+                for rel, size in req.get("files") or []:
+                    parts = [safe_name(p) for p in str(rel).split("/")][-3:]
+                    full = os.path.join(folder, *parts)
+                    os.makedirs(os.path.dirname(full), exist_ok=True)
+                    with open(full, "wb") as f:
+                        f.write(body[at:at + int(size)])
+                    at += int(size)
+            except (ValueError, TypeError, AttributeError) as err:
+                return self.send_json({"ok": False, "error": str(err)}, 400)
+            except OSError as err:  # a file open in another program
+                return self.send_json({"ok": False, "error": str(err)}, 500)
+            if req.get("open") and IS_WINDOWS and os.path.isdir(folder):
+                try:
+                    os.startfile(folder)
+                except OSError:
+                    pass
+            return self.send_json({"ok": True, "path": folder})
         if path == "/api/export/compile":
             body = self.read_json() or {}
             return self.send_json(compile_export(str(body.get("content") or ""), bool(body.get("ansi", True))))
@@ -5738,14 +6617,14 @@ class Handler(SimpleHTTPRequestHandler):
                     codes = [str(c) for c in req.get("codes") or []]
                     extra["done"] = lib_at(where).adopt(codes)
                     if req.get("tidy"):
-                        lib_at(where).tidy(codes)
+                        lib_at(where).tidy(codes + version_models(where))
                     if isinstance(req.get("test"), list):
                         try:
                             mirror_test_models(req["test"])
                         except OSError as err:
                             print("Models of the test server: %s" % err)
                 elif action == "move":
-                    extra["moved"] = lib_move("sp" if req.get("mode") == "sp" else "mp", req.get("from"), req.get("to"))
+                    extra["moved"] = lib_move("sp" if req.get("mode") == "sp" else "mp", req.get("from"), req.get("to"), bool(req.get("follow")))
                 else:
                     return self.send_error(HTTPStatus.NOT_FOUND)
                 return self.send_json({"ok": True, **extra, **lib_state(opened)})
@@ -5762,6 +6641,19 @@ class Handler(SimpleHTTPRequestHandler):
             action = path[len("/api/sp/"):]
             if action == "list":
                 return self.send_json({"ok": True, "mods": sp_list_installed()})
+            if action == "mods":
+                return self.send_json(mods_scan())
+            if action == "priority":
+                try:
+                    mods_priority(body.get("value"))
+                    return self.send_json({"ok": True})
+                except (OSError, ValueError, TypeError) as e:
+                    return self.send_json({"ok": False, "error": str(e)})
+            if action.startswith("live_"):
+                try:
+                    return self.send_json(sp_live_request(action, body))
+                except (OSError, ValueError, TypeError, subprocess.SubprocessError) as e:
+                    return self.send_json({"ok": False, "error": str(e)}, 400)
             name = str(body.get("name") or "").strip()
             if not name:
                 return self.send_json({"ok": False, "error": "Projeto sem nome"}, 400)
@@ -5789,7 +6681,7 @@ class Handler(SimpleHTTPRequestHandler):
                         return self.send_json({"ok": False, "error": "Executável do jogo não encontrado"}, 400)
                     if sp_game_running(exe):
                         return self.send_json({"ok": False, "running": True, "error": "O jogo já está em execução. Feche-o antes de testar."}, 400)
-                    subprocess.Popen([exe], cwd=os.path.dirname(exe))
+                    subprocess.Popen([exe], cwd=os.path.dirname(exe), env=_invoker_env(exe))
                     return self.send_json({"ok": True})
                 if action == "zip":
                     out = sp_zip(name)
@@ -5819,6 +6711,55 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.send_json({"ok": True})
             except Exception as e:
                 return self.send_json({"ok": False, "error": str(e)}, 500)
+        if path == "/api/nodes_file/open":
+            # A NODES*.DAT file chosen in the Windows dialog (or the one given again), for the traffic tool to change it in place
+            body = self.read_json() or {}
+            chosen = body.get("path") or ""
+            if not chosen:
+                start = State.nodes_dir or (os.path.join(State.gta_path, "data", "Paths") if State.gta_path else "")
+                chosen = browse_file(start if start and os.path.isdir(start) else os.path.expanduser("~"),
+                                     str(body.get("title") or "Escolha um arquivo de nós"), [("*.dat", "*.dat"), ("*", "*.*")])
+            if not chosen:
+                return self.send_json({"ok": False, "path": ""})
+            chosen = os.path.normpath(chosen)
+            # (any name: the editor knows the file by what is in it, the NODES*.DAT of the game or the text of the GPS plugins)
+            if not os.path.isfile(chosen) or os.path.getsize(chosen) > 64 * 1024 * 1024:
+                return self.send_json({"ok": False, "path": chosen, "error": "not a nodes file"})
+            with open(chosen, "rb") as f:
+                data = f.read()
+            State.nodes_files.add(os.path.normcase(chosen))
+            State.nodes_dir = os.path.dirname(chosen)
+            # the other NODES*.DAT of the same folder (the rest of a mod): new points change the numbers the areas next to it point to
+            siblings = []
+            for name in sorted(os.listdir(State.nodes_dir)):
+                full = os.path.join(State.nodes_dir, name)
+                m = re.fullmatch(r"nodes(\d+)\.dat", name, re.I)
+                if not m or int(m.group(1)) > 63 or os.path.normcase(full) == os.path.normcase(chosen) or not os.path.isfile(full) \
+                        or os.path.getsize(full) > 8 * 1024 * 1024:
+                    continue
+                with open(full, "rb") as f:
+                    siblings.append({"area": int(m.group(1)), "path": full, "name": name, "data": base64.b64encode(f.read()).decode("ascii")})
+                State.nodes_files.add(os.path.normcase(full))
+            return self.send_json({"ok": True, "path": chosen, "name": os.path.basename(chosen),
+                                   "data": base64.b64encode(data).decode("ascii"), "siblings": siblings})
+        if path == "/api/nodes_file/save":
+            # Writes the file opened above again (only one opened here); the first time, what it had goes to <name>.bak beside it
+            body = self.read_json() or {}
+            target = os.path.normpath(str(body.get("path") or ""))
+            if os.path.normcase(target) not in State.nodes_files:
+                return self.send_json({"ok": False, "error": "file not opened"}, 400)
+            try:
+                data = base64.b64decode(body.get("data") or "")
+                backup = target + ".bak"
+                if os.path.isfile(target) and not os.path.exists(backup):
+                    shutil.copy2(target, backup)
+                tmp = target + ".tmp"
+                with open(tmp, "wb") as f:
+                    f.write(data)
+                os.replace(tmp, target)
+            except Exception as err:
+                return self.send_json({"ok": False, "error": str(err)}, 500)
+            return self.send_json({"ok": True, "backup": os.path.basename(target) + ".bak"})
         if path == "/api/open_folder":
             body = self.read_json() or {}
             which = body.get("folder", "logs")
@@ -5931,7 +6872,7 @@ class Handler(SimpleHTTPRequestHandler):
         if full.lower().endswith(".img") and not self.headers.get("Range"):
             # The .img files are hundreds of MB: only pieces (Range) are sent
             return self.send_error(HTTPStatus.BAD_REQUEST, "Use Range para ler arquivos .img")
-        self.send_file(full, cache="max-age=3600")
+        self.send_file(full, cache="no-cache" if low_rel.startswith("modloader/") else "max-age=3600")  # (a mod changes while the editor is open)
 
     # ---------- thumbnails on disk ----------
     def get_thumb(self, rel):
@@ -6045,7 +6986,8 @@ class Handler(SimpleHTTPRequestHandler):
                         texs += [t + "/" + unquote(n[:-5]) for n in os.listdir(sub) if n.endswith(".webp")]
                 if texs:
                     break
-        self.send_json({"obj": objs, "stale": stale, "tex": texs})
+        mods = os.path.join(THUMBS_DIR, "mods")
+        self.send_json({"obj": objs, "stale": stale, "tex": texs, "mod": [n[:-5] for n in os.listdir(mods) if n.endswith(".webp")] if os.path.isdir(mods) else []})
 
     # ---------- projects ----------
     def project_mode(self):
@@ -6106,6 +7048,62 @@ class Handler(SimpleHTTPRequestHandler):
             return self.send_json({"error": "Projeto não encontrado"}, 404)
         self.send_file(full, headers={"X-Rev": project_rev(full)})
 
+    def get_versions(self, rest):
+        """The restore points of a project (/name), or one of them (/name/id)"""
+        name, _, key = rest.partition("/")
+        d = versions_dir(self.project_mode(), name)
+        if not key:
+            with _VERSION_LOCK:
+                index = versions_index(d)
+            return self.send_json({"versions": [{"id": k, "at": v["at"], "note": v.get("note", ""), "items": v.get("items", 0), "objects": v.get("objects", 0)}
+                                                for k, v in sorted(index.items(), reverse=True)], "folder": d,
+                                   "auto": load_config().get("versions_auto", True)})
+        try:
+            if not _VERSION_ID.match(key):
+                raise ValueError(key)
+            self.send_json(json.loads(version_read(os.path.join(d, key + ".json.gz")).decode("utf-8")))
+        except (OSError, ValueError, EOFError):
+            self.send_json({"error": "not found"}, 404)
+
+    def post_versions(self, name):
+        """keep: a point with a name, of the project's file as it is now; note: another name (none: an automatic one again); delete: to the Recycle Bin;
+        deleteAll: all of them to the Recycle Bin, as one folder; auto: whether saving makes versions by itself (for every project)"""
+        mode = self.project_mode()
+        d = versions_dir(mode, name)
+        try:
+            req = json.loads(self.read_body().decode("utf-8"))
+            note, key = str(req.get("note") or "").strip()[:80], str(req.get("id") or "")
+            if req.get("action") == "keep":
+                full = os.path.join(projects_dir(mode), safe_name(name) + ".json")
+                with open(full, "rb") as f:
+                    key = version_keep(mode, name, f.read(), time.time(), note or "-")
+                return self.send_json({"ok": True, "id": key})
+            if req.get("action") == "auto":
+                update_config(versions_auto=bool(req.get("on")))
+                return self.send_json({"ok": True})
+            if req.get("action") == "deleteAll":
+                with _VERSION_LOCK:
+                    if os.path.isdir(d):
+                        recycle(d)
+                    try:
+                        os.rmdir(os.path.dirname(d))  # (the folder of all of them, when it is empty)
+                    except OSError:
+                        pass
+                return self.send_json({"ok": True})
+            with _VERSION_LOCK:
+                index = versions_index(d)
+                if key not in index:
+                    return self.send_json({"ok": False, "error": "not found"}, 404)
+                if req.get("action") == "note":
+                    index[key]["note"] = note
+                elif req.get("action") == "delete":
+                    recycle(os.path.join(d, key + ".json.gz"))
+                    index.pop(key)
+                versions_save_index(d, index)
+            self.send_json({"ok": True})
+        except (OSError, ValueError, AttributeError) as err:
+            self.send_json({"ok": False, "error": str(err)}, 500)
+
     def put_project(self, name):
         body = self.read_body()
         try:
@@ -6129,6 +7127,10 @@ class Handler(SimpleHTTPRequestHandler):
                     return self.send_json({"ok": False, **state}, 409)
             if ask("force") and os.path.isfile(full) and project_rev(full) != ask("rev"):
                 recycle(full)  # it was changed outside the editor
+            elif os.path.isfile(full):
+                version_before_save(self.project_mode(), name, full, body)
+            elif not os.path.isfile(full):
+                version_new_project(self.project_mode(), name, body)
             with State.lock:
                 with open(tmp, "wb") as f:
                     f.write(body)
@@ -6590,6 +7592,8 @@ def main():
             State.detected_gta = detected or get_canonical_default_gta()
             State.gta_path = detected if is_gta_dir(detected) else ""
 
+    if State.gta_path:
+        threading.Thread(target=sp_live_sweep, daemon=True).start()  # what a test left when the editor was closed by force
     port = args.port or cfg.get("port") or 8777
     httpd = make_server(port)
     State.httpd = httpd
@@ -6621,6 +7625,7 @@ def main():
         httpd.shutdown()
     finally:
         stop_test()
+        sp_live_leave()
         httpd.server_close()
 
 

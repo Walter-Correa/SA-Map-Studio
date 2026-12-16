@@ -102,6 +102,17 @@ Other checks at the same moment:
   enemies, 80 with protectors, 90 with neutral NPCs only), or an installed mod made by an old version does not say how many
   NPCs it has, the editor lists the mods with their NPCs and does not install. Uninstall a mod, remove NPCs or install the
   old mod again from its project first.
+- **Limit of new models** (since 4.6.0): the original game has room for 16 new models, and for 9 more of the ones that show
+  only at some hours; with more it closes while loading. These take a place each: a custom model, an SA-MP object, each
+  different look of an object with a texture or color swap (objects with the same look share one), a changed view distance and
+  the models of the other mods. Past the room the window lists the limits passed and what takes the places, and nothing is
+  installed until a limit adjuster is in the game folder (or in its `scripts` folder), such as
+  [Open Limit Adjuster](https://github.com/GTAmodding/III.VC.SA.LimitAdjuster) (its `AtomicModels` and `TimeModels` lines
+  take these limits away; still within the model ids of the game). The other limits of the game a map can reach are handled
+  by the mod: more water than `water.dat` holds goes in by a script of the mod (see [Water](water.md)), and the mod brings a
+  single `.col` file, since the game has room for very few more. The
+  [Map diagnosis](../both-modes/map-diagnosis.md) shows it while the map is made, and the `README.txt` of the mod tells whoever
+  installs it.
 
 ## What goes into the mod
 
@@ -141,7 +152,7 @@ The files of the mod are kept by what they do, with the `README.txt` at the top.
 | Folder | What it has |
 |---|---|
 | `README.txt` | How to install and remove the mod, what it has, and the IPL and IDE lines for the Modloader |
-| `objects` | Models, collisions, the IDE and IPL of the mod, the IPL files of the game that were changed and the scripts of moving objects and gates |
+| `objects` | Models, one file with all the collisions, the IDE and IPL of the mod, the IPL files of the game that were changed, the scripts of moving objects and gates, and the `object.dat` when a custom model is [glass that breaks](../both-modes/custom-models.md#options-of-a-custom-model) |
 | `vehicles` | The scripts of the vehicles and the `handling.cfg` |
 | `npcs` | The scripts of the NPCs |
 | `pickups` | The scripts of the pickups |
@@ -150,7 +161,13 @@ The files of the mod are kept by what they do, with the `README.txt` at the top.
 | `mapicons` | The scripts of the radar icons |
 | `world` | The script of the spawn point, the weather and the time |
 | `weapons` | The `weapon.dat` |
+| `traffic` | The streets that changed, `gta3.img/nodes*.dat`, and `roadblox.dat` with the script that hands it to the game (see [Traffic](traffic.md#in-the-mod)) |
+| `water` | The `water.dat` of the game with the changes, and the script of the water that does not fit in it (see [Water](water.md#export)) |
 | `textures` | The texture files that are not of the mod's own models: the ones of the game with textures replaced in the whole map, and the ones of the SA-MP objects |
+
+The game has room for few collision files and almost none for new collisions. So the collisions of the mod go in one file, and
+when the mod brings new models, `objects` also has one or more collision files of the game (such as `laxref.col`) without the
+collisions of far buildings (LODs), which the game loads and never uses.
 
 Only the folders the project needs are made. The scripts and the IDE and IPL of the mod are named `samsp_`, the name of
 the project and a tag of the mod, so two mods never share a file name; the files of the game keep their names. A race goes
@@ -192,12 +209,7 @@ install puts the mod in a folder with the new name and removes the old one.
 
 ## Test in game
 
-Installs the mod in the game and opens the game.
+Installs the mod and opens the game where you choose, linked to the editor while it is open: see [Test in game](test-in-game.md).
 
 **Path:** Top menu > Test in game\
 **Modes:** `SP`
-
-**Notes:**
-- It generates and installs the mod each time, without asking, and then starts `gta_sa.exe`.
-- It first checks [What the game needs](#what-the-game-needs) and the NPC limit, and stops when something is missing.
-- With the game already open it only warns (*The game is already running. Close it before testing.*).

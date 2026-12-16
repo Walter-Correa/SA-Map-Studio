@@ -31,7 +31,7 @@ SA-MP already connected and spawning where the camera is looking. Changes in the
 | **Place and Environment in game** | | |
 | Interior | Interior of the spawn | 0 |
 | Virtual world | Virtual world of the spawn | 0 |
-| Weather (0 to 45) | Weather of the server | 10 |
+| Weather (0 to 45) | Weather of the server: the number, or its name in the list beside it | 10 |
 | Time (HH:MM) | Time of the server | 10:00 |
 | **Options** | | |
 | Start in fly mode | Starts at the spawn point already in the fly mode (the same as `/fly`); `/fly` leaves it on the spot | Off |

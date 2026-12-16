@@ -58,7 +58,7 @@ is what you see in the game.
 | `Ctrl+G` / `Ctrl+Shift+G` | Groups / ungroups the selected items |
 | Arrows | Move the selected items 1 unit (`Shift` = 0.1) |
 | `Ctrl+Z` / `Ctrl+Y` | Undo / redo: every change is a step (position, size, text, colors, font, alignment, shadow, outline, box, model, guides, locks, groups, order, delete, duplicate...); a field typed in is one step until a pause, and selecting alone is not a step. What changes in the TextDraws is a step of the project too: after the editor closes, `Ctrl+Z` on the map undoes it (the guides only here) (since 4.5.0) |
-| `Ctrl+C` or `Ctrl+D` | Duplicates the selected item (one item only) |
+| `Ctrl+D` | Duplicates the selected item (one item only) |
 | `Delete` | Deletes the selected items |
 
 **Notes:**
@@ -73,7 +73,7 @@ is what you see in the game.
 
 ## Texts and boxes
 
-The fields of the selected TextDraw. A progress bar only shows the position and the colour, plus its own fields (see
+The fields of the selected TextDraw. A progress bar only shows the position and the color, plus its own fields (see
 [Progress bars](#progress-bars)).
 
 **Path:** Top menu > TextDraws > + Text\
@@ -82,7 +82,7 @@ The fields of the selected TextDraw. A progress bar only shows the position and 
 
 | Option | What it does | Default (+ Text / + Box) |
 |---|---|---|
-| Text | The text, with the game's colour codes (`~y~`, `~r~`...); `Enter` starts a new line and the field shows it as `~n~`, like the exported code (since 4.5.0) | `NEW TEXT` / `_` |
+| Text | The text, with the game's color codes (`~y~`, `~r~`...); `Enter` starts a new line and the field shows it as `~n~`, like the exported code (since 4.5.0) | `NEW TEXT` / `_` |
 | Pos X (0-640) / Pos Y (0-448) | Position on the screen | 320, 200 / 200, 150 |
 | Font | Font 0: Diploma / Gothic, Font 1: Chalet / Normal, Font 2: Bank Gothic, Font 3: Pricedown / GTA, Font 4: Sprite / TXD, Font 5: 3D Model Preview | Font 1 |
 | Alignment | 1: Left, 2: Center, 3: Right | 2: Center / 1: Left |
@@ -90,8 +90,8 @@ The fields of the selected TextDraw. A progress bar only shows the position and 
 | Keep proportions | While resizing or typing a letter size, the letters take the standard shape: Letter Size Y four times X (for example 0.5 and 2.0), the 1:4 that open.mp advises, which on screen is the 1:2 of the game's own HUD texts (the game halves the TextDraw Y). Kept between sessions (since 4.5.0) | Off |
 | Box end (X) / Line end (X) / Text Size X | `TextDrawTextSize` X: with the left alignment, where the box ends (*Box end (X)*) or, without a box, where the lines break (*Line end (X)*); the text size X with center or right; *Width* with fonts 4 and 5 | 0 / 440 |
 | Text Size Y / Box width / Line width | `TextDrawTextSize` Y: with the center alignment, the width of the box (*Box width*) or, without a box, of the lines (*Line width*); *Height* with fonts 4 and 5 | 640 / 0 |
-| Text Color / Text Opacity | Colour of the text, with its transparency (0 to 100) | White |
-| Enable Box | Draws the box, with its colour and opacity (0 to 100) | Off, black 50% / On, black 50% |
+| Text Color / Text Opacity | Color of the text, with its transparency (0 to 100) | White |
+| Enable Box | Draws the box, with its color and opacity (0 to 100) | Off, black 50% / On, black 50% |
 | Outline | Outline (`TextDrawSetOutline`) | Off |
 | Shadow | Shadow (`TextDrawSetShadow`) | Off |
 | Proportional | Proportional letters (`TextDrawSetProportional`) | On |
@@ -144,7 +144,7 @@ Vehicles, skins and objects in the TextDraw with rotation (RX, RY, RZ) and zoom,
 | Zoom | Zoom of the model | 1.0 |
 | Rot X / Rot Y / Rot Z | Rotation of the model | -16, 0, -55 |
 
-A new 3D model is 110 x 100 at 270, 190, with the vehicle colours 1 and 1.
+A new 3D model is 110 x 100 at 270, 190, with the vehicle colors 1 and 1.
 
 **Export:** `TextDrawSetPreviewModel`, `TextDrawSetPreviewRot` (with the zoom) and `TextDrawSetPreviewVehCol` (or their
 `PlayerTextDraw*` versions).
@@ -173,10 +173,10 @@ circle.
 | Direction | Right / Left / Up / Down (bar only) | Right |
 | Border (0 or 0.5 to 5.0) | Thickness of the border (the top and bottom one is 1.25 times larger to look the same on the screen); 0 leaves the bar without a border (`PB_BORDER_NONE`). The maximum depends on the size of the bar | 1 |
 | Border in the default color (black) | Off: a *Border color* of its own | On |
-| Colour by value (gradient) | `SetPlayerProgressBarGradient`: the colour changes with the value, from the *Empty colour* to the *Full colour*, through a *Middle colour* when it is on; *Invert* puts the full colour at the start | Off (red, yellow, green) |
+| Color by value (gradient) | `SetPlayerProgressBarGradient`: the color changes with the value, from the *Empty color* to the *Full color*, through a *Middle color* when it is on; *Invert* puts the full color at the start | Off (red, yellow, green) |
 | Text on the bar | `SetPlayerProgressBarLabel`: a text over the bar that shows the value | Off |
 | Text | `{PERCENT}%`, `{PERCENT}`, `{VALUE}`, `{VALUE}/{MAX}`, `{MIN} - {MAX}`, `{MIN}`, `{MAX}` | `{PERCENT}%` |
-| In the bar colour / Text colour | The text in the bar colour, or a colour of its own | Off, white |
+| In the bar color / Text color | The text in the bar color, or a color of its own | Off, white |
 | Alignment / Font | Left / Center / Right; font 0 to 3 | Center, 1 |
 | Orientation | Automatic (on a tall and narrow bar the letters go one below the other) / Horizontal / Vertical | Automatic |
 | Automatic size / Size X / Size Y | Off: the letter size of the text | On |
@@ -184,13 +184,13 @@ circle.
 | Blink (BlinkPlayerProgressBar) | The bar blinks | Off |
 | Interval (ms) | Time between each switch (50 to 60000) | 250 |
 | Duration (ms, 0 = endless) | Total blink time; 0 blinks until stopped | 0 |
-| Blink in the bar color / Blink color | Off: blinks in a colour of its own | On |
-| Blink the border in another color / Border color while blinking | The border blinks in another colour | Off |
+| Blink in the bar color / Blink color | Off: blinks in a color of its own | On |
+| Blink the border in another color / Border color while blinking | The border blinks in another color | Off |
 
-The colour of the bar is the *Text Color* and *Text Opacity* of the TextDraw. A new bar is red, at 260, 300.
+The color of the bar is the *Text Color* and *Text Opacity* of the TextDraw. A new bar is red, at 260, 300.
 
 **Export:** parameter order:
-`CreatePlayerProgressBar(playerid, x, y, width, height, colour, max, direction, border, bordercolour, style, segments, segmentscale)`,
+`CreatePlayerProgressBar(playerid, x, y, width, height, color, max, direction, border, bordercolor, style, segments, segmentscale)`,
 followed by `SetPlayerProgressBarMinValue`, `SetPlayerProgressBarGradient`, `SetPlayerProgressBarLabel`,
 `SetPlayerProgressBarValue`, `ShowPlayerProgressBar`, `InterpolatePlayerProgressBarValue`, `AutoFillPlayerProgressBar` and
 `BlinkPlayerProgressBar`.
@@ -218,18 +218,18 @@ Every effect also has **Repeat** (off). The effects that do not fit the TextDraw
 
 | Effect | Function | TextDraws | Fields (default) |
 |---|---|---|---|
-| Blink | `BlinkPlayerTextDraw` | any | Interval (ms) (500), Duration (ms, 0 = endless) (0), Show character by character (off), Blink colour (empty = vanishes) |
+| Blink | `BlinkPlayerTextDraw` | any | Interval (ms) (500), Duration (ms, 0 = endless) (0), Show character by character (off), Blink color (empty = vanishes) |
 | Typewriter | `TypewriterPlayerTextDraw` | fonts 0–3 | Text (empty = the TextDraw one), Interval (ms) (50), Duration (ms, 0 = endless) (0) |
 | Fade in | `FadeInPlayerTextDraw` | any | Duration (ms) (1000), The box too (on), Final opacity (0 to 255) (255), Hide at the end (off) |
 | Fade out | `FadeOutPlayerTextDraw` | any | Duration (ms) (1000), The box too (on), Hide at the end (on) |
-| Change colour | `FadeColorPlayerTextDraw` | any | Start colour (the TextDraw one), Final colour (red), Duration (ms) (1000), The box too (off), Start colour of the box, Final colour of the box, Curve (Linear) |
+| Change color | `FadeColorPlayerTextDraw` | any | Start color (the TextDraw one), Final color (red), Duration (ms) (1000), The box too (off), Start color of the box, Final color of the box, Curve (Linear) |
 | Change size | `ScalePlayerTextDraw` | fonts 0–3 | Start size X / Y (40% of the letter size), Final size X / Y (the letter size), Duration (ms) (1000), Curve (Bouncing) |
 | Pulse | `PulsePlayerTextDraw` | fonts 0–3 | Intensity (0.25), Time of each pulse (ms) (300), Pulses (0 = endless) (0) |
 | Slide | `SlidePlayerTextDraw` | any | Target X (80 to the right), Target Y (the same), Duration (ms) (1000), Curve (Ease out) |
 | Number counter | `CountPlayerTextDrawNumber` | fonts 0–3 | Start value (0), Final value (1000), Duration (ms) (1000), Before the number, After the number, Thousands separator (off), Curve (Linear) |
 | Decrypt | `ScramblePlayerTextDraw` | fonts 0–3 | Text (empty = the TextDraw one), Duration (ms) (2000) |
-| Bounce in the area | `BouncePlayerTextDraw` | any | Speed X (3), Speed Y (2), Minimum X / Y (20), Maximum X (600), Maximum Y (420), Change colour on hit (off), Duration (ms, 0 = endless) (0) |
-| Bounce in the circle | `BounceCirclePlayerTextDraw` | any | Speed (3), Angle (45), Center X / Y (the TextDraw position), Radius (80), Change colour on hit (off), Duration (ms, 0 = endless) (0) |
+| Bounce in the area | `BouncePlayerTextDraw` | any | Speed X (3), Speed Y (2), Minimum X / Y (20), Maximum X (600), Maximum Y (420), Change color on hit (off), Duration (ms, 0 = endless) (0) |
+| Bounce in the circle | `BounceCirclePlayerTextDraw` | any | Speed (3), Angle (45), Center X / Y (the TextDraw position), Radius (80), Change color on hit (off), Duration (ms, 0 = endless) (0) |
 | Orbit | `OrbitPlayerTextDraw` | any | Center X / Y, Radius X (60), Radius Y (30), Degrees per second (60), Start angle (0), Duration (ms, 0 = endless) (0) |
 | Shake | `ShakePlayerTextDraw` | any | Intensity (6), Duration (ms) (800) |
 | Broken neon | `NeonFlickerPlayerTextDraw` | any | Duration (ms) (3000), Flickers (0 to 100%) (40) |
@@ -239,7 +239,7 @@ Every effect also has **Repeat** (off). The effects that do not fit the TextDraw
 | Digital glitch | `GlitchPlayerTextDraw` | fonts 0–3 | Text (empty = the TextDraw one), Intensity (1 to 5) (2), Duration (ms) (3000) |
 | Spin the model | `Spin3DPlayerTextDraw` | font 5 | Degrees per second X (0), Y (0), Z (45), Zoom (the model zoom), Duration (ms, 0 = endless) (0) |
 | Sway the model | `Hover3DPlayerTextDraw` | font 5 | Tilt X (8), Tilt Z (12), Zoom variation (0.06), Time of each loop (ms) (2400), Duration (ms, 0 = endless) (0) |
-| Passing shine | `ShimmerPlayerTextDraw` | fonts 0–3 | Text (empty = the TextDraw one), Text colour (tag) (`~y~`), Shine colour (tag) (`~w~`), Sweep (ms) (1000), Pause (ms) (1500), Duration (ms, 0 = endless) (0) |
+| Passing shine | `ShimmerPlayerTextDraw` | fonts 0–3 | Text (empty = the TextDraw one), Text color (tag) (`~y~`), Shine color (tag) (`~w~`), Sweep (ms) (1000), Pause (ms) (1500), Duration (ms, 0 = endless) (0) |
 | Rainbow | `RainbowPlayerTextDraw` | fonts 0–3 | Text (empty = the TextDraw one), Speed (ms) (100), Duration (ms, 0 = endless) (0) |
 | Slot machine | `SlotMachinePlayerTextDraw` | fonts 0–3 | Text (empty = the TextDraw one), Spin (ms) (2200) |
 | Pendulum | `PendulumPlayerTextDraw` | any | Pivot X, Pivot Y (80 above), Length (80), Maximum angle (40), Damping (0.65), Duration (ms) (3500) |
@@ -247,9 +247,9 @@ Every effect also has **Repeat** (off). The effects that do not fit the TextDraw
 | Whirlpool | `VortexPlayerTextDraw` | fonts 0–3 | Center X / Y, Start radius (120), Turns (2.5), Duration (ms) (2000) |
 | Cinema bars | `LetterboxPlayerTextDraw` | fonts 0–3 | Bottom bar (a second TextDraw of the project), Bar height (65), Duration (ms) (1200), Retract (off), Curve (Ease out) |
 | Sonar ping | `SonarPingPlayerTextDraw` | fonts 0–3 | Center X / Y, Radius (140), Pulses (3), Time of each pulse (ms) (1200) |
-| Colour wave | `WaveSweepPlayerTextDraw` | fonts 0–3 | Text (empty = the TextDraw one), Wave colour (tag) (`~w~`), Text colour (tag) (`~b~`), Wave width (2), Direction (Left to right), Speed (ms) (70), Duration (ms, 0 = endless) (0) |
+| Color wave | `WaveSweepPlayerTextDraw` | fonts 0–3 | Text (empty = the TextDraw one), Wave color (tag) (`~w~`), Text color (tag) (`~b~`), Wave width (2), Direction (Left to right), Speed (ms) (70), Duration (ms, 0 = endless) (0) |
 | Letter rain | `LetterRainPlayerTextDraw` | fonts 0–3 | Text (empty = the TextDraw one), Target X / Y, Space between letters (0 = automatic) (0), Duration (ms) (3000) |
-| Scanner | `ScannerSweepPlayerTextDraw` | fonts 0–3 | Text (empty = the TextDraw one), Laser colour (tag) (`~r~`), Trail colour (tag) (`~y~`), Speed (ms) (60), Duration (ms, 0 = endless) (0) |
+| Scanner | `ScannerSweepPlayerTextDraw` | fonts 0–3 | Text (empty = the TextDraw one), Laser color (tag) (`~r~`), Trail color (tag) (`~y~`), Speed (ms) (60), Duration (ms, 0 = endless) (0) |
 | Short circuit | `ElectricArcPlayerTextDraw` | fonts 0–3 | Text (empty = the TextDraw one), Duration (ms) (2200) |
 | Airport board | `SplitFlapPlayerTextDraw` | fonts 0–3 | Text (empty = the TextDraw one), Letter roll (ms) (80), Lock each letter (ms) (200) |
 | Hologram | `HologramPlayerTextDraw` | fonts 0–3 | Text (empty = the TextDraw one), Duration (ms, 0 = endless) (0) |

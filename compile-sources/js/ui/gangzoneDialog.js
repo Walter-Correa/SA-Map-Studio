@@ -5,7 +5,7 @@ import { gzColorToRgba, gzColorToHexAndAlpha, hexAndAlphaToGzColor, DEFAULT_GANG
 import { makeGangZone, newGroupId } from '../editor/project.js';
 import { initRadarDrawing, drawRadarPreview, closeRadarDrawing, radarDrawingOpen, drawEditFrame, frameHit, frameCursor } from './radarDrawing.js';
 import { MAX_GANG_ZONES } from '../world/zoneArt.js';
-import { toast, arrowStep, showAlert, themeVar, esc, withFieldDone } from './common.js';
+import { toast, arrowStep, showAlert, themeVar, esc, withFieldDone, copyText, plural } from './common.js';
 import { scheduleSave } from './projects.js';
 import { matches as keyIs } from './keymap.js';
 import { t as tr } from './i18n.js';
@@ -1577,7 +1577,5 @@ function copyAllGangZonesPawn() {
     lines.push(`GangZoneShowForAll(gangzoneid, ${cHex});`);
   }
   const text = lines.join('\n');
-  navigator.clipboard.writeText(text).then(() => {
-    toast(`${zones.length} GangZone(s) copiada(s) em formato Pawn!`, 'ok');
-  });
+  copyText(text).then(() => toast(plural(zones.length, 'GangZone copiada em formato Pawn.', 'GangZones copiadas em formato Pawn.'), 'ok'));
 }

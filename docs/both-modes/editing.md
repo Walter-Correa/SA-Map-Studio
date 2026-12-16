@@ -7,11 +7,13 @@ Placing, selecting, moving, rotating and measuring. Everything here works the sa
 - [Placing from the catalog](#placing-from-the-catalog)
 - [Move and rotate (gizmo)](#move-and-rotate-gizmo)
 - [Snapping](#snapping)
+- [Following the surface](#following-the-surface)
 - [Selection](#selection)
 - [Free-hand selection loop](#free-hand-selection-loop)
 - [Object panel](#object-panel)
 - [Several items selected](#several-items-selected)
 - [Duplicate, drop, raise and lower](#duplicate-drop-raise-and-lower)
+- [Copy and paste](#copy-and-paste)
 - [Items on the water](#items-on-the-water)
 - [Duplicate in series](#duplicate-in-series)
 - [Turning point](#turning-point)
@@ -64,7 +66,7 @@ Gizmo to move and rotate, on the world or the object axes, with movement and rot
 | Speed (right panel) | Movement and rotation speeds, from 0.001x to 10x (see [Object panel](#object-panel)) | 1.0 |
 
 **Notes:**
-- With the Move tool, a click and drag on an item (outside the gizmo) moves it at once over the ground plane at its
+- With the Move tool, a click and drag on an item (outside the gizmo) moves it at once, taken by any part of it, over the ground plane at its
   height, selecting it first if needed (`Shift` or `Ctrl` adds it to the selection).
 - With several items selected they move together and turn around the common center (or the
   [turning point](#turning-point)).
@@ -93,6 +95,26 @@ remembered.
 
 **Notes:** hold `Alt` to drop a track piece without snapping it. The lights 19281 to 19284 snap to the sides of the stunt
 roads (MRoad 18788 to 18801).
+
+## Following the surface
+
+While an item is dragged on the map or by the arrows of the gizmo, it follows the terrain, the water and the other
+objects: it rests on the surface, also on slopes and over other objects, and one that was buried keeps the same depth. A
+stack of boxes, a car with its driver or a whole group goes as one piece, or each item finds its own ground.
+
+**Path:** Top menu > Snap\
+**Shortcut:** `J` (turns it on and off)\
+**Modes:** `MP` `SP`\
+**Since:** 4.6.0
+
+| Option | What it does | Default |
+|---|---|---|
+| Follow the surface when dragging (J) | The item stays on the surface under it | Off |
+| Lean the objects with the terrain | The objects take the slope of the ground when they are placed, when they are dragged with the option above, with `End` and with the [object brush](build-and-auto-create.md#object-brush). Vehicles, NPCs and markers always stay upright | Off |
+| Several items | Together, without taking the set apart / Each one on its own surface (a group counts as one) | Together |
+
+**Notes:** the up arrow of the gizmo still changes the height. Trees and bushes are not ground: an item goes under them, and
+not over their leaves. A wall is not ground either: the item goes to its foot.
 
 ## Selection
 
@@ -188,19 +210,42 @@ also deletes the objects attached to it, in the same undo step (since 4.5.0).
 gizmo.
 
 **Path:** Select an object > Right panel > Duplicate\
-**Shortcut:** `Ctrl+D` or `Ctrl+C`, `End` (drops the selection on the surface), `X` (rotates 90°), `Page Up` / `Page Down` (raise / lower)\
+**Shortcut:** `Ctrl+D`, `End` (drops the selection on the surface), `X` (rotates 90°), `Page Up` / `Page Down` (raise / lower)\
 **Modes:** `MP` `SP`\
 **Since:** 2.0.0 (the copy in the same spot)
 
 | Key | What it does |
 |---|---|
-| `Ctrl+D` or `Ctrl+C` | Duplicates the selection |
+| `Ctrl+D` | Duplicates the selection |
 | `End` | Puts the selection on the surface or object right below, or on the [water](#items-on-the-water) (the **Surface** button) |
 | `X` | Turns the selection 90° around Z |
 | `Page Up` / `Page Down` | Raises / lowers the selection by the position step of the grid (0.25 m with the grid off; `Shift`: 0.05 m) |
 
 **Notes:** a copy of an item attached to another copied item stays attached to that copy (fixed in 4.5.0; before, it
 stayed on the original).
+
+## Copy and paste
+
+The selected items are copied and pasted where you choose, in this project or in another one, also after the editor was
+closed. They bring their textures, their groups, what is attached to them and their custom models.
+
+**Path:** Select an object > Right panel > Position\
+**Shortcut:** `Ctrl+C` (copy), `Ctrl+V` (paste, choosing where), `Ctrl+Shift+V` (paste where the mouse is)\
+**Modes:** `MP` `SP`\
+**Since:** 4.6.0
+
+| Option | What it does |
+|---|---|
+| `Ctrl+C` | Copies the selected items, or the selected map buildings (as objects) |
+| `Ctrl+V` | Asks where: **In the same place**, **In front of the camera** or **Click on the map** (the keys `1`, `2` and `3`). `Ctrl+V` again repeats the last choice, so pressing it twice pastes at once; `Esc` closes. In the same place, a map building that was made editable takes its empty place in the map along, with its LOD |
+| `Ctrl+Shift+V` | The copied items follow the mouse until a click drops them (`R` or `X` turns them, `Shift` + click drops several, `Esc` cancels) |
+| Copy the position / Paste the copied position | Beside *Position* in the right panel: gives an item (or the middle of several) the position of another |
+| Copy the rotation / Paste the copied rotation | Beside *Rotation*: the same for the rotation |
+| `Ctrl+V` in a field X, Y or Z | Three numbers copied from anywhere (`1500.5, -1200.2, 13.4`) fill the three fields |
+
+**Notes:** until 4.5.0 `Ctrl+C` duplicated, as `Ctrl+D` does; the keys can be changed in the
+[Shortcuts window](interface.md#shortcuts-window). What does not exist in the mode of the project (3D Texts and GangZones in
+Singleplayer) stays out, and a notice says so.
 
 ## Items on the water
 
@@ -351,7 +396,7 @@ can be removed from the original map (together with its LOD) or **made editable*
 | Remove from the map | Removes the building (and its LOD, see the [View menu](map-and-camera.md#view-menu)); `Ctrl+Z` brings it back | |
 | Materials | Each index with its texture and TXD; `MP` a button copies its `SetObjectMaterial` line | |
 | Place copy | Leaves the original and creates a copy in the same place, with the move gizmo | |
-| Make editable | Removes the original and puts a copy in the project | |
+| Make editable | Removes the original and puts a copy in the project. Its LOD goes with it: see the notes | |
 | Copy code | `MP` Copies the `RemoveBuildingForPlayer` line | |
 | Similar in the catalog | See [Similar in the catalog](catalog.md#similar-in-the-catalog) | |
 | Focus | Takes the camera to it (`F`), as in the [Object panel](#object-panel) | |
@@ -362,7 +407,12 @@ With several map buildings selected (`Shift` or `Ctrl` + click) the panel has **
 **Export:** `MP` `RemoveBuildingForPlayer` (together with the LOD). `SP` original buildings are removed by burying them in a
 copy of the IPL that holds them (see [The Modloader mod](../singleplayer/modloader-mod.md#what-goes-into-the-mod)).
 
-**Notes:** to change the texture of a map building, make it editable or place a copy first.
+**Notes:**
+- To change the texture of a map building, make it editable or place a copy first.
+- The LOD is the simple version of a building that is seen from far. Since 4.6.0, when a building made editable is moved, turned
+  or copied its LOD goes with it: in Singleplayer the mod moves the LOD too, and in Multiplayer, where an object has no LOD, the
+  building gets the view distance the LOD had, so that it is seen from as far as before. The option is
+  *When removing a building or making it editable, take its LOD along*, in the [View menu](map-and-camera.md#view-menu).
 
 ## Faces on the same plane
 

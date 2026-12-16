@@ -34,7 +34,11 @@ export const ACTIONS = [
   { id: 'sel.raise', group: 'Seleção e edição', label: 'Subir a seleção (Shift: passo fino)', keys: ['PageUp'], ctx: 'map', free: true },
   { id: 'sel.lower', group: 'Seleção e edição', label: 'Descer a seleção (Shift: passo fino)', keys: ['PageDown'], ctx: 'map', free: true },
   { id: 'sel.drop', group: 'Seleção e edição', label: 'Colocar na superfície', keys: ['End'], ctx: 'map' },
-  { id: 'sel.duplicate', group: 'Seleção e edição', label: 'Duplicar (de novo: repete o passo)', keys: ['Ctrl+D', 'Ctrl+C'], ctx: 'map' },
+  { id: 'sel.follow', group: 'Seleção e edição', label: 'Acompanhar a superfície ao arrastar (ligar ou desligar)', keys: ['J'], ctx: 'map' },
+  { id: 'sel.duplicate', group: 'Seleção e edição', label: 'Duplicar (de novo: repete o passo)', keys: ['Ctrl+D'], ctx: 'map' },
+  { id: 'sel.copy', group: 'Seleção e edição', label: 'Copiar os itens selecionados', keys: ['Ctrl+C'], ctx: 'map' },
+  { id: 'sel.paste', group: 'Seleção e edição', label: 'Colar: escolher onde (também em outro projeto)', keys: ['Ctrl+V'], ctx: 'map' },
+  { id: 'sel.pasteAt', group: 'Seleção e edição', label: 'Colar onde o mouse está', keys: ['Ctrl+Shift+V'], ctx: 'map' },
   { id: 'sel.delete', group: 'Seleção e edição', label: 'Apagar a seleção', keys: ['Delete', 'Backspace'], ctx: 'map' },
 
   { id: 'list.hide', group: 'Lista do mapa', label: 'Esconder a seleção', keys: ['H'], ctx: 'map' },
@@ -67,6 +71,8 @@ const FIXED = [
   { group: 'Seleção e edição', keys: 'Setas', label: 'Nas janelas de edição: mover o item selecionado (Shift: passo fino)' },
   { group: 'Ao posicionar', keys: 'Shift + clique', label: 'Soltar e continuar posicionando' },
   { group: 'Ao posicionar', keys: 'Botão direito', label: 'Cancelar inserção' },
+  { group: 'Ferramentas', keys: 'Alt + roda do mouse', label: 'Pincel de objetos: mudar o raio' },
+  { group: 'Ferramentas', keys: 'Shift + arrastar', label: 'Pincel de objetos: apagar os da mistura' },
   { group: 'Ferramentas', keys: 'Esc', label: 'Terminar a trena, a escolha de um ponto ou o pincel de textura' },
   { group: 'Projeto e interface', keys: 'Esc', label: 'Fechar um menu aberto' },
 ];

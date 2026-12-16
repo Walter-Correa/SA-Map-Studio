@@ -19,9 +19,9 @@ World settings for the mod. Whatever is left off is not changed.
 |---|---|---|
 | Player spawn point | X, Y, Z and Direction (°) of the spawn point, and its buttons (see [Spawn point](#spawn-point)). Without one, the player starts where the saved game was | No spawn point |
 | Fix the weather | Keeps the weather of the next field all the time | Off |
-| Weather (0 to 45) | The weather id; it can be changed only while Fix the weather is on | 10 |
+| Weather (0 to 45) | The weather id, or its name in the list beside it; it can be changed only while Fix the weather is on | 10 |
 | Fix the time | Keeps the clock at the time of the next field | Off |
-| Time (HH:MM) | The time of day; it can be changed only while Fix the time is on | 00:00 |
+| Time (HH:MM) | The time of day; it can be changed only while Fix the time is on. The hour and the minutes have arrows (minutes go 5 by 5), and the bar under them, from night to day, picks the time by dragging | 00:00 |
 
 **Export:** a CLEO script in the `world` folder of the mod, which sets the weather and the time again every half second.
 It needs CLEO in the game (see [Scripts](modloader-mod.md#scripts)).
@@ -66,5 +66,7 @@ seconds), and the game's restart after a death or an arrest (hospital or
 police) is the spawn point. The player is always put in the main world (interior 0) there. Each time, the camera is put right behind him, looking where
 he looks.
 
-**Notes:** the radar icons of the mod are the [MapIcons](../both-modes/map-icons.md). Remove the spawn point to have the
+**Notes:** in a new game the other cities are still closed and the police (4 stars) goes after a player outside Los Santos. With
+a spawn point outside Los Santos, the mod opens all the cities in a new game, without stars (since 4.6.0); a saved game
+keeps its own progress. The radar icons of the mod are the [MapIcons](../both-modes/map-icons.md). Remove the spawn point to have the
 player start again where the saved game was.

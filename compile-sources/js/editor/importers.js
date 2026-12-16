@@ -14,6 +14,7 @@ import { parsePwn, isVehicleModel } from './pwn.js';
 import { normalizeMaterial, formatColor, parseColor, decodePawnString, MAX_MATERIAL_INDEX } from './materials.js';
 import { tsPackedCells, tsTextSize, mtaVehicleColors } from './mapFormats.js';
 import { parseIplText } from '../formats/text.js';
+import { emptyTraffic, mergeTraffic, sameTraffic } from './trafficNet.js';
 import { isBinaryIpl, parseIplBinary } from '../formats/iplbin.js';
 
 const empty = () => ({ format: '', name: '', objects: [], vehicles: [], actors: [], removed: [], labels: [], pickups: [], gangZones: [], checkpoints: [], mapIcons: [], textDraws: [], cameras: { shots: [], paths: [] }, camera: null, pwnHeader: '', rawPawn: '', spawn: null, notes: [] });
@@ -185,8 +186,8 @@ function fromMta(text, out) {
 
 // ---------------------------------------------------------------- JSON
 // What only the project files have, besides the items every format brings
-const EXTRA_LISTS = ['spawns', 'doors', 'customModels', 'retex', 'races', 'vegRemoved'];
-const EXTRA_SETS = ['handling', 'weapons', 'drawDist'];
+const EXTRA_LISTS = ['spawns', 'doors', 'customModels', 'retex', 'races', 'vegRemoved', 'waters'];
+const EXTRA_SETS = ['handling', 'weapons', 'drawDist', 'traffic'];
 
 function fromJson(data, out) {
   const list = (v) => (Array.isArray(v) ? v : []);
@@ -209,9 +210,9 @@ function fromJson(data, out) {
   out.mapIcons = list(data.mapIcons || data.MapIcons);
   out.textDraws = list(data.textDraws || data.TextDraws);
   // The spawn point, the doors, the models of its own, the races, the recordings of the NPCs and the game data a project changes
-  for (const k of ['spawns', 'doors', 'customModels', 'retex', 'races', 'vegRemoved']) out[k] = list(data[k]);
+  for (const k of ['spawns', 'doors', 'customModels', 'retex', 'races', 'vegRemoved', 'waters']) out[k] = list(data[k]);
   if (data.recordings && typeof data.recordings === 'object') out.recordings = data.recordings;
-  for (const k of ['world', 'handling', 'weapons', 'drawDist']) if (data[k] && typeof data[k] === 'object' && !Array.isArray(data[k])) out[k] = data[k];
+  for (const k of ['world', 'handling', 'weapons', 'drawDist', 'traffic']) if (data[k] && typeof data[k] === 'object' && !Array.isArray(data[k])) out[k] = data[k];
 }
 
 // ---------------------------------------------------------------- linhas soltas
@@ -349,8 +350,9 @@ async function importZip(u8, opts) {
     const n = [...keys, ...EXTRA_LISTS].reduce((sum, k) => sum + (r[k]?.length || 0), 0) + EXTRA_SETS.reduce((sum, k) => sum + Object.keys(r[k] || {}).length, 0)
       + (r.cameras?.shots?.length || 0) + (r.cameras?.paths?.length || 0);
     if (!n) continue;
+    if (r.traffic && out.traffic && !sameTraffic(out.traffic, r.traffic)) out.notes.push('As ruas do outro projeto foram feitas sobre outros arquivos de trânsito e ficaram de fora.');
     for (const k of EXTRA_LISTS) if (r[k]?.length) (out[k] ||= []).push(...r[k]);
-    for (const k of [...EXTRA_SETS, 'recordings', 'world']) if (r[k]) out[k] = { ...r[k], ...(out[k] || {}) };
+    for (const k of [...EXTRA_SETS, 'recordings', 'world']) if (r[k]) out[k] = k === 'traffic' ? mergeTraffic(out[k] || emptyTraffic(), r[k]) : { ...r[k], ...(out[k] || {}) };
     for (const k of keys) out[k].push(...(r[k] || []));
     if (r.cameras) { out.cameras.shots.push(...(r.cameras.shots || [])); out.cameras.paths.push(...(r.cameras.paths || [])); }
     if (!out.pwnHeader && r.pwnHeader) out.pwnHeader = r.pwnHeader;

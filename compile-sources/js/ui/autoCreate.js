@@ -92,7 +92,7 @@ function build() {
             <label class="field">${esc(t('Paredes'))}<select id="acMapWall">${styleList(18)}</select></label>
             <label class="field">${esc(t('Piso'))}<select id="acMapFloor">${styleList(17)}</select></label>
           </div>
-          <label class="check"><input type="checkbox" id="acMapGround" checked> ${esc(t('Com chão'))}</label>
+          <label class="check"><input type="checkbox" id="acMapGround" checked> ${esc(t('Com piso'))}</label>
           <label class="check"><input type="checkbox" id="acMapCeiling"> ${esc(t('Com teto'))}</label>
         </div>
 

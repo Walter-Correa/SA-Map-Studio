@@ -14,6 +14,41 @@ export const str = (s) => ({ s: String(s) });
 // A text for the game's own opcodes (animations): up to 7 letters is type 9 (8 bytes), up to 15 is type 15 (16 bytes). Type 14 is only understood by CLEO's opcodes
 export const strn = (s) => ({ s: String(s), native: true });
 
+// ---------------------------------------------------------------------------  the scripts of the mod while "Test in game" is linked to the game
+// The test starts its own copies of the scripts of the mod, so that it can change them with the game open (see cleoLive.js). The shared variables
+// of CLEO (0 in a game that was not opened by the test, where nothing of this does anything):
+// - LIVE_WORLD / LIVE_TAKEN: the number of the mod whose script of the spawn point, or whose other scripts, leave their work to the test: they end
+//   as soon as there is a player
+// - LIVE_GENS + category: the copy of the scripts of each category that is in charge. An older copy takes away what it made and ends
+export const LIVE_WORLD = 1013, LIVE_TAKEN = 1014, LIVE_GENS = 1015;
+export const LIVE_CATEGORIES = ['vehicles', 'npcs', 'pickups', 'checkpoints', 'icons', 'movers', 'gates'];
+let modNumber = 0, stopOf = null;
+// The number of the mod whose scripts are made next (see modTag)
+export const setModNumber = (n) => { modNumber = n | 0; };
+// The scripts that `make` returns are copies for the test: `gen` of a category
+export function liveCopy(category, gen, make) {
+  stopOf = { slot: LIVE_GENS + LIVE_CATEGORIES.indexOf(category), gen };
+  try { return make(); } finally { stopOf = null; }
+}
+// At each turn of the loop of the script: another copy in charge? Then the part 'stop' of the script (or the one that clears the world just before a
+// save) takes away what it made, and it ends. The copy waits a little before it makes anything: the older one has to be gone
+function withStop(a, { slot, gen }) {
+  const at = (name) => a.items.findIndex(it => it.label === name);
+  const head = new Asm();
+  head.op(0x0AB4, int(slot), lv(32)).op(0x00D6, int(0)).op(0x0039, lv(32), int(gen)).op(0x004D, ref('stop'));
+  a.items.splice(at('loop') + 2, 0, ...head.items);                                               // after the label and its wait
+  a.items.splice(at('wp'), 0, { code: 0x0001, args: [int(700)] });
+  if (at('stop') >= 0) return;
+  a.label('stop');
+  const from = at('sv');
+  if (from >= 0) {
+    const body = a.items.slice(from + 1, a.items.findIndex((it, i) => i > from && it.code === 0x0ED0));
+    const own = new Set(body.filter(it => it.label).map(it => it.label));
+    for (const it of body) a.items.push(it.label ? { label: 'stop_' + it.label } : { ...it, args: it.args.map(x => (own.has(x.ref) ? ref('stop_' + x.ref) : x)) });
+  }
+  a.op(0x004E);
+}
+
 export class Asm {
   constructor() { this.items = []; }
   op(code, ...args) { this.items.push({ code, args }); return this; }
@@ -23,6 +58,7 @@ export class Asm {
   raw(bytes) { this.items.push({ raw: bytes, args: [] }); return this; }
 
   build() {
+    if (stopOf) withStop(this, stopOf);
     const size = (a) => (a.end ? 1 : a.ref ? 5 : a.s !== undefined ? (a.s.length <= 7 ? 9 : a.native ? 17 : 2 + a.s.length) : a.t === 3 ? 3 : 5);
     const labels = new Map();
     let pos = 0;
@@ -366,10 +402,16 @@ export function scriptStart(a) {
   a.label('samp_no').op(0x0006, lv(0), int(0)).op(0x0006, lv(1), int(0));
 }
 
-// Waits until the game has a player to talk about (before that its handle means nothing)
-function waitPlayer(a) {
+// Waits until the game has a player to talk about (before that its handle means nothing). In a game opened by the test the scripts of the mod end here:
+// the test does their work (`given`: the shared variable that says it)
+function waitPlayer(a, given = LIVE_TAKEN) {
   a.label('wp').op(0x0001, int(250));
   a.op(0x00D6, int(0)).op(0x0256, int(0)).op(0x004D, ref('wp'));
+  if (!stopOf && modNumber) {
+    a.op(0x0AB4, int(given), lv(PLAYER));
+    a.op(0x00D6, int(0)).op(0x0039, lv(PLAYER), int(modNumber)).op(0x004D, ref('wp_go'));
+    a.op(0x004E).label('wp_go');
+  }
   a.op(0x01F5, int(0), lv(PLAYER));
 }
 
@@ -411,8 +453,9 @@ export function dropKids(a, kids, first, tag) {
 }
 
 // items: each one has x, y, z and `vars` (variables kept). spawn(a, e, i, base) creates it; manage(a, e, i, base) runs while it exists.
-// spawn may jump to the label 'n' + i to make it at a later turn. subs(a) writes the subroutines of the script (after the loop)
-export function nearScript(items, { radius, wait, spawn, manage, init, pre, save, subs }) {
+// spawn may jump to the label 'n' + i to make it at a later turn. subs(a) writes the subroutines of the script (after the loop).
+// drop(a, e, i, base) takes it away for good (only in the copies of the test, see withStop; without it, save does it)
+export function nearScript(items, { radius, wait, spawn, manage, init, pre, save, subs, drop }) {
   const a = new Asm();
   scriptStart(a);
   waitPlayer(a);
@@ -440,6 +483,11 @@ export function nearScript(items, { radius, wait, spawn, manage, init, pre, save
     a.label('sv');
     items.forEach((e, i) => save(a, e, i, e.base));
     a.op(0x0ED0);
+  }
+  if (stopOf && drop) {
+    a.label('stop');
+    items.forEach((e, i) => drop(a, e, i, e.base));
+    a.op(0x004E);
   }
   return a.build();
 }
@@ -1132,6 +1180,12 @@ export function actorsScript(items) {
   const guards = list.filter(e => e.role === 'guard');
   return nearScript(list, {
     radius: 120, wait: 125,
+    drop: (a, e, i, base) => {
+      a.op(0x00D6, int(0)).op(0x8039, lv(base), int(0)).op(0x004D, ref('sk' + i));
+      a.op(0x00D6, int(0)).op(0x056D, lv(base + 1)).op(0x004D, ref('sk' + i));
+      a.op(0x009B, lv(base + 1));
+      a.label('sk' + i);
+    },
     subs: list.some(e => storySkin(e.skin)) ? (a) => storySlotSub(a, STORY_VARS) : null,
     // CJ NPCs come out see-through when they are made while a new game is still starting (the clothes of the player are not built yet): the script
     // that has them waits a few seconds before it makes any NPC
@@ -2412,13 +2466,25 @@ export function moversScript(items) {
 // The camera goes behind the player, looking where he looks, at once (no sweep from where it was): after each time he is taken to the spawn point
 const behind = (a) => a.op(0x0373).op(0x02EB);
 const CUTSCENE_RUNNING = 0xB5F851; // CCutsceneMgr::ms_running (a byte): 1 while a cutscene plays
+// In a new game the other cities are closed, and the game sends the police (4 stars) after a player who is out of Los Santos: he would be killed
+// at once on a map made there. The number of the open cities (stat 181) opens them all, and the stars go away. It is looked at all the time: the
+// first mission writes 0 in it after the player already has his control, and the story writes 1 and 2 later. clock, work: local variables
+const LA_AREAS = [[480, -3000, 3000, -850], [80, -2101.61, 1075, -1239.61]];                     // (data/map.zon: the city that is open)
+export const inLosSantos = (p) => LA_AREAS.some(([x1, y1, x2, y2]) => p.x >= x1 && p.x <= x2 && p.y >= y1 && p.y <= y2);
+export function openCities(a, clock, work, label = 'cities') {
+  a.op(0x00D6, int(0)).op(0x8019, lv(clock), int(30000)).op(0x004D, ref(label));                 // (a new game only: a saved one keeps its own story)
+  a.op(0x0652, int(181), lv(work));
+  a.op(0x00D6, int(0)).op(0x8019, lv(work), int(3)).op(0x004D, ref(label));
+  a.op(0x0629, int(181), int(4)).op(0x0110, int(0));
+  a.label(label);
+}
 export function worldScript(world) {
   const a = new Asm();
   scriptStart(a);
   // A new game or a saved game? The game clock is kept in the save and counts from zero in a new game, so a script that starts with the clock below
   // 30 seconds is in a new game (the intro is on). Read before anything else: waiting for the player could take long in a new game
   a.op(0x01BD, lv(13));
-  waitPlayer(a);
+  waitPlayer(a, LIVE_WORLD);
   if (world.spawn) {
     // Whatever the saved game: the player starts here (once the game has finished putting him where the save was)
     const s = world.spawn;
@@ -2483,6 +2549,10 @@ export function worldScript(world) {
       a.op(0x0173, lv(PLAYER), flt(world.spawn.rot));
       behind(a);
       a.label('ngd');
+      if (!inLosSantos(world.spawn)) {
+        a.op(0x00D6, int(0)).op(0x0039, lv(12), int(1)).op(0x004D, ref('cities'));
+        openCities(a, 13, 14);
+      }
     }
     if (world.weather >= 0) a.op(0x01B5, int(world.weather));
     if (world.hour >= 0) a.op(0x00C0, int(world.hour), int(world.minute | 0));
@@ -2502,6 +2572,16 @@ export function vehiclesScript(items) {
   const list = items.map(e => ({ ...e, kids: e.kids || [], vars: 3 + (e.kids?.length || 0) }));
   return nearScript(list, {
     radius: 200, wait: 500,
+    // the vehicle the player is in stays (the game takes care of it from then on)
+    drop: (a, e, i, base) => {
+      a.op(0x00D6, int(0)).op(0x8039, lv(base), int(0)).op(0x004D, ref('dk' + i));
+      if (e.kids.length) dropKids(a, e.kids, base + 3, 'ke' + i);
+      a.op(0x00D6, int(0)).op(0x056E, lv(base + 1)).op(0x004D, ref('dk' + i));
+      a.op(0x00D6, int(0)).op(0x00DB, lv(PLAYER), lv(base + 1)).op(0x004D, ref('dd' + i));
+      a.op(0x01C3, lv(base + 1)).jump('dk' + i);
+      a.label('dd' + i).op(e.train ? 0x07BD : 0x00A6, lv(base + 1));
+      a.label('dk' + i);
+    },
     save: list.some(e => e.kids.length) ? (a, e, i, base) => {
       if (!e.kids.length) return;
       dropKids(a, e.kids, base + 3, 'kc' + i);

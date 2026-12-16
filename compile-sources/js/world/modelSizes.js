@@ -33,15 +33,15 @@ function colSizes(buffer, out, boxes) {
   }
 }
 
-let pending = null;
-const boxesByName = new Map();
+let pending = null, readFrom = null;      // (read again when the files of the game are other ones: the mods of the Modloader that are shown changed)
 let boxesById = null;
 
 // Map model id -> [dx, dy, dz]. onProgress(done, total) while reading.
 export function modelSizes(gd, onProgress) {
-  if (pending) return pending;
+  if (pending && readFrom === gd.entries) return pending;
+  readFrom = gd.entries;
   pending = (async () => {
-    const byName = new Map();
+    const byName = new Map(), boxesByName = new Map(), from = gd.entries;
     const cols = [...gd.entries.keys()].filter(n => n.endsWith('.col')).map(n => ({ name: n, ...gd.entry(n) }));
     // The collisions of the SA-MP objects live in SAMPCOL.img, which the Multiplayer mode does not index
     if (!cols.some(c => /sampcol/i.test(c.img))) {
@@ -64,11 +64,12 @@ export function modelSizes(gd, onProgress) {
       if (d) out.set(d.id, size);
     }
     for (const d of gd.models.values()) if (!out.has(d.id) && byName.has(String(d.model).toLowerCase())) out.set(d.id, byName.get(String(d.model).toLowerCase()));
-    boxesById = new Map();
+    const boxes = new Map();
     for (const d of gd.models.values()) {
       const box = boxesByName.get(String(d.model).toLowerCase());
-      if (box) boxesById.set(d.id, box);
+      if (box) boxes.set(d.id, box);
     }
+    if (readFrom === from) boxesById = boxes;
     return out;
   })();
   return pending;

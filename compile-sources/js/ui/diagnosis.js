@@ -3,7 +3,7 @@
 // items and takes the camera to them; a safe fix is one undo step), the summary at the top of the export and test windows, and
 // the streaming layer of the View menu (Multiplayer). The checks themselves are in editor/diagnosis.js.
 import * as THREE from 'three';
-import { app, $, esc, store, toast } from './common.js';
+import { app, $, esc, store, toast, postJSON } from './common.js';
 import { t, onLanguageChange } from './i18n.js';
 import { runChecks, countLevels, loadObjectDat, itemLabel, checkModes, LEVELS, SERVER_NAMES } from '../editor/diagnosis.js';
 import { sharedGround } from '../world/groundCol.js';
@@ -11,6 +11,7 @@ import { StreamingOverlay, densityGrid, distanceMismatch, limitText, BANDS } fro
 import { sanitizeIdent } from '../editor/pwn.js';
 import { listProjects } from './projects.js';
 import { openTextDrawEditor } from './textdrawEditor.js';
+import { showTrafficPoint } from './trafficPanel.js';
 
 let fast = [], slow = [], raw = [], issues = [];
 let fastTimer = 0, slowTimer = 0, streamTimer = 0, lastCam = null, lastProject = null;
@@ -135,6 +136,7 @@ function render() {
       + `<button type="button" class="diag-ok-one" data-ok-item="${i}" data-uid="${esc(u)}" title="${esc(okOne)}" aria-label="${esc(okOne)}"><svg><use href="#i-check"/></svg></button></li>`).join('')}`
       + `${is.uids.length > 200 ? `<li class="diag-cut">${esc(t('Outros itens: {0}', is.uids.length - 200))}</li>` : ''}</ul>` : '';
     const acts = (is.fix ? `<button type="button" class="btn small" data-fix="${i}">${esc(is.fix.label)}</button>` : '')
+      + (is.link ? `<button type="button" class="link-btn diag-link" data-url="${esc(is.link.url)}" title="${esc(is.link.url)}" translate="no">${esc(is.link.text)}</button>` : '')
       + (many ? `<button type="button" class="link-btn" data-more="${i}" aria-expanded="${open}">${esc(open ? t('Esconder os itens') : t('Ver os itens'))}</button>` : '')
       + `<button type="button" class="link-btn" data-ok="${i}" title="${esc(is.uids.length ? t('Tira da lista os itens de agora. Um item novo com o mesmo problema faz o aviso voltar.') : t('Tira da lista enquanto o problema for o mesmo.'))}">${esc(t('Marcar como ok'))}</button>`
       + `<button type="button" class="link-btn" data-off="${i}" aria-expanded="${asking === key}">${esc(t('Desativar'))}</button>`;
@@ -149,7 +151,7 @@ function render() {
   renderHidden(list);
   const ctx = ctxFor('live', 'fast');
   const parts = ctx.mode === 'mp' ? [SERVER_NAMES[ctx.server], ctx.streamer ? 'CreateDynamicObject (streamer)' : 'CreateObject', ...(client ? [`${t('Cliente')} ${client}`] : [])] : [];
-  $('#diagNote').textContent = [parts.length ? t('Conferido para: {0}.', parts.join(' · ')) : '', ground?.busy ? t('Lendo as colisões do jogo para conferir o chão.') : ''].filter(Boolean).join(' ');
+  $('#diagNote').textContent = [parts.length ? t('Conferido para: {0}.', parts.join(' · ')) : '', ground?.busy ? t('Lendo as colisões do jogo para conferir a superfície.') : ''].filter(Boolean).join(' ');
 }
 
 // Turning off a whole level: a button beside the level filters and, when asked, the level and where (this project or always)
@@ -219,6 +221,9 @@ function goTo(is, uids = is.uids) {
     return;
   }
   if (uids.some(u => p.kindOf(u) === 'textDraws')) { openTextDrawEditor(); return; }
+  const water = uids.find(u => p.kindOf(u) === 'waters');
+  if (water) { app.emit('water-select', water); return; }
+  if (is.node) { showTrafficPoint(is.node).then(ok => { if (!ok && is.at) ed.focusBox(new THREE.Box3().setFromCenterAndSize(new THREE.Vector3(is.at.x, is.at.y, is.at.z), new THREE.Vector3(6, 6, 4))); }); return; }
   if (is.at) ed.focusBox(new THREE.Box3().setFromCenterAndSize(new THREE.Vector3(is.at.x, is.at.y, is.at.z), new THREE.Vector3(60, 60, 20)));
 }
 
@@ -299,6 +304,8 @@ export function setupDiagnosis() {
   if (ground) ground.onReady = () => { requestDiagnosis(); setTimeout(refreshSummaries, 2100); };
   const ed = app.editor;
   ed.on('change', () => requestDiagnosis());
+  app.on('game-data', () => requestDiagnosis());           // the other mods of the game that are shown, or their order, changed (ui/gameMods.js)
+  app.on('mods', () => requestDiagnosis());
   // another project opened (setProject only tells the selection)
   ed.on('selection', () => { if (app.project !== lastProject) { lastProject = app.project; extrasAt = 0; requestDiagnosis(); } });
   lastProject = app.project;
@@ -322,6 +329,7 @@ export function setupDiagnosis() {
       if (LEVEL_ALL[lv]) turnOff('level:' + lv, LEVEL_ALL[lv], b.dataset.lvlAlways !== undefined);
       return;
     }
+    if (b.dataset.url) { postJSON('/api/open_url', { url: b.dataset.url }).catch(() => window.open(b.dataset.url, '_blank', 'noopener')); return; }
     const is = issues[+(b.dataset.ok ?? b.dataset.okItem ?? b.dataset.off ?? b.dataset.offHere ?? b.dataset.offAlways ?? -1)];
     if (b.dataset.ok !== undefined) { markOk(is); return; }
     if (b.dataset.okItem !== undefined) { markOk(is, [b.dataset.uid]); return; }
@@ -342,7 +350,10 @@ export function setupDiagnosis() {
       const is = issues[+b.dataset.fix];
       // with items marked as ok the fix takes only the others (a fix that does not look at its argument takes them all)
       try {
-        if (is.fix.run(is.okCount ? new Set(is.uids) : null) === false) toast('Nada mudou: os itens estão escondidos ou travados na lista do mapa.', 'warn', 5000);
+        const done = is.fix.run(is.okCount ? new Set(is.uids) : null);
+        // (a fix that asks first, as the one of modloader.ini, tells by itself what it did)
+        if (done instanceof Promise) done.then(() => { runFast(); runSlow(); });
+        else if (done === false) toast('Nada mudou: os itens estão escondidos ou travados na lista do mapa.', 'warn', 5000);
         else toast(t('Corrigido: {0}', is.fix.label));
       } catch (err) { toast(String(err.message || err), 'error'); }
       runFast(); slowTimer = setTimeout(runSlow, 300);
@@ -366,16 +377,9 @@ export function setupDiagnosis() {
       setTimeout(() => $('#btnDiagnosis')?.click(), 0);
     });
   };
-  watch('#dlgExport', 'export'); watch('#dlgTest', 'test'); watch('#dlgSp', 'export');
+  watch('#dlgExport', 'export'); watch('#dlgTest', 'test'); watch('#dlgSpTest', 'test'); watch('#dlgSp', 'export');
   $('#dlgExport')?.addEventListener('change', (e) => { if (e.target.name === 'exFn' || e.target.id === 'exAnsi') { summary($('#dlgExport'), 'export'); scheduleStreaming(); runFast(); } });
   $('#testStreamer')?.addEventListener('change', () => summary($('#dlgTest'), 'test'));
-  // Singleplayer "Test in game" has no window: a notice, without stopping it
-  $('#btnSpTest')?.addEventListener('click', () => {
-    const n = countLevels(visibleIssues(runChecks(ctxFor('test', 'all'))));
-    if (!n.error && !n.warn) return;
-    const counts = ['error', 'warn'].filter(l => n[l]).map(l => t(LEVEL_KEYS[l], n[l])).join(' · ');
-    toast(t('Diagnóstico do mapa: {0}. A lista está no botão Diagnóstico.', counts), 'warn', 7000);
-  });
 
   // Streaming layer: View menu, Multiplayer only
   const box = $('#showStreaming');

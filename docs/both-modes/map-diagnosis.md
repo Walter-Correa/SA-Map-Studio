@@ -27,7 +27,7 @@ when there are only warnings.
 |---|---|
 | Errors / Warnings / Hints | Show or hide each level in the list; the number is how many problems of that level there are |
 | Check again | Runs every check now |
-| Click a problem | Selects its items and moves the camera to them; a TextDraw problem opens the TextDraw editor |
+| Click a problem | Selects its items and moves the camera to them; a TextDraw problem opens the TextDraw editor, and a traffic point problem opens the Traffic tool with the point selected and the camera near it |
 | Show the items / Hide the items | The names of the items the problem is about; a click on a name selects that item |
 | Fix button | Fixes the problem in one undo step (only on the problems with a safe fix) |
 | Mark as OK | Takes the current items of the problem off the list; when all of them are marked, the problem leaves the list. A new item with the same problem brings it back, with only the new items |
@@ -75,6 +75,7 @@ Each check confirms a limit or a behavior of the game, of the server or of the m
 | Items with a model that exists neither in the game nor in the custom models | Error | `MP` `SP` | Back to the previous model |
 | Custom models whose files are missing | Warning | `MP` `SP` | |
 | Objects of a model the game makes explode when hit (from `object.dat`) | Hint | `MP` `SP` | |
+| Objects of a model without collision: the player goes through them (see [Collision view](collision-view.md)) | Hint | `MP` `SP` | |
 | Items outside the game map (from -3000 to 3000) | Hint | `MP` `SP` | |
 | Exact copies of another item, in the same place and with the same rotation | Warning | `MP` `SP` | Delete the copies (only the copies nothing else refers to) |
 | Texts on objects with more than 2048 letters | Error | `MP` | |
@@ -94,6 +95,22 @@ Each check confirms a limit or a behavior of the game, of the server or of the m
 | Races with letters in the name the game does not show (the chat shows "Race" and a number) | Hint | `MP` | |
 | Races whose starts are less than 3 m apart (both begin together) | Warning | `SP` | |
 | Races with a vehicle the mod does not give, a train or a trailer (the player races in the vehicle they are in) | Hint | `SP` | |
+| Files changed by the project and by another mod of the game, when the copy of the other mod wins | Warning | `SP` | Give priority to the mods of the editor (asks before writing in `modloader.ini`) |
+| Map files of the installed project that lost their place to the ones of another mod (install the project again) | Warning | `SP` | |
+| Files changed by the project and by a mod that is hidden in the editor | Warning | `SP` | Show the mod |
+| Models of a mod that is missing or off, and IDs that became another model | Error | `SP` | |
+| Models of a mod that is hidden in the editor | Hint | `SP` | Show the mod |
+| Models of other mods in use (whoever installs the mod needs them) | Hint | `SP` | |
+| IDs of the installed mod of the project, or of a SA-MP model in it, that another mod uses too | Error | `SP` | |
+| IDs two mods of the game use for different models | Warning | `SP` | |
+| Traffic points off the surface, or with no surface nearby | Warning | `SP` | Put on the surface (the ones off the surface) |
+| Traffic points with no street, one-way streets that end with no way out, stretches of street longer than 250 m | Warning | `SP` | |
+| Streets apart from the ones of the game and streets with a dead end | Hint | `SP` | |
+| More new models than the original game has room for, with the ones of the other mods and no limit adjuster in the game: says which limits were passed and links to Open Limit Adjuster (see [Limit of new models](../singleplayer/modloader-mod.md#what-the-game-needs)) | Error | `SP` | |
+| Regions with more streets than the game takes, and streets made over other traffic files | Error | `SP` | |
+| More water than even the script of the mod can put in the game (16000 corners, 4000 rectangles, 4000 triangles or 12000 pieces by region) | Error | `SP` | |
+| Water of the game changed or deleted in the project that this game folder does not have in its `water.dat` | Warning | `SP` | |
+| Deep water above another water, and water at the border of the map with another level | Hint | `SP` | |
 | Entrances with a side still to be set (they are left out of the export, of the test server and of the mod) | Warning | `MP` `SP` | |
 | Entrances where the player lands inside the marker of another one, in the same interior and world (they may be taken again) | Warning | `MP` | |
 | Entrances with a 3D text with letters the game does not show (the text comes out empty) | Warning | `MP` | |

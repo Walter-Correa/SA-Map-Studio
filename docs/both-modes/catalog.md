@@ -39,7 +39,8 @@ LOD (seen from afar), Lighting, Miscellaneous, Objects for writing, Pickups, Sig
 Streets and roads, Terrain, Tracks, ramps and roads, Trash and scrap, Vegetation, Vehicles, Water and docks and Weapons
 (a category without models is not listed).
 
-The **sources** are: SA-MP, Los Santos, San Fierro, Las Venturas, Countryside, Interiors, Generic, Custom and Others.
+The **sources** are: SA-MP, Los Santos, San Fierro, Las Venturas, Countryside, Interiors, Generic, Custom and Others. In Singleplayer, each
+mod of the game with new models is a source too (see [Game mods](../singleplayer/game-mods.md#models-of-other-mods)).
 
 **Notes:**
 - The chosen category and source are remembered; the size filter and the shortcut start again at All.

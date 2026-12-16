@@ -22,16 +22,19 @@ import { modelFiles, pictureFiles, pictureTexture, gameModelFiles, signAgain, si
 import { buildTxd, txdAppend, txdTextureNames, txdRemove, dffMaterials, dffRetexture, dffCollision, dffWithCollision, dffWithoutCollision, collisionFor } from '../formats/rwbuild.js';
 import { listColBlocks } from '../formats/rwwrite.js';
 import { parseTxd } from '../formats/txd.js';
+import { KNOWN_FLAGS, flagsOf, hasHours, suggestFlags } from '../editor/ideFlags.js';
+import { modelOptions } from './modelOptions.js';
+import { colWithSurface } from '../world/collision.js';
 import { TEXTDRAW_SPRITES } from '../data/sprites.js';
 
 export { customName };
 const models = () => modelLibrary.models;
 const assetUrl = (m, file) => `/gta/__sp/${m.asset}/${encodeURIComponent(file)}`;
 
-// An id of the game's range that no model uses and that has no thumbnail saved for another model (the SA-MP ones above 18630 do)
+// An id of the game's range that no model (of the game or of any mod in its Modloader folder) uses and that has no thumbnail saved for another model (the SA-MP ones above 18630 do)
 modelLibrary.freeId = (taken) => {
   for (let id = 18630; id >= 12000; id--) {
-    if (app.gd.models.has(id) || taken.has(id) || app.thumbs?.have.has(id) || app.thumbs?.stale.has(id)) continue;
+    if (app.gd.models.has(id) || app.gd.modIds.has(id) || taken.has(id) || app.thumbs?.have.has(id) || app.thumbs?.stale.has(id)) continue;
     return id;
   }
   return 0;
@@ -88,7 +91,7 @@ function byUid(uid) {
 // Gives each code its id: the one it has in its folder when nothing else has it, or a free one
 function giveIds(list) {
   const lost = openProjects().flatMap(p => p.lostModels), taken = new Set([...idOf.values(), ...lost.map(m => m.id)]);
-  const ofGame = (id) => app.gd.models.has(id) && app.gd.models.get(id).source !== 'samsp-custom';
+  const ofGame = (id) => app.gd.modIds.has(id) || (app.gd.models.has(id) && app.gd.models.get(id).source !== 'samsp-custom');
   for (const e of list) {
     if (idOf.has(e.code)) continue;
     const back = lost.find(m => m.asset === e.code)?.id;                         // its objects are on the map, waiting for it
@@ -225,7 +228,8 @@ export async function readModels(where, codes, tidy) {
 }
 
 // The project has another name: so has the folder of its models
-export const moveModels = (mode, from, to) => fetch('/api/models/move', { method: 'POST', body: JSON.stringify({ mode, from, to }) }).catch(() => {});
+// follow: its file is there already with the new name (it was renamed outside the editor)
+export const moveModels = (mode, from, to, follow = false) => fetch('/api/models/move', { method: 'POST', body: JSON.stringify({ mode, from, to, follow }) }).catch(() => {});
 
 async function lookAtModels() {
   const open = JSON.stringify(openProjects().map(whereOf));
@@ -323,7 +327,7 @@ async function checkModel(uid, { e, where }) {
   const auto = e.collision === 'mesh' || e.collision === 'box';
   const newDff = !!was[0] && was[0] !== e.files.dff?.rev, sameCol = !!col && was[2] === e.files.col?.rev;
   if (e.collision !== 'none' && (!col || (newDff && auto && sameCol))) {
-    const made = inside || (shape?.tris.length ? collisionFor(name, shape, e.collision || 'mesh') : null);
+    const made = inside || (shape?.tris.length ? colWithSurface(collisionFor(name, shape, e.collision || 'mesh'), e.surface || 0) : null);
     if (made && !sameBytes(made, col)) col = files.col = made;
   } else if (col && was[0] && !sameCol) {                                         // a .col put there by hand is the model's from now on
     if (e.collision) data.collision = '';
@@ -345,6 +349,7 @@ const registered = new Map();          // id -> 'asset/dff/txd'
 const broken = new Set();              // ids whose files could not be read (they are left out of the tables)
 const bigUrls = new Map();             // 'asset/txd/texture' -> Promise of the texture at full size (object URL)
 const sig = (m) => `${m.asset}/${m.dff}/${m.txd}`;
+const lookOf = (m) => `${sig(m)}/${flagsOf(m)}`;          // (how it is drawn too: the materials are made from the flags)
 
 function forgetModel(id) {
   const mc = app.models;
@@ -398,7 +403,7 @@ export function registerCustomModels(also = null) {
     gd.models.delete(id); gd.modelByName.delete(def.model);
     gd.entries.delete(def.model + '.dff'); gd.entries.delete(def.model + '.txd');
   }
-  const now = new Map(list.map(m => [m.id, sig(m)]));
+  const now = new Map(list.map(m => [m.id, lookOf(m)]));
   for (const id of new Set([...registered.keys(), ...now.keys()])) {
     const mc = app.models;
     const stale = mc && mc.models.has(id) && !mc.ready.get(id);       // asked for before it was registered, or failed
@@ -412,7 +417,7 @@ export function registerCustomModels(also = null) {
   for (const m of list) {
     if (broken.has(m.id)) continue;
     const name = customName(m.id);
-    const def = { id: m.id, model: name, txd: m.txd ? name : 'generic', name: inCatalog.has(m.asset) ? m.label : t('{0} (deste projeto)', m.label), type: 'objs', drawDist: m.drawDist, flags: m.kind === 'picture' && m.mpId && bothSides(m.baseId) ? 2097152 : 0, source: 'samsp-custom', hidden: !shown.includes(m) };
+    const def = { id: m.id, model: name, txd: m.txd ? name : 'generic', name: inCatalog.has(m.asset) ? m.label : t('{0} (deste projeto)', m.label), type: 'objs', drawDist: m.drawDist, flags: (app.project?.mode === 'sp' ? flagsOf(m) : 0) | (m.kind === 'picture' && m.mpId && bothSides(m.baseId) ? 2097152 : 0), source: 'samsp-custom', hidden: !shown.includes(m), ...(hasHours(m) ? { timeOn: m.timeOn, timeOff: m.timeOff } : {}) };
     gd.models.set(m.id, def);
     gd.modelByName.set(name, def);
     gd.entries.set(name + '.dff', { img: `__sp/${m.asset}/${m.dff}`, offset: 0, size: 0 });
@@ -439,7 +444,7 @@ export function registerCustomModels(also = null) {
   for (const id of touched) {
     const m = list.find(x => x.id === id);
     if (!m || !app.models) continue;
-    const s = sig(m);
+    const s = lookOf(m);
     app.models.getModel(id).then((tpl) => {
       if (tpl || registered.get(id) !== s || broken.has(id)) return;
       broken.add(id);
@@ -644,12 +649,24 @@ function stepButton(dir, onClick) {
 }
 
 // A change to a model of the list (its base model or its name)
-function patchModel(uid, change) {
+function patchModel(uid, change, step = { what: 'name' }) {
   return inQueue(async () => {
     const m = byUid(uid);
     if (!m || Object.keys(change).every(k => m[k] === change[k])) return;
     const { label, ...rest } = change;
-    await saveModel({ code: m.asset, where: placeOf(m), ...rest, ...(label !== undefined ? { name: label } : {}) }, {}, { what: 'name' });
+    await saveModel({ code: m.asset, where: placeOf(m), ...rest, ...(label !== undefined ? { name: label } : {}) }, {}, step);
+    if (step.what === 'options') renderList();
+  });
+}
+// What the collision made by the editor is of: in the .col and inside the .dff, where SA-MP reads it
+function setSurface(uid, surface) {
+  return inQueue(async () => {
+    const m = byUid(uid);
+    if (!m?.col) return;
+    const [dff, col] = await Promise.all([fileBytes(m, m.dff), fileBytes(m, m.col)]), inside = dffCollision(dff);
+    // (ok empty: the files are the editor's own, not a .col put there by hand)
+    await saveModel({ code: m.asset, where: placeOf(m), surface, ok: '' }, { col: colWithSurface(col, surface), dff: inside ? dffWithCollision(dffWithoutCollision(dff), colWithSurface(inside, surface)) : null }, { what: 'options' });
+    renderList();
   });
 }
 // A base model with this flag shows its faces from both sides (SAMP.ide gives it to the planes made for writing); the others
@@ -841,6 +858,8 @@ function detailsOf(m) {
     base.append(img, txt);
     li.append(base);
   }
+  if (ok) li.append(modelOptions(m, { made: entries.get(m.uid)?.e.collision || '', surface: entries.get(m.uid)?.e.surface || 0, files: () => Promise.all([fileBytes(m, m.dff), m.txd ? fileBytes(m, m.txd) : null]),
+    save: (change) => patchModel(m.uid, change, { what: 'options' }), setSurface: (s) => setSurface(m.uid, s) }));
   // the material indices
   li.append(el('h4', 'cm-sec', 'Índices do modelo'),
     el('p', 'insp-note', 'Cada índice é uma parte do modelo (o materialindex do SetObjectMaterial). Escolha a imagem de cada parte.'));
@@ -969,10 +988,18 @@ function setTab(name) {
   const fmt = $('#cmTexFmt');
   if (fmt && !fmt.dataset.touched) fmt.value = name === 'image' ? '8888' : 'dxt';
   // the previews take their place only when there is something to show in them
+  syncColl();
   $('#cmPreviewBox').hidden = name !== 'mesh' || !meshMain();
   $('#cmImgPrev').closest('.cm-img-prev').hidden = name !== 'image' || !$('#cmImage').files[0];
   syncTarget();
   if (name !== 'mesh') previewStop(); else if (pv?.has) previewLoop();
+}
+// The collision of the game's own object, only when one was picked (a tree stays with the trunk only, as in the game)
+function syncColl() {
+  const sel = $('#cmColl'), own = sel.options[0], has = tab === 'game' && !!gamePick && !$('#cmDff').files[0];
+  if (!has && sel.value === 'game') sel.value = 'mesh';
+  else if (has && own.hidden) sel.value = 'game';
+  own.hidden = own.disabled = !has;
 }
 const meshMain = () => [...$('#cmMesh').files].find(f => /\.(obj|gltf|glb|fbx)$/i.test(f.name));
 
@@ -1018,6 +1045,7 @@ function renderGameList() {
 }
 function pickGame(id) {
   gamePick = id;
+  syncColl();
   const d = app.gd.models.get(id);
   $$('#cmGameList .cm-game').forEach(b => b.classList.toggle('active', +b.dataset.cmGame === id));
   $('#cmGamePicked').textContent = d ? t('Escolhido: {0} ({1}), com as texturas de {2}.txd. Os arquivos escolhidos abaixo têm preferência.', d.model, d.id, d.txd) : '';
@@ -1226,7 +1254,7 @@ async function removeModel(m) {
 // The changes made here are kept by the server (see lib_undo in serve.py), which puts the folder of the model back as it was. They
 // have their own buttons and, while this window is open, their own Ctrl+Z and Ctrl+Y: the ones of the map are another history.
 const STEPS = {
-  new: (n) => t('Importar "{0}"', n), tocat: (n) => t('Salvar "{0}" no catálogo', n), remove: (n) => t('Remover "{0}"', n), name: (n) => t('Renomear "{0}"', n), base: (n) => t('Modelo base de "{0}"', n),
+  new: (n) => t('Importar "{0}"', n), tocat: (n) => t('Salvar "{0}" no catálogo', n), remove: (n) => t('Remover "{0}"', n), name: (n) => t('Renomear "{0}"', n), base: (n) => t('Modelo base de "{0}"', n), options: (n) => t('Opções de "{0}"', n),
   slot: (n, d) => t('Índice {0} de "{1}"', d, n), picture: (n, d) => t('Pôr a imagem {0} em "{1}"', d, n), delpic: (n, d) => t('Apagar a imagem {0} de "{1}"', d, n),
 };
 const stepText = (s) => (STEPS[s.what] ? STEPS[s.what](s.name, s.detail) : s.name);
@@ -1341,7 +1369,7 @@ async function importModel(form) {
       const d = app.gd.models.get(gamePick);
       info.textContent = t('Lendo {0}', d ? d.model : gamePick);
       const res = await gameModelFiles(app.gd, gamePick, { collision: $('#cmColl').value, name: fname });
-      data = { ...common, name: ($('#cmName').value || res.def.model).trim(), textures: res.textures.slice(0, 64), collision: $('#cmColl').value };
+      data = { ...common, flags: (res.def.flags | 0) & KNOWN_FLAGS, ...(res.def.type === 'tobj' && hasHours(res.def) ? { timeOn: res.def.timeOn, timeOff: res.def.timeOff } : {}), name: ($('#cmName').value || res.def.model).trim(), textures: res.textures.slice(0, 64), collision: res.made };
       files = { dff: res.dff, txd: res.txd, col: res.col };
       done = t('Copiado de {0} ({1}): {2}.', res.def.model, res.def.id, plural(res.textures.length, 'textura', 'texturas'));
     } else { toast('Escolha um objeto do jogo na lista ou o arquivo .dff do modelo', 'warn'); return; }
@@ -1363,6 +1391,7 @@ async function importModel(form) {
   }
   data.id = modelLibrary.freeId(new Set([...idOf.values(), ...app.project.customModels.map(m => m.id)]));
   if (!data.id) { toast('Não há mais ids livres para modelos', 'error'); return; }
+  if (data.flags === undefined) data.flags = suggestFlags(files.dff, files.txd);          // (a texture with see-through parts asks for transparency)
   await saveModel(data, files, { what: 'new' });
   form.reset(); resetFields();
   renderList();
@@ -1374,6 +1403,7 @@ function resetFields() {
   $('#cmDist').value = 300; $('#cmBase').value = DEFAULT_BASE_ID; $('#cmWorld').value = -1; $('#cmScale').value = 1; $('#cmSignW').value = 2;
   delete $('#cmTexFmt').dataset.touched;
   gamePick = 0;
+  syncColl();
   $('#cmGamePicked').textContent = '';
   $$('#cmGameList .cm-game.active').forEach(b => b.classList.remove('active'));
   showPicture();
@@ -1418,6 +1448,7 @@ export function initCustomModels() {
   for (const sel of ['#cmMesh', '#cmUp', '#cmScale']) $(sel).addEventListener('change', schedulePreview);
   let searchTimer = 0;
   $('#cmGameSearch').addEventListener('input', () => { clearTimeout(searchTimer); searchTimer = setTimeout(renderGameList, 150); });
+  $('#cmDff').addEventListener('change', syncColl);
   $('#cmGameList').addEventListener('click', (e) => { const b = e.target.closest('[data-cm-game]'); if (b) pickGame(+b.dataset.cmGame); });
   $('#cmLists').addEventListener('click', async (e) => {
     const place = e.target.closest('[data-cm-place]'), del = e.target.closest('[data-cm-del]'), item = e.target.closest('[data-cm-item]');

@@ -155,7 +155,7 @@ test-server\models\bar_sign_1000\    the models of the open project, for the tes
   anymore (while the test server runs, this waits for it to stop). Other models in that folder are left alone.
 - In the window of the models, "Update from the catalog" makes the objects of the project use the version of the catalog, and "Save
   in the catalog" does the opposite.
-- A copy that the map does not use anymore stays in the folder of the project until it is opened again, so `Ctrl+Z` on the map finds it.
+- A copy that the map does not use anymore stays in the folder of the project until it is opened again, so `Ctrl+Z` on the map finds it. One that a [version](both-modes/projects.md#versions) of the project uses stays for as long as the version does.
 
 The folders can be changed by hand, with the editor open or closed; it adapts within seconds:
 - A renamed folder renames the model and its files, and a new name in the editor renames the folder.

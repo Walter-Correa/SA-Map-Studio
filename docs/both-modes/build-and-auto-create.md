@@ -7,6 +7,7 @@ Tools that place many pieces at once. Both work in Multiplayer and Singleplayer.
 - [Build panel](#build-panel)
 - [Pieces along a path](#pieces-along-a-path)
 - [Repeat selection](#repeat-selection)
+- [Object brush](#object-brush)
 - [Auto Create](#auto-create)
 
 ---
@@ -102,6 +103,40 @@ spawn point, turned only around Z) in a pattern. Attached objects are left out.
 - Selecting a repetition made here (all its pieces) with the panel open, or the **Change repetition** button of the
   right panel, brings its values back to be changed.
 - The line under the fields tells the base and how many copies and new items will be made.
+
+## Object brush
+
+Paints trees, rocks, bushes and any other objects on the ground by dragging the mouse. The brush takes the objects from a mix,
+each one with its proportion, and never puts one nearer to another than the distance chosen, also when it goes over the same
+place again.
+
+**Path:** Top menu > Brush\
+**Modes:** `MP` `SP`\
+**Since:** 4.6.0
+
+| Option | What it does | Default |
+|---|---|---|
+| Paint / Delete | What dragging does | Paint |
+| What to erase | **Only what was painted with the brush**, whatever the mix is now, or **All the objects of the models of the mix**, also the ones placed by hand. Hidden, locked and attached items stay | Only what was painted |
+| Erase everything that was painted | Takes away at once everything the brush painted in the project, with its count | |
+| Mix | Mixes ready to use (pines, woods, palms, bushes and flowers, tall grass, desert, rocks, dry logs and branches) and the ones you saved. A click on an object of the catalog adds it to the mix; the number is its proportion (2 appears twice as much as 1) | Empty |
+| Use the selection | Adds the models of the objects that were selected on the map when the brush was opened, or of the ones selected in the Project tab since then | |
+| Save mix | Keeps the mix with a name, for every project | |
+| Empty the mix | Takes all the objects out of the mix; what was painted stays on the map | |
+| Brush radius (m) | Size of the circle (`Alt` + mouse wheel changes it too) | 10 |
+| Distance between them (m) | The least distance between two objects | 6 |
+| Random turn (± °) | 0: all of them face the same way | 180 |
+| Random lean (up to °) | Leans each object a little | 0 |
+| Random sink (up to m) | Buries each object a little | 0 |
+| Only on slopes of up to (°) | Steeper ground is not painted | 45 |
+| Follow the slope of the terrain | Good for rocks and grass; trees usually grow upright | Off |
+| Only on the texture where the stroke starts | Start on the grass, and the street and the sidewalk are not painted | Off |
+
+**Notes:**
+- `Shift` erases while it is held; `Esc` closes the brush. Each stroke is one step of undo, with up to 1000 objects.
+- A stroke started on land does not paint the water, and the other way around.
+- The line at the bottom counts the objects: `MP` how many are near that place, against how many the Streamer plugin shows a
+  player at once (or the limit of the server, with `CreateObject`).
 
 ## Auto Create
 

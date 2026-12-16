@@ -105,7 +105,7 @@ function kindHeight(race, cp, mode) {
 function setPointKind(project, cp, mode) {
   const race = find(cp.route), z = race ? kindHeight(race, cp, mode) : cp.z;
   if (z === null) {
-    toast(mode === 'water' ? t('Não há água nesse lugar: o ponto continua como estava.') : t('Nesse lugar só há água, sem chão para o ponto: ele continua como estava.'), 'warn', 5000);
+    toast(mode === 'water' ? t('Não há água nesse lugar: o ponto continua como estava.') : t('Nesse lugar só há água, sem superfície firme para o ponto: ele continua como estava.'), 'warn', 5000);
     return;
   }
   project.updateItems('Tipo do ponto da corrida', [cp.uid], (o) => { o.airMode = mode; o.z = r2(z); });
@@ -310,7 +310,7 @@ function renderForm() {
       : t('Clique em Marcar e depois na largada e na chegada, no mapa 3D ou no mapa do radar.'))
     : (r.mode === 'circuit' ? t('Gerar troca os pontos por uma volta da largada até o ponto mais longe dela e de volta. Marcar pede uma largada e um ponto mais longe novos, clicados no mapa 3D ou no mapa do radar.')
       : t('Gerar troca os pontos pelo caminho entre a largada e a chegada de agora. Marcar pede uma largada e uma chegada novas, clicadas no mapa 3D ou no mapa do radar.'));
-  const genWhere = r.category === 'air' ? t('Os pontos ficam no ar, longe do chão, da água e das construções.')
+  const genWhere = r.category === 'air' ? t('Os pontos ficam no ar, longe da superfície, da água e das construções.')
     : r.category === 'sea' ? t('Os pontos ficam só na água, contornando as margens.')
     : t('Os pontos seguem o melhor caminho pelas ruas dos carros.');
   const catName = r.category === 'air' ? t('Aérea') : r.category === 'sea' ? t('Marítima') : t('Terrestre');
@@ -343,11 +343,11 @@ function renderForm() {
         ${num('pointSize', t('Tamanho dos pontos novos'), r.pointSize, 1, 100, 0.5)}
         <button type="button" class="btn small" data-act="sizeAll" ${pts.length ? '' : 'disabled'}><svg><use href="#i-check"/></svg>${esc(t('Usar em todos os pontos'))}</button>
       </div>
-      <p class="insp-note">${esc(r.category === 'air' ? t('Numa corrida aérea os pontos são anéis no ar: um ponto marcado no mapa fica {0} m acima do chão ou da água.', AIR_CLICK)
+      <p class="insp-note">${esc(r.category === 'air' ? t('Numa corrida aérea os pontos são anéis no ar: um ponto marcado no mapa fica {0} m acima da superfície ou da água.', AIR_CLICK)
         : r.category === 'sea' ? t('Numa corrida marítima, um ponto marcado no mapa fica na superfície da água.')
-        : t('Numa corrida terrestre, um ponto marcado no mapa fica no chão, ou na superfície quando o clique é na água.'))}</p>
+        : t('Numa corrida terrestre, um ponto marcado no mapa fica na superfície, ou na da água quando o clique é nela.'))}</p>
       <p class="insp-note">${esc(r.category === 'sea' ? t('No automático, um ponto mais de {0} m acima da água é um anel no ar. Escolher Água ou Ar leva o ponto para a altura certa.', AIR_HEIGHT)
-        : t('No automático, um ponto mais de {0} m acima do chão ou da água é um anel no ar; abaixo disso, ele é de terra ou de água, conforme o que está embaixo dele. Escolher Terra, Água ou Ar leva o ponto para a altura certa.', AIR_HEIGHT))}</p>
+        : t('No automático, um ponto mais de {0} m acima da superfície ou da água é um anel no ar; abaixo disso, ele é de terra ou de água, conforme o que está embaixo dele. Escolher Terra, Água ou Ar leva o ponto para a altura certa.', AIR_HEIGHT))}</p>
     </fieldset>
     <fieldset class="door-side"><legend>${esc(onLand(r) ? t('Pelas ruas') : t('Gerar pontos'))}</legend>
       ${onLand(r) ? `<div class="door-row">
