@@ -78,4 +78,12 @@ It warns about:
 - each step that is a value of `en.json` whose Portuguese key is no longer in the code (`index.html`, `compile-sources/js`
   or `serve.py`): the label left the interface and only `en.json` still has it.
 
+It also warns about the rules of `ai-rules.md` that can be measured:
+
+- the **Version history** of the open version past its limits (350 characters an item, 20 items, 5,000 characters in all), or
+  different from the `CHANGELOG` of `compile-sources/js/ui/about.js` (versions, dates and items);
+- files the repository tracks that are out of place in the root, or with uppercase letters in the name;
+- files whose line endings are not the ones the repository keeps for them, and language files with CRLF;
+- texts of the interface with an optional plural (`object(s)`).
+
 It only warns: the build goes on. It should end with 0 warnings.

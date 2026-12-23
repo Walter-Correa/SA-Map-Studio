@@ -154,14 +154,6 @@ export const isNoneTexture = (m) => !isText(m) && (m?.model === 0 || m?.model ==
 // Swap that only changes the color (SA-MP accepts modelid -1 with txd/texture "none" to keep the original texture and change the color)
 export const keepsTexture = (m) => !isText(m) && !isNoneTexture(m) && (m?.model === -1 || /^none$/i.test(m?.texture || 'none') || /^none$/i.test(m?.txd || 'none'));
 
-// One material per index: the last one set wins (same as the game)
-export function setMaterial(list, mat) {
-  const out = (list || []).filter(m => m.index !== mat.index);
-  out.push(mat);
-  out.sort((a, b) => a.index - b.index);
-  return out;
-}
-
 // ---------------------------------------------------------------- Pawn code
 export function materialCall(m, varName = 'objectid', fn = 'SetDynamicObjectMaterial') {
   const t = normalizeMaterial(m);

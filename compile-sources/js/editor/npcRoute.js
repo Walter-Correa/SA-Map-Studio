@@ -38,7 +38,7 @@ export function parseArea(buf) {
     }
     nodes.push({ x: v.getInt16(o + 8, true) / 8, y: v.getInt16(o + 10, true) / 8, z: v.getInt16(o + 12, true) / 8, links, car: i < veh, water: (flags & 128) !== 0 });
   }
-  return { nodes, veh, navis, buf };
+  return { nodes, veh, navis };
 }
 
 // Rejects when the file could not be read; a failed download is not kept, so the next call tries again
@@ -330,7 +330,7 @@ export const streetsFailed = (key) => failedKeys.has(key);
 export async function refreshNpcStreets(projects) {
   let changed = false;
   for (const p of Array.isArray(projects) ? projects : [projects]) {
-    if (!p || p.mode === 'sp' || p.server === 'samp') continue;
+    if (!p || p.mode === 'sp') continue;
     for (const a of p.actors || []) {
       const key = streetsKey(a, p);
       if (!key) { if (a.npc?.streets) { a.npc.streets = null; changed = true; } continue; }

@@ -2,6 +2,7 @@
 // The other mods of the game in the editor (Singleplayer): the Mods button of the top bar, with the mods of the Modloader folder that the map
 // shows and the files the map is made of (hide one, keep only one, select its buildings). What each mod changes is worked out in
 // world/gameMods.js; here are the choice of the user, the reading again when it changes and what the project keeps of the mods it uses.
+import { skyCount } from '../editor/sky.js';
 import { app, $, esc, plural, store, toast, postJSON, showConfirm } from './common.js';
 import { t, onLanguageChange } from './i18n.js';
 import * as THREE from 'three';
@@ -15,7 +16,10 @@ import { setupPopover } from './topbar.js';
 import { addMapBar } from './mapBars.js';
 import { loadGameLight } from '../world/gameLight.js';
 import { zoneLabel } from '../editor/zones.js';
-import { isSampModel, readInstalledIds } from './singleplayer.js';
+import { hasInstalled, isSampModel, readInstalledIds, sceneWinner } from './singleplayer.js';
+import { zoneGameFiles } from './gameZoneMod.js';
+import { inputsNow, tilesToMake } from './radarState.js';
+import { tileOfName, tileName } from '../formats/radarTiles.js';
 
 const EDITOR_NAME = 'SA Map Studio';
 const isSp = () => app.project?.mode === 'sp';
@@ -195,6 +199,33 @@ function modRow(m) {
   const { text, fresh, onMap } = bringsOf(m), on = !m.off && modIsShown(m.folder);
   const notes = [...m.errors.map(([f, why]) => (NOTE_WHY[why] || ((x) => `${x}: ${why}`))(f)), ...(on ? app.gd.layer?.notes.get(m.folder) || [] : []).map(x => NOTE_WHY[x.why](x.file))];
   if (m.full) notes.push(t('O mod tem arquivos demais: só uma parte foi lida.'));
+  // a mod that changes the day cycle file too, when the project changes the sky and weather (Singleplayer)
+  if (!m.off && app.project?.mode === 'sp' && skyCount(app.project.timecyc) && m.files.some(([rel]) => fileName(low(rel)) === 'timecyc.dat')) {
+    notes.unshift(beatsEditor(m) ? t('Este mod também muda o timecyc.dat, e no jogo vale o dele: as mudanças de Céu e clima do projeto não aparecem.')
+      : on && app.gd.fs.over.get('data/timecyc.dat')?.mod === m.folder ? t('Este mod também muda o timecyc.dat: o mod do projeto leva as cores dele com as suas mudanças, e vale no jogo.')
+        : on ? t('Este mod também muda o timecyc.dat, mas o de outro mod vale antes dele: no jogo vale o do projeto, feito sem as cores dele.')
+          : t('Este mod também muda o timecyc.dat e está escondido no editor: no jogo vale o do projeto, feito sem as cores dele.'));
+  }
+  // ... and one with the same files of the zones of the game the project changes (Singleplayer)
+  const zoneFiles = !m.off && app.project?.mode === 'sp' ? zoneGameFiles(app.project) : null;
+  const sameZones = zoneFiles?.size ? [...new Set(m.files.map(([rel]) => fileName(low(rel))).filter(f => zoneFiles.has(f)))] : [];
+  if (sameZones.length) {
+    // (the project puts its .ipl and .zon files where the game reads them last; popcycle.dat goes by the priority)
+    const wins = (f) => (/\.(ipl|zon)$/.test(f) ? hasInstalled(scan, app.project, f) && sceneWinner(scan, app.project, f) === m.folder : beatsEditor(m));
+    const lost = sameZones.filter(wins), list = (lost.length ? lost : sameZones).join(', ');
+    notes.unshift(lost.length ? t('Este mod também muda {0}, e no jogo vale o dele: as mudanças de Zonas do jogo do projeto nesses arquivos não aparecem.', list)
+      : on ? t('Este mod também muda {0}: o mod do projeto parte do arquivo que vale no editor e leva as suas mudanças de Zonas do jogo.', list)
+        : t('Este mod também muda {0} e está escondido no editor: no jogo vale o do projeto, feito sem as mudanças dele.', list));
+  }
+  // ... and one with squares of the radar the project makes again (Singleplayer, the Radar and map tab)
+  const inputs = !m.off && app.project?.mode === 'sp' ? inputsNow(app.project) : null;
+  const making = inputs ? new Set(tilesToMake(app.project, inputs)) : null;
+  const sameTiles = making?.size ? [...new Set(m.files.map(([rel]) => tileOfName(fileName(low(rel)))).filter(n => making.has(n)))].sort((a, b) => a - b) : [];
+  if (sameTiles.length) {
+    const list = sameTiles.map(tileName).join(', ');
+    notes.unshift(beatsEditor(m) ? t('Este mod também troca quadrados do radar que o projeto refaz ({0}), e no jogo vale o dele: nesses quadrados o radar do projeto não aparece.', list)
+      : t('Este mod também troca quadrados do radar que o projeto refaz ({0}): no jogo vale o do projeto. Na aba Radar e mapa da janela Mundo dá para desenhar as mudanças sobre o radar dele.', list));
+  }
   const all = opened.has(m.folder), few = all ? notes : notes.slice(0, 2);
   return `<li class="gm-mod${on ? '' : ' off'}">
     <label class="check"><input type="checkbox" data-mod="${esc(m.folder)}"${on && onMap ? ' checked' : ''}${m.off || !onMap || busy ? ' disabled' : ''}><b translate="no">${esc(m.folder)}</b></label>

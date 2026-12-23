@@ -51,10 +51,12 @@ where a feature exists: `MP` (Multiplayer), `SP` (Singleplayer), `open.mp only` 
 * **[⌨️ Shortcuts](docs/shortcuts.md)** — every key of the camera, the selection, the gizmo and the editing windows, and how to change them.
 
 ### Both modes
-* **[🗺️ Map, camera and view](docs/both-modes/map-and-camera.md)** — the whole of San Andreas in 3D with streaming, LOD, water and interiors, a free camera and teleport to any place or coordinate.
+* **[🗺️ Map, camera and view](docs/both-modes/map-and-camera.md)** — the whole of San Andreas in 3D with streaming, LOD, water and interiors, a free camera, teleport to any place or coordinate and reference images to build over.
 * **[📦 Catalog](docs/both-modes/catalog.md)** — every object of the game and of SA-MP by category, source and size, with search, favorites and sharp thumbnails.
 * **[✋ Editing objects](docs/both-modes/editing.md)** — gizmo, grid, magnetic and track snapping, free-hand selection, turning point, following the ground, copy and paste between projects, Ctrl+D in series, align and distribute, removing map buildings, a tape measure and reference points.
 * **[🧱 Build and Auto Create](docs/both-modes/build-and-auto-create.md)** — pieces along a path, copies in patterns, a brush for trees and rocks, and furnished interiors, houses, mazes and round or square maps built by the editor.
+* **[🏠 Rooms](docs/both-modes/rooms.md)** — buildings drawn room by room, with floors, stairs, doors and windows, built with SA-MP pieces or as one custom model and furnished by room type.
+* **[⛰️ Terrain](docs/both-modes/terrain.md)** — islands, hills and valleys as custom models, shaped with brushes and up to four textures, with collision and, in Singleplayer, LODs.
 * **[🧩 Groups and prefabs](docs/both-modes/groups-and-prefabs.md)** — groups and prefabs kept for every project, also made from Pawn code.
 * **[🎨 Textures and materials](docs/both-modes/textures-and-materials.md)** — every material index, textures, colors and text, a texture library, a texture preview on hover and a brush.
 * **[🚗 Vehicles](docs/both-modes/vehicles.md)** — tuning, paintjobs and colors following the official rules, previewed live in 3D, and trains on the rails.
@@ -62,19 +64,23 @@ where a feature exists: `MP` (Multiplayer), `SP` (Singleplayer), `open.mp only` 
 * **[💊 Pickups and checkpoints](docs/both-modes/pickups-and-checkpoints.md)** — pickups and checkpoints (race checkpoints in Multiplayer), with actions and an in-game menu in Singleplayer.
 * **[🏁 Races](docs/both-modes/races.md)** — checkpoint routes with laps, made by hand or along the roads, a starting grid, duration and prizes, ready to play in Multiplayer and Singleplayer.
 * **[🚪 Entrances and exits](docs/both-modes/entrances.md)** — doors into interiors, in Multiplayer and Singleplayer.
+* **[🟦 Areas](docs/both-modes/areas.md)** — circles, cylinders, spheres, rectangles, cuboids and polygons that fire actions when the player enters, leaves, stays or presses a key, with conditions and ready templates, items shown only inside, and world bounds in Multiplayer.
+* **[🎯 Objective sequences](docs/both-modes/sequences.md)** — steps in order with an objective, a marker, failures and a prize, started by a command in Multiplayer or by a marker in Singleplayer.
 * **[📍 MapIcons](docs/both-modes/map-icons.md)** — radar icons placed on the radar map.
-* **[🚪 Moving objects, attached objects and gates](docs/both-modes/moving-objects-and-gates.md)** — objects that move, attach or open with a key.
-* **[🧊 Custom models](docs/both-modes/custom-models.md)** — `.dff`, `.obj`, `.gltf`, `.glb`, `.fbx` and pictures as objects of the map.
+* **[🚪 Moving objects, attached objects and gates](docs/both-modes/moving-objects-and-gates.md)** — objects that move through a list of stops, attach or open with a key.
+* **[🧊 Custom models](docs/both-modes/custom-models.md)** — `.dff`, `.obj`, `.gltf`, `.glb`, `.fbx` and pictures as objects of the map, with light and shadow painted in.
 * **[📥 Import](docs/both-modes/import.md)** — any map file: Pawn (also with expressions and loops), SQLite, JSON, MTA and IPL.
-* **[🗂️ Projects](docs/both-modes/projects.md)** — saved automatically, versions with what changed since each one, an example project of each version and several open at the same time.
+* **[🗂️ Projects](docs/both-modes/projects.md)** — saved automatically, versions with what changed since each one, an example project of each version, several open at the same time, and find and replace.
+* **[🚶 Test in editor](docs/both-modes/test-in-editor.md)** — walk the map as a player right in the editor, with the collision and the limits of the game, drive the vehicles, fight and shoot, meet the NPCs and enemies of the project and use what was set up with the same keys: gates, areas, pickups, menus, races, sequences and entrances. With a free camera, a temporary vehicle, Go to and a list of the problems found.
 * **[🩺 Map diagnosis](docs/both-modes/map-diagnosis.md)** — what may go wrong in the game, checked for the server and the mod, with one-click fixes and the streaming density.
 * **[🧱 Collision view](docs/both-modes/collision-view.md)** — what the player, the vehicles and the shots really hit, by kind of surface.
 * **[📐 Export models](docs/both-modes/export-models.md)** — the files of any model, a `.glb` for Blender and its textures.
+* **[📸 Photo and video](docs/both-modes/photo-and-video.md)** — photos without the interface up to 4 times the screen, posters seen from above with a legend, and videos that orbit, fly along a path or record Test in editor.
 * **[🖥️ Interface](docs/both-modes/interface.md)** — dark and light themes, 15 languages, a top bar in two rows or with categories and updates from inside the editor.
 
 ### Multiplayer
 * **[📤 Export (Pawn, IPL, Texture Studio and MTA)](docs/multiplayer/export.md)** — Pawn code that compiles without warnings, filterscripts, IPL, Texture Studio and MTA:SA, in a code editor that compiles and links each line to its item.
-* **[🎮 Test in game](docs/multiplayer/test-server.md)** — a local open.mp / SA-MP server that opens the game on your map.
+* **[🎮 Test on server](docs/multiplayer/test-server.md)** — a local open.mp / SA-MP server that opens the game on your map.
 * **[🤖 open.mp NPCs](docs/multiplayer/open-mp-npcs.md)** — NPCs controlled by the server that fight, drive, follow routes through the streets and record paths.
 * **[🎥 Cameras](docs/multiplayer/cameras.md)** — fixed cameras and camera movements with a preview.
 * **[💬 3D Texts](docs/multiplayer/3d-texts.md)** — 3D Text Labels shown in 3D.
@@ -87,6 +93,9 @@ where a feature exists: `MP` (Multiplayer), `SP` (Singleplayer), `open.mp only` 
 * **[🛠️ The Modloader mod](docs/singleplayer/modloader-mod.md)** — a mod for the Modloader with CLEO scripts, installed and managed from the editor, without changing the game files.
 * **[🎮 Test in game](docs/singleplayer/test-in-game.md)** — the game opened where the camera is, with the changes of the map appearing in it at once.
 * **[🌤️ World](docs/singleplayer/world.md)** — spawn point, weather and time.
+* **[🌅 Sky and weather](docs/singleplayer/sky-and-weather.md)** — the sky, light, water, distance and fog of every weather and hour of the game, compared with the original.
+* **[📡 Radar and map](docs/singleplayer/radar-and-map.md)** — the radar and pause map squares the project changes, redrawn in the style of the game or from photos and pictures.
+* **[🗺️ Game zones](docs/singleplayer/game-zones.md)** — the names, effects, ambient sounds, light and population of the game's zones, changed in the mod.
 * **[🌿 Ground vegetation](docs/singleplayer/ground-vegetation.md)** — the grass, bushes and rocks of the terrain shown in the editor and removed from the game.
 * **[🌊 Water](docs/singleplayer/water.md)** — pools, lakes and seas made, moved, raised or dried.
 * **[🚦 Traffic](docs/singleplayer/traffic.md)** — the streets, sidewalks and boat routes the cars and people of the game follow.
@@ -106,6 +115,27 @@ where a feature exists: `MP` (Multiplayer), `SP` (Singleplayer), `open.mp only` 
 
 <details>
 <summary>Show the version history</summary>
+
+### 4.7.0 — 23/12/2026
+- Areas: draw circles, cylinders, spheres, rectangles, cuboids and polygons that fire actions when the player enters, leaves, stays or presses a key, with conditions, with or without the Streamer and in the mod. Multiplayer also has world bounds; in Singleplayer, pickups and checkpoints get the new actions too (gate, camera, wanted level).
+- Sky and weather (Singleplayer): World > Sky and weather edits every weather of the game at its 8 hours (sky, sun, clouds, light, water and fog), on the map, with copies, presets and the original to compare.
+- Rooms: Build > Rooms draws buildings room by room, with walls at any angle, floors, stairs, doors, windows and a finish for each face, as SA-MP pieces or one custom model with collision. Edit the plan opens them again, Furnish fills the rooms, the furniture follows each change and each piece can be moved, painted or deleted alone.
+- Game zones (Singleplayer): Areas > Game zones edits the zones of the game on the map: names in every language, effects (camera, no rain, army), ambient sounds, light, population, dealers, gang strength and how many people and cars show up.
+- Radar and map (Singleplayer): World > Radar and map redraws in the style of the game only the radar and pause map squares the project changes, or uses a photo of the map or a picture, with each square before and after.
+- Test in editor: walk, climb, swim, drive, fight and shoot as in the game, with its screen, camera, sights, collision, physics, damage, effects, weather and sounds. What the project has works, NPCs too. On its bar: Go to, free camera, temporary vehicle, weather, weapons, photo, video and the problems found.
+- Find and replace: Project > Find and replace (Ctrl+H) changes a model, a texture, a color or a text in many items at once, in the whole project or a part of it. What changes blinks first; one Ctrl+Z undoes it all.
+- Reference images: View > Add image puts a photo, a plan or a drawing on the ground, placed by two points, or on the camera to copy a photo from its point of view. They are saved with the project, never in an export or the mod.
+- Movement in stages: an object's Movement is a list of stops (position, rotation, speed, wait) in a cycle, back and forth or once, with a timeline, templates and area actions.
+- Photo and video: View > Photo and video takes photos without the interface up to 4 times the screen (F8: quick), posters seen from above with a legend, and WebM videos that orbit the selection, follow a camera path, your free camera or Test in editor.
+- Light and shadow: Models > Light and shadow paints into a custom model the light of the sky and the shadows between its faces, like the game's buildings, with the sun, the strength and the night colors; Rooms and Terrain shade too. The map shows the game's shadows, lamp light and rain.
+- Terrain: Build > Terrain draws islands, hills and valleys on the ground, as custom models, flat or from a heightmap: brushes shape it, up to 4 textures blend, the edge fits the game's ground and pieces get collision and LODs.
+- Objective sequences: Areas > Sequences chains steps (go to, get into a vehicle, arrive in time, pick up, stay, wait or a scene) with an objective, a marker, failure and a prize; a command starts them in Multiplayer, a side-mission marker in Singleplayer.
+- Camera: Cinematic movement (View, on by default) speeds up, turns and stops softly, with a Smoothness setting. Focus (F) frames each item by its size, from a side where it is seen, also in rooms.
+- Undo and redo: with Build, Brush, Measure, Areas, Water, Traffic or another tool open, Ctrl+Z and Ctrl+Y act only on what was done in it; closed, on the whole project again. The editor uses less memory.
+- Build: each tab lists what the project has (paths, repetitions, buildings, terrains), to show, open, rename or delete. Auto Create furniture no longer faces the wrong way.
+- Export (Multiplayer): the server, open.mp or SA-MP, is chosen in the Export window, with a list of what SA-MP leaves out, and TextDrawFX effects compile for SA-MP. Lines only now has just the lines that create each item, by type. Test in game is now Test on server and also picks the skin.
+- Projects: all of this is kept in the project versions; areas, rooms and movements also go into prefabs and copy and paste. Sky, radar and game zones come in from game files, a .zip or another mod. Each project keeps its custom models in its own folder, and the Map diagnosis checks the new items.
+- Fixes: SA-MP tests and races, gates that only turn, custom models, half-saved files, false change notices, cut texts. Singleplayer: saving in a vehicle or a mission no longer breaks the save, weather and spawn stay out of saves, Test in game opens with protectors, moving objects carry the player; gate height, parked vehicles, basin gaps, NPCs.
 
 ### 4.6.0 — 16/12/2026
 - Brush: paints trees, rocks, bushes or any mix of objects on the surface by dragging the mouse, with radius, spacing, random turn, lean, a slope limit and only on one texture. Ready mixes or your own, and Shift erases what was painted.
@@ -675,7 +705,7 @@ where a feature exists: `MP` (Multiplayer), `SP` (Singleplayer), `open.mp only` 
 
 ### License
 
-The editor is licensed under the **Mozilla Public License 2.0** (see `LICENSE`); each source file of the project starts with
+The editor is licensed under the **Mozilla Public License 2.0** (see `LICENSE`); each JavaScript, Python and Pawn source file of the project starts with
 `SPDX-License-Identifier: MPL-2.0`. Third-party parts shipped with it keep their own licenses (follow the links for the
 full texts):
 

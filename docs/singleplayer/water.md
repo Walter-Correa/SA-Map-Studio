@@ -31,7 +31,7 @@ ones are water that is not seen in the game.
 | Dry area | Takes away the water inside a rectangle dragged on the map | |
 | Keep neighbors joined | Waters that share a side or a corner stretch together, so no gap opens between them | On |
 | Level of the place clicked | The new water starts 0.3 m above the ground clicked, or at the level of the water or corner clicked. Off: the level typed beside it | On |
-| Up to the brim of the basin | Fills every corner up to the shore, going a little under the ground so that no dry edge is left. The level stays a little under the brim, so the water does not show over the land around it. Off: by the depth at the place clicked | Off, 3 m |
+| Up to the brim of the basin | Fills every corner up to the shore, going a little under the ground so that no dry edge is left. The level stays a little under the brim, and lower still by up to 0.5 m where the ground outside the rim is as low as the water, so it does not show over the land around it. Off: by the depth at the place clicked | Off, 3 m |
 | Done | Closes the tool | |
 
 New corners stick to the corners of other waters near the mouse; hold `Alt` to turn that off. The corners of the water go in
@@ -41,6 +41,9 @@ steps of 2 m, as the game keeps them.
 
 - **Click** picks a water; another click at the same place picks the one below it. `Shift` or `Ctrl` adds and takes away.
 - **Drag a corner or the middle of a side** to change the shape. On an outline, the middle of a side makes a new corner.
+- **A filled basin** is one water made of several rectangles, and its whole shore can be dragged: a side anywhere on its line, or a
+  corner. Every rectangle along that side grows or shrinks with it, and no gap opens between them. A side pushed inwards stops while
+  there are still 2 m of water behind it. *Work out the shore again* goes back to the shore of the ground.
 - **The arrows** move what is picked, up and down too.
 - **Choose connected** picks all the water touching this one at the same level: the whole river, lake or sea.
 - `Ctrl+D` duplicates, `Delete` deletes (the corner picked of an outline, or the water), `F` focuses and `Esc` goes back.
@@ -53,7 +56,7 @@ the map list, undoes it. In the map list the waters have their own group, where 
 | Option | What it does |
 |---|---|
 | Height (Z) | The level of the surface. On a sloped water it moves the whole surface; *Make it flat* levels it |
-| Work out the shore again | On a filled basin: finds the shore again for the new level |
+| Work out the shore again | On a filled basin: finds the shore again for the new level, and undoes what was dragged on it |
 | Place (center), Width in X / Y | Typed place and size |
 | Corner chosen | The place and, on the game's water, the level of one corner |
 | Waves | Calm, Medium or Open sea, or the two numbers: long waves and short waves |

@@ -9,7 +9,11 @@
 const RW_VERSION = 0x1803ffff;
 const T = { STRUCT: 0x01, STRING: 0x02, EXTENSION: 0x03, TEXTURE: 0x06, MATERIAL: 0x07, MATLIST: 0x08, FRAMELIST: 0x0e,
   GEOMETRY: 0x0f, CLUMP: 0x10, ATOMIC: 0x14, TEXNATIVE: 0x15, TEXDICT: 0x16, GEOLIST: 0x1a, BINMESH: 0x50e,
-  FRAME_NAME: 0x253f2fe, COLLISION: 0x253f2fa };
+  FRAME_NAME: 0x253f2fe, COLLISION: 0x253f2ff, GAME_COLLISION: 0x253f2fa };
+// The collision inside a DFF: SA-MP (0.3.DL and the clients of open.mp) reads the one of an AddSimpleModel model from a chunk 0x253F2FF in the
+// extension of the clump (as its own tool, kdff, writes it); 0x253F2FA, the one of the game's vehicles, is not read for them. The editor writes
+// the first one and reads both (serve.py changes the old one when it copies a model to a server).
+const isCol = (type) => type === T.COLLISION || type === T.GAME_COLLISION;
 
 // ------------------------------------------------------------------------------------------------ bytes
 
@@ -234,8 +238,8 @@ export function buildTxd(pictures, opts = {}) {
   return txdOf(pictures.map(p => textureNative(p, opts)));
 }
 
-// A TXD of texture chunks (TEXNATIVE, made here or taken from another TXD)
-function txdOf(natives) {
+// A TXD of texture chunks (TEXNATIVE, made here or taken from another TXD: see txdNatives)
+export function txdOf(natives) {
   return chunk(T.TEXDICT, struct(o => o.u16(natives.length).u16(2)), ...natives, chunk(T.EXTENSION));
 }
 
@@ -281,9 +285,17 @@ export function txdJoin(list) {
 // ------------------------------------------------------------------------------------------------ collision
 
 // The collision (COL3) of a model: boxes [{ min: [x, y, z], max }] and/or a triangle mesh { verts: [[x, y, z]],
-// faces: [[a, b, c]] }. surface: the material of the ground (0 = default). Empty when it has neither.
-export function buildCol3(name, { boxes = [], mesh = null, surface = 0 } = {}) {
+// faces: [[a, b, c, surface (optional)]] }. surface: the material of the ground (0 = default) of what has none of its own. Empty when it has
+// neither. groups: the faces go in groups of nearby ones, each with its box, so the game looks only at the groups a question touches (a big
+// mesh, as a terrain; the faces must already be in that order: groups [{ from, to (the last face) }]). The points are kept in 1/128 m, up to
+// 256 m from the origin of the model.
+// The light of the faces and boxes: the game lights the peds and vehicles on them with it (low half by day, high half at night, 0 to 15);
+// with 0 they were black. 0x2F is the most common value of the ground outdoors in the collisions of the game.
+const COL_LIGHT = 0x2F;
+
+export function buildCol3(name, { boxes = [], mesh = null, surface = 0, groups = null } = {}) {
   const verts = mesh?.verts || [], faces = mesh?.faces || [];
+  if (faces.length > 65535) throw new Error('faces');
   const all = [...verts, ...boxes.flatMap(b => [b.min, b.max])];
   const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
   for (const v of all) for (let k = 0; k < 3; k++) { if (v[k] < min[k]) min[k] = v[k]; if (v[k] > max[k]) max[k] = v[k]; }
@@ -293,35 +305,57 @@ export function buildCol3(name, { boxes = [], mesh = null, surface = 0 } = {}) {
   const HEAD = 120;                                              // 'COL3', size, name, id, bounds, counts, offsets
   const boxesAt = boxes.length ? HEAD : 0;
   const vertsAt = HEAD + boxes.length * 28;
-  const facesAt = vertsAt + verts.length * 6 + ((verts.length * 6) % 4 ? 2 : 0);
+  const groupsAt = vertsAt + verts.length * 6 + ((verts.length * 6) % 4 ? 2 : 0);
+  const fg = groups?.length && faces.length ? groups : null;
+  const facesAt = groupsAt + (fg ? fg.length * 28 + 4 : 0);   // (the groups, then their count, right before the faces)
   const end = facesAt + faces.length * 8;
   const o = new Out(end);
   o.ascii('COL3', 5); o.pos = 4;
   o.u32(end - 8).ascii(name.slice(0, 21), 22).u16(0);
   o.f32(min[0]).f32(min[1]).f32(min[2]).f32(max[0]).f32(max[1]).f32(max[2]).f32(center[0]).f32(center[1]).f32(center[2]).f32(radius);
   o.u16(0).u16(boxes.length).u16(faces.length).u8(0).u8(0);
-  o.u32(boxes.length || faces.length ? 2 : 0);                   // 2: the model has collision data
+  o.u32((boxes.length || faces.length ? 2 : 0) | (fg ? 8 : 0));  // 2: the model has collision data; 8: its faces are in groups
   // offsets are counted from after the 'COL3' tag
   o.u32(0).u32(boxesAt ? boxesAt - 4 : 0).u32(0).u32(verts.length ? vertsAt - 4 : 0).u32(faces.length ? facesAt - 4 : 0).u32(0);
   o.u32(0).u32(0).u32(0);                                        // no shadow mesh
-  for (const b of boxes) o.f32(b.min[0]).f32(b.min[1]).f32(b.min[2]).f32(b.max[0]).f32(b.max[1]).f32(b.max[2]).u8(surface).u8(0).u8(0).u8(0);
+  for (const b of boxes) o.f32(b.min[0]).f32(b.min[1]).f32(b.min[2]).f32(b.max[0]).f32(b.max[1]).f32(b.max[2]).u8(surface).u8(0).u8(0).u8(COL_LIGHT);
   const q = (v) => Math.max(-32768, Math.min(32767, Math.round(v * 128)));
   for (const v of verts) o.i16(q(v[0])).i16(q(v[1])).i16(q(v[2]));
-  while (o.pos < facesAt) o.u8(0);
-  for (const f of faces) o.u16(f[0]).u16(f[1]).u16(f[2]).u8(surface).u8(0);
+  while (o.pos < groupsAt) o.u8(0);
+  if (fg) {
+    for (const g of fg) {
+      const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+      for (let i = g.from; i <= g.to; i++) for (const v of faces[i].slice(0, 3)) for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], verts[v][k]); hi[k] = Math.max(hi[k], verts[v][k]); }
+      o.f32(lo[0]).f32(lo[1]).f32(lo[2]).f32(hi[0]).f32(hi[1]).f32(hi[2]).u16(g.from).u16(g.to);
+    }
+    o.u32(fg.length);
+  }
+  for (const f of faces) o.u16(f[0]).u16(f[1]).u16(f[2]).u8(f[3] ?? surface).u8(COL_LIGHT);
   return o.done();
 }
 
 // ------------------------------------------------------------------------------------------------ model
 
 // A DFF with one frame, one geometry and one atomic. mesh: { positions: Float32Array (x, y, z...), normals
-// (optional), uvs (optional, u, v...), tris: [[a, b, c, material]] } ; materials: [{ texture: name or '', color:
-// [r, g, b, a] }] ; col: bytes of buildCol3 to embed, or null.
+// (optional: made from the faces when missing), uvs (optional, u, v...), tris: [[a, b, c, material]] } ; materials: [{ texture: name or '' }] ;
+// col: bytes of buildCol3 to embed, or null.
+// The game lights it as the panels of SA-MP: by its normals, with no light baked in the vertices and the materials in the gray 127 of those
+// panels, so it looks like them at every hour and in every weather (with light baked in the vertices the game added the sun to it and it came
+// out almost white by day, and it stayed lit at night). The game does not use the color of a material here: a color or a transparency goes in
+// the texture (colorPicture, below).
+export const GAME_GRAY = 127;
 export function buildDff(name, mesh, materials, col = null) {
+  return writeDff(name, mesh, materials, col, null);
+}
+
+// old: { colType } writes the DFF as the editor did before 4.7.0 (white light baked in the vertices, the colors of the materials, normals only
+// when the mesh has them, the collision in a chunk of that type), only to know one of those (oldLightDff, below); materials: [{ texture, color }]
+function writeDff(name, mesh, materials, col, old) {
   const nv = mesh.positions.length / 3;
   const nt = mesh.tris.length;
   if (nv > 65535) throw new Error('verts');
-  const hasN = !!mesh.normals, hasUV = !!mesh.uvs;
+  const normals = old ? mesh.normals : mesh.normals || computeNormals(mesh.positions, mesh.tris), hasUV = !!mesh.uvs;
+  const tinted = !!old && materials.some(m => (m.color || [255, 255, 255, 255]).some(v => v < 255));
   // sphere around the vertices
   let cx = 0, cy = 0, cz = 0;
   for (let i = 0; i < nv; i++) { cx += mesh.positions[i * 3]; cy += mesh.positions[i * 3 + 1]; cz += mesh.positions[i * 3 + 2]; }
@@ -329,23 +363,19 @@ export function buildDff(name, mesh, materials, col = null) {
   let rad = 0;
   for (let i = 0; i < nv; i++) rad = Math.max(rad, Math.hypot(mesh.positions[i * 3] - cx, mesh.positions[i * 3 + 1] - cy, mesh.positions[i * 3 + 2] - cz));
 
-  // The game lights a map object by the colors baked in its vertices: without them it is only lit by the dim light of
-  // the scene and its pictures come out dark. White keeps every picture with its own colors, day and night. The color
-  // of a material only shows when the geometry says so (a material with a color other than white).
-  const tinted = materials.some(m => (m.color || [255, 255, 255, 255]).some(v => v < 255));
   const geoStruct = struct((o) => {
-    o.u32((hasUV ? 0x04 : 0) | 0x02 | 0x08 | (hasN ? 0x10 : 0) | 0x20 | (tinted ? 0x40 : 0) | (hasUV ? 0x10000 : 0));   // positions, textured, vertex colors, normals, light, material color; 1 UV set
+    o.u32((hasUV ? 0x04 : 0) | 0x02 | (old ? 0x08 : 0) | (normals ? 0x10 : 0) | 0x20 | (tinted ? 0x40 : 0) | (hasUV ? 0x10000 : 0));   // positions, textured, normals, light; 1 UV set
     o.u32(nt).u32(nv).u32(1);
-    for (let i = 0; i < nv; i++) o.u8(255).u8(255).u8(255).u8(255);
+    if (old) for (let i = 0; i < nv; i++) o.u8(255).u8(255).u8(255).u8(255);
     if (hasUV) for (let i = 0; i < nv * 2; i++) o.f32(mesh.uvs[i]);
     for (const [a, b, c, m] of mesh.tris) o.u16(b).u16(a).u16(m).u16(c);
     o.f32(cx).f32(cy).f32(cz).f32(rad);
-    o.u32(1).u32(hasN ? 1 : 0);
+    o.u32(1).u32(normals ? 1 : 0);
     for (let i = 0; i < nv * 3; i++) o.f32(mesh.positions[i]);
-    if (hasN) for (let i = 0; i < nv * 3; i++) o.f32(mesh.normals[i]);
+    if (normals) for (let i = 0; i < nv * 3; i++) o.f32(normals[i]);
   });
   const matChunks = materials.map((m) => {
-    const c = m.color || [255, 255, 255, 255];
+    const c = old ? m.color || [255, 255, 255, 255] : [GAME_GRAY, GAME_GRAY, GAME_GRAY, 255];
     const body = [struct(o => o.u32(0).u8(c[0]).u8(c[1]).u8(c[2]).u8(c[3]).i32(0).u32(m.texture ? 1 : 0).f32(1).f32(1).f32(1))];
     // filter 6 (linear with mipmaps), wrap in U and V (0x11), mipmaps: as the game's own files (with V at 0 a picture that repeats along V did not)
     if (m.texture) body.push(chunk(T.TEXTURE, struct(o => o.u8(6).u8(0x11).u16(1)), rwString(m.texture), rwString(''), chunk(T.EXTENSION)));
@@ -366,8 +396,62 @@ export function buildDff(name, mesh, materials, col = null) {
     chunk(T.EXTENSION, chunk(T.FRAME_NAME, new TextEncoder().encode(name.slice(0, 23).replace(/[^ -~]/g, '_')))));
   const geoList = chunk(T.GEOLIST, struct(o => o.u32(1)), geometry);
   const atomic = chunk(T.ATOMIC, struct(o => o.u32(0).u32(0).u32(5).u32(0)), chunk(T.EXTENSION));
-  const ext = col ? chunk(T.EXTENSION, chunk(T.COLLISION, col)) : chunk(T.EXTENSION);
+  const ext = col ? chunk(T.EXTENSION, chunk(old?.colType || T.COLLISION, col)) : chunk(T.EXTENSION);
   return chunk(T.CLUMP, struct(o => o.u32(1).u32(0).u32(0)), frameList, geoList, atomic, ext);
+}
+
+// What a DFF with the shape of the editor's own holds (one frame, one geometry, one atomic): { name, mesh, materials: [{ texture, color }], col,
+// colType, prelit }. Throws when it has another shape.
+function readEditorDff(bytes) {
+  const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const kids = (c, ...types) => {
+    const out = [...chunksIn(bytes, c.body, c.end)];
+    if (types.some((t, i) => t && out[i]?.type !== t)) throw new Error('shape');
+    return out;
+  };
+  const ascii = (c) => { let s = ''; for (let i = c.body; i < c.end && bytes[i]; i++) s += String.fromCharCode(bytes[i]); return s; };
+  const [clump, ...more] = [...chunksIn(bytes, 0, bytes.length)];
+  if (!clump || more.length || clump.type !== T.CLUMP) throw new Error('shape');
+  const [, frames, geos, , ext] = kids(clump, T.STRUCT, T.FRAMELIST, T.GEOLIST, T.ATOMIC, T.EXTENSION);
+  const name = ascii(kids(kids(frames, T.STRUCT, T.EXTENSION)[1], T.FRAME_NAME)[0]);
+  const [gs, ml] = kids(kids(geos, T.STRUCT, T.GEOMETRY)[1], T.STRUCT, T.MATLIST, T.EXTENSION);
+  let p = gs.body;
+  const u32 = () => { const x = v.getUint32(p, true); p += 4; return x; }, u16 = () => { const x = v.getUint16(p, true); p += 2; return x; };
+  const f32s = (n) => { const a = new Float32Array(n); for (let i = 0; i < n; i++, p += 4) a[i] = v.getFloat32(p, true); return a; };
+  const flags = u32(), nt = u32(), nv = u32(), sets = (flags >>> 16) & 0xff;
+  if (u32() !== 1 || sets > 1 || (flags & 0x80)) throw new Error('shape');
+  if (flags & 0x08) p += nv * 4;
+  const uvs = sets || (flags & 0x04) ? f32s(nv * 2) : undefined;
+  const tris = [];
+  for (let i = 0; i < nt; i++) { const b = u16(), a = u16(), m = u16(), c = u16(); tris.push([a, b, c, m]); }
+  p += 16;
+  if (u32() !== 1) throw new Error('shape');
+  const hasN = u32();
+  const positions = f32s(nv * 3), normals = hasN ? f32s(nv * 3) : undefined;
+  if (p > gs.end) throw new Error('shape');
+  const materials = kids(ml, T.STRUCT).slice(1).map((mc) => {
+    if (mc.type !== T.MATERIAL) throw new Error('shape');
+    const [ms, tc] = kids(mc, T.STRUCT);
+    const color = [0, 1, 2, 3].map(i => bytes[ms.body + 4 + i]);
+    return { texture: tc?.type === T.TEXTURE ? ascii(kids(tc, T.STRUCT, T.STRING)[1]) : '', color };
+  });
+  const colChunk = [...chunksIn(bytes, ext.body, ext.end)].find(e => isCol(e.type));
+  return { name, mesh: { positions, uvs, normals, tris }, materials, col: colChunk ? bytes.slice(colChunk.body, colChunk.end) : null,
+    colType: colChunk?.type, prelit: !!(flags & 0x08) };
+}
+
+// Before 4.7.0 the editor baked a white light in the vertices of the models it made (pictures and 3D models): the game drew them almost white
+// by day and lit at night. A DFF has that old light only when it is, byte for byte, what the editor wrote then (buildDff of 4.4.0 to 4.6.0, also
+// after dffWithCollision, dffWithoutCollision and dffRetexture): a DFF made by another program never is, even with white in its vertices.
+// Returns what it holds ({ name, mesh, materials: [{ texture, color }], col }) to make it again, or null.
+export function oldLightDff(bytes) {
+  bytes = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  try {
+    const d = readEditorDff(bytes);
+    if (!d.prelit) return null;
+    const again = writeDff(d.name, d.mesh, d.materials, d.col, { colType: d.colType });
+    return again.length === bytes.length && again.every((b, i) => b === bytes[i]) ? d : null;
+  } catch { return null; }
 }
 
 // The collision a DFF carries (a COL inside the extension of its clump), or null
@@ -376,7 +460,7 @@ export function dffCollision(bytes) {
   const clump = [...chunksIn(bytes, 0, bytes.length)].find(c => c.type === T.CLUMP);
   if (!clump) return null;
   for (const c of chunksIn(bytes, clump.body, clump.end)) {
-    if (c.type === T.EXTENSION) for (const e of chunksIn(bytes, c.body, c.end)) if (e.type === T.COLLISION) return bytes.slice(e.body, e.end);
+    if (c.type === T.EXTENSION) for (const e of chunksIn(bytes, c.body, c.end)) if (isCol(e.type)) return bytes.slice(e.body, e.end);
   }
   return null;
 }
@@ -388,7 +472,7 @@ export function dffWithoutCollision(bytes) {
   if (!dffHasCollision(bytes)) return bytes;
   const clump = [...chunksIn(bytes, 0, bytes.length)].find(c => c.type === T.CLUMP);
   const kids = [...chunksIn(bytes, clump.body, clump.end)].map(c => (c.type !== T.EXTENSION ? bytes.slice(c.at, c.end)
-    : chunkV(T.EXTENSION, c.version, ...[...chunksIn(bytes, c.body, c.end)].filter(e => e.type !== T.COLLISION).map(e => bytes.slice(e.at, e.end)))));
+    : chunkV(T.EXTENSION, c.version, ...[...chunksIn(bytes, c.body, c.end)].filter(e => !isCol(e.type)).map(e => bytes.slice(e.at, e.end)))));
   return concat(bytes.slice(0, clump.at), chunkV(T.CLUMP, clump.version, ...kids), bytes.slice(clump.end));
 }
 
@@ -525,6 +609,14 @@ export function dffRetexture(bytes, textures) {
 }
 
 // ------------------------------------------------------------------------------------------------ helpers
+
+// A picture of one color, for a material of an own model that has a color (or a transparency) and no picture: the game does not use the
+// color of the material (see buildDff). color: [r, g, b, a]
+export function colorPicture(name, color) {
+  const rgba = new Uint8Array(4 * 4 * 4);
+  for (let i = 0; i < rgba.length; i += 4) { rgba[i] = color[0]; rgba[i + 1] = color[1]; rgba[i + 2] = color[2]; rgba[i + 3] = color[3] ?? 255; }
+  return { name, width: 4, height: 4, rgba };
+}
 
 // Normals of a mesh (average of the faces around each vertex)
 export function computeNormals(positions, tris) {

@@ -172,10 +172,13 @@ function stillCloud(kind) {
 // The names under the emitters are shown or hidden together (View menu). The copies of a marker share its material.
 const tagMats = new Set();
 let tagsOn = true;
-export function showEffectNames(on) {
-  tagsOn = !!on;
-  for (const m of tagMats) m.visible = tagsOn;
-}
+export function showEffectNames(on) { tagsOn = !!on; seen(); }
+// All that marks an emitter in the editor (its box, its line, its name): out of a picture and of the test in the editor, where only the effect shows
+const markMats = new Set();
+let marksOn = true;
+export function showEffectMarks(on) { marksOn = !!on; seen(); }
+function seen() { for (const m of tagMats) m.visible = tagsOn && marksOn; for (const m of markMats) m.visible = marksOn; }
+const mark = (o) => { const m = o.material; m.visible = marksOn; markMats.add(m); m.addEventListener('dispose', () => markMats.delete(m)); return own(o); };
 
 // The name of the model in a small tag under the base of the emitter
 function nameTag(text) {
@@ -194,7 +197,7 @@ function nameTag(text) {
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   const mat = new THREE.SpriteMaterial({ map: tex, depthTest: false, transparent: true });
-  mat.visible = tagsOn;
+  mat.visible = tagsOn && marksOn;
   tagMats.add(mat);
   mat.addEventListener('dispose', () => tagMats.delete(mat));
   const sp = own(new THREE.Sprite(mat));                         // (freeing its material takes it out of tagMats too)
@@ -216,12 +219,12 @@ export function particleMarker(fx) {
   const base = new THREE.Vector3(fx?.x || 0, fx?.y || 0, fx?.z || 0);
   const geo = new THREE.BoxGeometry(BOX, BOX, BOX);
   geo.translate(base.x, base.y, base.z + BOX / 2);
-  const box = own(new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: 0xff7a1a, transparent: true, opacity: 0.45, depthWrite: false })));
+  const box = mark(new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: 0xff7a1a, transparent: true, opacity: 0.45, depthWrite: false })));
   box.name = 'invisible_marker';
   box.userData.slots = [0];                                       // normal selection and red highlight
   box.userData.mapOnly = true;
   g.add(box);
-  const edges = own(new THREE.LineSegments(new THREE.EdgesGeometry(geo), new THREE.LineBasicMaterial({ color: 0xffd2a8, transparent: true, opacity: 0.8 })));
+  const edges = mark(new THREE.LineSegments(new THREE.EdgesGeometry(geo), new THREE.LineBasicMaterial({ color: 0xffd2a8, transparent: true, opacity: 0.8 })));
   edges.userData.noPick = true;
   edges.userData.mapOnly = true;
   edges.raycast = () => {};
@@ -239,7 +242,7 @@ export function particleExtras(def, fx) {
   g.position.copy(base);
   if (base.length() > 0.05) {
     const lg = new THREE.BufferGeometry().setFromPoints([base.clone().negate(), new THREE.Vector3(0, 0, 0)]);
-    const line = own(new THREE.Line(lg, new THREE.LineDashedMaterial({ color: 0xffd2a8, transparent: true, opacity: 0.35, dashSize: 0.08, gapSize: 0.06 })));
+    const line = mark(new THREE.Line(lg, new THREE.LineDashedMaterial({ color: 0xffd2a8, transparent: true, opacity: 0.35, dashSize: 0.08, gapSize: 0.06 })));
     line.computeLineDistances();
     line.userData.noPick = true;
     line.userData.mapOnly = true;

@@ -237,6 +237,7 @@ export class ProceduralVegetation {
     this.root.name = 'vegetacao_procedural';
     this.root.visible = false;
     scene.add(this.root);
+    this.root.userData.inGame = true;   // (the game draws it too: a photo without the marks of the editor keeps it, ui/media.js)
 
     this.grassGroup = new THREE.Group();
     this.procGroup = new THREE.Group();
@@ -482,12 +483,15 @@ export class ProceduralVegetation {
     if (this.enabled === next) return;
     this.enabled = next;
     this.root.visible = next;
+    clearTimeout(this.offTimer);
     if (next) {
       this.dirty = true;
       this.lastUpdate = -1000;
       this.ensureInit();
     } else {
       this.clearMeshes();
+      // (the faces of the ground it was made from leave too, unless it comes back soon: they are read again when it is turned on)
+      this.offTimer = setTimeout(() => { if (!this.enabled && !this.loadingCols.size) { this.colByModel.clear(); this.loadedCols.clear(); } }, 60000);
     }
   }
 
@@ -638,13 +642,9 @@ export class ProceduralVegetation {
     const camPos = camera.position;
     const hiddenSize = this.streamer.hidden.size;
     const shownCount = this.streamer.shown.size;
-    if (!this.dirty &&
-        camPos.distanceToSquared(this.lastPos) < REBUILD_MOVE_SQ &&
-        shownCount === this.lastShownCount &&
-        hiddenSize === this.lastHiddenSize) {
-      return;
-    }
-    if (now - this.lastUpdate < 180) return;
+    const moved = this.dirty || camPos.distanceToSquared(this.lastPos) >= REBUILD_MOVE_SQ || hiddenSize !== this.lastHiddenSize;
+    if (!moved && shownCount === this.lastShownCount) return;
+    if (now - this.lastUpdate < (moved ? 180 : 700)) return;         // (models still coming in: one time for many of them)
 
     this.lastUpdate = now;
     this.lastPos.copy(camPos);

@@ -31,6 +31,22 @@ tabs; the result is shown as see-through blue ghosts while the values change.
 - A repetition keeps its values and can be changed later, repeated as a whole or copied.
 - At most 1500 pieces are made at a time; the panel says when the limit was reached.
 
+### Lists of the project
+
+Each tab of the panel starts with the list of what the project already has of its kind: paths, repetitions, [buildings](rooms.md) and
+[terrains](terrain.md).
+
+**Path:** Top menu > Build\
+**Modes:** `MP` `SP`\
+**Since:** 4.7.0
+
+| Option | What it does |
+|---|---|
+| Name | Opens the item to be changed (a path: selects its pieces) |
+| Show on the map | Takes the camera to it |
+| Rename | Gives it another name. A name already used by another item of Build, or by another model, is refused |
+| Delete | Takes it out of the project (`Ctrl+Z` brings it back) |
+
 ## Pieces along a path
 
 Objects placed one after the other along points clicked on the map.
@@ -195,5 +211,6 @@ gives the same result.
 **Notes:**
 - Everything is made of SA-MP pieces (`SAMP.img` and `SAMP.ide` in the GTA folder); without them nothing is made and
   the window says so.
+- The furniture stands against the walls with its front to the room, as in [Furnish](rooms.md#furnish).
 - Nothing is cut without saying: when a value is over the limit, the window and a warning tell which limit was used.
 - Auto Create no longer builds roads, stunt tubes and pipes (since 4.1.36): use the [Build panel](#build-panel).

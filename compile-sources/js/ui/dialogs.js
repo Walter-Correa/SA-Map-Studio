@@ -1,16 +1,18 @@
 // SPDX-License-Identifier: MPL-2.0
 // Export, import (any format) and in-game map test dialogs.
 import * as THREE from 'three';
-import { exportPwn, exportIpl, sanitizeIdent, projectCenter, parsePwn } from '../editor/pwn.js';
+import { exportPwn, exportIpl, sanitizeIdent, projectCenter, parsePwn, sampLosses } from '../editor/pwn.js';
 import { textureStudioTables, textureStudioPreview, exportMta, formatLosses } from '../editor/mapFormats.js';
 import { codeEditor } from './codeEditor.js';
 import { quatOfItem } from '../editor/editor.js';
 import { importAny, sampMissing, sampInstalled } from '../editor/importers.js';
 import { t, tFallback, getLanguage } from './i18n.js';
-import { mpModelsInUse, mpModelId, mpFileName, addSimpleModelLine, Project, clampPbSegmentScale, makeDoor, makeWorld, newDoorName, normalizeCameras, addCameras, fitRecordings, prepareImportItems, textDrawNative, fitPbBorder, clampPbBlinkInterval, clampPbBlinkDuration, pbMinOf, clampPbLerpMs, clampPbLabelText, PB_LABEL_DEFAULT, mapIconSlots } from '../editor/project.js';
+import { mpModelsInUse, mpModelId, mpFileName, addSimpleModelLine, Project, clampPbSegmentScale, makeDoor, makeWorld, newDoorName, normalizeCameras, normalizeMedia, addCameras, renameCameras, fitRecordings, prepareImportItems, textDrawNative, fitPbBorder, clampPbBlinkInterval, clampPbBlinkDuration, pbMinOf, clampPbLerpMs, clampPbLabelText, PB_LABEL_DEFAULT, mapIconSlots } from '../editor/project.js';
 import { adoptModels } from './customModels.js';
 import { tdfxMapLine } from '../editor/tdfx.js';
 import { isGate, gateTestLine } from '../editor/gates.js';
+import { routeTestLines, groupAttachments } from '../editor/moveRoute.js';
+import { testRoutes } from '../editor/areaPawn.js';
 import { projectNpcs, npcTestScript } from '../editor/ompNpc.js';
 import { testScript } from '../editor/gameScripts.js';
 import { raceGround } from '../editor/raceAuto.js';
@@ -23,6 +25,17 @@ import { app, $, esc, plural, store, toast, copyText, postJSON, weatherOf } from
 import { showWeathers } from './weather.js';
 import { gameText } from '../editor/pawnText.js';
 import { makeTraffic, mergeTraffic, sameTraffic, trafficCount } from '../editor/trafficNet.js';
+import { makeTimecyc, diffsOf, skyCount } from '../editor/sky.js';
+import { skyBaseNow, skyWhy } from './skyState.js';
+import { zonesBase, zonesBaseNow } from './gameZoneState.js';
+import { zonesFromFiles, mergeGameZones } from '../editor/gameZoneImport.js';
+import { makeGameZones, zonesCount } from '../editor/gameZones.js';
+import { zoneWhy } from './gameZoneImport.js';
+import { makeRadar, mergeRadar, takePics, radarSetTiles, radarUsed } from '../editor/radar.js';
+import { readRadarFiles } from './radarImport.js';
+import { keepPicture } from './radarState.js';
+import { makeRefImages, takeRefPics } from '../editor/refImages.js';
+import { walkFrom, testSkin, showTestSkin } from './testCommon.js';
 
 // =====================================================================  exportar
 export function setupExport() {
@@ -30,10 +43,21 @@ export function setupExport() {
   const saved = store.get('export', {});
   if (saved.fn) $(`input[name="exFn"][value="${saved.fn}"]`).checked = true;
   if (saved.layout) $(`input[name="exLayout"][value="${saved.layout}"]`).checked = true;
+  // the areas follow the objects until a choice is made here
+  let areaChoice = saved.areas || '';
   for (const [k, id] of [['removed', '#exRemoved'], ['vehicles', '#exVehicles'], ['cameras', '#exCameras'], ['ansi', '#exAnsi'], ['array', '#exArray']]) if (saved[k] !== undefined && $(id)) $(id).checked = saved[k];
+  // The server of the code (open.mp or SA-MP): kept in the project (project.server), the same for the export, the Compile button and
+  // the Diagnosis; changing it is one step of undo
+  const setServer = (v) => {
+    const server = v === 'samp' ? 'samp' : 'omp';
+    if ((app.project.server === 'samp' ? 'samp' : 'omp') === server) return;
+    app.project.server = server;
+    app.project.touch('server');
+  };
   const gen = () => {
     const project = app.project;
     const format = $('input[name="exFormat"]:checked').value;
+    $(`input[name="exServer"][value="${project.server === 'samp' ? 'samp' : 'omp'}"]`).checked = true;
     const opt = {
       objectFn: $('input[name="exFn"]:checked').value,
       layout: $('input[name="exLayout"]:checked').value,
@@ -45,8 +69,14 @@ export function setupExport() {
       chatText: gameText,
       ansi: $('#exAnsi').checked,
     };
-    store.set('export', { fn: opt.objectFn, layout: opt.layout, removed: opt.includeRemoved, vehicles: opt.includeVehicles, cameras: opt.includeCameras, ansi: $('#exAnsi').checked, array: opt.exportArray });
+    const hasAreas = project.mode !== 'sp' && ['areas', 'bounds', 'sequences'].some(k => project[k]?.length);
+    $('#exAreasBox').hidden = !hasAreas;
+    opt.areaStreamer = areaChoice ? areaChoice === 'streamer' : opt.objectFn !== 'CreateObject';
+    $(`input[name="exAreas"][value="${opt.areaStreamer ? 'streamer' : 'plain'}"]`).checked = true;
+    store.set('export', { areas: areaChoice || undefined, fn: opt.objectFn, layout: opt.layout, removed: opt.includeRemoved, vehicles: opt.includeVehicles, cameras: opt.includeCameras, ansi: $('#exAnsi').checked, array: opt.exportArray });
     $('#pwnOptions').hidden = format !== 'pwn';
+    $('#exServerBox').hidden = format !== 'pwn';
+    showSamp(format === 'pwn' && project.server === 'samp' ? sampLosses(project, opt, { tx: t, plural }) : null);
     dlg.dataset.ext = format;
     dbTables = format === 'db' ? textureStudioTables(project) : null;
     const text = format === 'pwn' ? exportPwn(project, opt) : format === 'db' ? textureStudioPreview(dbTables, sanitizeIdent(project.name).toLowerCase())
@@ -146,6 +176,15 @@ export function setupExport() {
   let regenTimer = 0;
   app.editor?.on('change', () => { if (dlg.open && dlg.classList.contains('docked') && !edited) { clearTimeout(regenTimer); regenTimer = setTimeout(gen, 300); } });
 
+  // ---------------------------------------------------------- what the SA-MP server leaves out (also at the top of the script)
+  const showSamp = (list) => {
+    const box = $('#exSampLoss');
+    box.hidden = !list;
+    if (!list) return;
+    box.innerHTML = list.length ? `<div class="export-loss-head">${esc(t('No SA-MP, fica de fora ou muda:'))}</div><ul>${list.map(l => `<li>${esc(l)}</li>`).join('')}</ul>`
+      : `<div class="export-loss-head ok">${esc(t('Nada do projeto fica de fora no SA-MP.'))}</div>`;
+  };
+
   // ---------------------------------------------------------- report of what the format does not keep
   const showLosses = (rows) => {
     const box = $('#exportLoss');
@@ -155,8 +194,7 @@ export function setupExport() {
   };
 
   // ---------------------------------------------------------- compile with the pawncc of the test server
-  let compileMap = [];
-  const showMessages = (list) => {
+    const showMessages = (list) => {
     let box = $('#exportMsgs');
     if (!box) {
       box = document.createElement('div');
@@ -172,26 +210,41 @@ export function setupExport() {
       : `<div class="msg-head">${esc([plural(errs, 'erro', 'erros'), plural(warns, 'aviso', 'avisos')].join(', '))}</div>`;
     box.innerHTML = head + list.map(m => `<div class="msg ${m.kind}" data-line="${m.line || 0}"><b>${m.line ? esc(t('Linha {0}', m.line)) : esc(m.file || '')}</b> <code>${esc(`${m.kind} ${String(m.code).padStart(3, '0')}: ${m.text}`)}</code></div>`).join('');
   };
+  // The messages of the compiler on the lines of the window: source is the file compiled; map[line - 1] = line of the window (none:
+  // the file is the code of the window as it is). A line the window does not have (the closing of an added function, the end of the
+  // file) goes to the window line before it
+  const markMessages = (messages, source, map) => {
+    if (!messages) { ed.setMarkers([]); showMessages(null); return; }     // (nothing compiled: no marks and no result)
+    const lineOf = (n) => { if (!map) return n; for (let k = Math.min(n, map.length) - 1; k >= 0; k--) if (map[k]) return map[k]; return 0; };
+    const list = messages.map(m => ({ ...m, line: m.file.toLowerCase() === String(source).toLowerCase() ? lineOf(m.line) : 0 }));
+    ed.setMarkers(list.filter(m => m.line));
+    showMessages(list);
+    const first = list.find(m => m.line);
+    if (first) ed.revealLine(first.line);
+  };
   $('#exCompile').onclick = async () => {
     const btn = $('#exCompile');
+    if (!$('#exportText').value.replace(/\/\*[\s\S]*?\*\/|\/\/.*$|^\s*#.*$/gm, '').trim()) { toast('O código não tem nada para compilar', 'warn'); return; }
     btn.disabled = true;
     try {
       const unit = compileUnit($('#exportText').value, app.project);
-      compileMap = unit.map;
       const data = await postJSON('/api/export/compile', { content: unit.code, ansi: $('#exAnsi').checked });
       if (!data.ok) { toast(data.error || 'Erro ao compilar', 'error'); return; }
-      // a line the window does not have (the closing of an added function, the end of the file) goes to the window line before it
-      const lineOf = (n) => { for (let k = Math.min(n, compileMap.length) - 1; k >= 0; k--) if (compileMap[k]) return compileMap[k]; return 0; };
-      const list = data.messages.map(m => ({ ...m, line: m.file.toLowerCase() === 'map.pwn' ? lineOf(m.line) : 0 }));
-      ed.setMarkers(list.filter(m => m.line));
-      showMessages(list);
-      const first = list.find(m => m.line);
-      if (first) ed.revealLine(first.line);
+      markMessages(data.messages, 'map.pwn', unit.map);
     } finally { btn.disabled = false; }
   };
   dlg.addEventListener('change', (e) => {
     if (e.target.id === 'exportText' || e.target.closest('.ce-find')) return;
+    if (e.target.name === 'exAreas') areaChoice = e.target.value;
+    if (e.target.name === 'exServer') setServer(e.target.value);
     gen();
+  });
+  // An undo or redo of the server while the window is open (beside the map): the choice follows it, and the code when it was not
+  // changed by hand
+  app.on('project-change', (ch) => {
+    if (!dlg.open || ch?.states !== 'server') return;
+    if (!edited) gen();
+    else $(`input[name="exServer"][value="${app.project.server === 'samp' ? 'samp' : 'omp'}"]`).checked = true;
   });
   // The open.mp NPCs walk on a street graph kept in the project: a stale one (after an import, or an NPC moved without the inspector) is rebuilt first
   $('#btnExport').onclick = async () => {
@@ -258,12 +311,14 @@ export function compileUnit(text, project) {
     }
     return at === 0;
   });
-  const loose = src.map((line, i) => top[i] && /^\s*(?:[A-Za-z_@][\w@]*(?:\[[^\]]*\])*\s*=\s*)?[A-Za-z_@][\w@]*\s*\(.*\)\s*;|^\s*for\s*\(/.test(line) && !/^\s*(?:forward|native|public|stock|static|new|const)\b/.test(line));
+  const loose = src.map((line, i) => top[i] && /^\s*(?:[A-Za-z_@][\w@]*(?:\[[^\]]*\])*\s*=\s*)?[A-Za-z_@][\w@]*\s*\(.*\)\s*;|^\s*(?:for|if)\s*\(/.test(line) && !/^\s*(?:forward|native|public|stock|static|new|const)\b/.test(line));
+  // (a variable that takes what a call gives is one too: a global can not)
+  src.forEach((line, i) => { if (top[i] && /^\s*new\s+(?:[A-Za-z_@][\w@]*:)?[A-Za-z_@][\w@]*\s*=\s*[A-Za-z_@][\w@]*\s*\(.*\)\s*;/.test(line)) loose[i] = true; });
   let first = loose.indexOf(true);
   const last = loose.lastIndexOf(true);
   // The variables declared just above the first line (new objectid;, with comments and blank lines between) are of the lines too:
-  // pasted in a function they are not global
-  for (let k = first - 1; k >= 0 && top[k] && /^\s*(?:new\s+[^={}]*;\s*)?(?:\/\/.*)?$/.test(src[k]); k--) if (/^\s*new\b/.test(src[k])) first = k;
+  // pasted in a function they are not global. So are the #if that open just above them (the custom models of a SA-MP export)
+  for (let k = first - 1; k >= 0 && top[k] && /^\s*(?:new\s+[^={}]*;\s*|#\s*if\b.*)?(?:\/\/.*)?$/.test(src[k]); k--) if (/^\s*(?:new|#)/.test(src[k])) first = k;
   let endAt = -1;
   if (first >= 0) {
     // A statement may go on over the next lines (a for loop with its block): the function closes where the top level comes back
@@ -283,7 +338,19 @@ export function compileUnit(text, project) {
     const params = m[2].trim() ? m[2].split(/,(?![^{]*\})/).map(p => p.trim()) : [];
     if (params.some(p => p.startsWith('&') || p === '...')) continue;
     const at = text.slice(0, m.index).split('\n').length;   // a message about the call is about the function: its line
-    calls.push([at, `    ${m[1]}(${params.map(p => (/\[\s*\]/.test(p) ? '""' : p.startsWith('{') ? '0' : /^(?:const\s+)?Float\s*:/.test(p) ? '0.0' : /^(?:const\s+)?[A-Za-z_@][\w@]*\s*:/.test(p) ? `${p.match(/^(?:const\s+)?([A-Za-z_@][\w@]*)\s*:/)[1]}:0` : '0')).join(', ')});`]);
+    // an array the function writes to gets one of its own (a literal string there is warning 239), with the tag of the parameter
+    const locals = [];
+    const arg = (p, j) => {
+      const tag = p.match(/^(?:const\s+)?([A-Za-z_@][\w@]*)\s*:/)?.[1];
+      if (/\[\s*\]/.test(p)) {
+        if (/^const\b/.test(p)) return '""';
+        locals.push(`new ${tag ? tag + ':' : ''}sams_${j}${'[2]'.repeat((p.match(/\[\s*\]/g) || []).length)};`);
+        return `sams_${j}`;
+      }
+      return p.startsWith('{') ? '0' : /^Float$/.test(tag) ? '0.0' : tag ? `${tag}:0` : '0';
+    };
+    const args = params.map(arg).join(', ');
+    calls.push([at, locals.length ? `    { ${locals.join(' ')} ${m[1]}(${args}); }` : `    ${m[1]}(${args});`]);
   }
   if (calls.length) {
     for (const l of ['', 'forward SAMS_Check();', 'public SAMS_Check()', '{']) add(l, 0);
@@ -297,9 +364,41 @@ export function compileUnit(text, project) {
 // The Singleplayer settings of an imported project: doors, textures replaced in the whole map, world and game data (the models of
 // its own come apart, in both modes: adoptModels).
 // Into a new or replaced project they all come; merged into another one they are added, and what is already there stays
+// The sky and weather that came: the differences of another project, or a timecyc.dat as differences from the one of the game
+function importedSky(parsed, clone) {
+  if (!parsed.timecycFile) return makeTimecyc(clone(parsed.timecyc || {}));
+  const base = skyBaseNow()?.file?.table;
+  return base ? diffsOf(base, parsed.timecycFile.table) : {};
+}
+
+// The game zones that came: the changes of another project, and zone files of the game or of a mod as changes on the ones of the game
+function importedZones(parsed) {
+  let z = makeGameZones(parsed.gameZones ? JSON.parse(JSON.stringify(parsed.gameZones)) : null);
+  if (parsed.gameZoneFiles?.length && zonesBaseNow()) z = mergeGameZones(zonesFromFiles(parsed.gameZoneFiles, zonesBaseNow()).zones, z);
+  return z;
+}
+
+// The radar that came: the one of another project (its pictures come with it), and the squares of radar files as pictures put in
+function importedRadar(parsed) {
+  takePics(parsed.radarPics);
+  const r = makeRadar(parsed.radar ? JSON.parse(JSON.stringify(parsed.radar)) : null);
+  for (const [n, pic] of parsed.radarRead?.tiles || []) r.tiles[n] = { use: 'image', pic: keepPicture(pic, 'png'), over: true };
+  return r;
+}
+// How many squares of the radar an import brings (1 for the settings of the radar of a project without squares of its own)
+function radarCount(parsed) {
+  const set = parsed.radar ? radarSetTiles(makeRadar(parsed.radar)) : 0, files = parsed.radarRead?.tiles.size || 0;
+  return { squares: set + files, settings: !set && !!parsed.radar && radarUsed(makeRadar(parsed.radar)) };
+}
+
 function importSpExtras(p, parsed, merge, clone) {
   importDoorList(p, parsed, merge, clone);
+  const sky = importedSky(parsed, clone);
+  const zones = importedZones(parsed);
+  p.gameZones = merge ? mergeGameZones(p.gameZones, zones) : zones;
+  if (parsed.radar || parsed.radarRead?.tiles.size || !merge) p.radar = mergeRadar(p.radar, importedRadar(parsed), merge);
   if (!merge) {
+    p.timecyc = sky;
     p.retex = clone(parsed.retex || []);
     p.handling = clone(parsed.handling || {});
     p.weapons = clone(parsed.weapons || {});
@@ -312,6 +411,8 @@ function importSpExtras(p, parsed, merge, clone) {
   for (const k of ['handling', 'weapons', 'drawDist']) for (const [key, v] of Object.entries(parsed[k] || {})) if (!(key in p[k])) p[k][key] = clone(v);
   if (!sameTraffic(p.traffic, parsed.traffic)) toast(t('As ruas do outro projeto foram feitas sobre outros arquivos de trânsito e ficaram de fora.'), 'warn', 7000);
   p.traffic = mergeTraffic(p.traffic, parsed.traffic);
+  // (a weather and hour the project already changes stays as it is)
+  for (const [w, hours] of Object.entries(sky)) for (const [h, cell] of Object.entries(hours)) if (!p.timecyc[w]?.[h]) (p.timecyc[w] ||= {})[h] = cell;
   const w = makeWorld(clone(parsed.world || {})), cur = p.world;
   if (cur.weather < 0) cur.weather = w.weather;
   if (cur.hour < 0) { cur.hour = w.hour; cur.minute = w.minute; }
@@ -320,6 +421,24 @@ function importSpExtras(p, parsed, merge, clone) {
 // What another project has besides its items, added to this one (the Merge button of the Projects window)
 export function importExtras(p, other) {
   (p.mode === 'sp' ? importSpExtras : importDoorList)(p, other, true, (o) => JSON.parse(JSON.stringify(o)));
+  importRefImages(p, other);
+  importMediaPaths(p, other);
+}
+
+// The reference images of another project (editor only, both modes) are added to the ones of this project: an import never takes
+// away the images the user put here, not even when it replaces the map
+function importRefImages(p, parsed) {
+  takeRefPics(parsed.refPics);
+  const came = makeRefImages(parsed.refImages ? JSON.parse(JSON.stringify(parsed.refImages)) : null);
+  if (!came.length) return;
+  const have = new Set(p.refImages.map(r => r.id));
+  p.refImages = makeRefImages([...p.refImages, ...came.filter(r => !have.has(r.id))]);
+}
+
+// The camera paths of the videos of another project (both modes) are added to the ones of this project, as the reference images
+function importMediaPaths(p, parsed) {
+  const came = normalizeMedia(parsed.media).paths, have = new Set(p.media.paths.map(m => m.id));
+  if (came.length) p.media = normalizeMedia({ paths: [...p.media.paths, ...came.filter(m => !have.has(m.id))] });
 }
 
 // The doors (both modes: in Multiplayer they come from the Pawn the editor exported)
@@ -330,6 +449,18 @@ function importDoorList(p, parsed, merge, clone) {
     door.name = newDoorName(p.doors, door.name);
     p.doors.push(door);
   }
+}
+
+// What the import says of a timecyc.dat (Singleplayer): what kind it is and how it comes in, or why it does not
+function skyNotes(parsed) {
+  const out = [];
+  if (parsed.timecycWhy) out.push(t('Este timecyc.dat não serve para o San Andreas: {0}.', skyWhy(parsed.timecycWhy)));
+  const f = parsed.timecycFile;
+  if (!f) return out;
+  if (f.kind === 'day24') out.push(t('É um arquivo de 24 horas: entram os 8 horários que o jogo usa.'));
+  if (f.kind === 'console') out.push(t('É um arquivo de console, com o 52º número de cada linha (luz direcional), que o do PC não tem.'));
+  if (!skyBaseNow()?.file?.table) out.push(t('O timecyc.dat do jogo ainda não foi lido.'));
+  return out;
 }
 
 export function setupImport() {
@@ -345,7 +476,11 @@ export function setupImport() {
     const objs = parsed.objects || [];
     const mats = objs.reduce((s, o) => s + (o.materials || []).length, 0);
     const texts = objs.reduce((s, o) => s + (o.materials || []).filter(isText).length, 0);
-    const unknown = objs.filter(o => !app.gd.models.has(o.model)).length;
+    // (an AddSimpleModel id of a model this project has goes back to it when importing: customModels.js modelsFromPawn)
+    const ownIds = new Set(app.project.mode === 'sp' ? [] : app.project.knownModels.filter(m => m.mpId).map(m => m.mpId));
+    // (the own models of the project being read come with it when the editor has their files: customModels.js adoptModels)
+    const itsOwn = new Set((parsed.customModels || []).map(m => m.id)), lost = objs.filter(o => !app.gd.models.has(o.model) && !ownIds.has(o.model));
+    const withOwn = lost.filter(o => itsOwn.has(o.model)).length, unknown = lost.length - withOwn;
     const cams = (parsed.cameras?.shots?.length || 0) + (parsed.cameras?.paths?.length || 0);
     const actors = parsed.actors || [];
     const labels = parsed.labels || [];
@@ -357,7 +492,20 @@ export function setupImport() {
     const sp = app.project.mode === 'sp';
     const roads = sp ? trafficCount(makeTraffic(parsed.traffic)) : 0;
     const spExtra = roads + (sp ? (parsed.spawns?.length || 0) + (parsed.doors?.length || 0) + (parsed.customModels?.length || 0) + (parsed.retex?.length || 0) + Object.keys(parsed.handling || {}).length + Object.keys(parsed.weapons || {}).length + Object.keys(parsed.drawDist || {}).length : (parsed.doors?.length || 0));
-    const total = spExtra + objs.length + (parsed.vehicles || []).length + actors.length + (parsed.removed || []).length + cams + labels.length + pickups.length + gangZones.length + checkpoints.length + mapIcons.length + textDraws.length;
+    const areaCount = (parsed.areas || []).length, boundCount = sp ? 0 : (parsed.bounds || []).length, seqCount = (parsed.sequences || []).length, raceCount = (parsed.races || []).length;
+    const waterIn = sp ? (parsed.waters || []).length : 0, vegIn = sp ? (parsed.vegRemoved || []).reduce((n, r) => n + (r.faces?.length || 0), 0) : 0;
+    // the sky and weather (Singleplayer): a timecyc.dat, or the changes of another project
+    const skyIn = sp ? (parsed.timecycFile ? 1 : skyCount(makeTimecyc(parsed.timecyc))) : 0;
+    const zoneRead = sp && parsed.gameZoneFiles?.length && zonesBaseNow() ? zonesFromFiles(parsed.gameZoneFiles, zonesBaseNow()) : null;
+    const zonesIn = sp ? zonesCount(importedZones(parsed)) : 0;
+    const zoneNotes = (zoneRead?.refused || []).map(r => t('{0} não serve para o San Andreas: {1}.', r.name.split('/').pop(), zoneWhy(r.why)));
+    // the radar (Singleplayer): squares from radar files, or the radar of another project
+    const radar = sp ? radarCount(parsed) : { squares: 0, settings: false }, radarIn = radar.squares + (radar.settings ? 1 : 0);
+    if (sp && parsed.radarFiles?.length && !parsed.radarRead?.tiles.size) zoneNotes.push(t('Nenhum quadrado do radar nesses arquivos.'));
+    if (sp) zoneNotes.push(...(parsed.radarRead?.notes || []));
+    takeRefPics(parsed.refPics);
+    const refIn = makeRefImages(parsed.refImages).length, mediaIn = normalizeMedia(parsed.media).paths.length;
+    const total = mediaIn + refIn + radarIn + zonesIn + skyIn + spExtra + areaCount + boundCount + seqCount + raceCount + waterIn + vegIn + objs.length + (parsed.vehicles || []).length + actors.length + (parsed.removed || []).length + cams + labels.length + pickups.length + gangZones.length + checkpoints.length + mapIcons.length + textDraws.length;
     const parts = sp ? [plural(objs.length, 'objeto', 'objetos'), plural(mats - texts, 'textura trocada', 'texturas trocadas'), plural((parsed.vehicles || []).length, 'veículo', 'veículos'), plural(actors.length, 'NPC', 'NPCs'), plural(pickups.length, 'pickup', 'pickups'), plural((parsed.removed || []).length, 'objeto removido', 'objetos removidos')]
       : [plural(objs.length, 'objeto', 'objetos'), plural(mats - texts, 'textura trocada', 'texturas trocadas'), plural(texts, 'texto', 'textos'),
       plural((parsed.vehicles || []).length, 'veículo', 'veículos')];
@@ -371,6 +519,14 @@ export function setupImport() {
       const gd = Object.keys(parsed.handling || {}).length + Object.keys(parsed.weapons || {}).length + Object.keys(parsed.drawDist || {}).length;
       if (gd) parts.push(plural(gd, 'ajuste de dados do jogo', 'ajustes de dados do jogo'));
       if (roads) parts.push(plural(roads, 'mudança no trânsito', 'mudanças no trânsito'));
+      if (skyIn && skyIn === total) parts.length = 0;            // (a timecyc.dat alone: no list of things it does not have)
+      if (parsed.timecycFile) parts.push(t('o céu e o clima de {0} climas em {1} horários', 23, 8));
+      else if (skyIn) parts.push(t('horários do céu e do clima mudados: {0}', skyIn));
+      if (zonesIn && zonesIn === total) parts.length = 0;        // (zone files alone: no list of things they do not have)
+      if (zonesIn) parts.push(t('mudanças nas zonas do jogo: {0}', zonesIn));
+      if (radarIn && radarIn === total) parts.length = 0;        // (radar pictures alone)
+      if (radar.squares) parts.push(t('quadrados do radar: {0}', radar.squares));
+      else if (radar.settings) parts.push(t('os ajustes do radar e do mapa do menu'));
     }
     if (labels.length) parts.push(plural(labels.length, 'texto 3D', 'textos 3D'));
     if (pickups.length) parts.push(plural(pickups.length, 'pickup', 'pickups'));
@@ -378,13 +534,23 @@ export function setupImport() {
     if (checkpoints.length) parts.push(plural(checkpoints.length, 'checkpoint', 'checkpoints'));
     if (mapIcons.length) parts.push(plural(mapIcons.length, 'mapicon', 'mapicons'));
     if (textDraws.length) parts.push(plural(textDraws.length, 'textdraw', 'textdraws'));
+    if (areaCount) parts.push(plural(areaCount, 'área', 'áreas'));
+    if (boundCount) parts.push(plural(boundCount, 'limite do mundo', 'limites do mundo'));
+    if (seqCount) parts.push(plural(seqCount, 'sequência', 'sequências'));
+    if (raceCount) parts.push(plural(raceCount, 'corrida', 'corridas'));
+    if (waterIn) parts.push(t('mudanças na água: {0}', waterIn));
+    if (vegIn) parts.push(plural(vegIn, 'trecho de vegetação removido', 'trechos de vegetação removidos'));
     if (!sp) parts.push(plural((parsed.removed || []).length, 'objeto removido', 'objetos removidos'), plural(cams, 'câmera', 'câmeras'));
+    if (refIn) parts.push(plural(refIn, 'imagem de referência', 'imagens de referência'));
+    if (mediaIn) parts.push(plural(mediaIn, 'caminho do vídeo', 'caminhos do vídeo'));
     summary.innerHTML = total
       ? `<div><span class="tag">${esc(parsed.format)}</span> Encontrei ${parts.map(p => `<b>${p}</b>`).join(', ')}.</div>
+         ${withOwn ? `<div class="warn">${esc(t('Objetos com modelos próprios desse projeto: {0}. Os modelos vêm junto quando o editor os tem em outro projeto ou no catálogo; senão, o objeto aparece só como contorno tracejado.', withOwn))}</div>` : ''}
          ${unknown ? `<div class="warn">${plural(unknown, 'objeto usa', 'objetos usam')} modelos que não existem no seu jogo (aparecem só como contorno tracejado).</div>` : ''}
          ${sp && parsed.unknownModels ? `<div class="warn">${plural(parsed.unknownModels, 'objeto usa', 'objetos usam')} modelos que não existem no jogo original e foram ignorados.</div>` : ''}
          ${sp && parsed.ignored?.length ? `<div class="warn">Sem suporte no Singleplayer, ignorado: ${parsed.ignored.join(', ')}.</div>` : ''}
-         ${parsed.notes.map(n => `<div class="warn">${esc(n)}</div>`).join('')}`
+         ${parsed.notes.map(n => `<div class="warn">${esc(n)}</div>`).join('')}${sp ? [...skyNotes(parsed), ...zoneNotes].map(n => `<div class="warn">${esc(n)}</div>`).join('') : ''}`
+      : sp && (parsed.timecycWhy || zoneNotes.length) ? [...skyNotes(parsed), ...zoneNotes].map(n => `<div class="warn">${esc(n)}</div>`).join('')
       : (parsed.notes.length ? parsed.notes.map(n => `<div class="warn">${esc(n)}</div>`).join('') : ($('#importText').value.trim() || fileBytes ? 'Não encontrei nenhum mapa nesse conteúdo.' : ''));
     $('#importGo').disabled = !total;
   };
@@ -398,6 +564,8 @@ export function setupImport() {
       const sampLost = sampMissing(parsed.objects, app.gd, parsed.sampSkipped || 0);
       const sampMod = app.project.mode === 'sp' && sampInstalled(app.gd) ? parsed.objects.filter(o => isSampModel(app.gd.models.get(o.model))).length : 0;
       if (app.project.mode === 'sp') parsed = toSingleplayerImport(parsed);
+      if (app.project.mode === 'sp' && (parsed.gameZoneFiles?.length || parsed.gameZones)) await zonesBase();
+      if (app.project.mode === 'sp' && parsed.radarFiles?.length) parsed.radarRead = await readRadarFiles(parsed.radarFiles);
       if (sampLost) parsed.notes = [...(parsed.notes || []), t('Objetos do SA-MP não carregados porque o SA-MP não está instalado: {0}.', sampLost)];
       if (sampMod) parsed.notes = [...(parsed.notes || []), t('Objetos do SA-MP carregados como objetos do mod: {0}.', sampMod)];
     }
@@ -456,11 +624,11 @@ export function setupImport() {
       catch (err) { toast(err.message, 'error', 6000); return; }
       finally { $('#importGo').disabled = false; }
     }
-    const project = app.project, ed = app.editor;
+    const project = app.project, ed = app.editor, radarWas = app.project.mode === 'sp' ? radarSetTiles(app.project.radar) : 0;
     // Deep copy: what was read stays intact (it can be imported again) and nothing is shared
     const clone = (o) => JSON.parse(JSON.stringify(o));
     const sp = project.mode === 'sp';
-    const KIND_LISTS = ['objects', 'vehicles', 'actors', 'removed', 'labels', 'pickups', 'gangZones', 'checkpoints', 'mapIcons', 'textDraws', 'races', ...(sp ? ['spawns', 'vegRemoved', 'waters'] : [])];
+    const KIND_LISTS = ['objects', 'vehicles', 'actors', 'removed', 'labels', 'pickups', 'gangZones', 'checkpoints', 'mapIcons', 'textDraws', 'races', 'areas', 'sequences', ...(sp ? ['spawns', 'vegRemoved', 'waters'] : ['bounds'])];
     // A project has at most one spawn point: when merging into one that has it, the one that was there stays
     const kept = (k) => (k === 'spawns' && merge && project.spawns?.length ? [] : (parsed[k] || []));
     const items = prepareImportItems(KIND_LISTS.flatMap(k => kept(k).map(o => ({ ...clone(o), kind: k }))));
@@ -470,6 +638,7 @@ export function setupImport() {
     const removeUids = replace ? KIND_LISTS.flatMap(k => (project[k] || []).map(o => o.uid)) : [];
     const header = parsed.pwnHeader || parsed.preservedHeader || '';
     const cams = parsed.cameras ? normalizeCameras(parsed.cameras) : null;
+    if (cams && !replace) renameCameras(project, cams, items);
     // A single undo/redo step: items, header, original code and cameras
     project.importItems(`Importar ${plural(items.length, 'item', 'itens')}`, removeUids, items, (p) => {
       if (merge) {
@@ -484,8 +653,13 @@ export function setupImport() {
       Object.assign(p.recordings, recs);
       if (sp) importSpExtras(p, { ...parsed, ...spParts }, merge, clone);
       else importDoorList(p, parsed, merge, clone);
+      importRefImages(p, parsed);
+      importMediaPaths(p, parsed);
     });
     for (const k of sp ? ['doors', 'world'] : ['doors']) project.touch(k); // one undo step for the doors and settings that came
+    // The server of the Export window: the one of a project file, or SA-MP for a Pawn script with <a_samp> (importers.js); merging keeps
+    // the one of the open project
+    if (!sp && !merge && parsed.server && (project.server === 'samp' ? 'samp' : 'omp') !== parsed.server) { project.server = parsed.server; project.touch('server'); }
     // Replace keeps the current project's name (projects are saved by name, so renaming would make another one)
     if (replace) {
       if (parsed.camera) {
@@ -497,7 +671,10 @@ export function setupImport() {
     }
     if (cams || replace) { project.touch('cameras'); app.emit('project', project); }
     dlg.close();
-    toast(plural(items.length, 'item importado', 'itens importados') + ` (${parsed.format})`);
+    if (!items.length && sp && (parsed.gameZoneFiles?.length || parsed.gameZones) && !(parsed.timecycFile || parsed.timecyc)) toast(t('Zonas do jogo importadas. Mudanças no projeto: {0}.', zonesCount(project.gameZones)));
+    else if (!items.length && sp && radarCount(parsed).squares && !(parsed.timecycFile || parsed.timecyc)) toast(t('Quadrados do radar importados: {0}', replace ? radarCount(parsed).squares : radarSetTiles(project.radar) - radarWas));
+    else if (!items.length && sp && (parsed.timecycFile || parsed.timecyc)) toast(t('Céu e clima importado. Horários diferentes do original: {0}.', skyCount(project.timecyc)));
+    else toast(plural(items.length, 'item importado', 'itens importados') + ` (${parsed.format})`);
     const placed = [
       ...(parsed.objects || []),
       ...(parsed.vehicles || []),
@@ -517,7 +694,7 @@ export function setupImport() {
 }
 
 // =====================================================================  test in game
-// Lines of the file read by the test gamemode (servidor-teste/samapstudio.pwn)
+// Lines of the file read by the test gamemode (compile-sources/samapstudio.pwn)
 // Test server messages in game, in the same order as gMsg in samapstudio.pwn. They go translated
 // to the editor's language (MSG|id|text lines); in Portuguese the gamemode already has the text.
 const TEST_MESSAGES = [
@@ -571,14 +748,15 @@ function signed(v) { return parseColor(v) | 0; }
 // The own models the map uses as the test server needs them (files and AddSimpleModel line)
 export const testModels = (project) => (project.mode === 'sp' ? [] : mpModelsInUse(project)).map(m => ({ asset: m.asset, name: mpFileName(m), line: addSimpleModelLine(m), dff: m.dff, txd: m.txd }));
 
-export function mapLines(project, spawn, env, center, useStreamer = false) {
+// server: the kind of the test server ('omp', or 'samp' for a SA-MP 0.3.7 or 0.3.DL server): on SA-MP the open.mp NPCs are actors
+export function mapLines(project, spawn, env, center, useStreamer = false, server = 'omp') {
   const clean = (s) => String(s ?? '').replace(/[|\r\n]/g, ' ');
   // own models (AddSimpleModel): the objects and textures take the negative id and the file name
   const own = new Map(project.mode === 'sp' ? [] : (project.customModels || []).filter(m => m.mpId).map(m => [m.id, m]));
   const mid = (id) => (own.has(id) ? mpModelId(own.get(id)) : id);
   const lines = [
     `X|${useStreamer ? 1 : 0}`,
-    `S|${spawn.x.toFixed(4)}|${spawn.y.toFixed(4)}|${spawn.z.toFixed(4)}|${spawn.a.toFixed(2)}|${spawn.interior}|${spawn.world}|${spawn.fly ? 1 : 0}|${spawn.god ? 1 : 0}`
+    `S|${spawn.x.toFixed(4)}|${spawn.y.toFixed(4)}|${spawn.z.toFixed(4)}|${spawn.a.toFixed(2)}|${spawn.interior}|${spawn.world}|${spawn.fly ? 1 : 0}|${spawn.god ? 1 : 0}|${Math.max(0, spawn.skin | 0)}`
   ];
   if (env) lines.push(`E|${env.weather}|${env.hour}|${env.minute}|${env.pedAnims === false ? 0 : 1}`);
   if (center) lines.push(`C|${center.x.toFixed(4)}|${center.y.toFixed(4)}|${center.z.toFixed(4)}`);
@@ -595,8 +773,9 @@ export function mapLines(project, spawn, env, center, useStreamer = false) {
   let objIdx = 0;
   let vehIdx = 0;
   // Objects an open.mp NPC surfs on: server objects (field 9 = 1), also with the Streamer
-  const surfObjs = new Set(allProjects.flatMap(p => projectNpcs(p)).filter(a => a.npc.surf?.type === 'object').map(a => a.npc.surf.uid));
+  const surfObjs = new Set(allProjects.flatMap(p => projectNpcs(p, server)).filter(a => a.npc.surf?.type === 'object').map(a => a.npc.surf.uid));
   for (const p of allProjects) {
+    const moving = new Set(testRoutes(p));
     for (const o of p.objects || []) {
       objUidToIdx.set(o.uid, objIdx);
       lines.push(`O|${mid(o.model)}|${o.x.toFixed(5)}|${o.y.toFixed(5)}|${o.z.toFixed(5)}|${o.rx.toFixed(4)}|${o.ry.toFixed(4)}|${o.rz.toFixed(4)}|${(o.drawDist > 0 ? o.drawDist : 300).toFixed(1)}${surfObjs.has(o.uid) ? '|1' : ''}`);
@@ -606,6 +785,7 @@ export function mapLines(project, spawn, env, center, useStreamer = false) {
         else lines.push(`M|${objIdx}|${m.index}|${keepsTexture(m) ? -1 : mid(m.model)}|${clean(keepsTexture(m) ? 'none' : (own.has(m.model) ? mpFileName(own.get(m.model)) : m.txd))}|${clean(keepsTexture(m) ? 'none' : m.texture)}|${signed(m.color)}`);
       }
       if (isGate(o)) lines.push(gateTestLine(o, objIdx));
+      else if (moving.has(o)) lines.push(...routeTestLines(o, objIdx, 'mp'));    // (in the order of areaPawn.js testRoutes)
       objIdx++;
     }
     for (const r of p.removed || []) lines.push(`R|${r.model}|${r.x.toFixed(4)}|${r.y.toFixed(4)}|${r.z.toFixed(4)}|${(r.radius ?? 0.25).toFixed(2)}`);
@@ -621,7 +801,10 @@ export function mapLines(project, spawn, env, center, useStreamer = false) {
       vehIdx++;
     }
     // Objects attached to vehicles (AttachObjectToVehicle) and to objects (AttachObjectToObject)
-    for (const o of p.objects || []) {
+    // (the objects of a group that goes with a route are attached to it: see moveRoute.js groupAttachments)
+    const groupAtt = groupAttachments(p);
+    for (const it of p.objects || []) {
+      const o = groupAtt.has(it.uid) ? { ...it, attach: groupAtt.get(it.uid) } : it;
       if (!o.attach || !o.attach.to) continue;
       const cIdx = objUidToIdx.get(o.uid);
       if (cIdx === undefined) continue;
@@ -634,7 +817,7 @@ export function mapLines(project, spawn, env, center, useStreamer = false) {
       }
     }
     for (const a of p.actors || []) {
-      if (a.npc && p.server !== 'samp') continue; // open.mp NPC: created by the NPC side script
+      if (a.npc && server !== 'samp') continue; // open.mp NPC: created by the NPC side script
       const animStr = a.anim && a.anim.lib && a.anim.name
         ? `${clean(a.anim.lib)}|${clean(a.anim.name)}|${(a.anim.delta ?? 4.1).toFixed(1)}|${(a.anim.loop ?? 1) ? 1 : 0}|${a.anim.lockx ? 1 : 0}|${a.anim.locky ? 1 : 0}|${a.anim.freeze ? 1 : 0}|${a.anim.time ?? 0}`
         : '|||||||';
@@ -693,7 +876,7 @@ export function mapLines(project, spawn, env, center, useStreamer = false) {
       const rotZ = (n.font === 5 && !hasRot) ? -55.0 : (td.previewRotZ || 0);
       const f = (v) => (+v || 0).toFixed(4);
       lines.push(`D|${f(td.x)}|${f(td.y)}|${n.font}|${f(n.letterSizeX)}|${f(n.letterSizeY)}|${f(n.textSizeX)}|${f(n.textSizeY)}|${signed(n.color)}|${signed(n.boxColor)}|${signed(n.backgroundColor)}|${n.outline}|${n.shadow}|${n.align}|${n.useBox}|${n.proportional}|${td.selectable ? 1 : 0}|${td.previewModel ?? 0}|${rotX.toFixed(2)}|${rotY.toFixed(2)}|${rotZ.toFixed(2)}|${(td.previewZoom || 1.0).toFixed(2)}|${td.previewColor1 ?? 1}|${td.previewColor2 ?? 1}|${lineText(n.text)}`);
-      const fx = tdfxMapLine(td, tdIdx, n.text, lineText, (uid) => plainTds.findIndex(t => t.uid === uid));
+      const fx = tdfxMapLine(td, tdIdx, n.text, lineText, (uid) => plainTds.findIndex(t => t.uid === uid), server);
       if (fx) fxLines.push(fx);
       tdIdx++;
     }
@@ -704,9 +887,9 @@ export function mapLines(project, spawn, env, center, useStreamer = false) {
 
 // open.mp NPCs of the test: the exported NPC code of all the open projects, compiled by the server as a side script.
 // The indexes of the vehicles and objects are the ones of mapLines (the gamemode gives their ids in server variables).
-export function npcTestPayload(project) {
+export function npcTestPayload(project, server = 'omp') {
   const allProjects = [project, ...(app.editor?.extraProjects ? [...app.editor.extraProjects.values()].map(e => e.project) : [])];
-  const npcs = allProjects.flatMap(p => projectNpcs(p));
+  const npcs = allProjects.flatMap(p => projectNpcs(p, server));
   if (!npcs.length) return null;
   const testVeh = new Map(), testObj = new Map(), vehModel = new Map();
   let oi = 0, vi = 0;
@@ -728,7 +911,12 @@ export function npcTestPayload(project) {
   return { script: npcTestScript(npcs, { vehIdx, vehModel, objIdx, testVeh, testObj }), count: npcs.length, recordings };
 }
 
-function spawnPoint(kind) {
+// Where the player starts in the test, as the Test window has it now (the Diagnosis: limits of the world that leave it out)
+export function testSpawn() {
+  const kind = document.querySelector('input[name="testSpawn"]:checked')?.value || 'camera';
+  try { return { ...spawnPoint(kind), interior: Math.max(0, +($('#testInterior')?.value) | 0) }; } catch { return null; }
+}
+export function spawnPoint(kind) {
   const ed = app.editor, cam = app.vp.camera;
   const yaw = app.vp.fly.yaw;
   // SA-MP angle: 0 = north (+Y), increases counterclockwise
@@ -850,6 +1038,7 @@ export function setupTest() {
     $('#testStop').hidden = !i.running;
     $('#testStatus').textContent = i.running ? `Servidor de teste rodando em 127.0.0.1:${i.port}` : '';
     if (i.log) { $('#testLog').hidden = false; $('#testLog').textContent = i.log; $('#testLog').scrollTop = 1e9; }
+    warn();                                                     // (the limit of objects follows the kind of the server)
   };
   // A change sent to the server (client, version, server folder) wins over a refresh that was on its way: that one may have
   // read the choice before it was saved and would put the list back on the old one
@@ -864,17 +1053,25 @@ export function setupTest() {
     const n = app.project.objects?.length || 0;
     const isStreamer = Boolean($('#testStreamer')?.checked);
     const notes = [];
-    // the test server is open.mp: 2000 object ids, starting at 1
-    if (n > 1999 && !isStreamer) notes.push(`O teste sem Streamer usa CreateObject, que aceita até 1999 objetos: ${n - 1999} vão ficar de fora. Ative a opção "Usar plugin Streamer (itens dinâmicos)" para carregar todos.`);
+    // the object ids of the test server, starting at 1: 2000 in open.mp, 1000 in SA-MP
+    const max = info?.serverKind && info.serverKind !== 'omp' ? 999 : 1999;
+    if (n > max && !isStreamer) notes.push(`O teste sem Streamer usa CreateObject, que aceita até ${max} objetos: ${n - max} vão ficar de fora. Ative a opção "Usar plugin Streamer (itens dinâmicos)" para carregar todos.`);
     // everything that goes into the test counts (a project with only races, checkpoints or entrances is not empty)
     const p = app.project;
-    const totalAny = ['objects', 'vehicles', 'actors', 'labels', 'pickups', 'gangZones', 'textDraws', 'removed', 'vegRemoved', 'waters', 'checkpoints', 'mapIcons', 'races', 'doors']
+    const totalAny = ['objects', 'vehicles', 'actors', 'labels', 'pickups', 'gangZones', 'textDraws', 'removed', 'vegRemoved', 'waters', 'checkpoints', 'mapIcons', 'races', 'doors', 'areas', 'bounds', 'sequences']
       .reduce((sum, k) => sum + (p[k]?.length || 0), 0);
     if (!totalAny) notes.push('O projeto ainda está vazio: você vai nascer no ponto escolhido, só com o mapa original.');
     $('#testWarn').innerHTML = notes.map(x => `<span class="warn">${esc(x)}</span>`).join('<br>');
   };
   $('#testStreamer')?.addEventListener('change', warn);
-  $('#btnTest').onclick = async () => { warn(); dlg.showModal(); await refresh(); };
+  $('#btnTest').onclick = async () => { warn(); showTestSkin(); dlg.showModal(); await refresh(); };
+  // Test in editor (ui/walkTest.js) from the place chosen in Onde começar (spawnPoint gives the middle of the body: the walk wants the feet)
+  $('#testWalk').onclick = () => {
+    const kind = document.querySelector('input[name="testSpawn"]:checked')?.value || 'camera';
+    store.set('test', { ...store.get('test', {}), spawn: kind });
+    const s = spawnPoint(kind);
+    walkFrom(s && { x: s.x, y: s.y, z: s.z - 1, rz: s.a });
+  };
   $('#testBrowse').onclick = async () => showInfo(await send('/api/test/server', { browse: true }));
   $('#testServer').addEventListener('change', async () => showInfo(await send('/api/test/server', { path: $('#testServer').value })));
   $('#testClient')?.addEventListener('change', async (e) => {
@@ -906,7 +1103,7 @@ export function setupTest() {
       time: timeVal
     });
     const sp = spawnPoint(kind);
-    const spawn = { ...sp, interior: Math.max(0, +$('#testInterior').value | 0), world: Math.max(0, +$('#testWorld').value | 0), fly: $('#testFly').checked, god: Boolean($('#testGod')?.checked) };
+    const spawn = { ...sp, interior: Math.max(0, +$('#testInterior').value | 0), world: Math.max(0, +$('#testWorld').value | 0), fly: $('#testFly').checked, god: Boolean($('#testGod')?.checked), skin: testSkin() };
     const pedAnims = $('#testPedAnims') ? $('#testPedAnims').checked : true;
     const env = { weather, hour, minute, pedAnims };
     const center = projectCenter(app.project);
@@ -916,8 +1113,11 @@ export function setupTest() {
     try {
       await refreshNpcStreets([app.project, ...(app.editor?.extraProjects ? [...app.editor.extraProjects.values()].map(e => e.project) : [])]);
       if (app.project.vehicles.some(v => TRAIN_ENGINES.has(v.model))) await railsReady();   // the angle of the trains (trainAngle)
-      const npc = npcTestPayload(app.project);
-      const res = await postJSON('/api/test/start', { map: mapLines(app.project, spawn, env, center, streamer), launch: $('#testLaunch').checked, streamer,
+      // The kind of the test server, not the server of the export: on SA-MP the open.mp NPCs go as actors (the gamemode leaves out
+      // the TextDrawFX effects that move a TextDraw by itself)
+      const server = ((info || await (await fetch('/api/test/info')).json())?.serverKind || 'omp') === 'omp' ? 'omp' : 'samp';
+      const npc = npcTestPayload(app.project, server);
+      const res = await postJSON('/api/test/start', { map: mapLines(app.project, spawn, env, center, streamer, server), launch: $('#testLaunch').checked, streamer,
         npcScript: npc?.script || '', npcCount: npc?.count || 0, recordings: npc?.recordings || {}, pedAnims, models: testModels(app.project),
         gameScript: testScript(app.project, { groundZ: await raceGround(app.project) }) });
       if (!res.ok) { $('#testStatus').textContent = ''; toast(res.error || 'Não consegui iniciar o teste', 'error', 7000); if (res.log) showInfo({ ...info, log: res.log }); return; }

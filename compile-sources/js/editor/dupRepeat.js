@@ -8,9 +8,9 @@ import { quatOfItem } from './editor.js';
 
 const D2R = Math.PI / 180, R2D = 180 / Math.PI;
 const round = (v, d = 4) => Math.round(v * 10 ** d) / 10 ** d;
-const YAW_ONLY = new Set(['vehicles', 'actors', 'labels', 'pickups', 'checkpoints', 'mapIcons', 'spawns']);
+const YAW_ONLY = new Set(['vehicles', 'actors', 'labels', 'pickups', 'checkpoints', 'mapIcons', 'spawns', 'areas', 'bounds']);
 // Kinds the step applies to (the checkpoints keep their own way of being copied, along the race)
-const REPEATS = new Set(['objects', 'vehicles', 'actors', 'labels', 'pickups', 'mapIcons', 'spawns']);
+const REPEATS = new Set(['objects', 'vehicles', 'actors', 'labels', 'pickups', 'mapIcons', 'spawns', 'areas']);
 
 export const repeatSettings = {
   on: true,

@@ -8,7 +8,7 @@
 // AddSimpleModel (negative, from -1000 down) and a base model shown to whoever does not load it; the export writes the
 // AddSimpleModel lines and copies the files to a models folder (artconfig.txt).
 import * as THREE from 'three';
-import { app, $, $$, esc, toast, showConfirm, plural } from './common.js';
+import { app, $, $$, esc, toast, showConfirm, plural, store } from './common.js';
 import { matches as keyIs } from './keymap.js';
 import { t } from './i18n.js';
 import { makeCustomModel, modelLibrary, mpFileName, addSimpleModelLine, mpModelsInUse, DEFAULT_BASE_ID } from '../editor/project.js';
@@ -18,12 +18,14 @@ import { freeModelParts } from '../world/models.js';
 import { setupCatalog } from './catalog.js';
 import { dropModel } from '../editor/idChange.js';
 import { customName, modelsOfItems, linkModels, followModels, followRetex, modelsFromPawn } from '../editor/ownModels.js';
-import { modelFiles, pictureFiles, pictureTexture, gameModelFiles, signAgain, signDff, signInfo, dffShape } from './modelBuild.js';
-import { buildTxd, txdAppend, txdTextureNames, txdRemove, dffMaterials, dffRetexture, dffCollision, dffWithCollision, dffWithoutCollision, collisionFor } from '../formats/rwbuild.js';
+import { modelFiles, pictureFiles, pictureTexture, gameModelFiles, signAgain, signDff, signInfo, dffShape, relitFiles } from './modelBuild.js';
+import { buildTxd, txdAppend, txdTextureNames, txdRemove, dffMaterials, dffRetexture, dffCollision, dffWithCollision, dffWithoutCollision, collisionFor, oldLightDff } from '../formats/rwbuild.js';
 import { listColBlocks } from '../formats/rwwrite.js';
 import { parseTxd } from '../formats/txd.js';
-import { KNOWN_FLAGS, flagsOf, hasHours, suggestFlags } from '../editor/ideFlags.js';
+import { ALPHA, KNOWN_FLAGS, flagsOf, hasHours, suggestFlags } from '../editor/ideFlags.js';
+import { builtNames } from '../editor/builtNames.js';
 import { modelOptions } from './modelOptions.js';
+import { shadeSection, closeCompare, cancelShade, kb } from './modelShade.js';
 import { colWithSurface } from '../world/collision.js';
 import { TEXTDRAW_SPRITES } from '../data/sprites.js';
 
@@ -61,7 +63,7 @@ export function adoptModels(refs, items, extras = null) {
 
 // ------------------------------------------------------------------------------------------------ the folders of the models
 
-// The models are folders: the catalog (projects/models), the ones of each project (projects/<mode>/<project>/models) and the ones of the
+// The models are folders: the catalog (projects/models), the ones of each project (projects/<mode>/models/<project>) and the ones of the
 // prefabs. A project uses only its own: a model of the catalog put on the map is copied to it (syncModels), and what is done
 // to one side never reaches the other. The editor asks for the folders every few seconds and follows what was changed by
 // hand. What a folder lost and can be made again is made here (checkModel); a model that cannot be fixed goes to the Recycle Bin.
@@ -78,7 +80,8 @@ const openProjects = () => [app.project, ...(app.editor?.extraProjects ? [...app
 const whereOf = (p) => [p.mode === 'sp' ? 'sp' : 'mp', p.name];
 const fileOf = (e, kind) => (e.files[kind] ? `~${e.files[kind].rev}.${kind}` : '');
 const markOf = (e) => KINDS.map(k => e.files[k]?.rev || '').join('|');
-const fromEntry = (e, place, id = e.id) => makeCustomModel({ ...e, uid: `${place}:${e.code}`, place, asset: e.code, id, label: e.name, dff: fileOf(e, 'dff'), txd: fileOf(e, 'txd'), col: fileOf(e, 'col') });
+const fromEntry = (e, place, id = e.id) => makeCustomModel({ ...e, uid: `${place}:${e.code}`, place, asset: e.code, id, label: e.name, dff: fileOf(e, 'dff'), txd: fileOf(e, 'txd'), col: fileOf(e, 'col'),
+  original: e.original ? `~${e.original.rev}.original.dff` : '' });
 // Where the changes of a model are made: the open project or the catalog
 const placeOf = (m) => (m.place === 'p' ? whereOf(app.project) : null);
 const inProject = () => app.project?.ownModels || [];
@@ -155,7 +158,7 @@ function takeState(state, projects, moved = null) {
     const used = gone.length ? new Set(modelsOfItems([...p.lostModels, ...gone], [...p.objects, ...p.pickups, ...p.textDraws])) : null;
     missed.push(...gone.filter(m => used.has(m)));
     const past = p.undoStack.length || p.redoStack.length;
-    const lost = [...p.lostModels, ...gone.filter(m => past || used.has(m)).map(m => ({ ...m, dff: '', txd: '', col: '', missing: true }))];
+    const lost = [...p.lostModels, ...gone.filter(m => !pruned.has(m.asset) && (past || used.has(m))).map(m => ({ ...m, dff: '', txd: '', col: '', missing: true }))];
     if (!lost.length) return;
     p.lostModels = [];
     p.linkModels(lost);                                                          // the ones that came back leave this list
@@ -181,17 +184,57 @@ function takeState(state, projects, moved = null) {
   if (!same) renderList(); else now.forEach((m, i) => { if (JSON.stringify(m) !== JSON.stringify(was[i])) refreshModel(m.uid); });
 }
 const given = new Set();                // codes of the models sent to the Recycle Bin from here (no warning about them)
+const built = new Map();                // code -> { where: project ([mode, name] as JSON), seen: used once } of the models the tools of the
+                                        // editor made in this session
+const pruned = new Set();               // codes of the ones that left their project because nothing used them anymore (pruneBuilt)
 const redraw = [];                      // ids whose objects are drawn again after the tables are ready
 
 // Makes a model in the catalog (no code) or changes one of a place (where): its name, its data and its files ({ dff, txd, col } as
 // bytes). Returns its code. step: what the user did ({ what, detail }, see STEPS), which can be undone; without it the editor is
 // putting the model in order. items: what the same step changes in the open project (see pictureUses)
 async function saveModel(data, files = {}, step = null, items = null) {
-  const list = KINDS.filter(k => files[k]?.byteLength).map(k => [k, files[k]]);
+  const list = [...KINDS, 'original'].filter(k => files[k]?.byteLength).map(k => [k, files[k]]);
   if (items) list.push(['items', new TextEncoder().encode(JSON.stringify(items))]);
   const j = await call('save', { ...data, ...(step ? { step } : {}), files: list.map(([k, b]) => [k, b.byteLength]) }, list.map(([, b]) => b));
   if (!j.ok) throw new Error(j.error === 'gone' ? 'files' : j.error || 'erro');
   return j.code;
+}
+
+// A model a tool of the editor made (the own model of a construction of the room builder, ui/roomModel.js, or a piece of a terrain,
+// ui/terrainBuilder.js): a new model of the open project, with the files { dff, txd, col }, marked as made by a tool (made: a restore point
+// does not keep it while it stays so, see ui/versionModels.js). Each change of the construction makes another one: the ones nothing uses
+// anymore leave the project (pruneBuilt) and, of the ones before this session, when it is opened again (sync with tidy). where, code and
+// id: one made again for a restore point, with the code and id it had. Returns { code, id } (id 0: no free id)
+export async function saveBuiltModel(name, files, { textures = [], flags = 0, drawDist = 300, shade = null, where = null, code = '', id = 0 } = {}) {
+  const p = app.project, at = where || whereOf(p);
+  if (!id) id = modelLibrary.freeId(new Set([...idOf.values(), ...p.customModels.map(m => m.id), ...p.lostModels.map(m => m.id)]));
+  if (!id) return { code: '', id: 0 };
+  const head = { name, kind: 'model', textures: textures.slice(0, 64), collision: 'mesh', drawDist, baseId: DEFAULT_BASE_ID, world: -1, flags, id, where: at, shade, made: true };
+  const made = await saveModel(code ? { ...head, code, create: true } : head, files, code ? null : { what: 'new' });
+  if (made) built.set(made, { where: JSON.stringify(at), seen: false });
+  return { code: made, id: idOf.get(made) || 0 };
+}
+
+// The models the tools of the editor made in this session that nothing uses anymore: not the map, not a step of its undo or redo, not
+// what was copied (ui/clipboard.js) and (the server sees to it) not a version of the project. They leave its folder (to the Recycle Bin, as with tidy), so a terrain made again and
+// again does not fill it; the ones a version keeps stay on the list, for when it goes. One not used yet stays: a tool makes all of its
+// models before it puts them on the map
+let pruneAsked = '';
+async function pruneBuilt(p) {
+  const where = whereOf(p), key = JSON.stringify(where), clip = store.get('clip', null)?.models;
+  const mine = [...built].filter(([, b]) => b.where === key);
+  if (!mine.length) return;
+  const keep = new Set([...p.usedModels(), ...p.undoModels(), ...(Array.isArray(clip) ? clip : [])].map(m => m?.asset));
+  for (const [c, b] of mine) if (keep.has(c)) b.seen = true;
+  const codes = mine.filter(([c, b]) => b.seen && !keep.has(c)).map(([c]) => c), ask = JSON.stringify(codes);
+  if (!codes.length || ask === pruneAsked) return;
+  pruneAsked = ask;
+  for (const c of codes) pruned.add(c);                                         // (they do not become "removed models" of its items)
+  try {
+    const j = await call('prune', { where, codes });
+    for (const c of j.pruned || []) built.delete(c);
+  } catch { pruneAsked = ''; }
+  for (const c of codes) if (built.has(c)) pruned.delete(c);
 }
 
 async function trashModel(where, code, step = null) {
@@ -206,13 +249,15 @@ async function trashModel(where, code, step = null) {
 const synced = new WeakMap();           // project -> what was last asked for it
 export async function syncModels(p) {
   if (!p) return;
+  if (p === app.project && built.size) await pruneBuilt(p);
   const codes = p.usedModels().map(m => m.asset);
   const test = p === app.project && p.mode !== 'sp' ? mpModelsInUse(p).map(m => ({ asset: m.asset, name: mpFileName(m), line: addSimpleModelLine(m), dff: m.dff, txd: m.txd })) : undefined;
-  const key = JSON.stringify([whereOf(p), codes, test, p.ownModels.map(m => m.asset)]);
+  const names = builtNames(p);                    // (what Montar made: its models have its name)
+  const key = JSON.stringify([whereOf(p), codes, test, p.ownModels.map(m => m.asset), names, p.ownModels.filter(m => names[m.asset]).map(m => m.label)]);
   if (synced.get(p) === key) return;
   synced.set(p, key);
   try {
-    const j = await call('sync', { where: whereOf(p), codes, test });
+    const j = await call('sync', { where: whereOf(p), codes, test, names, spare: t('{0} (para desfazer)') });
     if (!j.ok || !j.done) synced.delete(p);
   } catch { synced.delete(p); }
 }
@@ -347,20 +392,27 @@ async function checkModel(uid, { e, where }) {
 // and was kept as missing, is forgotten here and the objects that use it are drawn again.
 const registered = new Map();          // id -> 'asset/dff/txd'
 const broken = new Set();              // ids whose files could not be read (they are left out of the tables)
+let spriteSoon = 0;                    // (many pictures of sprites come at once: they are shown together)
 const bigUrls = new Map();             // 'asset/txd/texture' -> Promise of the texture at full size (object URL)
 const sig = (m) => `${m.asset}/${m.dff}/${m.txd}`;
-const lookOf = (m) => `${sig(m)}/${flagsOf(m)}`;          // (how it is drawn too: the materials are made from the flags)
+// (how it is drawn too: the materials are made from the flags; and a DFF shown in place of its file, the before and after of a shading)
+const lookOf = (m) => `${sig(m)}/${flagsOf(m)}${shownDff.has(m.id) ? '/' + shownDff.get(m.id).n : ''}`;
+const shownDff = new Map();            // id -> { buffer, n }: a DFF the map shows in place of the model's file (ui/modelShade.js)
+let shownN = 0;
+function showDff(id, bytes) {
+  if (bytes) shownDff.set(id, { buffer: bytes.slice().buffer, n: ++shownN });
+  else if (!shownDff.delete(id)) return;
+  registerCustomModels();
+}
 
 function forgetModel(id) {
   const mc = app.models;
   if (mc) {
-    const tpl = mc.ready.get(id), old = mc.models.get(id);
-    mc.models.delete(id); mc.ready.delete(id); mc.sizes.delete(id);
-    // a load still on its way ends by keeping "missing" for the id: that is undone when it ends
-    old?.then?.(() => { if (mc.models.get(id) !== old && mc.ready.get(id) === null) mc.ready.delete(id); });
+    const tpl = mc.ready.get(id);
+    mc.models.delete(id); mc.ready.delete(id); mc.sizes.delete(id);      // (a load still on its way is thrown away when it ends: see getModel)
     freeModelParts(tpl);                                     // (with the parts made for this model alone, as the eviction does)
     mc.releaseTxds?.();
-    mc.txds?.delete(customName(id));
+    mc.dropTxds?.([customName(id)]);                          // (also while an object still shows it: it is made again below)
   }
   app.thumbs?.forget(id);
   const lib = app.texlib, pre = customName(id) + '/';
@@ -417,10 +469,12 @@ export function registerCustomModels(also = null) {
   for (const m of list) {
     if (broken.has(m.id)) continue;
     const name = customName(m.id);
-    const def = { id: m.id, model: name, txd: m.txd ? name : 'generic', name: inCatalog.has(m.asset) ? m.label : t('{0} (deste projeto)', m.label), type: 'objs', drawDist: m.drawDist, flags: (app.project?.mode === 'sp' ? flagsOf(m) : 0) | (m.kind === 'picture' && m.mpId && bothSides(m.baseId) ? 2097152 : 0), source: 'samsp-custom', hidden: !shown.includes(m), ...(hasHours(m) ? { timeOn: m.timeOn, timeOff: m.timeOff } : {}) };
+    // (in Multiplayer the flags of the mod do not go to the game, but it draws the see-through parts of an own model blended, as with the
+    // flag of transparency: so they show here too)
+    const def = { id: m.id, model: name, txd: m.txd ? name : 'generic', name: inCatalog.has(m.asset) ? m.label : t('{0} (deste projeto)', m.label), type: 'objs', drawDist: m.drawDist, flags: (app.project?.mode === 'sp' ? flagsOf(m) : flagsOf(m) & ALPHA) | (m.kind === 'picture' && m.mpId && bothSides(m.baseId) ? 2097152 : 0), source: 'samsp-custom', hidden: !shown.includes(m), ...(hasHours(m) ? { timeOn: m.timeOn, timeOff: m.timeOff } : {}) };
     gd.models.set(m.id, def);
     gd.modelByName.set(name, def);
-    gd.entries.set(name + '.dff', { img: `__sp/${m.asset}/${m.dff}`, offset: 0, size: 0 });
+    gd.entries.set(name + '.dff', { img: `__sp/${m.asset}/${m.dff}`, offset: 0, size: 0, ...(shownDff.has(m.id) ? { buffer: shownDff.get(m.id).buffer } : {}) });
     if (m.txd) gd.entries.set(name + '.txd', { img: `__sp/${m.asset}/${m.txd}`, offset: 0, size: 0 });
   }
   if (app.thumbs) app.thumbs.isCustom = (id) => app.gd.models.get(id)?.source === 'samsp-custom';
@@ -431,9 +485,14 @@ export function registerCustomModels(also = null) {
     for (const m of [...shown].reverse()) {
       if (!m.mpId || broken.has(m.id)) continue;
       for (const tex of [...(m.textures || [])].reverse()) {
-        const sp = { lib: `mdl-${Math.abs(m.mpId)}`, name: tex, value: `mdl-${Math.abs(m.mpId)}:${tex}`, thumb: '', custom: true, label: m.label };
+        const sp = { lib: `mdl-${Math.abs(m.mpId)}`, name: tex, value: `mdl-${Math.abs(m.mpId)}:${tex}`, custom: true, label: m.label };
+        // (its picture is made the first time something shows it: the list of the sprites, a TextDraw)
+        let url = '', asked = false;
+        Object.defineProperty(sp, 'thumb', { enumerable: true, configurable: true, get() {
+          if (!asked) { asked = true; bigTexture(m, tex).then((u) => { if (u) { url = u; clearTimeout(spriteSoon); spriteSoon = setTimeout(() => window.dispatchEvent(new Event('samsp-custom-sprites')), 60); } }); }
+          return url;
+        } });
         TEXTDRAW_SPRITES.unshift(sp);
-        bigTexture(m, tex).then((url) => { if (url) { sp.thumb = url; window.dispatchEvent(new Event('samsp-custom-sprites')); } });
       }
     }
   }
@@ -586,14 +645,75 @@ let openUid = '';                       // the model selected in the list (a cli
 const lostInUse = () => (app.project.lostModels.length ? app.project.usedModels().filter(m => m.missing) : []);
 // The models of the open project: the copies its map uses (one that is not used anymore waits in the folder for an undo of the map)
 const usedHere = () => app.project.usedModels().filter(m => m.place === 'p');
+
+// The models made before 4.7.0 with the light of that time (formats/rwbuild.js oldLightDff): the DFF of each one is read once for each
+// version of it, and only of a model the editor has put in order. Nothing changes until the user asks (relightModels).
+const oldLight = new Map();              // uid|file of the DFF -> it has the old light
+let lightRun = null;
+const hasOldLight = (m) => !!m.dff && oldLight.get(m.uid + '|' + m.dff) === true;
+const oldLightHere = () => [...usedHere(), ...modelLibrary.catalog].filter(hasOldLight);
+function lookOldLight() {
+  lightRun ||= (async () => {
+    let found = false;
+    for (const m of [...usedHere(), ...modelLibrary.catalog]) {
+      const key = m.uid + '|' + m.dff, e = entries.get(m.uid)?.e;
+      if (!m.dff || oldLight.has(key) || !e?.ok || e.ok !== markOf(e)) continue;
+      try { const old = !!oldLightDff(await fileBytes(m, m.dff)); oldLight.set(key, old); found ||= old; } catch { /* read again the next time */ }
+    }
+    if (found && $('#dlgModels').open) renderList();
+  })().finally(() => { lightRun = null; });
+}
+
+// Gives models made before 4.7.0 the light of now (ui/modelBuild.js relitFiles): each one keeps its code, id, name and files, and what uses
+// it goes on as it was. The server keeps a copy of the files of before (data\models-old-light) and each model is one step of Ctrl+Z.
+function relightModels(list) {
+  return inQueue(async () => {
+    let done = 0, copy = '', copies = '';
+    for (const m of list) {
+      const e = entries.get(m.uid)?.e;
+      const [dff, txd] = await Promise.all([fileBytes(m, m.dff), m.txd ? fileBytes(m, m.txd) : null]);
+      const r = relitFiles(dff, txd);
+      if (!e || !r) continue;
+      const was = [...new Uint8Array(await crypto.subtle.digest('SHA-256', dff))].map(b => b.toString(16).padStart(2, '0')).join('');
+      const files = [['dff', r.dff], ...(r.txd ? [['txd', r.txd]] : [])];
+      const info = { ...(r.added.length ? { textures: [...(e.textures || []), ...r.added].slice(0, 64) } : {}), ...(r.alpha && !(e.flags & ALPHA) ? { flags: (e.flags | 0) | ALPHA } : {}) };
+      const j = await call('relight', { code: m.asset, where: placeOf(m), was, ...info, files: files.map(([k, b]) => [k, b.byteLength]) }, files.map(([, b]) => b));
+      if (!j.ok) throw new Error(j.error === 'gone' ? 'files' : j.error || 'erro');
+      done++; copy = j.copy; copies = j.copies;
+    }
+    renderList();
+    if (!done) return;
+    $('#cmInfo').textContent = done === 1 ? t('Luz atualizada. Os arquivos de antes estão em {0}, e Ctrl+Z desfaz.', copy)
+      : t('Luz atualizada em {0} modelos. Os arquivos de antes estão em {1}, e Ctrl+Z desfaz cada um.', done, copies);
+    toast('Luz atualizada');
+  });
+}
 // The version of a project's model that the catalog has, when it is another one
 const inCatalogToo = (m) => modelLibrary.catalog.find(x => x.family === m.family && x.asset !== m.asset);
 const objectsOf = (id) => app.project.objects.filter(o => o.model === id).length;
+// A model that is a piece of a terrain of the project, or the LOD of one (ui/terrainBuilder.js)
+const terrainPiece = (id) => app.project.objects.some(o => o.group?.gen?.type === 'terrain' && (o.model === id || o.lod?.model === id));
 const textureUsersOf = (id) => app.project.objects.filter(o => o.model !== id && (o.materials || []).some(mt => mt.model === id)).length;
 
 function thumbInto(img, id) {
   img.alt = '';
   app.thumbs?.request?.(id, (url) => { if (url) img.src = url; else img.classList.add('cm-nothumb'); });
+}
+
+// The terrain or the construction of Montar a model of the project belongs to: its group, or null
+const builtFrom = (m) => {
+  if (m.place !== 'p') return null;
+  const g = app.project.objects.find(o => o.model === m.id || o.lod?.model === m.id)?.group;
+  return g && m.asset in builtNames(app.project) ? g : null;
+};
+// Opens the window with a model of the project chosen
+export function showModel(id) {
+  $('#btnModels').click();
+  const m = usedHere().find(x => x.id === id);
+  if (!m) return;
+  openUid = m.uid;
+  renderList();
+  $$('#cmLists [data-cm-item]').find(x => x.dataset.cmItem === m.uid)?.scrollIntoView({ block: 'nearest' });
 }
 
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
@@ -725,6 +845,12 @@ function renderList() {
       const n = objectsOf(m.id), k = textureUsersOf(m.id), pics = (m.textures || []).length;
       const uses = [pics ? plural(pics, 'imagem', 'imagens') : 'Sem imagens', ...(mine ? [n ? t('{0} no mapa', n) : t('Nenhum no mapa'), k ? t('{0} com a textura dele', k) : ''] : [codes.has(m.asset) ? t('Neste projeto também') : ''])];
       info.append(el('span', 'sp-mod-name', m.label), el('span', 'cm-tags', tagsOf(m)), el('span', 'cm-uses', uses.filter(Boolean).join(' · ')));
+      const old = hasOldLight(m);
+      if (old) {
+        const mark = el('span', 'cm-oldlight', 'Luz antiga');
+        mark.title = t('Feito antes da 4.7.0: no jogo ele fica quase branco de dia e aceso à noite');
+        info.append(mark);
+      }
       if (broken.has(m.id)) info.append(el('span', 'cm-broken', 'Os arquivos deste modelo não foram encontrados'));
       const place = button('Colocar no mapa', 'cmPlace', m.id);
       place.disabled = broken.has(m.id);
@@ -737,6 +863,11 @@ function renderList() {
       if (mine && !catalog.some(x => x.asset === m.asset)) {
         const b = button('Salvar no catálogo', 'cmKeep', m.uid);
         b.title = t('Põe esta versão no catálogo, para usar em outros projetos');
+        li.append(b);
+      }
+      if (old) {
+        const b = button('Atualizar a luz', 'cmRelight', m.uid);
+        b.title = t('O jogo passa a iluminá-lo como as peças ao lado, com o mesmo id, nome e arquivos. Os de antes ficam numa cópia, e Ctrl+Z desfaz');
         li.append(b);
       }
       li.append(place);
@@ -760,7 +891,12 @@ function renderList() {
     li.append(el('span', 'cm-thumb cm-nothumb'), info);
     $('#cmListP').append(li);
   }
+  const olds = oldLightHere().length;
+  $('#cmLightAll').hidden = !olds;
+  $('#cmLightText').textContent = olds === 1 ? t('Um modelo feito antes da 4.7.0 tem a luz antiga: no jogo ele fica quase branco de dia e aceso à noite.')
+    : t('{0} modelos feitos antes da 4.7.0 têm a luz antiga: no jogo eles ficam quase brancos de dia e acesos à noite.', olds);
   fillTargets();
+  lookOldLight();
 }
 
 // The objects of the project that show a model pass to the version of it the catalog has: a change of the map, with its own undo
@@ -811,7 +947,11 @@ function detailsOf(m) {
   nameInp.maxLength = 40; nameInp.spellcheck = false; nameInp.autocomplete = 'off'; nameInp.value = m.label;
   nameInp.addEventListener('change', () => {
     const label = nameInp.value.trim();
-    if (!label) { nameInp.value = byUid(m.uid)?.label || m.label; toast('O nome não pode ficar vazio', 'warn'); return; }
+    const was = byUid(m.uid)?.label || m.label;
+    if (!label) { nameInp.value = was; toast('O nome não pode ficar vazio', 'warn'); return; }
+    // (each place has its own names: the project, and the catalog)
+    const others = m.place === 'p' ? usedHere() : modelLibrary.catalog;
+    if (others.some(x => x.uid !== byUid(m.uid)?.uid && x.label.toLowerCase() === label.toLowerCase())) { nameInp.value = was; toast(m.place === 'p' ? t('Já existe um modelo com o nome "{0}" neste projeto', label) : t('Já existe um modelo com o nome "{0}" no catálogo', label), 'warn', 4500); return; }
     // the folder takes the name, which may change a little (a character the files cannot have, a name that is taken)
     patchModel(m.uid, { label }).finally(() => { nameInp.value = byUid(m.uid)?.label || m.label; });
   });
@@ -820,6 +960,18 @@ function detailsOf(m) {
   nameInp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); nameInp.blur(); } });
   naming.append(el('span', '', 'Nome do modelo'), nameInp);
   li.append(naming);
+  // a model made in Montar has the name of its terrain or construction, and is changed there
+  const from = builtFrom(m);
+  if (from) {
+    const terrain = from.gen.type === 'terrain', note = el('p', 'insp-note', terrain ? t('Este modelo é do terreno "{0}", feito no Montar: o nome vem dele.', from.name) : t('Este modelo é da construção "{0}", feita no Montar: o nome vem dela.', from.name));
+    const go = document.createElement('button');
+    go.classList.add('btn', 'small');
+    go.textContent = terrain ? t('Editar o terreno') : t('Editar a planta');
+    nameInp.disabled = true;
+    go.type = 'button';
+    go.addEventListener('click', async () => { const { openBuilder } = await import('./builder.js'); $('#dlgModels').close(); openBuilder(terrain ? 'terrain' : 'rooms', from.id); });
+    li.append(note, go);
+  }
   if (mp && m.mpId) {
     const base = el('div', 'cm-base');
     const img = el('img', 'cm-thumb');
@@ -860,6 +1012,31 @@ function detailsOf(m) {
   }
   if (ok) li.append(modelOptions(m, { made: entries.get(m.uid)?.e.collision || '', surface: entries.get(m.uid)?.e.surface || 0, files: () => Promise.all([fileBytes(m, m.dff), m.txd ? fileBytes(m, m.txd) : null]),
     save: (change) => patchModel(m.uid, change, { what: 'options' }), setSurface: (s) => setSurface(m.uid, s) }));
+  const home = placeOf(m);                 // (the folder of its project: the shading may end with another one open)
+  // (a piece of a terrain has the light the terrain gave it, and the terrain makes it again: shading it here would darken it twice)
+  if (ok && m.kind !== 'picture' && terrainPiece(m.id)) li.append(el('h4', 'cm-sec', 'Luz e sombra'), el('p', 'insp-note', 'A luz e a sombra desta peça vêm do terreno, que a faz de novo a cada mudança: mude em Editar o terreno, no painel direito com a peça selecionada.'));
+  else if (ok && m.kind !== 'picture') li.append(shadeSection({
+    sp: !mp, name: m.label, shade: m.shade || null,
+    current: () => fileBytes(m, m.dff), original: () => (m.original ? fileBytes(m, m.original) : Promise.resolve(null)),
+    users: () => objectsOf(m.id),
+    // the camera on the object of this model nearest to it (not selected: the color of the selection would hide the light)
+    focus: () => {
+      $('#dlgModels').close();
+      const ed = app.editor, cam = ed.vp.camera.position, far = (o) => Math.hypot(o.x - cam.x, o.y - cam.y, o.z - cam.z);
+      const near = app.project.objects.filter(o => o.model === m.id).sort((a, b) => far(a) - far(b))[0];
+      if (!near) return;
+      const node = ed.nodes.get(near.uid);
+      if (node) ed.frameOn(() => ({ nodes: [ed.nodes.get(near.uid) || node] }));
+      else ed.focusBox(new THREE.Box3().setFromCenterAndSize(new THREE.Vector3(near.x, near.y, near.z), new THREE.Vector3(6, 6, 6)));
+    },
+    preview: (bytes) => showDff(m.id, bytes),
+    // the shaded DFF, the one of before (kept once, when the model is first shaded) and the options; shade null: back to before
+    save: ({ dff, original, shade }) => {
+      const run = queue.then(() => saveModel({ code: m.asset, where: home, shade }, { dff, ...(original ? { original } : {}) }, { what: shade ? 'shade' : 'unshade' }));
+      queue = run.catch(() => {});
+      return run;
+    },
+  }));
   // the material indices
   li.append(el('h4', 'cm-sec', 'Índices do modelo'),
     el('p', 'insp-note', 'Cada índice é uma parte do modelo (o materialindex do SetObjectMaterial). Escolha a imagem de cada parte.'));
@@ -1005,7 +1182,6 @@ const meshMain = () => [...$('#cmMesh').files].find(f => /\.(obj|gltf|glb|fbx)$/
 
 const WARN = { mtl: 'O arquivo .mtl não veio junto: o modelo fica sem as cores e as texturas.' };
 const warnText = (w) => WARN[w] || (w.startsWith('image:') ? t('A imagem {0} não veio junto.', w.slice(6)) : w.startsWith('buffer:') ? t('O arquivo {0} não veio junto.', w.slice(7)) : '');
-const kb = (n) => n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`;
 const texMax = () => { const v = $('#cmTexMax').value; return v === 'image' ? 'image' : (+v || 512); };
 
 // ------------------------------------------------------------------------------------------------ models of the installed game
@@ -1120,6 +1296,7 @@ function previewLoop() {
 function previewStop() { if (pv?.raf) { cancelAnimationFrame(pv.raf); pv.raf = 0; } }
 function previewClose() {
   previewStop();
+  clearTimeout(previewTimer); previewSeq++;             // (a model still being read does not open it again)
   if (!pv) return;
   previewClear();
   pv.renderer.dispose();
@@ -1223,6 +1400,7 @@ const ERRORS = {
   size: 'A imagem precisa de largura e altura válidas.', read: 'Não consegui ler os arquivos desse modelo do jogo.', txd: 'O .txd desse modelo não pôde ser lido.',
   dff: 'O .dff desse modelo não pôde ser lido.', files: 'Os arquivos deste modelo não foram encontrados',
   busy: 'Um arquivo deste modelo está aberto em outro programa. Feche-o e tente de novo.',
+  changed: 'Um arquivo deste modelo mudou enquanto a luz era atualizada. Tente de novo.',
 };
 const errorText = (code) => ERRORS[code] ? ERRORS[code] : t('Não deu certo: {0}', code);
 
@@ -1255,7 +1433,7 @@ async function removeModel(m) {
 // have their own buttons and, while this window is open, their own Ctrl+Z and Ctrl+Y: the ones of the map are another history.
 const STEPS = {
   new: (n) => t('Importar "{0}"', n), tocat: (n) => t('Salvar "{0}" no catálogo', n), remove: (n) => t('Remover "{0}"', n), name: (n) => t('Renomear "{0}"', n), base: (n) => t('Modelo base de "{0}"', n), options: (n) => t('Opções de "{0}"', n),
-  slot: (n, d) => t('Índice {0} de "{1}"', d, n), picture: (n, d) => t('Pôr a imagem {0} em "{1}"', d, n), delpic: (n, d) => t('Apagar a imagem {0} de "{1}"', d, n),
+  light: (n) => t('Atualizar a luz de "{0}"', n), shade: (n) => t('Sombrear "{0}"', n), unshade: (n) => t('Voltar "{0}" ao original', n), slot: (n, d) => t('Índice {0} de "{1}"', d, n), picture: (n, d) => t('Pôr a imagem {0} em "{1}"', d, n), delpic: (n, d) => t('Apagar a imagem {0} de "{1}"', d, n),
 };
 const stepText = (s) => (STEPS[s.what] ? STEPS[s.what](s.name, s.detail) : s.name);
 let history = {};
@@ -1456,6 +1634,8 @@ export function initCustomModels() {
     if (del) { const m = modelLibrary.catalog.find(x => x.id === +del.dataset.cmDel); if (m) await removeModel(m); return; }
     const fresh = e.target.closest('[data-cm-fresh]'), keep = e.target.closest('[data-cm-keep]');
     if (fresh) { freshModel(byUid(fresh.dataset.cmFresh)); return; }
+    const relight = e.target.closest('[data-cm-relight]');
+    if (relight) { const m = byUid(relight.dataset.cmRelight); if (m) await relightModels([m]); return; }
     if (keep) { await keepModel(byUid(keep.dataset.cmKeep)); return; }
     const delTex = e.target.closest('[data-cm-deltex]');
     if (delTex) { await deletePicture(delTex.dataset.cmUid, delTex.dataset.cmDeltex); return; }
@@ -1475,6 +1655,14 @@ export function initCustomModels() {
   const openFolder = (body) => fetch('/api/open_folder', { method: 'POST', body: JSON.stringify(body) }).catch(() => {});
   $('#cmFolder').onclick = () => openFolder({ folder: 'models' });
   $('#cmFolderP').onclick = () => openFolder({ folder: 'projectModels', where: whereOf(app.project) });
+  $('#cmLightFolder').onclick = () => openFolder({ folder: 'oldLight' });
+  $('#cmLightGo').onclick = async () => {
+    const list = oldLightHere();
+    if (!list.length) return;
+    const ask = (list.length === 1 ? t('Atualizar a luz do modelo feito antes da 4.7.0?') : t('Atualizar a luz dos {0} modelos feitos antes da 4.7.0?', list.length))
+      + ' ' + t('O id, o nome e os arquivos de cada um continuam os mesmos, e o mapa não muda. Os arquivos de antes ficam numa cópia na pasta {0}, e Ctrl+Z desfaz cada um enquanto o SA Map Studio estiver aberto.', 'sa-map-studio\\data\\models-old-light');
+    if (await showConfirm(ask, { title: 'Atualizar a luz', confirmText: 'Atualizar a luz de todos' })) await relightModels(list);
+  };
   // the models go into the tables before the editor draws the objects of a project (it draws them before the project is announced)
   const ed = app.editor;
   if (ed && !ed.customModelsFirst) {
@@ -1484,6 +1672,6 @@ export function initCustomModels() {
     ed.addExtraProject = function (p, ...more) { registerCustomModels(p); return addExtra.call(this, p, ...more); };
     ed.customModelsFirst = true;
   }
-  app.on('project', () => { openUid = ''; slotsFor = ''; registerCustomModels(); setupCatalog(); if (dlg.open) renderList(); });
+  app.on('project', () => { openUid = ''; slotsFor = ''; cancelShade(); closeCompare(); registerCustomModels(); setupCatalog(); if (dlg.open) renderList(); });
   registerCustomModels();
 }

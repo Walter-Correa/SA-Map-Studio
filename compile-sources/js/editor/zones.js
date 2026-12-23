@@ -18,14 +18,14 @@ const CRC = (() => {
   for (let i = 0; i < 256; i++) { let c = i; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; tab[i] = c >>> 0; }
   return tab;
 })();
-function keyHash(s) {
+export function keyHash(s) {
   let c = 0xffffffff;
   for (const ch of s.toUpperCase()) c = CRC[(c ^ ch.charCodeAt(0)) & 0xff] ^ (c >>> 8);
   return c >>> 0;
 }
 
 // The texts of the MAIN table of a GXT of San Andreas: hash -> text
-async function readGxt(fs, path) {
+export async function readGxt(fs, path) {
   const head = new DataView(await fs.read(path, 0, 12));
   const bpc = head.getUint16(2, true);
   if (String.fromCharCode(...new Uint8Array(head.buffer, 4, 4)) !== 'TABL') throw new Error('gxt');

@@ -82,10 +82,27 @@ def is_portuguese(key):
 
 # ---------------------------------------------------------------------------- JS reading
 
+# The text given to a translation function (t(), the tr() of the Pawn, the chat() of the test server...): an interface
+# text even when it is a single lowercase word ("nova"), has a code name in it or is "{0} gatilhos". Also each text of
+# t(n === 1 ? 'a' : 'b', n). The texts passed on as other arguments are not marked.
+TR_NAMES = r"(?<![\w$.])(?:t|t2|tr|tFallback|tGame|translateText|chat|onScreen|S|fmtS)\(\s*"
+TR_BEFORE = re.compile(TR_NAMES + r"""(?:[^'"`(),]*?\?\s*(?:'(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*")\s*:\s*|[^'"`(),]*?\?\s*)?$""")
+
+
+class Lit(list):
+    """Parts of a string of the code; forced: it is the text of a translation call."""
+    forced = False
+
+
 def js_literals(src):
     """Strings of the JS code: each one comes as a list of parts (text or None for ${...})."""
     out = []
     i, n = 0, len(src)
+
+    def lit(parts, start):
+        item = Lit(parts)
+        item.forced = bool(TR_BEFORE.search(src[max(0, start - 300):start]))
+        return item
 
     def read_template(i):
         parts, buf = [], []
@@ -111,12 +128,14 @@ def js_literals(src):
         while i < n and depth:
             c = src[i]
             if c in "'\"":
-                lit, i = read_quoted(i)
-                out.append([lit])
+                start = i
+                text, i = read_quoted(i)
+                out.append(lit([text], start))
                 continue
             if c == "`":
+                start = i
                 parts, i = read_template(i + 1)
-                out.append(parts)
+                out.append(lit(parts, start))
                 continue
             if c == "{":
                 depth += 1
@@ -155,11 +174,13 @@ def js_literals(src):
                 j += 1
             i = j + 1; prev = "/"; continue
         if c in "'\"":
-            lit, i = read_quoted(i)
-            out.append([lit]); prev = "a"; continue
+            start = i
+            text, i = read_quoted(i)
+            out.append(lit([text], start)); prev = "a"; continue
         if c == "`":
+            start = i
             parts, i = read_template(i + 1)
-            out.append(parts); prev = "a"; continue
+            out.append(lit(parts, start)); prev = "a"; continue
         if not c.isspace():
             prev = c
         i += 1
@@ -226,9 +247,9 @@ def normalize(seg):
     return re.sub("\u0001", num, s)
 
 
-CODEISH = re.compile(r"=>|===|!==|\(\)\s*[;{]|\bfunction\b|\breturn\b|\bconst\b|\blet\b|\bvar\b|^\s*[.#][\w-]+\s*[{,>]|"
+CODEISH = re.compile(r"=>|\bgl_[A-Z]\w+|===|!==|\(\)\s*[;{]|\bfunction\b|\breturn\b|\bconst\b|\blet\b|\bvar\b|^\s*[.#][\w-]+\s*[{,>]|"
                      r"[a-z-]+\s*:\s*[^;]+;|^\S+\.(js|css|png|webp|json|txd|dff|img|col|ipl|ide|amx|pwn|exe|dll)$|^https?:|"
-                     r"^[\w.]+\(.*\)\s*;?$")
+                     r"^[\w.]+\(.*\)\s*;?$|\b(?:uniform|varying|attribute) (?:vec|mat|float|sampler)")
 
 
 # Generated Pawn code and file signatures (not interface texts)
@@ -336,7 +357,7 @@ def keys_from_source():
                 src = re.sub(r"const CHANGELOG = \[.*?\n\];", "", src, flags=re.S)
             for parts in js_literals(src):
                 for text in parts_variants(parts):
-                    add(text, rel, catalog=name in CATALOG_FILES)
+                    add(text, rel, catalog=name in CATALOG_FILES, force=parts.forced)
             # plural(n, 'item', 'itens') alone also appears on screen as "5 itens"
             for m in re.finditer(r"""plural\(\s*[^,]+?,\s*(['"])(.*?)\1\s*,\s*(['"])(.*?)\3\s*\)""", src):
                 for w in (m.group(2), m.group(4)):

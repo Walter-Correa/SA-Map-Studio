@@ -9,8 +9,9 @@
 // - filterscript: each callback in its normal form, with the return that lets the gamemode and the other filterscripts get it too;
 // - include: each callback hooked (ALS), the only kind of script that hooks;
 // - script to paste in the gamemode: the header says which line goes in which callback of the gamemode (callbackUsage).
-import { tr, gameText, pawnStr, fl, inPawnLanguage, pawnDate } from './pawnText.js';
+import { tr, gameText, pawnStr, fl, inPawnLanguage, pawnDate, safeNote } from './pawnText.js';
 import { raceList, racePart } from './racePawn.js';
+import { areaTestPart } from './areaPawn.js';
 import { decodePawnString } from './materials.js';
 import { doorReady, doorHeight, doorCpSize, doorLanding, DOOR_PICKUP_Z, DOOR_LABEL_Z, DOOR_CAR_R, DOOR_CP_Z } from './project.js';
 
@@ -33,11 +34,15 @@ export const CALLBACKS = {
   OnPlayerEnterCheckpoint: { args: 'playerid', ret: 1 },
   OnPlayerEnterRaceCheckpoint: { args: 'playerid', ret: 1 },
   OnPlayerDeath: { args: 'playerid, killerid, reason', omp: 'playerid, killerid, WEAPON:reason', ret: 1 },
+  OnPlayerStateChange: { args: 'playerid, newstate, oldstate', omp: 'playerid, PLAYER_STATE:newstate, PLAYER_STATE:oldstate', ret: 1 },
   OnVehicleDamageStatusUpdate: { args: 'vehicleid, playerid', ret: 1 },
   OnObjectMoved: { args: 'objectid', ret: 1 },
   OnDynamicObjectMoved: { args: 'STREAMER_TAG_OBJECT:objectid', ret: 1 },
   OnPlayerEnterDynamicArea: { args: 'playerid, STREAMER_TAG_AREA:areaid', ret: 1 },
+  OnPlayerLeaveDynamicArea: { args: 'playerid, STREAMER_TAG_AREA:areaid', ret: 1 },
+  OnPlayerTakeDamage: { args: 'playerid, issuerid, Float:amount, weaponid, bodypart', omp: 'playerid, issuerid, Float:amount, WEAPON:weaponid, bodypart', ret: 1 },
   OnPlayerEnterDynamicCP: { args: 'playerid, STREAMER_TAG_CP:checkpointid', ret: 1 },
+  OnVehicleStreamIn: { args: 'vehicleid, forplayerid', ret: 1 },
   // the NPCs of open.mp (ompNpc.js)
   OnPlayerUpdate: { args: 'playerid', ret: 1 },
   OnPlayerStreamIn: { args: 'playerid, forplayerid', ret: 1 },
@@ -400,18 +405,19 @@ export function assembleScript(parts, { kind = 'fs', head = [] } = {}) {
   L.push(...INCLUDES, '');
   for (const p of parts) L.push(p.decl, '');
   for (const p of parts) L.push(p.code, '');
-  const init = parts.flatMap(p => p.init), exit = parts.flatMap(p => p.exit);
+  const init = [...parts.flatMap(p => p.early || []), ...parts.flatMap(p => p.init)], exit = parts.flatMap(p => p.exit);
   if (kind === 'fs') {
     L.push('public OnFilterScriptInit()', '{', ...body(init), '    return 1;', '}', '');
     L.push('public OnFilterScriptExit()', '{', ...body(exit), '    return 1;', '}', '');
     L.push(...fsCallbacks(parts));
     while (L[L.length - 1] === '') L.pop();
-    return L.join('\n') + '\n';
+    return whole(L);
   }
   L.push(...incHooks(parts, 'MsRc_H', { init, exit }));
   while (L[L.length - 1] === '') L.pop();
-  return L.join('\n') + '\n';
+  return whole(L);
 }
+const whole = (lines) => lines.join('\n').split('\n').map(safeNote).join('\n') + '\n';
 
 // The races of the project as a filterscript or an include (null when no race has two points). ansi: the file is saved in ANSI
 export function raceScript(project, { kind = 'fs', fileName = 'races', groundZ = null, ansi = false } = {}) {
@@ -426,9 +432,9 @@ export function raceScript(project, { kind = 'fs', fileName = 'races', groundZ =
   }, { ansi });
 }
 
-// What the test server loads beside its gamemode: the races (with their lines in /help) and the doors of the open project (without
-// the Streamer, which the test server may not have)
+// What the test server loads beside its gamemode: the races (with their lines in /help), the doors and the areas of the open project
+// (without the Streamer, which the test server may not have)
 export function testScript(project, { groundZ = null } = {}) {
-  const parts = [racePart(project, { groundZ, help: true }), project.mode === 'sp' ? null : doorPart(project, 'Door_Test')].filter(Boolean);
-  return parts.length ? assembleScript(parts, { kind: 'fs', head: [['SA Map Studio', tr('corridas e entradas do teste')].join(': ')] }) : '';
+  const parts = [racePart(project, { groundZ, help: true }), project.mode === 'sp' ? null : doorPart(project, 'Door_Test'), areaTestPart(project)].filter(Boolean);
+  return parts.length ? assembleScript(parts, { kind: 'fs', head: [['SA Map Studio', tr('corridas, entradas e áreas do teste')].join(': ')] }) : '';
 }

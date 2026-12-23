@@ -4,9 +4,10 @@
     blinking library for SA-MP and Open.MP.
 
     Author:      Walter Corrêa
-    Version:     2.2.0
+    Version:     2.3.0
     Repository:  https://github.com/Walter-Correa/TextDrawFX
     License:     Mozilla Public License 2.0 (MPL-2.0)
+    Requires:    Pawn compiler 3.10 or newer (SA-MP 0.3.7 / 0.3.DL or open.mp)
 ================================================================================
 */
 
@@ -16,9 +17,13 @@
 #define _textdrawfx_included
 
 #define TEXTDRAWFX_VERSION_MAJOR              2
-#define TEXTDRAWFX_VERSION_MINOR              2
+#define TEXTDRAWFX_VERSION_MINOR              3
 #define TEXTDRAWFX_VERSION_PATCH              0
-#define TEXTDRAWFX_VERSION_STRING             "2.2.0"
+#define TEXTDRAWFX_VERSION_STRING             "2.3.0"
+
+#if __Pawn < 0x030A
+	#error TextDrawFX requires the Pawn compiler 3.10 or newer (the pawncc 3.2 bundled with SA-MP is not supported; the one shipped with open.mp also builds SA-MP scripts).
+#endif
 
 #if !defined _samp_included && !defined _INC_open_mp
 	#if __Pawn >= 0x030A
@@ -27,6 +32,26 @@
 	#if !defined _INC_open_mp
 		#include <a_samp>
 	#endif
+#endif
+
+// -----------------------------------------------------------------------------
+// Server Capabilities
+// -----------------------------------------------------------------------------
+
+// TDFX_MOTION_SUPPORTED: 1 when the effects that move a textdraw are available, 0 when not.
+// Moving a textdraw needs the PlayerTextDrawSetPos and TextDrawSetPos natives. open.mp has both;
+// SA-MP has neither, so on SA-MP the motion effect functions still exist but do nothing and
+// return 0 (calling one gives a compile-time "deprecated" warning). Test it with
+// "#if TDFX_MOTION_SUPPORTED", not with "#if defined": it is always defined.
+// (Nested #if on purpose: "&&" in a directive takes compiler labels and would
+// renumber the generated code.)
+#if defined PlayerTextDrawSetPos
+	#if defined TextDrawSetPos
+		#define TDFX_MOTION_SUPPORTED   (1)
+	#endif
+#endif
+#if !defined TDFX_MOTION_SUPPORTED
+	#define TDFX_MOTION_SUPPORTED   (0)
 #endif
 
 // -----------------------------------------------------------------------------
@@ -148,6 +173,14 @@
 	#define TDFX_FRAME_INTERVAL (40)
 #endif
 
+// These limits size arrays, so they cannot be 0 (TDFX_MAX_GLOBAL_TD can: it turns global tracking off).
+#if TDFX_MAX_FX < 1
+	#error TextDrawFX: TDFX_MAX_FX must be at least 1.
+#endif
+#if TDFX_MAX_TD < 1
+	#error TextDrawFX: TDFX_MAX_TD must be at least 1.
+#endif
+
 // Non-deprecated canonical mappings for open.mp vs SA-MP
 #if defined PlayerTextDrawColour
 	#define _TDFX_PTDColour PlayerTextDrawColour
@@ -191,6 +224,18 @@
 	#define _TDFX_TDColour TextDrawColor
 #endif
 
+#if defined PlayerTextDrawSetPreviewVehicleColours
+	#define _TDFX_PTDVehColours PlayerTextDrawSetPreviewVehicleColours
+#else
+	#define _TDFX_PTDVehColours PlayerTextDrawSetPreviewVehCol
+#endif
+
+#if defined TextDrawSetPreviewVehicleColours
+	#define _TDFX_TDVehColours TextDrawSetPreviewVehicleColours
+#else
+	#define _TDFX_TDVehColours TextDrawSetPreviewVehCol
+#endif
+
 #if defined TextDrawBoxColour
 	#define _TDFX_TDBoxColour TextDrawBoxColour
 #else
@@ -219,6 +264,36 @@
 	#define _TDFX_TDGetBackColour TextDrawGetBackgroundColour
 #elseif defined TextDrawGetBackgroundColor
 	#define _TDFX_TDGetBackColour TextDrawGetBackgroundColor
+#endif
+
+// SA-MP's own includes declare some text parameters without "const" (TextDrawCreate,
+// CreatePlayerTextDraw, TextDrawSetString, PlayerTextDrawSetString, SetTimerEx). Pawn 3.10
+// refuses to pass a const string to them (error 035) and warns about literals (warning 239).
+// open.mp and the const-correct SA-MP includes define SAMP_CONST_CORRECT and get the strings
+// as they are; otherwise the text is first copied into one shared static buffer (no stack use).
+#if defined SAMP_CONST_CORRECT
+	#define _TDFX_TICK_FUNC "TDFX_Tick"
+#else
+	static stock TDFX_SampTickFunc[] = "TDFX_Tick";
+	#define _TDFX_TICK_FUNC TDFX_SampTickFunc
+
+	static stock TDFX_SampStr[1024];
+
+	static stock TDFX_ToSampStr(const text[])
+	{
+		TDFX_SampStr[0] = '\0';
+		strcat(TDFX_SampStr, text);
+	}
+#endif
+
+// SA-MP's strcmp returns 0 when either string is empty. The colour-sweep effects (Shimmer,
+// WaveSweep, ScannerSweep) compare each colour tag with the last one written, which starts
+// empty, so on SA-MP they never wrote a tag. The open.mp server compares empty strings
+// correctly and keeps the plain comparison.
+#if defined _INC_open_mp
+	#define _TDFX_TAG_CHANGED(%0,%1) (strcmp(%0, %1) != 0)
+#else
+	#define _TDFX_TAG_CHANGED(%0,%1) ((%1)[0] == '\0' || strcmp(%0, %1) != 0)
 #endif
 
 // -----------------------------------------------------------------------------
@@ -306,6 +381,12 @@ static stock bool:TDFX_ColorShift[TDFX_MAX_FX];
 #endif
 #if !defined TDFX_FW_PARTICLES
 	#define TDFX_FW_PARTICLES       (12)
+#endif
+#if TDFX_MAX_FW_INSTANCES < 1
+	#error TextDrawFX: TDFX_MAX_FW_INSTANCES must be at least 1.
+#endif
+#if TDFX_FW_PARTICLES < 12
+	#error TextDrawFX: TDFX_FW_PARTICLES must be at least 12 (the particle glyph table has 12 entries).
 #endif
 
 static stock bool:TDFX_FwActive[TDFX_MAX_FW_INSTANCES];
@@ -396,6 +477,12 @@ static stock TDFX_FreeFwInstance(fwIdx)
 #endif
 #if !defined TDFX_MAX_CHAR_PARTS
 	#define TDFX_MAX_CHAR_PARTS     (32)
+#endif
+#if TDFX_MAX_CHAR_INSTANCES < 1
+	#error TextDrawFX: TDFX_MAX_CHAR_INSTANCES must be at least 1.
+#endif
+#if TDFX_MAX_CHAR_PARTS < 1
+	#error TextDrawFX: TDFX_MAX_CHAR_PARTS must be at least 1.
 #endif
 
 static stock bool:TDFX_CharActive[TDFX_MAX_CHAR_INSTANCES];
@@ -877,6 +964,8 @@ stock bool:TDFX_GetGlobalPos(Text:textid, &Float:x, &Float:y)
 			y = TDFX_GRemPosY[_:textid];
 			return true;
 		}
+	#else
+		#pragma unused textid
 	#endif
 	return false;
 }
@@ -898,9 +987,10 @@ stock TDFX_GetFreePlayerTDCount(playerid)
 		// We probe how many slots SA-MP can actually allocate right now in real time (zero cache delay).
 		new PlayerText:probes[64];
 		new freeCount = 0;
+		static probeText[] = " ";
 		while (freeCount < sizeof(probes))
 		{
-			probes[freeCount] = CreatePlayerTextDraw(playerid, 0.0, 0.0, " ");
+			probes[freeCount] = CreatePlayerTextDraw(playerid, 0.0, 0.0, probeText);
 			if (_:probes[freeCount] == 0xFFFF || _:probes[freeCount] < 0) break;
 			freeCount++;
 		}
@@ -925,9 +1015,10 @@ stock TDFX_GetFreeGlobalTDCount()
 		#if TDFX_MAX_GLOBAL_TD > 0
 		new Text:probes[64];
 		new freeCount = 0;
+		static probeText[] = " ";
 		while (freeCount < sizeof(probes))
 		{
-			probes[freeCount] = TextDrawCreate(0.0, 0.0, " ");
+			probes[freeCount] = TextDrawCreate(0.0, 0.0, probeText);
 			if (_:probes[freeCount] == 0xFFFF || _:probes[freeCount] < 0) break;
 			freeCount++;
 		}
@@ -1004,13 +1095,15 @@ stock _TDFX_InitGlobalTD(Text:textid)
 			}
 		}
 	}
+	#else
+	#pragma unused textid
 	#endif
 }
 
 stock _TDFX_UpdateGlobalTD(Text:textid, bool:isNewAnimation = false)
 {
-	if (!TDFX_ValidGlobal(textid)) return;
 	#if TDFX_MAX_GLOBAL_TD > 0
+	if (!TDFX_ValidGlobal(textid)) return;
 	new tid = _:textid;
 	if (isNewAnimation)
 	{
@@ -1050,14 +1143,16 @@ stock _TDFX_UpdateGlobalTD(Text:textid, bool:isNewAnimation = false)
 		}
 	}
 	#else
+	// No visibility tracking (TDFX_MAX_GLOBAL_TD 0): show the frame to everyone.
+	#pragma unused isNewAnimation
 	TextDrawShowForAll(textid);
 	#endif
 }
 
 stock _TDFX_UpdateGlobalChildTD(Text:childTd, parentTdId)
 {
-	if (!TDFX_ValidGlobal(childTd)) return;
 	#if TDFX_MAX_GLOBAL_TD > 0
+	if (!TDFX_ValidGlobal(childTd)) return;
 	if (TDFX_ValidGlobal(Text:parentTdId))
 	{
 		switch (TDFX_GShownState[parentTdId])
@@ -1096,14 +1191,16 @@ stock _TDFX_UpdateGlobalChildTD(Text:childTd, parentTdId)
 			}
 		}
 	}
+	#else
+	#pragma unused parentTdId
 	#endif
 	TextDrawShowForAll(childTd);
 }
 
 stock _TDFX_HideGlobalTD(Text:textid, bool:permanent = false)
 {
-	if (!TDFX_ValidGlobal(textid)) return;
 	#if TDFX_MAX_GLOBAL_TD > 0
+	if (!TDFX_ValidGlobal(textid)) return;
 	new tid = _:textid;
 	if (TDFX_GShownState[tid] == TDFX_GSTATE_UNTRACKED)
 	{
@@ -1139,6 +1236,7 @@ stock _TDFX_HideGlobalTD(Text:textid, bool:permanent = false)
 		}
 	}
 	#else
+	#pragma unused permanent
 	TextDrawHideForAll(textid);
 	#endif
 }
@@ -1724,6 +1822,7 @@ public TDFX_Tick(slot)
 
 		case TDFX_TYPE_SLIDE:
 		{
+			#if TDFX_MOTION_SUPPORTED
 			new Float:factor = TDFX_ApplyEasing(progress, TDFX_Easing[slot]);
 			new Float:curX = TDFX_FloatA[slot] + (TDFX_FloatC[slot] - TDFX_FloatA[slot]) * factor;
 			new Float:curY = TDFX_FloatB[slot] + (TDFX_FloatD[slot] - TDFX_FloatB[slot]) * factor;
@@ -1741,6 +1840,7 @@ public TDFX_Tick(slot)
 					TextDrawSetPos(Text:tdId, curX, curY);
 					_TDFX_UpdateGlobalTD(Text:tdId);
 				}
+			#endif
 			#endif
 		}
 
@@ -1815,6 +1915,7 @@ public TDFX_Tick(slot)
 
 		case TDFX_TYPE_BOUNCE:
 		{
+			#if TDFX_MOTION_SUPPORTED
 			new Float:curX = TDFX_FloatA[slot] + TDFX_FloatC[slot];
 			new Float:curY = TDFX_FloatB[slot] + TDFX_FloatD[slot];
 			new bool:bounced = false, bool:hitX = false, bool:hitY = false;
@@ -1920,10 +2021,12 @@ public TDFX_Tick(slot)
 					_TDFX_UpdateGlobalTD(Text:tdId);
 				}
 			#endif
+			#endif
 		}
 
 		case TDFX_TYPE_BOUNCE_CIRC:
 		{
+			#if TDFX_MOTION_SUPPORTED
 			new Float:curX = TDFX_FloatA[slot] + TDFX_FloatC[slot];
 			new Float:curY = TDFX_FloatB[slot] + TDFX_FloatD[slot];
 			new Float:dx = curX - TDFX_BoundMinX[slot];
@@ -1986,10 +2089,12 @@ public TDFX_Tick(slot)
 					_TDFX_UpdateGlobalTD(Text:tdId);
 				}
 			#endif
+			#endif
 		}
 
 		case TDFX_TYPE_ORBIT:
 		{
+			#if TDFX_MOTION_SUPPORTED
 			new Float:curAngle = TDFX_BoundMinY[slot] + (TDFX_BoundMinX[slot] * float(elapsed) / 1000.0);
 			new Float:curX = TDFX_FloatA[slot] + TDFX_FloatC[slot] * floatcos(curAngle, degrees);
 			new Float:curY = TDFX_FloatB[slot] + TDFX_FloatD[slot] * floatsin(curAngle, degrees);
@@ -2008,10 +2113,12 @@ public TDFX_Tick(slot)
 					_TDFX_UpdateGlobalTD(Text:tdId);
 				}
 			#endif
+			#endif
 		}
 
 		case TDFX_TYPE_SHAKE:
 		{
+			#if TDFX_MOTION_SUPPORTED
 			new Float:trauma = 1.0 - progress;
 			new Float:shake = trauma * trauma * TDFX_FloatC[slot];
 			new Float:rndAngle = float(random(360));
@@ -2032,6 +2139,7 @@ public TDFX_Tick(slot)
 					TextDrawSetPos(Text:tdId, curX, curY);
 					_TDFX_UpdateGlobalTD(Text:tdId);
 				}
+			#endif
 			#endif
 		}
 
@@ -2083,6 +2191,7 @@ public TDFX_Tick(slot)
 
 		case TDFX_TYPE_WAVE:
 		{
+			#if TDFX_MOTION_SUPPORTED
 			new speedMs = TDFX_Step[slot];
 			if (speedMs < 100) speedMs = 1500;
 			new Float:phase = float(elapsed % speedMs) / float(speedMs);
@@ -2103,6 +2212,7 @@ public TDFX_Tick(slot)
 					TextDrawSetPos(Text:tdId, curX, curY);
 					_TDFX_UpdateGlobalTD(Text:tdId);
 				}
+			#endif
 			#endif
 		}
 
@@ -2141,6 +2251,7 @@ public TDFX_Tick(slot)
 
 		case TDFX_TYPE_FIREWORK:
 		{
+			#if TDFX_MOTION_SUPPORTED
 			new fwIdx = TDFX_Step[slot];
 			if (fwIdx < 0 || fwIdx >= TDFX_MAX_FW_INSTANCES) return 1;
 
@@ -2260,7 +2371,12 @@ public TDFX_Tick(slot)
 							TDFX_FwPartY[fwIdx][p] = origY;
 							TDFX_FwPartCol[fwIdx][p] = TDFX_FwPalette[p % sizeof(TDFX_FwPalette)];
 
+							#if defined SAMP_CONST_CORRECT
 							new PlayerText:ptd = CreatePlayerTextDraw(playerid, origX, origY, TDFX_FwGlyphs[p]);
+							#else
+							TDFX_ToSampStr(TDFX_FwGlyphs[p]);
+							new PlayerText:ptd = CreatePlayerTextDraw(playerid, origX, origY, TDFX_SampStr);
+							#endif
 							if (_:ptd != 0xFFFF && _:ptd >= 0)
 							{
 								#if defined _INC_open_mp
@@ -2334,7 +2450,12 @@ public TDFX_Tick(slot)
 							TDFX_FwPartY[fwIdx][p] = origY;
 							TDFX_FwPartCol[fwIdx][p] = TDFX_FwPalette[p % sizeof(TDFX_FwPalette)];
 
+							#if defined SAMP_CONST_CORRECT
 							new Text:gtd = TextDrawCreate(origX, origY, TDFX_FwGlyphs[p]);
+							#else
+							TDFX_ToSampStr(TDFX_FwGlyphs[p]);
+							new Text:gtd = TextDrawCreate(origX, origY, TDFX_SampStr);
+							#endif
 							if (_:gtd != 0xFFFF && _:gtd >= 0)
 							{
 								#if defined _INC_open_mp
@@ -2428,6 +2549,7 @@ public TDFX_Tick(slot)
 					return 1;
 				}
 			}
+			#endif
 		}
 
 		case TDFX_TYPE_GLITCH:
@@ -2583,7 +2705,7 @@ public TDFX_Tick(slot)
 					if (shouldShim) strmid(neededTag, TDFX_Suffix[slot], 0, strlen(TDFX_Suffix[slot]), sizeof neededTag);
 					else strmid(neededTag, curTag, 0, strlen(curTag), sizeof neededTag);
 
-					if (strcmp(neededTag, lastTag) != 0)
+					if (_TDFX_TAG_CHANGED(neededTag, lastTag))
 					{
 						for (new k = 0; neededTag[k] && outPos < (sizeof(outStr) - 2); k++)
 							outStr[outPos++] = neededTag[k];
@@ -2744,7 +2866,7 @@ public TDFX_Tick(slot)
 
 		case TDFX_TYPE_PENDULUM:
 		{
-			#if defined PlayerTextDrawSetPos
+			#if TDFX_MOTION_SUPPORTED
 			new Float:t = float(elapsed) / 1000.0;
 			new Float:decay = floatpower(2.71828, -TDFX_BoundMinX[slot] * t);
 			new Float:theta = TDFX_FloatD[slot] * decay * floatcos(4.5 * t * 57.2958, degrees);
@@ -2768,7 +2890,7 @@ public TDFX_Tick(slot)
 
 		case TDFX_TYPE_SLAM:
 		{
-			#if defined PlayerTextDrawSetPos
+			#if TDFX_MOTION_SUPPORTED
 			TDFX_FloatD[slot] += 1.15;
 			TDFX_FloatB[slot] += TDFX_FloatD[slot];
 
@@ -2830,7 +2952,7 @@ public TDFX_Tick(slot)
 
 		case TDFX_TYPE_VORTEX:
 		{
-			#if defined PlayerTextDrawSetPos
+			#if TDFX_MOTION_SUPPORTED
 			new Float:prog = float(elapsed) / float(TDFX_Duration[slot]);
 			if (prog > 1.0) prog = 1.0;
 
@@ -2883,6 +3005,7 @@ public TDFX_Tick(slot)
 
 		case TDFX_TYPE_LETTERBOX:
 		{
+			#if TDFX_MOTION_SUPPORTED
 			new Float:prog = float(elapsed) / float(TDFX_Duration[slot]);
 			if (prog > 1.0) prog = 1.0;
 			new Float:factor = TDFX_ApplyEasing(prog, TDFX_Easing[slot]);
@@ -2905,7 +3028,6 @@ public TDFX_Tick(slot)
 					PlayerTextDrawShow(playerid, PlayerText:bottomTd);
 				}
 			}
-			#endif
 			#if TDFX_MAX_GLOBAL_TD > 0
 			else
 			{
@@ -2920,6 +3042,7 @@ public TDFX_Tick(slot)
 				}
 				#endif
 			}
+			#endif
 			#endif
 
 			if (prog >= 1.0)
@@ -2949,6 +3072,7 @@ public TDFX_Tick(slot)
 					return 1;
 				}
 			}
+			#endif
 		}
 
 		case TDFX_TYPE_SONAR:
@@ -3066,7 +3190,7 @@ public TDFX_Tick(slot)
 						if (isCrest) strmid(neededTag, TDFX_Prefix[slot], 0, strlen(TDFX_Prefix[slot]), sizeof neededTag);
 						else strmid(neededTag, curTag, 0, strlen(curTag), sizeof neededTag);
 
-						if (strcmp(neededTag, lastTag) != 0)
+						if (_TDFX_TAG_CHANGED(neededTag, lastTag))
 						{
 							for (new k = 0; neededTag[k] && outPos < (sizeof(outStr) - 2); k++)
 								outStr[outPos++] = neededTag[k];
@@ -3117,6 +3241,7 @@ public TDFX_Tick(slot)
 
 		case TDFX_TYPE_LETTERRAIN:
 		{
+			#if TDFX_MOTION_SUPPORTED
 			new instIdx = TDFX_Step[slot];
 			if (instIdx >= 0 && instIdx < TDFX_MAX_CHAR_INSTANCES && TDFX_CharActive[instIdx])
 			{
@@ -3147,7 +3272,6 @@ public TDFX_Tick(slot)
 							PlayerTextDrawShow(playerid, TDFX_CharParts[instIdx][p]);
 						}
 					}
-					#endif
 					#if TDFX_MAX_GLOBAL_TD > 0
 					else
 					{
@@ -3159,6 +3283,7 @@ public TDFX_Tick(slot)
 						}
 						#endif
 					}
+					#endif
 					#endif
 				}
 			}
@@ -3201,10 +3326,12 @@ public TDFX_Tick(slot)
 					return 1;
 				}
 			}
+			#endif
 		}
 
 		case TDFX_TYPE_WAVEMOTION:
 		{
+			#if TDFX_MOTION_SUPPORTED
 			new instIdx = TDFX_Step[slot];
 			if (instIdx >= 0 && instIdx < TDFX_MAX_CHAR_INSTANCES && TDFX_CharActive[instIdx])
 			{
@@ -3257,7 +3384,6 @@ public TDFX_Tick(slot)
 							PlayerTextDrawShow(playerid, TDFX_CharParts[instIdx][p]);
 						}
 					}
-					#endif
 					#if TDFX_MAX_GLOBAL_TD > 0
 					else
 					{
@@ -3269,6 +3395,7 @@ public TDFX_Tick(slot)
 						}
 						#endif
 					}
+					#endif
 					#endif
 				}
 			}
@@ -3303,10 +3430,12 @@ public TDFX_Tick(slot)
 					return 1;
 				}
 			}
+			#endif
 		}
 
 		case TDFX_TYPE_HOPLETTER:
 		{
+			#if TDFX_MOTION_SUPPORTED
 			new instIdx = TDFX_Step[slot];
 			if (instIdx >= 0 && instIdx < TDFX_MAX_CHAR_INSTANCES && TDFX_CharActive[instIdx])
 			{
@@ -3372,7 +3501,6 @@ public TDFX_Tick(slot)
 							PlayerTextDrawShow(playerid, TDFX_CharParts[instIdx][p]);
 						}
 					}
-					#endif
 					#if TDFX_MAX_GLOBAL_TD > 0
 					else
 					{
@@ -3384,6 +3512,7 @@ public TDFX_Tick(slot)
 						}
 						#endif
 					}
+					#endif
 					#endif
 				}
 			}
@@ -3418,6 +3547,7 @@ public TDFX_Tick(slot)
 					return 1;
 				}
 			}
+			#endif
 		}
 
 		case TDFX_TYPE_SCANNER:
@@ -3462,7 +3592,7 @@ public TDFX_Tick(slot)
 						else if (dist == 1) strmid(neededTag, TDFX_Suffix[slot], 0, strlen(TDFX_Suffix[slot]), sizeof neededTag);
 						else strmid(neededTag, curTag, 0, strlen(curTag), sizeof neededTag);
 
-						if (strcmp(neededTag, lastTag) != 0)
+						if (_TDFX_TAG_CHANGED(neededTag, lastTag))
 						{
 							for (new k = 0; neededTag[k] && outPos < (sizeof(outStr) - 2); k++)
 								outStr[outPos++] = neededTag[k];
@@ -3517,6 +3647,7 @@ public TDFX_Tick(slot)
 	
 			case TDFX_TYPE_ELECTRIC:
 			{
+				#if TDFX_MOTION_SUPPORTED
 				new Float:decay = 1.0 - (float(elapsed) / float(TDFX_Duration[slot]));
 				if (decay < 0.0) decay = 0.0;
 	
@@ -3532,7 +3663,6 @@ public TDFX_Tick(slot)
 						PlayerPlaySound(playerid, 1130, 0.0, 0.0, 0.0);
 					}
 				}
-				#endif
 				#if TDFX_MAX_GLOBAL_TD > 0
 				else
 				{
@@ -3540,6 +3670,7 @@ public TDFX_Tick(slot)
 					TextDrawSetPos(Text:tdId, jitX, jitY);
 					#endif
 				}
+				#endif
 				#endif
 	
 				new outStr[TDFX_MAX_TEXT];
@@ -3586,7 +3717,6 @@ public TDFX_Tick(slot)
 							_TDFX_PTDColour(playerid, PlayerText:tdId, TDFX_Base[slot]);
 							PlayerTextDrawShow(playerid, PlayerText:tdId);
 						}
-						#endif
 						#if TDFX_MAX_GLOBAL_TD > 0
 						else
 						{
@@ -3598,10 +3728,12 @@ public TDFX_Tick(slot)
 							_TDFX_UpdateGlobalTD(Text:tdId);
 						}
 						#endif
+						#endif
 						TDFX_Free(slot, false, true);
 						return 1;
 				}
 			}
+				#endif
 		}
 
 		case TDFX_TYPE_SPLITFLAP:
@@ -3699,6 +3831,7 @@ public TDFX_Tick(slot)
 
 		case TDFX_TYPE_HOLOGRAM:
 		{
+			#if TDFX_MOTION_SUPPORTED
 			new alpha = floatround(175.0 + 80.0 * floatsin(float(elapsed) * 0.22, degrees));
 			if (alpha < 40) alpha = 40;
 			if (alpha > 255) alpha = 255;
@@ -3714,7 +3847,6 @@ public TDFX_Tick(slot)
 				_TDFX_PTDColour(playerid, PlayerText:tdId, curCol);
 				PlayerTextDrawShow(playerid, PlayerText:tdId);
 			}
-			#endif
 			#if TDFX_MAX_GLOBAL_TD > 0
 			else
 			{
@@ -3724,6 +3856,7 @@ public TDFX_Tick(slot)
 				_TDFX_TDColour(Text:tdId, curCol);
 				_TDFX_UpdateGlobalTD(Text:tdId);
 			}
+			#endif
 			#endif
 
 			if (TDFX_Duration[slot] > 0 && elapsed >= TDFX_Duration[slot])
@@ -3745,10 +3878,12 @@ public TDFX_Tick(slot)
 					return 1;
 				}
 			}
+			#endif
 		}
 
 		case TDFX_TYPE_SHOCKWAVE:
 		{
+			#if TDFX_MOTION_SUPPORTED
 			new fwIdx = TDFX_Step[slot];
 			if (elapsed < 500)
 			{
@@ -3767,7 +3902,6 @@ public TDFX_Tick(slot)
 					PlayerTextDrawLetterSize(playerid, PlayerText:tdId, scaleX, scaleY);
 					PlayerTextDrawShow(playerid, PlayerText:tdId);
 				}
-				#endif
 				#if TDFX_MAX_GLOBAL_TD > 0
 				else
 				{
@@ -3778,6 +3912,7 @@ public TDFX_Tick(slot)
 					TextDrawLetterSize(Text:tdId, scaleX, scaleY);
 					_TDFX_UpdateGlobalTD(Text:tdId);
 				}
+				#endif
 				#endif
 			}
 			else
@@ -3828,7 +3963,12 @@ public TDFX_Tick(slot)
 
 							if (!isGlobal)
 							{
+								#if defined SAMP_CONST_CORRECT
 								new PlayerText:ptd = CreatePlayerTextDraw(playerid, TDFX_FloatA[slot], TDFX_FloatB[slot], "*");
+								#else
+								TDFX_ToSampStr("*");
+								new PlayerText:ptd = CreatePlayerTextDraw(playerid, TDFX_FloatA[slot], TDFX_FloatB[slot], TDFX_SampStr);
+								#endif
 								if (_:ptd != 0xFFFF && _:ptd >= 0)
 								{
 									#if defined _INC_open_mp
@@ -3851,7 +3991,12 @@ public TDFX_Tick(slot)
 							#if TDFX_MAX_GLOBAL_TD > 0
 							else
 							{
+								#if defined SAMP_CONST_CORRECT
 								new Text:gtd = TextDrawCreate(TDFX_FloatA[slot], TDFX_FloatB[slot], "*");
+								#else
+								TDFX_ToSampStr("*");
+								new Text:gtd = TextDrawCreate(TDFX_FloatA[slot], TDFX_FloatB[slot], TDFX_SampStr);
+								#endif
 								if (_:gtd != 0xFFFF && _:gtd >= 0)
 								{
 									#if defined _INC_open_mp
@@ -3889,7 +4034,6 @@ public TDFX_Tick(slot)
 						PlayerTextDrawSetPos(playerid, PlayerText:tdId, sX, sY);
 						PlayerTextDrawShow(playerid, PlayerText:tdId);
 					}
-					#endif
 					#if TDFX_MAX_GLOBAL_TD > 0
 					else
 					{
@@ -3898,6 +4042,7 @@ public TDFX_Tick(slot)
 						_TDFX_UpdateGlobalTD(Text:tdId);
 						#endif
 					}
+					#endif
 					#endif
 				}
 
@@ -3924,7 +4069,6 @@ public TDFX_Tick(slot)
 								PlayerTextDrawShow(playerid, TDFX_FwParts[fwIdx][p]);
 							}
 						}
-						#endif
 						#if TDFX_MAX_GLOBAL_TD > 0
 						else
 						{
@@ -3937,6 +4081,7 @@ public TDFX_Tick(slot)
 							}
 							#endif
 						}
+						#endif
 						#endif
 					}
 				}
@@ -3967,7 +4112,6 @@ public TDFX_Tick(slot)
 						PlayerTextDrawLetterSize(playerid, PlayerText:tdId, TDFX_BoundMinX[slot], TDFX_BoundMinY[slot]);
 						PlayerTextDrawShow(playerid, PlayerText:tdId);
 					}
-					#endif
 					#if TDFX_MAX_GLOBAL_TD > 0
 					else
 					{
@@ -3978,10 +4122,12 @@ public TDFX_Tick(slot)
 						_TDFX_UpdateGlobalTD(Text:tdId);
 					}
 					#endif
+					#endif
 					TDFX_Free(slot, false, true);
 					return 1;
 				}
 			}
+			#endif
 		}
 	}
 	return 1;
@@ -4094,7 +4240,7 @@ stock BlinkPlayerTextDraw(playerid, PlayerText:textid, interval = 500, duration 
 		}
 	}
 	PlayerTextDrawShow(playerid, textid);
-	TDFX_Timer[slot] = SetTimerEx("TDFX_Tick", interval, true, "i", slot);
+	TDFX_Timer[slot] = SetTimerEx(_TDFX_TICK_FUNC, interval, true, "i", slot);
 	return 1;
 }
 
@@ -4196,7 +4342,7 @@ stock FadeInPlayerTextDraw(playerid, PlayerText:textid, duration = 1000, bool:fa
 		if (fadeBox) _TDFX_PTDBoxColour(playerid, textid, startBox);
 	}
 	PlayerTextDrawShow(playerid, textid);
-	TDFX_Timer[slot] = SetTimerEx("TDFX_Tick", TDFX_FRAME_INTERVAL, true, "i", slot);
+	TDFX_Timer[slot] = SetTimerEx(_TDFX_TICK_FUNC, TDFX_FRAME_INTERVAL, true, "i", slot);
 	return 1;
 }
 
@@ -4268,7 +4414,7 @@ stock FadeOutPlayerTextDraw(playerid, PlayerText:textid, duration = 1000, bool:f
 	TDFX_Loop[slot] = loop;
 	TDFX_Start[slot] = GetTickCount();
 
-	TDFX_Timer[slot] = SetTimerEx("TDFX_Tick", TDFX_FRAME_INTERVAL, true, "i", slot);
+	TDFX_Timer[slot] = SetTimerEx(_TDFX_TICK_FUNC, TDFX_FRAME_INTERVAL, true, "i", slot);
 	return 1;
 }
 
@@ -4310,7 +4456,7 @@ stock FadeColorPlayerTextDraw(playerid, PlayerText:textid, fromColor, toColor, d
 	TDFX_Loop[slot] = loop;
 	TDFX_Start[slot] = GetTickCount();
 
-	TDFX_Timer[slot] = SetTimerEx("TDFX_Tick", TDFX_FRAME_INTERVAL, true, "i", slot);
+	TDFX_Timer[slot] = SetTimerEx(_TDFX_TICK_FUNC, TDFX_FRAME_INTERVAL, true, "i", slot);
 	return 1;
 }
 
@@ -4346,7 +4492,7 @@ stock ScalePlayerTextDraw(playerid, PlayerText:textid, Float:startSizeX, Float:s
 
 	PlayerTextDrawLetterSize(playerid, textid, startSizeX, startSizeY);
 	PlayerTextDrawShow(playerid, textid);
-	TDFX_Timer[slot] = SetTimerEx("TDFX_Tick", TDFX_FRAME_INTERVAL, true, "i", slot);
+	TDFX_Timer[slot] = SetTimerEx(_TDFX_TICK_FUNC, TDFX_FRAME_INTERVAL, true, "i", slot);
 	return 1;
 }
 
@@ -4390,13 +4536,16 @@ stock PulsePlayerTextDraw(playerid, PlayerText:textid, Float:amplitude = 0.25, i
 	TDFX_Loop[slot] = (cycles == 0 || loop);
 	TDFX_Start[slot] = GetTickCount();
 
-	TDFX_Timer[slot] = SetTimerEx("TDFX_Tick", TDFX_FRAME_INTERVAL, true, "i", slot);
+	TDFX_Timer[slot] = SetTimerEx(_TDFX_TICK_FUNC, TDFX_FRAME_INTERVAL, true, "i", slot);
 	return 1;
 }
 
+#if !TDFX_MOTION_SUPPORTED
+	#pragma deprecated - TextDrawFX motion effect: needs open.mp to move a textdraw; on SA-MP it does nothing and returns 0 (check TDFX_MOTION_SUPPORTED)
+#endif
 stock SlidePlayerTextDraw(playerid, PlayerText:textid, Float:targetX, Float:targetY, duration = 1000, easing = TDFX_EASE_OUT_QUAD, bool:loop = false, extra_id = 0, const callback[] = "")
 {
-	#if !defined PlayerTextDrawSetPos
+	#if !TDFX_MOTION_SUPPORTED
 		#pragma unused playerid, textid, targetX, targetY, duration, easing, loop, extra_id, callback
 		return 0;
 	#else
@@ -4432,7 +4581,7 @@ stock SlidePlayerTextDraw(playerid, PlayerText:textid, Float:targetX, Float:targ
 		TDFX_Loop[slot] = loop;
 		TDFX_Start[slot] = GetTickCount();
 
-		TDFX_Timer[slot] = SetTimerEx("TDFX_Tick", TDFX_FRAME_INTERVAL, true, "i", slot);
+		TDFX_Timer[slot] = SetTimerEx(_TDFX_TICK_FUNC, TDFX_FRAME_INTERVAL, true, "i", slot);
 		return 1;
 	#endif
 }
@@ -4478,7 +4627,7 @@ stock CountPlayerTextDrawNumber(playerid, PlayerText:textid, startValue, targetV
 	TDFX_FormatNumber(initial, sizeof initial, startValue, prefix, suffix, thousandsSep);
 	PlayerTextDrawSetString(playerid, textid, initial);
 	PlayerTextDrawShow(playerid, textid);
-	TDFX_Timer[slot] = SetTimerEx("TDFX_Tick", TDFX_FRAME_INTERVAL, true, "i", slot);
+	TDFX_Timer[slot] = SetTimerEx(_TDFX_TICK_FUNC, TDFX_FRAME_INTERVAL, true, "i", slot);
 	return 1;
 }
 
@@ -4515,7 +4664,7 @@ stock ScramblePlayerTextDraw(playerid, PlayerText:textid, const finalText[], dur
 	TDFX_Start[slot] = GetTickCount();
 
 	PlayerTextDrawShow(playerid, textid);
-	TDFX_Timer[slot] = SetTimerEx("TDFX_Tick", TDFX_FRAME_INTERVAL, true, "i", slot);
+	TDFX_Timer[slot] = SetTimerEx(_TDFX_TICK_FUNC, TDFX_FRAME_INTERVAL, true, "i", slot);
 	return 1;
 }
 
@@ -4837,9 +4986,12 @@ static stock _TDFX_GetGlobalTDDimensions(Text:textid, Float:curX, Float:textWidt
 }
 #endif
 
+#if !TDFX_MOTION_SUPPORTED
+	#pragma deprecated - TextDrawFX motion effect: needs open.mp to move a textdraw; on SA-MP it does nothing and returns 0 (check TDFX_MOTION_SUPPORTED)
+#endif
 stock BouncePlayerTextDraw(playerid, PlayerText:textid, Float:speedX, Float:speedY, Float:minX, Float:minY, Float:maxX, Float:maxY, bool:colorShift = false, duration = 0, bool:loop = false, extra_id = 0, const callback[] = "", Float:textWidth = 0.0, Float:textHeight = 0.0)
 {
-	#if !defined PlayerTextDrawSetPos
+	#if !TDFX_MOTION_SUPPORTED
 		#pragma unused playerid, textid, speedX, speedY, minX, minY, maxX, maxY, colorShift, duration, loop, extra_id, callback, textWidth, textHeight
 		return 0;
 	#else
@@ -4917,14 +5069,17 @@ stock BouncePlayerTextDraw(playerid, PlayerText:textid, Float:speedX, Float:spee
 		TDFX_Start[slot] = GetTickCount();
 
 		PlayerTextDrawShow(playerid, textid);
-		TDFX_Timer[slot] = SetTimerEx("TDFX_Tick", TDFX_FRAME_INTERVAL, true, "i", slot);
+		TDFX_Timer[slot] = SetTimerEx(_TDFX_TICK_FUNC, TDFX_FRAME_INTERVAL, true, "i", slot);
 		return 1;
 	#endif
 }
 
+#if !TDFX_MOTION_SUPPORTED
+	#pragma deprecated - TextDrawFX motion effect: needs open.mp to move a textdraw; on SA-MP it does nothing and returns 0 (check TDFX_MOTION_SUPPORTED)
+#endif
 stock BounceCirclePlayerTextDraw(playerid, PlayerText:textid, Float:speed = 2.8, Float:angle = 45.0, Float:centerX = 320.0, Float:centerY = 240.0, Float:radius = 120.0, bool:colorShift = false, duration = 0, bool:loop = false, extra_id = 0, const callback[] = "", Float:textWidth = 0.0, Float:textHeight = 0.0)
 {
-	#if !defined PlayerTextDrawSetPos
+	#if !TDFX_MOTION_SUPPORTED
 		#pragma unused playerid, textid, speed, angle, centerX, centerY, radius, colorShift, duration, loop, extra_id, callback, textWidth, textHeight
 		return 0;
 	#else
@@ -4995,14 +5150,17 @@ stock BounceCirclePlayerTextDraw(playerid, PlayerText:textid, Float:speed = 2.8,
 		TDFX_Start[slot] = GetTickCount();
 
 		PlayerTextDrawShow(playerid, textid);
-		TDFX_Timer[slot] = SetTimerEx("TDFX_Tick", TDFX_FRAME_INTERVAL, true, "i", slot);
+		TDFX_Timer[slot] = SetTimerEx(_TDFX_TICK_FUNC, TDFX_FRAME_INTERVAL, true, "i", slot);
 		return 1;
 	#endif
 }
 
+#if !TDFX_MOTION_SUPPORTED
+	#pragma deprecated - TextDrawFX motion effect: needs open.mp to move a textdraw; on SA-MP it does nothing and returns 0 (check TDFX_MOTION_SUPPORTED)
+#endif
 stock OrbitPlayerTextDraw(playerid, PlayerText:textid, Float:centerX, Float:centerY, Float:radiusX, Float:radiusY, Float:angularSpeed = 60.0, Float:startAngle = 0.0, duration = 0, bool:loop = false, extra_id = 0, const callback[] = "")
 {
-	#if !defined PlayerTextDrawSetPos
+	#if !TDFX_MOTION_SUPPORTED
 		#pragma unused playerid, textid, centerX, centerY, radiusX, radiusY, angularSpeed, startAngle, duration, loop, extra_id, callback
 		return 0;
 	#else
@@ -5041,14 +5199,17 @@ stock OrbitPlayerTextDraw(playerid, PlayerText:textid, Float:centerX, Float:cent
 		TDFX_Start[slot] = GetTickCount();
 
 		PlayerTextDrawShow(playerid, textid);
-		TDFX_Timer[slot] = SetTimerEx("TDFX_Tick", TDFX_FRAME_INTERVAL, true, "i", slot);
+		TDFX_Timer[slot] = SetTimerEx(_TDFX_TICK_FUNC, TDFX_FRAME_INTERVAL, true, "i", slot);
 		return 1;
 	#endif
 }
 
+#if !TDFX_MOTION_SUPPORTED
+	#pragma deprecated - TextDrawFX motion effect: needs open.mp to move a textdraw; on SA-MP it does nothing and returns 0 (check TDFX_MOTION_SUPPORTED)
+#endif
 stock ShakePlayerTextDraw(playerid, PlayerText:textid, Float:intensity = 6.0, duration = 800, bool:loop = false, extra_id = 0, const callback[] = "")
 {
-	#if !defined PlayerTextDrawSetPos
+	#if !TDFX_MOTION_SUPPORTED
 		#pragma unused playerid, textid, intensity, duration, loop, extra_id, callback
 		return 0;
 	#else
@@ -5083,7 +5244,7 @@ stock ShakePlayerTextDraw(playerid, PlayerText:textid, Float:intensity = 6.0, du
 		TDFX_Start[slot] = GetTickCount();
 
 		PlayerTextDrawShow(playerid, textid);
-		TDFX_Timer[slot] = SetTimerEx("TDFX_Tick", TDFX_FRAME_INTERVAL, true, "i", slot);
+		TDFX_Timer[slot] = SetTimerEx(_TDFX_TICK_FUNC, TDFX_FRAME_INTERVAL, true, "i", slot);
 		return 1;
 	#endif
 }
@@ -5132,13 +5293,16 @@ stock NeonFlickerPlayerTextDraw(playerid, PlayerText:textid, duration = 3000, br
 	TDFX_Start[slot] = GetTickCount();
 
 	PlayerTextDrawShow(playerid, textid);
-	TDFX_Timer[slot] = SetTimerEx("TDFX_Tick", TDFX_FRAME_INTERVAL, true, "i", slot);
+	TDFX_Timer[slot] = SetTimerEx(_TDFX_TICK_FUNC, TDFX_FRAME_INTERVAL, true, "i", slot);
 	return 1;
 }
 
+#if !TDFX_MOTION_SUPPORTED
+	#pragma deprecated - TextDrawFX motion effect: needs open.mp to move a textdraw; on SA-MP it does nothing and returns 0 (check TDFX_MOTION_SUPPORTED)
+#endif
 stock WaveDriftPlayerTextDraw(playerid, PlayerText:textid, Float:amplitudeX, Float:amplitudeY, speedMs = 1500, duration = 0, bool:loop = false, extra_id = 0, const callback[] = "")
 {
-	#if !defined PlayerTextDrawSetPos
+	#if !TDFX_MOTION_SUPPORTED
 		#pragma unused playerid, textid, amplitudeX, amplitudeY, speedMs, duration, loop, extra_id, callback
 		return 0;
 	#else
@@ -5175,7 +5339,7 @@ stock WaveDriftPlayerTextDraw(playerid, PlayerText:textid, Float:amplitudeX, Flo
 		TDFX_Start[slot] = GetTickCount();
 
 		PlayerTextDrawShow(playerid, textid);
-		TDFX_Timer[slot] = SetTimerEx("TDFX_Tick", TDFX_FRAME_INTERVAL, true, "i", slot);
+		TDFX_Timer[slot] = SetTimerEx(_TDFX_TICK_FUNC, TDFX_FRAME_INTERVAL, true, "i", slot);
 		return 1;
 	#endif
 }
@@ -5241,14 +5405,17 @@ stock FillPlayerTextDrawProgress(playerid, PlayerText:textid, Float:startWidth, 
 	else PlayerTextDrawTextSize(playerid, textid, startWidth, lineHeight);
 	PlayerTextDrawUseBox(playerid, textid, true);
 	PlayerTextDrawShow(playerid, textid);
-	TDFX_Timer[slot] = SetTimerEx("TDFX_Tick", TDFX_FRAME_INTERVAL, true, "i", slot);
+	TDFX_Timer[slot] = SetTimerEx(_TDFX_TICK_FUNC, TDFX_FRAME_INTERVAL, true, "i", slot);
 	return 1;
 }
 
+#if !TDFX_MOTION_SUPPORTED
+	#pragma deprecated - TextDrawFX motion effect: needs open.mp to move a textdraw; on SA-MP it does nothing and returns 0 (check TDFX_MOTION_SUPPORTED)
+#endif
 stock FireworkPlayerTextDraw(playerid, PlayerText:textid, pattern = TDFX_FW_BURST_SPHERE, fuseDuration = 1500, explodeDuration = 1200, Float:shakeIntensity = 6.0, Float:burstSpeed = 6.0, particleCount = 10, bool:loop = false, extra_id = 0, const callback[] = "")
 {
-	#if !defined PlayerTextDrawSetPos
-		#pragma unused playerid, textid, fuseDuration, explodeDuration, shakeIntensity, burstSpeed, loop, extra_id, callback
+	#if !TDFX_MOTION_SUPPORTED
+		#pragma unused playerid, textid, pattern, fuseDuration, explodeDuration, shakeIntensity, burstSpeed, particleCount, loop, extra_id, callback
 		return 0;
 	#else
 		if (!IsPlayerConnected(playerid) || _:textid == 0xFFFF || _:textid < 0) return 0;
@@ -5321,7 +5488,7 @@ stock FireworkPlayerTextDraw(playerid, PlayerText:textid, pattern = TDFX_FW_BURS
 		TDFX_Start[slot] = GetTickCount();
 
 		PlayerTextDrawShow(playerid, textid);
-		TDFX_Timer[slot] = SetTimerEx("TDFX_Tick", TDFX_FRAME_INTERVAL, true, "i", slot);
+		TDFX_Timer[slot] = SetTimerEx(_TDFX_TICK_FUNC, TDFX_FRAME_INTERVAL, true, "i", slot);
 		return 1;
 	#endif
 }
@@ -5383,7 +5550,7 @@ stock GlitchPlayerTextDraw(playerid, PlayerText:textid, const text[] = "", inten
 	TDFX_Start[slot] = GetTickCount();
 
 	PlayerTextDrawShow(playerid, textid);
-	TDFX_Timer[slot] = SetTimerEx("TDFX_Tick", TDFX_FRAME_INTERVAL, true, "i", slot);
+	TDFX_Timer[slot] = SetTimerEx(_TDFX_TICK_FUNC, TDFX_FRAME_INTERVAL, true, "i", slot);
 	return 1;
 }
 
@@ -5403,10 +5570,10 @@ stock bool:IsPlayerTextDrawFXActive(playerid, PlayerText:textid)
 #define IsPlayerTextDrawBlinking IsPlayerTextDrawFXActive
 
 
-stock Spin3DPlayerTextDraw(playerid, PlayerText:textid, Float:speedX = 0.0, Float:speedY = 0.0, Float:speedZ = 45.0, Float:zoom = 1.0, duration = 0, bool:loop = false, extra_id = 0, const callback[] = "")
+stock Spin3DPlayerTextDraw(playerid, PlayerText:textid, Float:speedX = 0.0, Float:speedY = 0.0, Float:speedZ = 45.0, Float:zoom = 1.0, duration = 0, bool:loop = false, extra_id = 0, const callback[] = "", vehColour1 = -1, vehColour2 = -1)
 {
 	#if !defined PlayerTextDrawSetPreviewRot
-		#pragma unused playerid, textid, speedX, speedY, speedZ, zoom, duration, loop, extra_id, callback
+		#pragma unused playerid, textid, speedX, speedY, speedZ, zoom, duration, loop, extra_id, callback, vehColour1, vehColour2
 		return 0;
 	#else
 		if (!IsPlayerConnected(playerid) || _:textid == 0xFFFF || _:textid < 0) return 0;
@@ -5425,8 +5592,9 @@ stock Spin3DPlayerTextDraw(playerid, PlayerText:textid, Float:speedX = 0.0, Floa
 			if (slot == -1) return 0;
 		}
 
-		new Float:curRotX = 0.0, Float:curRotY = 0.0, Float:curRotZ = 0.0, Float:dummyZoom = 1.0;
+		new Float:curRotX = 0.0, Float:curRotY = 0.0, Float:curRotZ = 0.0;
 		#if defined PlayerTextDrawGetPreviewRot
+			new Float:dummyZoom = 1.0;
 			PlayerTextDrawGetPreviewRot(playerid, textid, curRotX, curRotY, curRotZ, dummyZoom);
 		#endif
 
@@ -5450,16 +5618,23 @@ stock Spin3DPlayerTextDraw(playerid, PlayerText:textid, Float:speedX = 0.0, Floa
 		TDFX_Loop[slot] = (duration == 0 || loop);
 		TDFX_Start[slot] = GetTickCount();
 
+		// Optional fixed vehicle colours: the client re-draws the preview on every frame of the effect and, while a
+		// colour is -1, gives the vehicle a new random colour each time.
+		if (vehColour1 != -1 || vehColour2 != -1)
+		{
+			_TDFX_PTDVehColours(playerid, textid, (vehColour1 != -1) ? vehColour1 : vehColour2, (vehColour2 != -1) ? vehColour2 : vehColour1);
+		}
+
 		PlayerTextDrawShow(playerid, textid);
-		TDFX_Timer[slot] = SetTimerEx("TDFX_Tick", TDFX_FRAME_INTERVAL, true, "i", slot);
+		TDFX_Timer[slot] = SetTimerEx(_TDFX_TICK_FUNC, TDFX_FRAME_INTERVAL, true, "i", slot);
 		return 1;
 	#endif
 }
 
-stock Hover3DPlayerTextDraw(playerid, PlayerText:textid, Float:tiltX = 8.0, Float:tiltZ = 12.0, Float:zoomAmp = 0.06, speedMs = 2400, duration = 0, bool:loop = false, extra_id = 0, const callback[] = "")
+stock Hover3DPlayerTextDraw(playerid, PlayerText:textid, Float:tiltX = 8.0, Float:tiltZ = 12.0, Float:zoomAmp = 0.06, speedMs = 2400, duration = 0, bool:loop = false, extra_id = 0, const callback[] = "", vehColour1 = -1, vehColour2 = -1)
 {
 	#if !defined PlayerTextDrawSetPreviewRot
-		#pragma unused playerid, textid, tiltX, tiltZ, zoomAmp, speedMs, duration, loop, extra_id, callback
+		#pragma unused playerid, textid, tiltX, tiltZ, zoomAmp, speedMs, duration, loop, extra_id, callback, vehColour1, vehColour2
 		return 0;
 	#else
 		if (!IsPlayerConnected(playerid) || _:textid == 0xFFFF || _:textid < 0) return 0;
@@ -5504,8 +5679,15 @@ stock Hover3DPlayerTextDraw(playerid, PlayerText:textid, Float:tiltX = 8.0, Floa
 		TDFX_Loop[slot] = (duration == 0 || loop);
 		TDFX_Start[slot] = GetTickCount();
 
+		// Optional fixed vehicle colours: the client re-draws the preview on every frame of the effect and, while a
+		// colour is -1, gives the vehicle a new random colour each time.
+		if (vehColour1 != -1 || vehColour2 != -1)
+		{
+			_TDFX_PTDVehColours(playerid, textid, (vehColour1 != -1) ? vehColour1 : vehColour2, (vehColour2 != -1) ? vehColour2 : vehColour1);
+		}
+
 		PlayerTextDrawShow(playerid, textid);
-		TDFX_Timer[slot] = SetTimerEx("TDFX_Tick", TDFX_FRAME_INTERVAL, true, "i", slot);
+		TDFX_Timer[slot] = SetTimerEx(_TDFX_TICK_FUNC, TDFX_FRAME_INTERVAL, true, "i", slot);
 		return 1;
 	#endif
 }
@@ -5548,7 +5730,7 @@ stock ShimmerPlayerTextDraw(playerid, PlayerText:textid, const text[], const bas
 	TDFX_Start[slot] = GetTickCount();
 
 	PlayerTextDrawShow(playerid, textid);
-	TDFX_Timer[slot] = SetTimerEx("TDFX_Tick", TDFX_FRAME_INTERVAL, true, "i", slot);
+	TDFX_Timer[slot] = SetTimerEx(_TDFX_TICK_FUNC, TDFX_FRAME_INTERVAL, true, "i", slot);
 	return 1;
 }
 
@@ -5587,7 +5769,7 @@ stock RainbowPlayerTextDraw(playerid, PlayerText:textid, const text[], speedMs =
 	TDFX_Start[slot] = GetTickCount();
 
 	PlayerTextDrawShow(playerid, textid);
-	TDFX_Timer[slot] = SetTimerEx("TDFX_Tick", TDFX_FRAME_INTERVAL, true, "i", slot);
+	TDFX_Timer[slot] = SetTimerEx(_TDFX_TICK_FUNC, TDFX_FRAME_INTERVAL, true, "i", slot);
 	return 1;
 }
 
@@ -5625,13 +5807,16 @@ stock SlotMachinePlayerTextDraw(playerid, PlayerText:textid, const finalText[], 
 	TDFX_Start[slot] = GetTickCount();
 
 	PlayerTextDrawShow(playerid, textid);
-	TDFX_Timer[slot] = SetTimerEx("TDFX_Tick", TDFX_FRAME_INTERVAL, true, "i", slot);
+	TDFX_Timer[slot] = SetTimerEx(_TDFX_TICK_FUNC, TDFX_FRAME_INTERVAL, true, "i", slot);
 	return 1;
 }
 
+#if !TDFX_MOTION_SUPPORTED
+	#pragma deprecated - TextDrawFX motion effect: needs open.mp to move a textdraw; on SA-MP it does nothing and returns 0 (check TDFX_MOTION_SUPPORTED)
+#endif
 stock PendulumPlayerTextDraw(playerid, PlayerText:textid, Float:pivotX, Float:pivotY, Float:armLength = 80.0, Float:maxAngle = 40.0, Float:damping = 0.65, duration = 3500, bool:loop = false, extra_id = 0, const callback[] = "")
 {
-	#if !defined PlayerTextDrawSetPos
+	#if !TDFX_MOTION_SUPPORTED
 		#pragma unused playerid, textid, pivotX, pivotY, armLength, maxAngle, damping, duration, loop, extra_id, callback
 		return 0;
 	#else
@@ -5663,14 +5848,17 @@ stock PendulumPlayerTextDraw(playerid, PlayerText:textid, Float:pivotX, Float:pi
 		TDFX_Start[slot] = GetTickCount();
 
 		PlayerTextDrawShow(playerid, textid);
-		TDFX_Timer[slot] = SetTimerEx("TDFX_Tick", TDFX_FRAME_INTERVAL, true, "i", slot);
+		TDFX_Timer[slot] = SetTimerEx(_TDFX_TICK_FUNC, TDFX_FRAME_INTERVAL, true, "i", slot);
 		return 1;
 	#endif
 }
 
+#if !TDFX_MOTION_SUPPORTED
+	#pragma deprecated - TextDrawFX motion effect: needs open.mp to move a textdraw; on SA-MP it does nothing and returns 0 (check TDFX_MOTION_SUPPORTED)
+#endif
 stock GravityDropPlayerTextDraw(playerid, PlayerText:textid, Float:startY, Float:targetY, Float:elasticity = 0.38, bool:loop = false, extra_id = 0, const callback[] = "")
 {
-	#if !defined PlayerTextDrawSetPos
+	#if !TDFX_MOTION_SUPPORTED
 		#pragma unused playerid, textid, startY, targetY, elasticity, loop, extra_id, callback
 		return 0;
 	#else
@@ -5708,14 +5896,17 @@ stock GravityDropPlayerTextDraw(playerid, PlayerText:textid, Float:startY, Float
 
 		PlayerTextDrawSetPos(playerid, textid, curX, startY);
 		PlayerTextDrawShow(playerid, textid);
-		TDFX_Timer[slot] = SetTimerEx("TDFX_Tick", TDFX_FRAME_INTERVAL, true, "i", slot);
+		TDFX_Timer[slot] = SetTimerEx(_TDFX_TICK_FUNC, TDFX_FRAME_INTERVAL, true, "i", slot);
 		return 1;
 	#endif
 }
 
+#if !TDFX_MOTION_SUPPORTED
+	#pragma deprecated - TextDrawFX motion effect: needs open.mp to move a textdraw; on SA-MP it does nothing and returns 0 (check TDFX_MOTION_SUPPORTED)
+#endif
 stock VortexPlayerTextDraw(playerid, PlayerText:textid, Float:centerX, Float:centerY, Float:startRadius = 120.0, Float:spins = 2.5, duration = 2000, bool:loop = false, extra_id = 0, const callback[] = "")
 {
-	#if !defined PlayerTextDrawSetPos
+	#if !TDFX_MOTION_SUPPORTED
 		#pragma unused playerid, textid, centerX, centerY, startRadius, spins, duration, loop, extra_id, callback
 		return 0;
 	#else
@@ -5758,63 +5949,22 @@ stock VortexPlayerTextDraw(playerid, PlayerText:textid, Float:centerX, Float:cen
 		TDFX_Start[slot] = GetTickCount();
 
 		PlayerTextDrawShow(playerid, textid);
-		TDFX_Timer[slot] = SetTimerEx("TDFX_Tick", TDFX_FRAME_INTERVAL, true, "i", slot);
+		TDFX_Timer[slot] = SetTimerEx(_TDFX_TICK_FUNC, TDFX_FRAME_INTERVAL, true, "i", slot);
 		return 1;
 	#endif
 }
 
+#if !TDFX_MOTION_SUPPORTED
+	#pragma deprecated - TextDrawFX motion effect: needs open.mp to move a textdraw; on SA-MP it does nothing and returns 0 (check TDFX_MOTION_SUPPORTED)
+#endif
 stock LetterboxPlayerTextDraw(playerid, PlayerText:topBarTD, PlayerText:bottomBarTD, Float:barHeight = 65.0, duration = 1200, bool:reverse = false, easing = TDFX_EASE_OUT_QUAD, bool:loop = false, extra_id = 0, const callback[] = "")
 {
-	if (!IsPlayerConnected(playerid) || _:topBarTD == 0xFFFF || _:topBarTD < 0) return 0;
-	new slot = TDFX_FindPlayer(playerid, topBarTD);
-	if (slot != -1) TDFX_Free(slot, false);
-	else
-	{
-		slot = TDFX_Alloc();
-		if (slot == -1) return 0;
-	}
-
-	PlayerTextDrawUseBox(playerid, topBarTD, true);
-	new Float:topLetY = barHeight / 9.5;
-	PlayerTextDrawLetterSize(playerid, topBarTD, 0.0, topLetY);
-
-	if (_:bottomBarTD != 0xFFFF && _:bottomBarTD >= 0)
-	{
-		PlayerTextDrawUseBox(playerid, bottomBarTD, true);
-		new Float:botLetY = (barHeight + TDFX_LETTERBOX_ASCENT_OFFSET) / 9.5;
-		PlayerTextDrawLetterSize(playerid, bottomBarTD, 0.0, botLetY);
-	}
-
-	TDFX_Used[slot] = true;
-	TDFX_IsGlobal[slot] = false;
-	TDFX_Type[slot] = TDFX_TYPE_LETTERBOX;
-	TDFX_Player[slot] = playerid;
-	TDFX_Td[slot] = _:topBarTD;
-	TDFX_Duration[slot] = duration;
-	TDFX_FloatA[slot] = barHeight;
-	TDFX_Step[slot] = _:bottomBarTD;
-	TDFX_Easing[slot] = easing;
-	TDFX_ExtraId[slot] = extra_id;
-	strmid(TDFX_Callback[slot], callback, 0, strlen(callback), 32);
-	TDFX_AutoHide[slot] = reverse;
-	TDFX_AutoDestroy[slot] = false;
-	TDFX_Loop[slot] = loop;
-	TDFX_Start[slot] = GetTickCount();
-
-	PlayerTextDrawShow(playerid, topBarTD);
-	if (_:bottomBarTD != 0xFFFF && _:bottomBarTD >= 0) PlayerTextDrawShow(playerid, bottomBarTD);
-	TDFX_Timer[slot] = SetTimerEx("TDFX_Tick", TDFX_FRAME_INTERVAL, true, "i", slot);
-	return 1;
-}
-
-stock SonarPingPlayerTextDraw(playerid, PlayerText:textid, Float:centerX, Float:centerY, Float:maxRadius = 140.0, pulseCount = 3, pulseDuration = 1200, bool:loop = false, extra_id = 0, const callback[] = "")
-{
-	#if !defined PlayerTextDrawSetPos
-		#pragma unused playerid, textid, centerX, centerY, maxRadius, pulseCount, pulseDuration, loop, extra_id, callback
+	#if !TDFX_MOTION_SUPPORTED
+		#pragma unused playerid, topBarTD, bottomBarTD, barHeight, duration, reverse, easing, loop, extra_id, callback
 		return 0;
 	#else
-		if (!IsPlayerConnected(playerid) || _:textid == 0xFFFF || _:textid < 0) return 0;
-		new slot = TDFX_FindPlayer(playerid, textid);
+		if (!IsPlayerConnected(playerid) || _:topBarTD == 0xFFFF || _:topBarTD < 0) return 0;
+		new slot = TDFX_FindPlayer(playerid, topBarTD);
 		if (slot != -1) TDFX_Free(slot, false);
 		else
 		{
@@ -5822,45 +5972,96 @@ stock SonarPingPlayerTextDraw(playerid, PlayerText:textid, Float:centerX, Float:
 			if (slot == -1) return 0;
 		}
 
-		new baseCol = 0x2ECC71FF;
-		if (TDFX_ValidPlayer(playerid, textid) && TDFX_RemText[playerid][_:textid])
-			baseCol = TDFX_RemText[playerid][_:textid];
+		PlayerTextDrawUseBox(playerid, topBarTD, true);
+		new Float:topLetY = barHeight / 9.5;
+		PlayerTextDrawLetterSize(playerid, topBarTD, 0.0, topLetY);
 
-		new Float:baseX = 0.42, Float:baseY = 1.70;
+		if (_:bottomBarTD != 0xFFFF && _:bottomBarTD >= 0)
+		{
+			PlayerTextDrawUseBox(playerid, bottomBarTD, true);
+			new Float:botLetY = (barHeight + TDFX_LETTERBOX_ASCENT_OFFSET) / 9.5;
+			PlayerTextDrawLetterSize(playerid, bottomBarTD, 0.0, botLetY);
+		}
+
+		TDFX_Used[slot] = true;
+		TDFX_IsGlobal[slot] = false;
+		TDFX_Type[slot] = TDFX_TYPE_LETTERBOX;
+		TDFX_Player[slot] = playerid;
+		TDFX_Td[slot] = _:topBarTD;
+		TDFX_Duration[slot] = duration;
+		TDFX_FloatA[slot] = barHeight;
+		TDFX_Step[slot] = _:bottomBarTD;
+		TDFX_Easing[slot] = easing;
+		TDFX_ExtraId[slot] = extra_id;
+		strmid(TDFX_Callback[slot], callback, 0, strlen(callback), 32);
+		TDFX_AutoHide[slot] = reverse;
+		TDFX_AutoDestroy[slot] = false;
+		TDFX_Loop[slot] = loop;
+		TDFX_Start[slot] = GetTickCount();
+
+		PlayerTextDrawShow(playerid, topBarTD);
+		if (_:bottomBarTD != 0xFFFF && _:bottomBarTD >= 0) PlayerTextDrawShow(playerid, bottomBarTD);
+		TDFX_Timer[slot] = SetTimerEx(_TDFX_TICK_FUNC, TDFX_FRAME_INTERVAL, true, "i", slot);
+		return 1;
+	#endif
+}
+
+stock SonarPingPlayerTextDraw(playerid, PlayerText:textid, Float:centerX, Float:centerY, Float:maxRadius = 140.0, pulseCount = 3, pulseDuration = 1200, bool:loop = false, extra_id = 0, const callback[] = "")
+{
+	if (!IsPlayerConnected(playerid) || _:textid == 0xFFFF || _:textid < 0) return 0;
+	new slot = TDFX_FindPlayer(playerid, textid);
+	if (slot != -1) TDFX_Free(slot, false);
+	else
+	{
+		slot = TDFX_Alloc();
+		if (slot == -1) return 0;
+	}
+
+	new baseCol = 0x2ECC71FF;
+	if (TDFX_ValidPlayer(playerid, textid) && TDFX_RemText[playerid][_:textid])
+		baseCol = TDFX_RemText[playerid][_:textid];
+
+	new Float:baseX = 0.42, Float:baseY = 1.70;
+	#if defined PlayerTextDrawGetLetterSize
 		if (TDFX_ValidPlayer(playerid, textid) && TDFX_RemSizeX[playerid][_:textid] > 0.0)
 		{
 			baseX = TDFX_RemSizeX[playerid][_:textid];
 			baseY = TDFX_RemSizeY[playerid][_:textid];
 		}
-		#if defined PlayerTextDrawGetLetterSize
-			PlayerTextDrawGetLetterSize(playerid, textid, baseX, baseY);
-		#endif
-
-		TDFX_Used[slot] = true;
-		TDFX_IsGlobal[slot] = false;
-		TDFX_Type[slot] = TDFX_TYPE_SONAR;
-		TDFX_Player[slot] = playerid;
-		TDFX_Td[slot] = _:textid;
-		TDFX_Duration[slot] = pulseCount * pulseDuration;
-		TDFX_FloatA[slot] = centerX;
-		TDFX_FloatB[slot] = centerY;
-		TDFX_FloatC[slot] = maxRadius;
-		TDFX_BoundMinX[slot] = baseX;
-		TDFX_BoundMinY[slot] = baseY;
-		TDFX_Step[slot] = pulseDuration;
-		TDFX_Base[slot] = baseCol;
-		TDFX_Easing[slot] = -1;
-		TDFX_ExtraId[slot] = extra_id;
-		strmid(TDFX_Callback[slot], callback, 0, strlen(callback), 32);
-		TDFX_AutoHide[slot] = true;
-		TDFX_AutoDestroy[slot] = false;
-		TDFX_Loop[slot] = loop;
-		TDFX_Start[slot] = GetTickCount();
-
-		PlayerTextDrawShow(playerid, textid);
-		TDFX_Timer[slot] = SetTimerEx("TDFX_Tick", TDFX_FRAME_INTERVAL, true, "i", slot);
-		return 1;
+		PlayerTextDrawGetLetterSize(playerid, textid, baseX, baseY);
+	#else
+		// SA-MP: the letter size kept by the PlayerTextDrawLetterSize hook
+		if (TDFX_ValidPlayer(playerid, textid))
+		{
+			if (TDFX_RemLetX[playerid][_:textid] > 0.0) baseX = TDFX_RemLetX[playerid][_:textid];
+			if (TDFX_RemLetY[playerid][_:textid] > 0.0) baseY = TDFX_RemLetY[playerid][_:textid];
+		}
 	#endif
+
+	TDFX_Used[slot] = true;
+	TDFX_IsGlobal[slot] = false;
+	TDFX_Type[slot] = TDFX_TYPE_SONAR;
+	TDFX_Player[slot] = playerid;
+	TDFX_Td[slot] = _:textid;
+	TDFX_Duration[slot] = pulseCount * pulseDuration;
+	TDFX_FloatA[slot] = centerX;
+	TDFX_FloatB[slot] = centerY;
+	TDFX_FloatC[slot] = maxRadius;
+	TDFX_BoundMinX[slot] = baseX;
+	TDFX_BoundMinY[slot] = baseY;
+	TDFX_Step[slot] = pulseDuration;
+	TDFX_Base[slot] = baseCol;
+	TDFX_Easing[slot] = -1;
+	TDFX_ExtraId[slot] = extra_id;
+	strmid(TDFX_Callback[slot], callback, 0, strlen(callback), 32);
+	TDFX_AutoHide[slot] = true;
+	TDFX_AutoDestroy[slot] = false;
+	TDFX_Loop[slot] = loop;
+	TDFX_Start[slot] = GetTickCount();
+
+	PlayerTextDrawShow(playerid, textid);
+	TDFX_Timer[slot] = SetTimerEx(_TDFX_TICK_FUNC, TDFX_FRAME_INTERVAL, true, "i", slot);
+	return 1;
 }
 
 // -----------------------------------------------------------------------------
@@ -5903,13 +6104,16 @@ stock WaveSweepPlayerTextDraw(playerid, PlayerText:textid, const text[], const c
 	TDFX_Start[slot] = GetTickCount();
 
 	PlayerTextDrawShow(playerid, textid);
-	TDFX_Timer[slot] = SetTimerEx("TDFX_Tick", TDFX_FRAME_INTERVAL, true, "i", slot);
+	TDFX_Timer[slot] = SetTimerEx(_TDFX_TICK_FUNC, TDFX_FRAME_INTERVAL, true, "i", slot);
 	return 1;
 }
 
+#if !TDFX_MOTION_SUPPORTED
+	#pragma deprecated - TextDrawFX motion effect: needs open.mp to move a textdraw; on SA-MP it does nothing and returns 0 (check TDFX_MOTION_SUPPORTED)
+#endif
 stock LetterRainPlayerTextDraw(playerid, PlayerText:textid, const text[], Float:targetX, Float:targetY, Float:letterSpacing = 0.0, duration = 3000, bool:loop = false, extra_id = 0, const callback[] = "")
 {
-	#if !defined PlayerTextDrawSetPos
+	#if !TDFX_MOTION_SUPPORTED
 		#pragma unused playerid, textid, text, targetX, targetY, letterSpacing, duration, loop, extra_id, callback
 		return 0;
 	#else
@@ -6032,7 +6236,12 @@ stock LetterRainPlayerTextDraw(playerid, PlayerText:textid, const text[], Float:
 		if (hasBox)
 		{
 			_TDFX_PTDColour(playerid, textid, (textCol & 0xFFFFFF00));
+			#if defined SAMP_CONST_CORRECT
 			PlayerTextDrawSetString(playerid, textid, " ");
+			#else
+			TDFX_ToSampStr(" ");
+			PlayerTextDrawSetString(playerid, textid, TDFX_SampStr);
+			#endif
 			PlayerTextDrawShow(playerid, textid);
 		}
 		else
@@ -6056,7 +6265,7 @@ stock LetterRainPlayerTextDraw(playerid, PlayerText:textid, const text[], Float:
 		TDFX_Loop[slot] = loop;
 		TDFX_Start[slot] = GetTickCount();
 
-		TDFX_Timer[slot] = SetTimerEx("TDFX_Tick", TDFX_FRAME_INTERVAL, true, "i", slot);
+		TDFX_Timer[slot] = SetTimerEx(_TDFX_TICK_FUNC, TDFX_FRAME_INTERVAL, true, "i", slot);
 		return 1;
 	#endif
 }
@@ -6098,13 +6307,16 @@ stock ScannerSweepPlayerTextDraw(playerid, PlayerText:textid, const text[], cons
 	TDFX_Start[slot] = GetTickCount();
 
 	PlayerTextDrawShow(playerid, textid);
-	TDFX_Timer[slot] = SetTimerEx("TDFX_Tick", TDFX_FRAME_INTERVAL, true, "i", slot);
+	TDFX_Timer[slot] = SetTimerEx(_TDFX_TICK_FUNC, TDFX_FRAME_INTERVAL, true, "i", slot);
 	return 1;
 }
 
+#if !TDFX_MOTION_SUPPORTED
+	#pragma deprecated - TextDrawFX motion effect: needs open.mp to move a textdraw; on SA-MP it does nothing and returns 0 (check TDFX_MOTION_SUPPORTED)
+#endif
 stock ElectricArcPlayerTextDraw(playerid, PlayerText:textid, const text[], surgeDuration = 2200, bool:loop = false, extra_id = 0, const callback[] = "")
 {
-	#if !defined PlayerTextDrawSetPos
+	#if !TDFX_MOTION_SUPPORTED
 		#pragma unused playerid, textid, text, surgeDuration, loop, extra_id, callback
 		return 0;
 	#else
@@ -6144,7 +6356,7 @@ stock ElectricArcPlayerTextDraw(playerid, PlayerText:textid, const text[], surge
 		TDFX_Start[slot] = GetTickCount();
 
 		PlayerTextDrawShow(playerid, textid);
-		TDFX_Timer[slot] = SetTimerEx("TDFX_Tick", TDFX_FRAME_INTERVAL, true, "i", slot);
+		TDFX_Timer[slot] = SetTimerEx(_TDFX_TICK_FUNC, TDFX_FRAME_INTERVAL, true, "i", slot);
 		return 1;
 	#endif
 }
@@ -6178,13 +6390,16 @@ stock SplitFlapPlayerTextDraw(playerid, PlayerText:textid, const targetText[], c
 	TDFX_Start[slot] = GetTickCount();
 
 	PlayerTextDrawShow(playerid, textid);
-	TDFX_Timer[slot] = SetTimerEx("TDFX_Tick", TDFX_FRAME_INTERVAL, true, "i", slot);
+	TDFX_Timer[slot] = SetTimerEx(_TDFX_TICK_FUNC, TDFX_FRAME_INTERVAL, true, "i", slot);
 	return 1;
 }
 
+#if !TDFX_MOTION_SUPPORTED
+	#pragma deprecated - TextDrawFX motion effect: needs open.mp to move a textdraw; on SA-MP it does nothing and returns 0 (check TDFX_MOTION_SUPPORTED)
+#endif
 stock HologramPlayerTextDraw(playerid, PlayerText:textid, const text[], duration = 0, bool:loop = false, extra_id = 0, const callback[] = "")
 {
-	#if !defined PlayerTextDrawSetPos
+	#if !TDFX_MOTION_SUPPORTED
 		#pragma unused playerid, textid, text, duration, loop, extra_id, callback
 		return 0;
 	#else
@@ -6220,16 +6435,24 @@ stock HologramPlayerTextDraw(playerid, PlayerText:textid, const text[], duration
 		TDFX_Loop[slot] = (duration == 0 || loop);
 		TDFX_Start[slot] = GetTickCount();
 
+		#if defined SAMP_CONST_CORRECT
 		PlayerTextDrawSetString(playerid, textid, text);
+		#else
+		TDFX_ToSampStr(text);
+		PlayerTextDrawSetString(playerid, textid, TDFX_SampStr);
+		#endif
 		PlayerTextDrawShow(playerid, textid);
-		TDFX_Timer[slot] = SetTimerEx("TDFX_Tick", TDFX_FRAME_INTERVAL, true, "i", slot);
+		TDFX_Timer[slot] = SetTimerEx(_TDFX_TICK_FUNC, TDFX_FRAME_INTERVAL, true, "i", slot);
 		return 1;
 	#endif
 }
 
+#if !TDFX_MOTION_SUPPORTED
+	#pragma deprecated - TextDrawFX motion effect: needs open.mp to move a textdraw; on SA-MP it does nothing and returns 0 (check TDFX_MOTION_SUPPORTED)
+#endif
 stock ShockwaveSlamPlayerTextDraw(playerid, PlayerText:textid, Float:centerX, Float:centerY, duration = 1800, bool:loop = false, extra_id = 0, const callback[] = "")
 {
-	#if !defined PlayerTextDrawSetPos
+	#if !TDFX_MOTION_SUPPORTED
 		#pragma unused playerid, textid, centerX, centerY, duration, loop, extra_id, callback
 		return 0;
 	#else
@@ -6292,14 +6515,17 @@ stock ShockwaveSlamPlayerTextDraw(playerid, PlayerText:textid, Float:centerX, Fl
 		TDFX_Loop[slot] = loop;
 		TDFX_Start[slot] = GetTickCount();
 
-		TDFX_Timer[slot] = SetTimerEx("TDFX_Tick", TDFX_FRAME_INTERVAL, true, "i", slot);
+		TDFX_Timer[slot] = SetTimerEx(_TDFX_TICK_FUNC, TDFX_FRAME_INTERVAL, true, "i", slot);
 		return 1;
 	#endif
 }
 
+#if !TDFX_MOTION_SUPPORTED
+	#pragma deprecated - TextDrawFX motion effect: needs open.mp to move a textdraw; on SA-MP it does nothing and returns 0 (check TDFX_MOTION_SUPPORTED)
+#endif
 stock WaveMotionPlayerTextDraw(playerid, PlayerText:textid, const text[], Float:centerX, Float:centerY, Float:crestHeight = 14.0, Float:crestWidth = 2.5, direction = TDFX_DIR_LEFT_TO_RIGHT, duration = 2800, bool:loop = false, extra_id = 0, const callback[] = "")
 {
-	#if !defined PlayerTextDrawSetPos
+	#if !TDFX_MOTION_SUPPORTED
 		#pragma unused playerid, textid, text, centerX, centerY, crestHeight, crestWidth, direction, duration, loop, extra_id, callback
 		return 0;
 	#else
@@ -6420,7 +6646,12 @@ stock WaveMotionPlayerTextDraw(playerid, PlayerText:textid, const text[], Float:
 		if (hasBox)
 		{
 			_TDFX_PTDColour(playerid, textid, (textCol & 0xFFFFFF00));
+			#if defined SAMP_CONST_CORRECT
 			PlayerTextDrawSetString(playerid, textid, " ");
+			#else
+			TDFX_ToSampStr(" ");
+			PlayerTextDrawSetString(playerid, textid, TDFX_SampStr);
+			#endif
 			PlayerTextDrawShow(playerid, textid);
 		}
 		else
@@ -6447,14 +6678,17 @@ stock WaveMotionPlayerTextDraw(playerid, PlayerText:textid, const text[], Float:
 		TDFX_Loop[slot] = loop;
 		TDFX_Start[slot] = GetTickCount();
 
-		TDFX_Timer[slot] = SetTimerEx("TDFX_Tick", TDFX_FRAME_INTERVAL, true, "i", slot);
+		TDFX_Timer[slot] = SetTimerEx(_TDFX_TICK_FUNC, TDFX_FRAME_INTERVAL, true, "i", slot);
 		return 1;
 	#endif
 }
 
+#if !TDFX_MOTION_SUPPORTED
+	#pragma deprecated - TextDrawFX motion effect: needs open.mp to move a textdraw; on SA-MP it does nothing and returns 0 (check TDFX_MOTION_SUPPORTED)
+#endif
 stock HopLetterPlayerTextDraw(playerid, PlayerText:textid, const text[], Float:centerX, Float:centerY, Float:hopHeight = 16.0, staggerMs = 90, hopDurationMs = 350, direction = TDFX_DIR_LEFT_TO_RIGHT, duration = 0, bool:loop = false, extra_id = 0, const callback[] = "")
 {
-	#if !defined PlayerTextDrawSetPos
+	#if !TDFX_MOTION_SUPPORTED
 		#pragma unused playerid, textid, text, centerX, centerY, hopHeight, staggerMs, hopDurationMs, direction, duration, loop, extra_id, callback
 		return 0;
 	#else
@@ -6579,7 +6813,12 @@ stock HopLetterPlayerTextDraw(playerid, PlayerText:textid, const text[], Float:c
 		if (hasBox)
 		{
 			_TDFX_PTDColour(playerid, textid, (textCol & 0xFFFFFF00));
+			#if defined SAMP_CONST_CORRECT
 			PlayerTextDrawSetString(playerid, textid, " ");
+			#else
+			TDFX_ToSampStr(" ");
+			PlayerTextDrawSetString(playerid, textid, TDFX_SampStr);
+			#endif
 			PlayerTextDrawShow(playerid, textid);
 		}
 		else
@@ -6620,7 +6859,7 @@ stock HopLetterPlayerTextDraw(playerid, PlayerText:textid, const text[], Float:c
 		TDFX_Loop[slot] = loop;
 		TDFX_Start[slot] = GetTickCount();
 
-		TDFX_Timer[slot] = SetTimerEx("TDFX_Tick", TDFX_FRAME_INTERVAL, true, "i", slot);
+		TDFX_Timer[slot] = SetTimerEx(_TDFX_TICK_FUNC, TDFX_FRAME_INTERVAL, true, "i", slot);
 		return 1;
 	#endif
 }
@@ -6647,6 +6886,8 @@ stock BlinkTextDraw(Text:textid, interval = 500, duration = 0, bool:perChar = fa
 			font = TDFX_GInfo[_:textid] & 7;
 			box = (TDFX_GInfo[_:textid] & 8) != 0;
 		}
+	#else
+		#pragma unused known
 	#endif
 	#if defined TextDrawGetFont
 		font = _:TextDrawGetFont(textid);
@@ -6682,6 +6923,10 @@ stock BlinkTextDraw(Text:textid, interval = 500, duration = 0, bool:perChar = fa
 					#endif
 					if (!boxBase && known) boxBase = TDFX_GRemBox[_:textid];
 				}
+			#elseif defined _TDFX_TDGetBoxColour
+				if (box) boxBase = _TDFX_TDGetBoxColour(textid);
+			#else
+				#pragma unused box
 			#endif
 		}
 		if (!baseColour) return 0;
@@ -6737,7 +6982,7 @@ stock BlinkTextDraw(Text:textid, interval = 500, duration = 0, bool:perChar = fa
 		}
 	}
 	_TDFX_UpdateGlobalTD(textid, true);
-	TDFX_Timer[slot] = SetTimerEx("TDFX_Tick", interval, true, "i", slot);
+	TDFX_Timer[slot] = SetTimerEx(_TDFX_TICK_FUNC, interval, true, "i", slot);
 	return 1;
 }
 
@@ -6783,6 +7028,8 @@ stock FadeInTextDraw(Text:textid, duration = 1000, bool:fadeBox = true, targetAl
 			baseCol = TDFX_GRemText[_:textid];
 			boxCol = TDFX_GRemBox[_:textid];
 		}
+	#else
+		#pragma unused known
 	#endif
 	#if defined TextDrawGetFont
 		font = _:TextDrawGetFont(textid);
@@ -6844,7 +7091,7 @@ stock FadeInTextDraw(Text:textid, duration = 1000, bool:fadeBox = true, targetAl
 		if (fadeBox) _TDFX_TDBoxColour(textid, startBox);
 	}
 	_TDFX_UpdateGlobalTD(textid, true);
-	TDFX_Timer[slot] = SetTimerEx("TDFX_Tick", TDFX_FRAME_INTERVAL, true, "i", slot);
+	TDFX_Timer[slot] = SetTimerEx(_TDFX_TICK_FUNC, TDFX_FRAME_INTERVAL, true, "i", slot);
 	return 1;
 }
 
@@ -6867,6 +7114,8 @@ stock FadeOutTextDraw(Text:textid, duration = 1000, bool:fadeBox = true, bool:lo
 			baseCol = TDFX_GRemText[_:textid];
 			boxCol = TDFX_GRemBox[_:textid];
 		}
+	#else
+		#pragma unused known
 	#endif
 	#if defined TextDrawGetFont
 		font = _:TextDrawGetFont(textid);
@@ -6922,7 +7171,7 @@ stock FadeOutTextDraw(Text:textid, duration = 1000, bool:fadeBox = true, bool:lo
 	TDFX_Start[slot] = GetTickCount();
 
 	_TDFX_UpdateGlobalTD(textid, true);
-	TDFX_Timer[slot] = SetTimerEx("TDFX_Tick", TDFX_FRAME_INTERVAL, true, "i", slot);
+	TDFX_Timer[slot] = SetTimerEx(_TDFX_TICK_FUNC, TDFX_FRAME_INTERVAL, true, "i", slot);
 	return 1;
 }
 
@@ -6940,6 +7189,8 @@ stock FadeColorTextDraw(Text:textid, fromColor, toColor, duration = 1000, bool:f
 	new bool:known = TDFX_ValidGlobal(textid), font = 1;
 	#if TDFX_MAX_GLOBAL_TD > 0
 		if (known) font = TDFX_GInfo[_:textid] & 7;
+	#else
+		#pragma unused known
 	#endif
 	#if defined TextDrawGetFont
 		font = _:TextDrawGetFont(textid);
@@ -6969,7 +7220,7 @@ stock FadeColorTextDraw(Text:textid, fromColor, toColor, duration = 1000, bool:f
 	TDFX_Start[slot] = GetTickCount();
 
 	_TDFX_UpdateGlobalTD(textid, true);
-	TDFX_Timer[slot] = SetTimerEx("TDFX_Tick", TDFX_FRAME_INTERVAL, true, "i", slot);
+	TDFX_Timer[slot] = SetTimerEx(_TDFX_TICK_FUNC, TDFX_FRAME_INTERVAL, true, "i", slot);
 	return 1;
 }
 
@@ -7005,7 +7256,7 @@ stock ScaleTextDraw(Text:textid, Float:startSizeX, Float:startSizeY, Float:targe
 
 	TextDrawLetterSize(textid, startSizeX, startSizeY);
 	_TDFX_UpdateGlobalTD(textid, true);
-	TDFX_Timer[slot] = SetTimerEx("TDFX_Tick", TDFX_FRAME_INTERVAL, true, "i", slot);
+	TDFX_Timer[slot] = SetTimerEx(_TDFX_TICK_FUNC, TDFX_FRAME_INTERVAL, true, "i", slot);
 	return 1;
 }
 
@@ -7052,13 +7303,16 @@ stock PulseTextDraw(Text:textid, Float:amplitude = 0.25, interval = 300, cycles 
 	TDFX_Start[slot] = GetTickCount();
 
 	_TDFX_UpdateGlobalTD(textid, true);
-	TDFX_Timer[slot] = SetTimerEx("TDFX_Tick", TDFX_FRAME_INTERVAL, true, "i", slot);
+	TDFX_Timer[slot] = SetTimerEx(_TDFX_TICK_FUNC, TDFX_FRAME_INTERVAL, true, "i", slot);
 	return 1;
 }
 
+#if !TDFX_MOTION_SUPPORTED
+	#pragma deprecated - TextDrawFX motion effect: needs open.mp to move a textdraw; on SA-MP it does nothing and returns 0 (check TDFX_MOTION_SUPPORTED)
+#endif
 stock SlideTextDraw(Text:textid, Float:targetX, Float:targetY, duration = 1000, easing = TDFX_EASE_OUT_QUAD, bool:loop = false, extra_id = 0, const callback[] = "")
 {
-	#if !defined TextDrawSetPos
+	#if !TDFX_MOTION_SUPPORTED
 		#pragma unused textid, targetX, targetY, duration, easing, loop, extra_id, callback
 		return 0;
 	#else
@@ -7095,7 +7349,7 @@ stock SlideTextDraw(Text:textid, Float:targetX, Float:targetY, duration = 1000, 
 		TDFX_Start[slot] = GetTickCount();
 
 		_TDFX_UpdateGlobalTD(textid, true);
-		TDFX_Timer[slot] = SetTimerEx("TDFX_Tick", TDFX_FRAME_INTERVAL, true, "i", slot);
+		TDFX_Timer[slot] = SetTimerEx(_TDFX_TICK_FUNC, TDFX_FRAME_INTERVAL, true, "i", slot);
 		return 1;
 	#endif
 }
@@ -7143,7 +7397,7 @@ stock CountTextDrawNumber(Text:textid, startValue, targetValue, duration = 1000,
 	TDFX_FormatNumber(initial, sizeof initial, startValue, prefix, suffix, thousandsSep);
 	TextDrawSetString(textid, initial);
 	_TDFX_UpdateGlobalTD(textid, true);
-	TDFX_Timer[slot] = SetTimerEx("TDFX_Tick", TDFX_FRAME_INTERVAL, true, "i", slot);
+	TDFX_Timer[slot] = SetTimerEx(_TDFX_TICK_FUNC, TDFX_FRAME_INTERVAL, true, "i", slot);
 	return 1;
 }
 
@@ -7182,13 +7436,16 @@ stock ScrambleTextDraw(Text:textid, const finalText[], duration = 2000, bool:loo
 	TDFX_Start[slot] = GetTickCount();
 
 	_TDFX_UpdateGlobalTD(textid, true);
-	TDFX_Timer[slot] = SetTimerEx("TDFX_Tick", TDFX_FRAME_INTERVAL, true, "i", slot);
+	TDFX_Timer[slot] = SetTimerEx(_TDFX_TICK_FUNC, TDFX_FRAME_INTERVAL, true, "i", slot);
 	return 1;
 }
 
+#if !TDFX_MOTION_SUPPORTED
+	#pragma deprecated - TextDrawFX motion effect: needs open.mp to move a textdraw; on SA-MP it does nothing and returns 0 (check TDFX_MOTION_SUPPORTED)
+#endif
 stock BounceTextDraw(Text:textid, Float:speedX, Float:speedY, Float:minX, Float:minY, Float:maxX, Float:maxY, bool:colorShift = false, duration = 0, bool:loop = false, extra_id = 0, const callback[] = "", Float:textWidth = 0.0, Float:textHeight = 0.0)
 {
-	#if !defined TextDrawSetPos
+	#if !TDFX_MOTION_SUPPORTED
 		#pragma unused textid, speedX, speedY, minX, minY, maxX, maxY, colorShift, duration, loop, extra_id, callback, textWidth, textHeight
 		return 0;
 	#else
@@ -7232,6 +7489,7 @@ stock BounceTextDraw(Text:textid, Float:speedX, Float:speedY, Float:minX, Float:
 			else if (curY > effMaxY) curY = effMaxY;
 			TextDrawSetPos(textid, curX, curY);
 		#else
+			#pragma unused textWidth, textHeight
 			new Float:effMinX = minX;
 			new Float:effMaxX = maxX;
 			new Float:effMinY = minY;
@@ -7277,14 +7535,17 @@ stock BounceTextDraw(Text:textid, Float:speedX, Float:speedY, Float:minX, Float:
 		TDFX_Start[slot] = GetTickCount();
 
 		_TDFX_UpdateGlobalTD(textid, true);
-		TDFX_Timer[slot] = SetTimerEx("TDFX_Tick", TDFX_FRAME_INTERVAL, true, "i", slot);
+		TDFX_Timer[slot] = SetTimerEx(_TDFX_TICK_FUNC, TDFX_FRAME_INTERVAL, true, "i", slot);
 		return 1;
 	#endif
 }
 
+#if !TDFX_MOTION_SUPPORTED
+	#pragma deprecated - TextDrawFX motion effect: needs open.mp to move a textdraw; on SA-MP it does nothing and returns 0 (check TDFX_MOTION_SUPPORTED)
+#endif
 stock BounceCircleTextDraw(Text:textid, Float:speed = 2.8, Float:angle = 45.0, Float:centerX = 320.0, Float:centerY = 240.0, Float:radius = 120.0, bool:colorShift = false, duration = 0, bool:loop = false, extra_id = 0, const callback[] = "", Float:textWidth = 0.0, Float:textHeight = 0.0)
 {
-	#if !defined TextDrawSetPos
+	#if !TDFX_MOTION_SUPPORTED
 		#pragma unused textid, speed, angle, centerX, centerY, radius, colorShift, duration, loop, extra_id, callback, textWidth, textHeight
 		return 0;
 	#else
@@ -7309,6 +7570,7 @@ stock BounceCircleTextDraw(Text:textid, Float:speed = 2.8, Float:angle = 45.0, F
 			new Float:effRadius = radius - floatsqroot(halfW * halfW + halfH * halfH);
 			if (effRadius < 5.0) effRadius = (radius > 10.0) ? (radius * 0.5) : radius;
 		#else
+			#pragma unused textWidth, textHeight
 			new Float:effRadius = radius;
 		#endif
 
@@ -7363,14 +7625,17 @@ stock BounceCircleTextDraw(Text:textid, Float:speed = 2.8, Float:angle = 45.0, F
 		TDFX_Start[slot] = GetTickCount();
 
 		_TDFX_UpdateGlobalTD(textid, true);
-		TDFX_Timer[slot] = SetTimerEx("TDFX_Tick", TDFX_FRAME_INTERVAL, true, "i", slot);
+		TDFX_Timer[slot] = SetTimerEx(_TDFX_TICK_FUNC, TDFX_FRAME_INTERVAL, true, "i", slot);
 		return 1;
 	#endif
 }
 
+#if !TDFX_MOTION_SUPPORTED
+	#pragma deprecated - TextDrawFX motion effect: needs open.mp to move a textdraw; on SA-MP it does nothing and returns 0 (check TDFX_MOTION_SUPPORTED)
+#endif
 stock OrbitTextDraw(Text:textid, Float:centerX, Float:centerY, Float:radiusX, Float:radiusY, Float:angularSpeed = 60.0, Float:startAngle = 0.0, duration = 0, bool:loop = false, extra_id = 0, const callback[] = "")
 {
-	#if !defined TextDrawSetPos
+	#if !TDFX_MOTION_SUPPORTED
 		#pragma unused textid, centerX, centerY, radiusX, radiusY, angularSpeed, startAngle, duration, loop, extra_id, callback
 		return 0;
 	#else
@@ -7409,14 +7674,17 @@ stock OrbitTextDraw(Text:textid, Float:centerX, Float:centerY, Float:radiusX, Fl
 		TDFX_Start[slot] = GetTickCount();
 
 		_TDFX_UpdateGlobalTD(textid, true);
-		TDFX_Timer[slot] = SetTimerEx("TDFX_Tick", TDFX_FRAME_INTERVAL, true, "i", slot);
+		TDFX_Timer[slot] = SetTimerEx(_TDFX_TICK_FUNC, TDFX_FRAME_INTERVAL, true, "i", slot);
 		return 1;
 	#endif
 }
 
+#if !TDFX_MOTION_SUPPORTED
+	#pragma deprecated - TextDrawFX motion effect: needs open.mp to move a textdraw; on SA-MP it does nothing and returns 0 (check TDFX_MOTION_SUPPORTED)
+#endif
 stock ShakeTextDraw(Text:textid, Float:intensity = 6.0, duration = 800, bool:loop = false, extra_id = 0, const callback[] = "")
 {
-	#if !defined TextDrawSetPos
+	#if !TDFX_MOTION_SUPPORTED
 		#pragma unused textid, intensity, duration, loop, extra_id, callback
 		return 0;
 	#else
@@ -7451,7 +7719,7 @@ stock ShakeTextDraw(Text:textid, Float:intensity = 6.0, duration = 800, bool:loo
 		TDFX_Start[slot] = GetTickCount();
 
 		_TDFX_UpdateGlobalTD(textid, true);
-		TDFX_Timer[slot] = SetTimerEx("TDFX_Tick", TDFX_FRAME_INTERVAL, true, "i", slot);
+		TDFX_Timer[slot] = SetTimerEx(_TDFX_TICK_FUNC, TDFX_FRAME_INTERVAL, true, "i", slot);
 		return 1;
 	#endif
 }
@@ -7478,6 +7746,8 @@ stock NeonFlickerTextDraw(Text:textid, duration = 3000, brokenRatio = 40, bool:l
 			if (TDFX_GRemText[_:textid]) baseCol = TDFX_GRemText[_:textid];
 			boxCol = TDFX_GRemBox[_:textid];
 		}
+	#else
+		#pragma unused known
 	#endif
 	#if defined TextDrawGetFont
 		font = _:TextDrawGetFont(textid);
@@ -7521,13 +7791,16 @@ stock NeonFlickerTextDraw(Text:textid, duration = 3000, brokenRatio = 40, bool:l
 	TDFX_Start[slot] = GetTickCount();
 
 	_TDFX_UpdateGlobalTD(textid, true);
-	TDFX_Timer[slot] = SetTimerEx("TDFX_Tick", TDFX_FRAME_INTERVAL, true, "i", slot);
+	TDFX_Timer[slot] = SetTimerEx(_TDFX_TICK_FUNC, TDFX_FRAME_INTERVAL, true, "i", slot);
 	return 1;
 }
 
+#if !TDFX_MOTION_SUPPORTED
+	#pragma deprecated - TextDrawFX motion effect: needs open.mp to move a textdraw; on SA-MP it does nothing and returns 0 (check TDFX_MOTION_SUPPORTED)
+#endif
 stock WaveDriftTextDraw(Text:textid, Float:amplitudeX, Float:amplitudeY, speedMs = 1500, duration = 0, bool:loop = false, extra_id = 0, const callback[] = "")
 {
-	#if !defined TextDrawSetPos
+	#if !TDFX_MOTION_SUPPORTED
 		#pragma unused textid, amplitudeX, amplitudeY, speedMs, duration, loop, extra_id, callback
 		return 0;
 	#else
@@ -7564,7 +7837,7 @@ stock WaveDriftTextDraw(Text:textid, Float:amplitudeX, Float:amplitudeY, speedMs
 		TDFX_Start[slot] = GetTickCount();
 
 		_TDFX_UpdateGlobalTD(textid, true);
-		TDFX_Timer[slot] = SetTimerEx("TDFX_Tick", TDFX_FRAME_INTERVAL, true, "i", slot);
+		TDFX_Timer[slot] = SetTimerEx(_TDFX_TICK_FUNC, TDFX_FRAME_INTERVAL, true, "i", slot);
 		return 1;
 	#endif
 }
@@ -7636,14 +7909,17 @@ stock FillTextDrawProgress(Text:textid, Float:startWidth, Float:targetWidth, dur
 	else TextDrawTextSize(textid, startWidth, lineHeight);
 	TextDrawUseBox(textid, true);
 	_TDFX_UpdateGlobalTD(textid, true);
-	TDFX_Timer[slot] = SetTimerEx("TDFX_Tick", TDFX_FRAME_INTERVAL, true, "i", slot);
+	TDFX_Timer[slot] = SetTimerEx(_TDFX_TICK_FUNC, TDFX_FRAME_INTERVAL, true, "i", slot);
 	return 1;
 }
 
+#if !TDFX_MOTION_SUPPORTED
+	#pragma deprecated - TextDrawFX motion effect: needs open.mp to move a textdraw; on SA-MP it does nothing and returns 0 (check TDFX_MOTION_SUPPORTED)
+#endif
 stock FireworkTextDraw(Text:textid, pattern = TDFX_FW_BURST_SPHERE, fuseDuration = 1500, explodeDuration = 1200, Float:shakeIntensity = 6.0, Float:burstSpeed = 6.0, particleCount = 10, bool:loop = false, extra_id = 0, const callback[] = "")
 {
-	#if !defined TextDrawSetPos
-		#pragma unused textid, fuseDuration, explodeDuration, shakeIntensity, burstSpeed, loop, extra_id, callback
+	#if !TDFX_MOTION_SUPPORTED
+		#pragma unused textid, pattern, fuseDuration, explodeDuration, shakeIntensity, burstSpeed, particleCount, loop, extra_id, callback
 		return 0;
 	#else
 		if (_:textid == 0xFFFF || _:textid < 0) return 0;
@@ -7719,7 +7995,7 @@ stock FireworkTextDraw(Text:textid, pattern = TDFX_FW_BURST_SPHERE, fuseDuration
 		TDFX_Start[slot] = GetTickCount();
 
 		_TDFX_UpdateGlobalTD(textid, true);
-		TDFX_Timer[slot] = SetTimerEx("TDFX_Tick", TDFX_FRAME_INTERVAL, true, "i", slot);
+		TDFX_Timer[slot] = SetTimerEx(_TDFX_TICK_FUNC, TDFX_FRAME_INTERVAL, true, "i", slot);
 		return 1;
 	#endif
 }
@@ -7785,15 +8061,15 @@ stock GlitchTextDraw(Text:textid, const text[] = "", intensity = 2, duration = 3
 	TDFX_Start[slot] = GetTickCount();
 
 	_TDFX_UpdateGlobalTD(textid, true);
-	TDFX_Timer[slot] = SetTimerEx("TDFX_Tick", TDFX_FRAME_INTERVAL, true, "i", slot);
+	TDFX_Timer[slot] = SetTimerEx(_TDFX_TICK_FUNC, TDFX_FRAME_INTERVAL, true, "i", slot);
 	return 1;
 }
 
 
-stock Spin3DTextDraw(Text:textid, Float:speedX = 0.0, Float:speedY = 0.0, Float:speedZ = 45.0, Float:zoom = 1.0, duration = 0, bool:loop = false, extra_id = 0, const callback[] = "")
+stock Spin3DTextDraw(Text:textid, Float:speedX = 0.0, Float:speedY = 0.0, Float:speedZ = 45.0, Float:zoom = 1.0, duration = 0, bool:loop = false, extra_id = 0, const callback[] = "", vehColour1 = -1, vehColour2 = -1)
 {
 	#if !defined TextDrawSetPreviewRot
-		#pragma unused textid, speedX, speedY, speedZ, zoom, duration, loop, extra_id, callback
+		#pragma unused textid, speedX, speedY, speedZ, zoom, duration, loop, extra_id, callback, vehColour1, vehColour2
 		return 0;
 	#else
 		if (_:textid == 0xFFFF || _:textid < 0) return 0;
@@ -7814,8 +8090,9 @@ stock Spin3DTextDraw(Text:textid, Float:speedX = 0.0, Float:speedY = 0.0, Float:
 			if (slot == -1) return 0;
 		}
 
-		new Float:curRotX = 0.0, Float:curRotY = 0.0, Float:curRotZ = 0.0, Float:dummyZoom = 1.0;
+		new Float:curRotX = 0.0, Float:curRotY = 0.0, Float:curRotZ = 0.0;
 		#if defined TextDrawGetPreviewRot
+			new Float:dummyZoom = 1.0;
 			TextDrawGetPreviewRot(textid, curRotX, curRotY, curRotZ, dummyZoom);
 		#endif
 
@@ -7839,16 +8116,23 @@ stock Spin3DTextDraw(Text:textid, Float:speedX = 0.0, Float:speedY = 0.0, Float:
 		TDFX_Loop[slot] = (duration == 0 || loop);
 		TDFX_Start[slot] = GetTickCount();
 
+		// Optional fixed vehicle colours: the client re-draws the preview on every frame of the effect and, while a
+		// colour is -1, gives the vehicle a new random colour each time.
+		if (vehColour1 != -1 || vehColour2 != -1)
+		{
+			_TDFX_TDVehColours(textid, (vehColour1 != -1) ? vehColour1 : vehColour2, (vehColour2 != -1) ? vehColour2 : vehColour1);
+		}
+
 		_TDFX_UpdateGlobalTD(textid, true);
-		TDFX_Timer[slot] = SetTimerEx("TDFX_Tick", TDFX_FRAME_INTERVAL, true, "i", slot);
+		TDFX_Timer[slot] = SetTimerEx(_TDFX_TICK_FUNC, TDFX_FRAME_INTERVAL, true, "i", slot);
 		return 1;
 	#endif
 }
 
-stock Hover3DTextDraw(Text:textid, Float:tiltX = 8.0, Float:tiltZ = 12.0, Float:zoomAmp = 0.06, speedMs = 2400, duration = 0, bool:loop = false, extra_id = 0, const callback[] = "")
+stock Hover3DTextDraw(Text:textid, Float:tiltX = 8.0, Float:tiltZ = 12.0, Float:zoomAmp = 0.06, speedMs = 2400, duration = 0, bool:loop = false, extra_id = 0, const callback[] = "", vehColour1 = -1, vehColour2 = -1)
 {
 	#if !defined TextDrawSetPreviewRot
-		#pragma unused textid, tiltX, tiltZ, zoomAmp, speedMs, duration, loop, extra_id, callback
+		#pragma unused textid, tiltX, tiltZ, zoomAmp, speedMs, duration, loop, extra_id, callback, vehColour1, vehColour2
 		return 0;
 	#else
 		if (_:textid == 0xFFFF || _:textid < 0) return 0;
@@ -7895,8 +8179,15 @@ stock Hover3DTextDraw(Text:textid, Float:tiltX = 8.0, Float:tiltZ = 12.0, Float:
 		TDFX_Loop[slot] = (duration == 0 || loop);
 		TDFX_Start[slot] = GetTickCount();
 
+		// Optional fixed vehicle colours: the client re-draws the preview on every frame of the effect and, while a
+		// colour is -1, gives the vehicle a new random colour each time.
+		if (vehColour1 != -1 || vehColour2 != -1)
+		{
+			_TDFX_TDVehColours(textid, (vehColour1 != -1) ? vehColour1 : vehColour2, (vehColour2 != -1) ? vehColour2 : vehColour1);
+		}
+
 		_TDFX_UpdateGlobalTD(textid, true);
-		TDFX_Timer[slot] = SetTimerEx("TDFX_Tick", TDFX_FRAME_INTERVAL, true, "i", slot);
+		TDFX_Timer[slot] = SetTimerEx(_TDFX_TICK_FUNC, TDFX_FRAME_INTERVAL, true, "i", slot);
 		return 1;
 	#endif
 }
@@ -7941,7 +8232,7 @@ stock ShimmerTextDraw(Text:textid, const text[], const baseTag[] = "~y~", const 
 	TDFX_Start[slot] = GetTickCount();
 
 	_TDFX_UpdateGlobalTD(textid, true);
-	TDFX_Timer[slot] = SetTimerEx("TDFX_Tick", TDFX_FRAME_INTERVAL, true, "i", slot);
+	TDFX_Timer[slot] = SetTimerEx(_TDFX_TICK_FUNC, TDFX_FRAME_INTERVAL, true, "i", slot);
 	return 1;
 }
 
@@ -7982,7 +8273,7 @@ stock RainbowTextDraw(Text:textid, const text[], speedMs = 100, duration = 0, bo
 	TDFX_Start[slot] = GetTickCount();
 
 	_TDFX_UpdateGlobalTD(textid, true);
-	TDFX_Timer[slot] = SetTimerEx("TDFX_Tick", TDFX_FRAME_INTERVAL, true, "i", slot);
+	TDFX_Timer[slot] = SetTimerEx(_TDFX_TICK_FUNC, TDFX_FRAME_INTERVAL, true, "i", slot);
 	return 1;
 }
 
@@ -8022,13 +8313,16 @@ stock SlotMachineTextDraw(Text:textid, const finalText[], spinDuration = 2200, b
 	TDFX_Start[slot] = GetTickCount();
 
 	_TDFX_UpdateGlobalTD(textid, true);
-	TDFX_Timer[slot] = SetTimerEx("TDFX_Tick", TDFX_FRAME_INTERVAL, true, "i", slot);
+	TDFX_Timer[slot] = SetTimerEx(_TDFX_TICK_FUNC, TDFX_FRAME_INTERVAL, true, "i", slot);
 	return 1;
 }
 
+#if !TDFX_MOTION_SUPPORTED
+	#pragma deprecated - TextDrawFX motion effect: needs open.mp to move a textdraw; on SA-MP it does nothing and returns 0 (check TDFX_MOTION_SUPPORTED)
+#endif
 stock PendulumTextDraw(Text:textid, Float:pivotX, Float:pivotY, Float:armLength = 80.0, Float:maxAngle = 40.0, Float:damping = 0.65, duration = 3500, bool:loop = false, extra_id = 0, const callback[] = "")
 {
-	#if !defined TextDrawSetPos
+	#if !TDFX_MOTION_SUPPORTED
 		#pragma unused textid, pivotX, pivotY, armLength, maxAngle, damping, duration, loop, extra_id, callback
 		return 0;
 	#else
@@ -8060,14 +8354,17 @@ stock PendulumTextDraw(Text:textid, Float:pivotX, Float:pivotY, Float:armLength 
 		TDFX_Start[slot] = GetTickCount();
 
 		_TDFX_UpdateGlobalTD(textid, true);
-		TDFX_Timer[slot] = SetTimerEx("TDFX_Tick", TDFX_FRAME_INTERVAL, true, "i", slot);
+		TDFX_Timer[slot] = SetTimerEx(_TDFX_TICK_FUNC, TDFX_FRAME_INTERVAL, true, "i", slot);
 		return 1;
 	#endif
 }
 
+#if !TDFX_MOTION_SUPPORTED
+	#pragma deprecated - TextDrawFX motion effect: needs open.mp to move a textdraw; on SA-MP it does nothing and returns 0 (check TDFX_MOTION_SUPPORTED)
+#endif
 stock GravityDropTextDraw(Text:textid, Float:startY, Float:targetY, Float:elasticity = 0.38, bool:loop = false, extra_id = 0, const callback[] = "")
 {
-	#if !defined TextDrawSetPos
+	#if !TDFX_MOTION_SUPPORTED
 		#pragma unused textid, startY, targetY, elasticity, loop, extra_id, callback
 		return 0;
 	#else
@@ -8105,14 +8402,17 @@ stock GravityDropTextDraw(Text:textid, Float:startY, Float:targetY, Float:elasti
 
 		TextDrawSetPos(textid, curX, startY);
 		_TDFX_UpdateGlobalTD(textid, true);
-		TDFX_Timer[slot] = SetTimerEx("TDFX_Tick", TDFX_FRAME_INTERVAL, true, "i", slot);
+		TDFX_Timer[slot] = SetTimerEx(_TDFX_TICK_FUNC, TDFX_FRAME_INTERVAL, true, "i", slot);
 		return 1;
 	#endif
 }
 
+#if !TDFX_MOTION_SUPPORTED
+	#pragma deprecated - TextDrawFX motion effect: needs open.mp to move a textdraw; on SA-MP it does nothing and returns 0 (check TDFX_MOTION_SUPPORTED)
+#endif
 stock VortexTextDraw(Text:textid, Float:centerX, Float:centerY, Float:startRadius = 120.0, Float:spins = 2.5, duration = 2000, bool:loop = false, extra_id = 0, const callback[] = "")
 {
-	#if !defined TextDrawSetPos
+	#if !TDFX_MOTION_SUPPORTED
 		#pragma unused textid, centerX, centerY, startRadius, spins, duration, loop, extra_id, callback
 		return 0;
 	#else
@@ -8157,63 +8457,22 @@ stock VortexTextDraw(Text:textid, Float:centerX, Float:centerY, Float:startRadiu
 		TDFX_Start[slot] = GetTickCount();
 
 		_TDFX_UpdateGlobalTD(textid, true);
-		TDFX_Timer[slot] = SetTimerEx("TDFX_Tick", TDFX_FRAME_INTERVAL, true, "i", slot);
+		TDFX_Timer[slot] = SetTimerEx(_TDFX_TICK_FUNC, TDFX_FRAME_INTERVAL, true, "i", slot);
 		return 1;
 	#endif
 }
 
+#if !TDFX_MOTION_SUPPORTED
+	#pragma deprecated - TextDrawFX motion effect: needs open.mp to move a textdraw; on SA-MP it does nothing and returns 0 (check TDFX_MOTION_SUPPORTED)
+#endif
 stock LetterboxTextDraw(Text:topBarTD, Text:bottomBarTD, Float:barHeight = 65.0, duration = 1200, bool:reverse = false, easing = TDFX_EASE_OUT_QUAD, bool:loop = false, extra_id = 0, const callback[] = "")
 {
-	if (_:topBarTD == 0xFFFF || _:topBarTD < 0) return 0;
-	new slot = TDFX_FindGlobal(topBarTD);
-	if (slot != -1) TDFX_Free(slot, false);
-	else
-	{
-		slot = TDFX_Alloc();
-		if (slot == -1) return 0;
-	}
-
-	TextDrawUseBox(topBarTD, true);
-	new Float:topLetY = barHeight / 9.5;
-	TextDrawLetterSize(topBarTD, 0.0, topLetY);
-
-	if (_:bottomBarTD != 0xFFFF && _:bottomBarTD >= 0)
-	{
-		TextDrawUseBox(bottomBarTD, true);
-		new Float:botLetY = (barHeight + TDFX_LETTERBOX_ASCENT_OFFSET) / 9.5;
-		TextDrawLetterSize(bottomBarTD, 0.0, botLetY);
-	}
-
-	TDFX_Used[slot] = true;
-	TDFX_IsGlobal[slot] = true;
-	TDFX_Type[slot] = TDFX_TYPE_LETTERBOX;
-	TDFX_Player[slot] = INVALID_PLAYER_ID;
-	TDFX_Td[slot] = _:topBarTD;
-	TDFX_Duration[slot] = duration;
-	TDFX_FloatA[slot] = barHeight;
-	TDFX_Step[slot] = _:bottomBarTD;
-	TDFX_Easing[slot] = easing;
-	TDFX_ExtraId[slot] = extra_id;
-	strmid(TDFX_Callback[slot], callback, 0, strlen(callback), 32);
-	TDFX_AutoHide[slot] = reverse;
-	TDFX_AutoDestroy[slot] = false;
-	TDFX_Loop[slot] = loop;
-	TDFX_Start[slot] = GetTickCount();
-
-	_TDFX_UpdateGlobalTD(topBarTD, true);
-	if (_:bottomBarTD != 0xFFFF && _:bottomBarTD >= 0) _TDFX_UpdateGlobalTD(bottomBarTD, true);
-	TDFX_Timer[slot] = SetTimerEx("TDFX_Tick", TDFX_FRAME_INTERVAL, true, "i", slot);
-	return 1;
-}
-
-stock SonarPingTextDraw(Text:textid, Float:centerX, Float:centerY, Float:maxRadius = 140.0, pulseCount = 3, pulseDuration = 1200, bool:loop = false, extra_id = 0, const callback[] = "")
-{
-	#if !defined TextDrawSetPos
-		#pragma unused textid, centerX, centerY, maxRadius, pulseCount, pulseDuration, loop, extra_id, callback
+	#if !TDFX_MOTION_SUPPORTED
+		#pragma unused topBarTD, bottomBarTD, barHeight, duration, reverse, easing, loop, extra_id, callback
 		return 0;
 	#else
-		if (_:textid == 0xFFFF || _:textid < 0) return 0;
-		new slot = TDFX_FindGlobal(textid);
+		if (_:topBarTD == 0xFFFF || _:topBarTD < 0) return 0;
+		new slot = TDFX_FindGlobal(topBarTD);
 		if (slot != -1) TDFX_Free(slot, false);
 		else
 		{
@@ -8221,49 +8480,102 @@ stock SonarPingTextDraw(Text:textid, Float:centerX, Float:centerY, Float:maxRadi
 			if (slot == -1) return 0;
 		}
 
-		new baseCol = 0x2ECC71FF;
-		#if TDFX_MAX_GLOBAL_TD > 0
-			if (TDFX_ValidGlobal(textid) && TDFX_GRemText[_:textid])
-				baseCol = TDFX_GRemText[_:textid];
-		#endif
+		TextDrawUseBox(topBarTD, true);
+		new Float:topLetY = barHeight / 9.5;
+		TextDrawLetterSize(topBarTD, 0.0, topLetY);
 
-		new Float:baseX = 0.42, Float:baseY = 1.70;
-		#if TDFX_MAX_GLOBAL_TD > 0
-			if (TDFX_ValidGlobal(textid) && TDFX_GRemSizeX[_:textid] > 0.0)
-			{
-				baseX = TDFX_GRemSizeX[_:textid];
-				baseY = TDFX_GRemSizeY[_:textid];
-			}
-		#endif
-		#if defined TextDrawGetLetterSize
-			TextDrawGetLetterSize(textid, baseX, baseY);
-		#endif
+		if (_:bottomBarTD != 0xFFFF && _:bottomBarTD >= 0)
+		{
+			TextDrawUseBox(bottomBarTD, true);
+			new Float:botLetY = (barHeight + TDFX_LETTERBOX_ASCENT_OFFSET) / 9.5;
+			TextDrawLetterSize(bottomBarTD, 0.0, botLetY);
+		}
 
 		TDFX_Used[slot] = true;
 		TDFX_IsGlobal[slot] = true;
-		TDFX_Type[slot] = TDFX_TYPE_SONAR;
+		TDFX_Type[slot] = TDFX_TYPE_LETTERBOX;
 		TDFX_Player[slot] = INVALID_PLAYER_ID;
-		TDFX_Td[slot] = _:textid;
-		TDFX_Duration[slot] = pulseCount * pulseDuration;
-		TDFX_FloatA[slot] = centerX;
-		TDFX_FloatB[slot] = centerY;
-		TDFX_FloatC[slot] = maxRadius;
-		TDFX_BoundMinX[slot] = baseX;
-		TDFX_BoundMinY[slot] = baseY;
-		TDFX_Step[slot] = pulseDuration;
-		TDFX_Base[slot] = baseCol;
-		TDFX_Easing[slot] = -1;
+		TDFX_Td[slot] = _:topBarTD;
+		TDFX_Duration[slot] = duration;
+		TDFX_FloatA[slot] = barHeight;
+		TDFX_Step[slot] = _:bottomBarTD;
+		TDFX_Easing[slot] = easing;
 		TDFX_ExtraId[slot] = extra_id;
 		strmid(TDFX_Callback[slot], callback, 0, strlen(callback), 32);
-		TDFX_AutoHide[slot] = true;
+		TDFX_AutoHide[slot] = reverse;
 		TDFX_AutoDestroy[slot] = false;
 		TDFX_Loop[slot] = loop;
 		TDFX_Start[slot] = GetTickCount();
 
-		_TDFX_UpdateGlobalTD(textid, true);
-		TDFX_Timer[slot] = SetTimerEx("TDFX_Tick", TDFX_FRAME_INTERVAL, true, "i", slot);
+		_TDFX_UpdateGlobalTD(topBarTD, true);
+		if (_:bottomBarTD != 0xFFFF && _:bottomBarTD >= 0) _TDFX_UpdateGlobalTD(bottomBarTD, true);
+		TDFX_Timer[slot] = SetTimerEx(_TDFX_TICK_FUNC, TDFX_FRAME_INTERVAL, true, "i", slot);
 		return 1;
 	#endif
+}
+
+stock SonarPingTextDraw(Text:textid, Float:centerX, Float:centerY, Float:maxRadius = 140.0, pulseCount = 3, pulseDuration = 1200, bool:loop = false, extra_id = 0, const callback[] = "")
+{
+	if (_:textid == 0xFFFF || _:textid < 0) return 0;
+	new slot = TDFX_FindGlobal(textid);
+	if (slot != -1) TDFX_Free(slot, false);
+	else
+	{
+		slot = TDFX_Alloc();
+		if (slot == -1) return 0;
+	}
+
+	new baseCol = 0x2ECC71FF;
+	#if TDFX_MAX_GLOBAL_TD > 0
+		if (TDFX_ValidGlobal(textid) && TDFX_GRemText[_:textid])
+			baseCol = TDFX_GRemText[_:textid];
+	#endif
+
+	new Float:baseX = 0.42, Float:baseY = 1.70;
+	#if defined TextDrawGetLetterSize
+	#if TDFX_MAX_GLOBAL_TD > 0
+		if (TDFX_ValidGlobal(textid) && TDFX_GRemSizeX[_:textid] > 0.0)
+		{
+			baseX = TDFX_GRemSizeX[_:textid];
+			baseY = TDFX_GRemSizeY[_:textid];
+		}
+	#endif
+		TextDrawGetLetterSize(textid, baseX, baseY);
+	#else
+		// SA-MP: the letter size kept by the TextDrawLetterSize hook
+		#if TDFX_MAX_GLOBAL_TD > 0
+		if (TDFX_ValidGlobal(textid))
+		{
+			if (TDFX_GRemLetX[_:textid] > 0.0) baseX = TDFX_GRemLetX[_:textid];
+			if (TDFX_GRemLetY[_:textid] > 0.0) baseY = TDFX_GRemLetY[_:textid];
+		}
+		#endif
+	#endif
+
+	TDFX_Used[slot] = true;
+	TDFX_IsGlobal[slot] = true;
+	TDFX_Type[slot] = TDFX_TYPE_SONAR;
+	TDFX_Player[slot] = INVALID_PLAYER_ID;
+	TDFX_Td[slot] = _:textid;
+	TDFX_Duration[slot] = pulseCount * pulseDuration;
+	TDFX_FloatA[slot] = centerX;
+	TDFX_FloatB[slot] = centerY;
+	TDFX_FloatC[slot] = maxRadius;
+	TDFX_BoundMinX[slot] = baseX;
+	TDFX_BoundMinY[slot] = baseY;
+	TDFX_Step[slot] = pulseDuration;
+	TDFX_Base[slot] = baseCol;
+	TDFX_Easing[slot] = -1;
+	TDFX_ExtraId[slot] = extra_id;
+	strmid(TDFX_Callback[slot], callback, 0, strlen(callback), 32);
+	TDFX_AutoHide[slot] = true;
+	TDFX_AutoDestroy[slot] = false;
+	TDFX_Loop[slot] = loop;
+	TDFX_Start[slot] = GetTickCount();
+
+	_TDFX_UpdateGlobalTD(textid, true);
+	TDFX_Timer[slot] = SetTimerEx(_TDFX_TICK_FUNC, TDFX_FRAME_INTERVAL, true, "i", slot);
+	return 1;
 }
 
 stock WaveSweepTextDraw(Text:textid, const text[], const crestTag[] = "~w~", const baseTag[] = "~b~", crestWidth = 2, direction = TDFX_DIR_LEFT_TO_RIGHT, speedMs = 70, duration = 0, bool:loop = false, extra_id = 0, const callback[] = "")
@@ -8302,174 +8614,187 @@ stock WaveSweepTextDraw(Text:textid, const text[], const crestTag[] = "~w~", con
 		TDFX_Start[slot] = GetTickCount();
 
 		_TDFX_UpdateGlobalTD(textid, true);
-		TDFX_Timer[slot] = SetTimerEx("TDFX_Tick", TDFX_FRAME_INTERVAL, true, "i", slot);
+		TDFX_Timer[slot] = SetTimerEx(_TDFX_TICK_FUNC, TDFX_FRAME_INTERVAL, true, "i", slot);
 		return 1;
 	#endif
 }
 
+#if !TDFX_MOTION_SUPPORTED
+	#pragma deprecated - TextDrawFX motion effect: needs open.mp to move a textdraw; on SA-MP it does nothing and returns 0 (check TDFX_MOTION_SUPPORTED)
+#endif
 stock LetterRainTextDraw(Text:textid, const text[], Float:targetX, Float:targetY, Float:letterSpacing = 0.0, duration = 3000, bool:loop = false, extra_id = 0, const callback[] = "")
 {
-	#if TDFX_MAX_GLOBAL_TD <= 0 || !defined TextDrawSetPos
+	#if !TDFX_MOTION_SUPPORTED
 		#pragma unused textid, text, targetX, targetY, letterSpacing, duration, loop, extra_id, callback
 		return 0;
 	#else
-		if (_:textid == 0xFFFF || _:textid < 0) return 0;
-		new slot = TDFX_FindGlobal(textid);
-		if (slot != -1) TDFX_Free(slot, false);
-		else
-		{
-			slot = TDFX_Alloc();
-			if (slot == -1) return 0;
-		}
-
-		new instIdx = TDFX_AllocCharInstance();
-		if (instIdx == -1) { TDFX_Free(slot, false); return 0; }
-
-		TDFX_CharIsGlobal[instIdx] = true;
-		TDFX_CharPlayer[instIdx] = INVALID_PLAYER_ID;
-		TDFX_CharTargetY[instIdx] = targetY;
-
-		new glyphChars[TDFX_MAX_CHAR_PARTS + 1];
-		new glyphTags[TDFX_MAX_CHAR_PARTS][16];
-		new rawLen = _TDFX_ParseGlyphs(text, glyphChars, glyphTags, TDFX_MAX_CHAR_PARTS);
-		TDFX_CharCount[instIdx] = rawLen;
-
-		new freeTD = TDFX_GetFreeGlobalTDCount();
-		if (freeTD < rawLen)
-		{
-			printf("[TextDrawFX] Warning: Server lacks free Global TextDraws (%d available, %d required) for LetterRain.", freeTD, rawLen);
-			TDFX_FreeCharInstance(instIdx);
-			TDFX_Free(slot, false);
+		#if TDFX_MAX_GLOBAL_TD <= 0 || !defined TextDrawSetPos
+			#pragma unused textid, text, targetX, targetY, letterSpacing, duration, loop, extra_id, callback
 			return 0;
-		}
-
-		new font = 1;
-		new Float:lsX = 0.45, Float:lsY = 1.80;
-		new textCol = 0xFFFFFFFF;
-		#if defined TextDrawGetFont
-			font = _:TextDrawGetFont(textid);
 		#else
-			if (TDFX_ValidGlobal(textid)) font = (TDFX_GInfo[_:textid] & 7);
-		#endif
-		#if defined TextDrawGetLetterSize
-			TextDrawGetLetterSize(textid, lsX, lsY);
-		#else
-			if (TDFX_ValidGlobal(textid) && TDFX_GRemLetX[_:textid] > 0.0)
+			if (_:textid == 0xFFFF || _:textid < 0) return 0;
+			new slot = TDFX_FindGlobal(textid);
+			if (slot != -1) TDFX_Free(slot, false);
+			else
 			{
-				lsX = TDFX_GRemLetX[_:textid];
-				lsY = TDFX_GRemLetY[_:textid];
+				slot = TDFX_Alloc();
+				if (slot == -1) return 0;
 			}
-		#endif
-		#if defined _TDFX_TDGetColour
-			textCol = _TDFX_TDGetColour(textid);
-		#else
-			if (TDFX_ValidGlobal(textid) && TDFX_GRemText[_:textid] != 0)
+
+			new instIdx = TDFX_AllocCharInstance();
+			if (instIdx == -1) { TDFX_Free(slot, false); return 0; }
+
+			TDFX_CharIsGlobal[instIdx] = true;
+			TDFX_CharPlayer[instIdx] = INVALID_PLAYER_ID;
+			TDFX_CharTargetY[instIdx] = targetY;
+
+			new glyphChars[TDFX_MAX_CHAR_PARTS + 1];
+			new glyphTags[TDFX_MAX_CHAR_PARTS][16];
+			new rawLen = _TDFX_ParseGlyphs(text, glyphChars, glyphTags, TDFX_MAX_CHAR_PARTS);
+			TDFX_CharCount[instIdx] = rawLen;
+
+			new freeTD = TDFX_GetFreeGlobalTDCount();
+			if (freeTD < rawLen)
 			{
-				textCol = TDFX_GRemText[_:textid];
-			}
-		#endif
-
-		new gAlign = 2;
-		#if defined TextDrawGetAlignment
-			gAlign = _:TextDrawGetAlignment(textid);
-		#else
-			#if TDFX_MAX_GLOBAL_TD > 0
-			if (TDFX_ValidGlobal(textid) && TDFX_GRemAlign[_:textid] != 0)
-			{
-				gAlign = TDFX_GRemAlign[_:textid];
-			}
-			#endif
-		#endif
-		new outline = 1;
-		#if TDFX_MAX_GLOBAL_TD > 0
-		if (TDFX_ValidGlobal(textid) && (TDFX_GInfo[_:textid] & (1 << 8)))
-		{
-			outline = (TDFX_GInfo[_:textid] >> 4) & 0x0F;
-		}
-		#endif
-		#if defined TextDrawGetOutline
-			outline = TextDrawGetOutline(textid);
-		#endif
-		_TDFX_LayoutChars(glyphChars, rawLen, font, lsX, targetX, letterSpacing, TDFX_CharTargetX[instIdx], gAlign, outline);
-
-		for (new p = 0; p < rawLen; p++)
-		{
-			TDFX_CharDelay[instIdx][p] = p * 80 + random(60);
-			TDFX_CharState[instIdx][p] = false;
-
-			new charStr[24];
-			format(charStr, sizeof(charStr), "%s%c", glyphTags[p], glyphChars[p]);
-
-			new Text:rgtd = TextDrawCreate(TDFX_CharTargetX[instIdx][p], -25.0, charStr);
-			if (_:rgtd == 0xFFFF || _:rgtd < 0)
-			{
-				for (new k = 0; k < p; k++)
-				{
-					if (TDFX_GCharParts[instIdx][k] != Text:INVALID_TEXT_DRAW)
-					{
-						TextDrawDestroy(TDFX_GCharParts[instIdx][k]);
-						TDFX_GCharParts[instIdx][k] = Text:INVALID_TEXT_DRAW;
-					}
-				}
+				printf("[TextDrawFX] Warning: Server lacks free Global TextDraws (%d available, %d required) for LetterRain.", freeTD, rawLen);
 				TDFX_FreeCharInstance(instIdx);
 				TDFX_Free(slot, false);
 				return 0;
 			}
-			#if defined _INC_open_mp
-			TextDrawAlignment(rgtd, TEXT_DRAW_ALIGN_CENTER);
-			TextDrawFont(rgtd, t_TEXT_DRAW_FONT:font);
+
+			new font = 1;
+			new Float:lsX = 0.45, Float:lsY = 1.80;
+			new textCol = 0xFFFFFFFF;
+			#if defined TextDrawGetFont
+				font = _:TextDrawGetFont(textid);
 			#else
-			TextDrawAlignment(rgtd, 2);
-			TextDrawFont(rgtd, font);
+				if (TDFX_ValidGlobal(textid)) font = (TDFX_GInfo[_:textid] & 7);
 			#endif
-			TextDrawLetterSize(rgtd, lsX, lsY);
-			_TDFX_TDColour(rgtd, textCol);
-			TextDrawSetOutline(rgtd, outline);
-			TDFX_GCharParts[instIdx][p] = rgtd;
-		}
+			#if defined TextDrawGetLetterSize
+				TextDrawGetLetterSize(textid, lsX, lsY);
+			#else
+				if (TDFX_ValidGlobal(textid) && TDFX_GRemLetX[_:textid] > 0.0)
+				{
+					lsX = TDFX_GRemLetX[_:textid];
+					lsY = TDFX_GRemLetY[_:textid];
+				}
+			#endif
+			#if defined _TDFX_TDGetColour
+				textCol = _TDFX_TDGetColour(textid);
+			#else
+				if (TDFX_ValidGlobal(textid) && TDFX_GRemText[_:textid] != 0)
+				{
+					textCol = TDFX_GRemText[_:textid];
+				}
+			#endif
 
-		new bool:hasBox = false;
-		if (TDFX_ValidGlobal(textid))
-		{
-			hasBox = bool:(TDFX_GInfo[_:textid] & (1 << 3));
-		}
-		_TDFX_InitGlobalTD(textid);
-		if (hasBox)
-		{
-			_TDFX_TDColour(textid, (textCol & 0xFFFFFF00));
-			TextDrawSetString(textid, " ");
-			_TDFX_UpdateGlobalTD(textid, true);
-		}
-		else
-		{
-			_TDFX_HideGlobalTD(textid, false);
-		}
+			new gAlign = 2;
+			#if defined TextDrawGetAlignment
+				gAlign = _:TextDrawGetAlignment(textid);
+			#else
+				#if TDFX_MAX_GLOBAL_TD > 0
+				if (TDFX_ValidGlobal(textid) && TDFX_GRemAlign[_:textid] != 0)
+				{
+					gAlign = TDFX_GRemAlign[_:textid];
+				}
+				#endif
+			#endif
+			new outline = 1;
+			#if TDFX_MAX_GLOBAL_TD > 0
+			if (TDFX_ValidGlobal(textid) && (TDFX_GInfo[_:textid] & (1 << 8)))
+			{
+				outline = (TDFX_GInfo[_:textid] >> 4) & 0x0F;
+			}
+			#endif
+			#if defined TextDrawGetOutline
+				outline = TextDrawGetOutline(textid);
+			#endif
+			_TDFX_LayoutChars(glyphChars, rawLen, font, lsX, targetX, letterSpacing, TDFX_CharTargetX[instIdx], gAlign, outline);
 
-		TDFX_Used[slot] = true;
-		TDFX_IsGlobal[slot] = true;
-		TDFX_Type[slot] = TDFX_TYPE_LETTERRAIN;
-		TDFX_Player[slot] = INVALID_PLAYER_ID;
-		TDFX_Td[slot] = _:textid;
-		TDFX_Base[slot] = textCol;
-		TDFX_Duration[slot] = duration;
-		strmid(TDFX_Text[slot], text, 0, strlen(text), sizeof TDFX_Text[]);
-		TDFX_Step[slot] = instIdx;
-		TDFX_ExtraId[slot] = extra_id;
-		strmid(TDFX_Callback[slot], callback, 0, strlen(callback), 32);
-		TDFX_AutoHide[slot] = false;
-		TDFX_AutoDestroy[slot] = false;
-		TDFX_Loop[slot] = loop;
-		TDFX_Start[slot] = GetTickCount();
+			for (new p = 0; p < rawLen; p++)
+			{
+				TDFX_CharDelay[instIdx][p] = p * 80 + random(60);
+				TDFX_CharState[instIdx][p] = false;
 
-		TDFX_Timer[slot] = SetTimerEx("TDFX_Tick", TDFX_FRAME_INTERVAL, true, "i", slot);
-		return 1;
+				new charStr[24];
+				format(charStr, sizeof(charStr), "%s%c", glyphTags[p], glyphChars[p]);
+
+				new Text:rgtd = TextDrawCreate(TDFX_CharTargetX[instIdx][p], -25.0, charStr);
+				if (_:rgtd == 0xFFFF || _:rgtd < 0)
+				{
+					for (new k = 0; k < p; k++)
+					{
+						if (TDFX_GCharParts[instIdx][k] != Text:INVALID_TEXT_DRAW)
+						{
+							TextDrawDestroy(TDFX_GCharParts[instIdx][k]);
+							TDFX_GCharParts[instIdx][k] = Text:INVALID_TEXT_DRAW;
+						}
+					}
+					TDFX_FreeCharInstance(instIdx);
+					TDFX_Free(slot, false);
+					return 0;
+				}
+				#if defined _INC_open_mp
+				TextDrawAlignment(rgtd, TEXT_DRAW_ALIGN_CENTER);
+				TextDrawFont(rgtd, t_TEXT_DRAW_FONT:font);
+				#else
+				TextDrawAlignment(rgtd, 2);
+				TextDrawFont(rgtd, font);
+				#endif
+				TextDrawLetterSize(rgtd, lsX, lsY);
+				_TDFX_TDColour(rgtd, textCol);
+				TextDrawSetOutline(rgtd, outline);
+				TDFX_GCharParts[instIdx][p] = rgtd;
+			}
+
+			new bool:hasBox = false;
+			if (TDFX_ValidGlobal(textid))
+			{
+				hasBox = bool:(TDFX_GInfo[_:textid] & (1 << 3));
+			}
+			_TDFX_InitGlobalTD(textid);
+			if (hasBox)
+			{
+				_TDFX_TDColour(textid, (textCol & 0xFFFFFF00));
+				#if defined SAMP_CONST_CORRECT
+				TextDrawSetString(textid, " ");
+				#else
+				TDFX_ToSampStr(" ");
+				TextDrawSetString(textid, TDFX_SampStr);
+				#endif
+				_TDFX_UpdateGlobalTD(textid, true);
+			}
+			else
+			{
+				_TDFX_HideGlobalTD(textid, false);
+			}
+
+			TDFX_Used[slot] = true;
+			TDFX_IsGlobal[slot] = true;
+			TDFX_Type[slot] = TDFX_TYPE_LETTERRAIN;
+			TDFX_Player[slot] = INVALID_PLAYER_ID;
+			TDFX_Td[slot] = _:textid;
+			TDFX_Base[slot] = textCol;
+			TDFX_Duration[slot] = duration;
+			strmid(TDFX_Text[slot], text, 0, strlen(text), sizeof TDFX_Text[]);
+			TDFX_Step[slot] = instIdx;
+			TDFX_ExtraId[slot] = extra_id;
+			strmid(TDFX_Callback[slot], callback, 0, strlen(callback), 32);
+			TDFX_AutoHide[slot] = false;
+			TDFX_AutoDestroy[slot] = false;
+			TDFX_Loop[slot] = loop;
+			TDFX_Start[slot] = GetTickCount();
+
+			TDFX_Timer[slot] = SetTimerEx(_TDFX_TICK_FUNC, TDFX_FRAME_INTERVAL, true, "i", slot);
+			return 1;
+		#endif
 	#endif
 }
 
 stock ScannerSweepTextDraw(Text:textid, const text[], const laserTag[] = "~r~", const trailTag[] = "~y~", speedMs = 60, duration = 0, bool:loop = false, extra_id = 0, const callback[] = "")
 {
 	#if TDFX_MAX_GLOBAL_TD <= 0
-		#pragma unused textid, text, laserTag, trailTag, bgTag, speedMs, duration, loop, extra_id, callback
+		#pragma unused textid, text, laserTag, trailTag, speedMs, duration, loop, extra_id, callback
 		return 0;
 	#else
 		if (_:textid == 0xFFFF || _:textid < 0) return 0;
@@ -8500,55 +8825,63 @@ stock ScannerSweepTextDraw(Text:textid, const text[], const laserTag[] = "~r~", 
 		TDFX_Start[slot] = GetTickCount();
 
 		_TDFX_UpdateGlobalTD(textid, true);
-		TDFX_Timer[slot] = SetTimerEx("TDFX_Tick", TDFX_FRAME_INTERVAL, true, "i", slot);
+		TDFX_Timer[slot] = SetTimerEx(_TDFX_TICK_FUNC, TDFX_FRAME_INTERVAL, true, "i", slot);
 		return 1;
 	#endif
 }
 
+#if !TDFX_MOTION_SUPPORTED
+	#pragma deprecated - TextDrawFX motion effect: needs open.mp to move a textdraw; on SA-MP it does nothing and returns 0 (check TDFX_MOTION_SUPPORTED)
+#endif
 stock ElectricArcTextDraw(Text:textid, const text[], surgeDuration = 2200, bool:loop = false, extra_id = 0, const callback[] = "")
 {
-	#if TDFX_MAX_GLOBAL_TD <= 0 || !defined TextDrawSetPos
+	#if !TDFX_MOTION_SUPPORTED
 		#pragma unused textid, text, surgeDuration, loop, extra_id, callback
 		return 0;
 	#else
-		if (_:textid == 0xFFFF || _:textid < 0) return 0;
-		new slot = TDFX_FindGlobal(textid);
-		if (slot != -1) TDFX_Free(slot, false);
-		else
-		{
-			slot = TDFX_Alloc();
-			if (slot == -1) return 0;
-		}
+		#if TDFX_MAX_GLOBAL_TD <= 0 || !defined TextDrawSetPos
+			#pragma unused textid, text, surgeDuration, loop, extra_id, callback
+			return 0;
+		#else
+			if (_:textid == 0xFFFF || _:textid < 0) return 0;
+			new slot = TDFX_FindGlobal(textid);
+			if (slot != -1) TDFX_Free(slot, false);
+			else
+			{
+				slot = TDFX_Alloc();
+				if (slot == -1) return 0;
+			}
 
-		new Float:baseX = 320.0, Float:baseY = 365.0;
-		#if defined TextDrawGetPos
-			TextDrawGetPos(textid, baseX, baseY);
+			new Float:baseX = 320.0, Float:baseY = 365.0;
+			#if defined TextDrawGetPos
+				TextDrawGetPos(textid, baseX, baseY);
+			#endif
+			new baseCol = 0xFFFFFFFF;
+			#if defined _TDFX_TDGetColour
+				baseCol = _TDFX_TDGetColour(textid);
+			#endif
+
+			TDFX_Used[slot] = true;
+			TDFX_IsGlobal[slot] = true;
+			TDFX_Type[slot] = TDFX_TYPE_ELECTRIC;
+			TDFX_Player[slot] = INVALID_PLAYER_ID;
+			TDFX_Td[slot] = _:textid;
+			TDFX_Duration[slot] = surgeDuration;
+			strmid(TDFX_Text[slot], text, 0, strlen(text), sizeof TDFX_Text[]);
+			TDFX_FloatA[slot] = baseX;
+			TDFX_FloatB[slot] = baseY;
+			TDFX_Base[slot] = baseCol;
+			TDFX_ExtraId[slot] = extra_id;
+			strmid(TDFX_Callback[slot], callback, 0, strlen(callback), 32);
+			TDFX_AutoHide[slot] = false;
+			TDFX_AutoDestroy[slot] = false;
+			TDFX_Loop[slot] = loop;
+			TDFX_Start[slot] = GetTickCount();
+
+			_TDFX_UpdateGlobalTD(textid, true);
+			TDFX_Timer[slot] = SetTimerEx(_TDFX_TICK_FUNC, TDFX_FRAME_INTERVAL, true, "i", slot);
+			return 1;
 		#endif
-		new baseCol = 0xFFFFFFFF;
-		#if defined _TDFX_TDGetColour
-			baseCol = _TDFX_TDGetColour(textid);
-		#endif
-
-		TDFX_Used[slot] = true;
-		TDFX_IsGlobal[slot] = true;
-		TDFX_Type[slot] = TDFX_TYPE_ELECTRIC;
-		TDFX_Player[slot] = INVALID_PLAYER_ID;
-		TDFX_Td[slot] = _:textid;
-		TDFX_Duration[slot] = surgeDuration;
-		strmid(TDFX_Text[slot], text, 0, strlen(text), sizeof TDFX_Text[]);
-		TDFX_FloatA[slot] = baseX;
-		TDFX_FloatB[slot] = baseY;
-		TDFX_Base[slot] = baseCol;
-		TDFX_ExtraId[slot] = extra_id;
-		strmid(TDFX_Callback[slot], callback, 0, strlen(callback), 32);
-		TDFX_AutoHide[slot] = false;
-		TDFX_AutoDestroy[slot] = false;
-		TDFX_Loop[slot] = loop;
-		TDFX_Start[slot] = GetTickCount();
-
-		_TDFX_UpdateGlobalTD(textid, true);
-		TDFX_Timer[slot] = SetTimerEx("TDFX_Tick", TDFX_FRAME_INTERVAL, true, "i", slot);
-		return 1;
 	#endif
 }
 
@@ -8585,462 +8918,509 @@ stock SplitFlapTextDraw(Text:textid, const targetText[], charRollMs = 80, lockIn
 		TDFX_Start[slot] = GetTickCount();
 
 		_TDFX_UpdateGlobalTD(textid, true);
-		TDFX_Timer[slot] = SetTimerEx("TDFX_Tick", TDFX_FRAME_INTERVAL, true, "i", slot);
+		TDFX_Timer[slot] = SetTimerEx(_TDFX_TICK_FUNC, TDFX_FRAME_INTERVAL, true, "i", slot);
 		return 1;
 	#endif
 }
 
+#if !TDFX_MOTION_SUPPORTED
+	#pragma deprecated - TextDrawFX motion effect: needs open.mp to move a textdraw; on SA-MP it does nothing and returns 0 (check TDFX_MOTION_SUPPORTED)
+#endif
 stock HologramTextDraw(Text:textid, const text[], duration = 0, bool:loop = false, extra_id = 0, const callback[] = "")
 {
-	#if TDFX_MAX_GLOBAL_TD <= 0 || !defined TextDrawSetPos
+	#if !TDFX_MOTION_SUPPORTED
 		#pragma unused textid, text, duration, loop, extra_id, callback
 		return 0;
 	#else
-		if (_:textid == 0xFFFF || _:textid < 0) return 0;
-		new slot = TDFX_FindGlobal(textid);
-		if (slot != -1) TDFX_Free(slot, false);
-		else
-		{
-			slot = TDFX_Alloc();
-			if (slot == -1) return 0;
-		}
+		#if TDFX_MAX_GLOBAL_TD <= 0 || !defined TextDrawSetPos
+			#pragma unused textid, text, duration, loop, extra_id, callback
+			return 0;
+		#else
+			if (_:textid == 0xFFFF || _:textid < 0) return 0;
+			new slot = TDFX_FindGlobal(textid);
+			if (slot != -1) TDFX_Free(slot, false);
+			else
+			{
+				slot = TDFX_Alloc();
+				if (slot == -1) return 0;
+			}
 
-		new Float:baseX = 320.0, Float:baseY = 365.0;
-		#if defined TextDrawGetPos
-			TextDrawGetPos(textid, baseX, baseY);
+			new Float:baseX = 320.0, Float:baseY = 365.0;
+			#if defined TextDrawGetPos
+				TextDrawGetPos(textid, baseX, baseY);
+			#endif
+			new baseCol = 0x00FFFFFF;
+
+			TDFX_Used[slot] = true;
+			TDFX_IsGlobal[slot] = true;
+			TDFX_Type[slot] = TDFX_TYPE_HOLOGRAM;
+			TDFX_Player[slot] = INVALID_PLAYER_ID;
+			TDFX_Td[slot] = _:textid;
+			TDFX_Duration[slot] = duration;
+			strmid(TDFX_Text[slot], text, 0, strlen(text), sizeof TDFX_Text[]);
+			TDFX_FloatA[slot] = baseX;
+			TDFX_FloatB[slot] = baseY;
+			TDFX_Base[slot] = baseCol;
+			TDFX_ExtraId[slot] = extra_id;
+			strmid(TDFX_Callback[slot], callback, 0, strlen(callback), 32);
+			TDFX_AutoHide[slot] = false;
+			TDFX_AutoDestroy[slot] = false;
+			TDFX_Loop[slot] = (duration == 0 || loop);
+			TDFX_Start[slot] = GetTickCount();
+
+			#if defined SAMP_CONST_CORRECT
+			TextDrawSetString(textid, text);
+			#else
+			TDFX_ToSampStr(text);
+			TextDrawSetString(textid, TDFX_SampStr);
+			#endif
+			_TDFX_UpdateGlobalTD(textid, true);
+			TDFX_Timer[slot] = SetTimerEx(_TDFX_TICK_FUNC, TDFX_FRAME_INTERVAL, true, "i", slot);
+			return 1;
 		#endif
-		new baseCol = 0x00FFFFFF;
-
-		TDFX_Used[slot] = true;
-		TDFX_IsGlobal[slot] = true;
-		TDFX_Type[slot] = TDFX_TYPE_HOLOGRAM;
-		TDFX_Player[slot] = INVALID_PLAYER_ID;
-		TDFX_Td[slot] = _:textid;
-		TDFX_Duration[slot] = duration;
-		strmid(TDFX_Text[slot], text, 0, strlen(text), sizeof TDFX_Text[]);
-		TDFX_FloatA[slot] = baseX;
-		TDFX_FloatB[slot] = baseY;
-		TDFX_Base[slot] = baseCol;
-		TDFX_ExtraId[slot] = extra_id;
-		strmid(TDFX_Callback[slot], callback, 0, strlen(callback), 32);
-		TDFX_AutoHide[slot] = false;
-		TDFX_AutoDestroy[slot] = false;
-		TDFX_Loop[slot] = (duration == 0 || loop);
-		TDFX_Start[slot] = GetTickCount();
-
-		TextDrawSetString(textid, text);
-		_TDFX_UpdateGlobalTD(textid, true);
-		TDFX_Timer[slot] = SetTimerEx("TDFX_Tick", TDFX_FRAME_INTERVAL, true, "i", slot);
-		return 1;
 	#endif
 }
 
+#if !TDFX_MOTION_SUPPORTED
+	#pragma deprecated - TextDrawFX motion effect: needs open.mp to move a textdraw; on SA-MP it does nothing and returns 0 (check TDFX_MOTION_SUPPORTED)
+#endif
 stock ShockwaveSlamTextDraw(Text:textid, Float:centerX, Float:centerY, duration = 1800, bool:loop = false, extra_id = 0, const callback[] = "")
 {
-	#if TDFX_MAX_GLOBAL_TD <= 0 || !defined TextDrawSetPos
+	#if !TDFX_MOTION_SUPPORTED
 		#pragma unused textid, centerX, centerY, duration, loop, extra_id, callback
 		return 0;
 	#else
-		if (_:textid == 0xFFFF || _:textid < 0) return 0;
-		new freeTD = TDFX_GetFreeGlobalTDCount();
-		if (freeTD < TDFX_FW_PARTICLES)
-		{
-			printf("[TextDrawFX] Warning: Server lacks free Global TextDraws (%d available, %d required) for ShockwaveSlam.", freeTD, TDFX_FW_PARTICLES);
+		#if TDFX_MAX_GLOBAL_TD <= 0 || !defined TextDrawSetPos
+			#pragma unused textid, centerX, centerY, duration, loop, extra_id, callback
 			return 0;
-		}
-		new slot = TDFX_FindGlobal(textid);
-		if (slot != -1) TDFX_Free(slot, false);
-		else
-		{
-			slot = TDFX_Alloc();
-			if (slot == -1) return 0;
-		}
-
-		new fwIdx = TDFX_AllocFwInstance();
-		if (fwIdx != -1)
-		{
-			TDFX_FwIsGlobal[fwIdx] = true;
-			TDFX_FwPlayer[fwIdx] = INVALID_PLAYER_ID;
-		}
-
-		new Float:baseX = 0.50, Float:baseY = 2.0;
-		#if defined TextDrawGetLetterSize
-			TextDrawGetLetterSize(textid, baseX, baseY);
 		#else
-			if (TDFX_ValidGlobal(textid) && TDFX_GRemLetX[_:textid] > 0.0)
+			if (_:textid == 0xFFFF || _:textid < 0) return 0;
+			new freeTD = TDFX_GetFreeGlobalTDCount();
+			if (freeTD < TDFX_FW_PARTICLES)
 			{
-				baseX = TDFX_GRemLetX[_:textid];
-				baseY = TDFX_GRemLetY[_:textid];
+				printf("[TextDrawFX] Warning: Server lacks free Global TextDraws (%d available, %d required) for ShockwaveSlam.", freeTD, TDFX_FW_PARTICLES);
+				return 0;
 			}
+			new slot = TDFX_FindGlobal(textid);
+			if (slot != -1) TDFX_Free(slot, false);
+			else
+			{
+				slot = TDFX_Alloc();
+				if (slot == -1) return 0;
+			}
+
+			new fwIdx = TDFX_AllocFwInstance();
+			if (fwIdx != -1)
+			{
+				TDFX_FwIsGlobal[fwIdx] = true;
+				TDFX_FwPlayer[fwIdx] = INVALID_PLAYER_ID;
+			}
+
+			new Float:baseX = 0.50, Float:baseY = 2.0;
+			#if defined TextDrawGetLetterSize
+				TextDrawGetLetterSize(textid, baseX, baseY);
+			#else
+				if (TDFX_ValidGlobal(textid) && TDFX_GRemLetX[_:textid] > 0.0)
+				{
+					baseX = TDFX_GRemLetX[_:textid];
+					baseY = TDFX_GRemLetY[_:textid];
+				}
+			#endif
+
+			new bool:hasBox = false;
+			if (TDFX_ValidGlobal(textid))
+			{
+				hasBox = bool:(TDFX_GInfo[_:textid] & (1 << 3));
+			}
+			TDFX_FadeBox[slot] = hasBox;
+
+			TDFX_Used[slot] = true;
+			TDFX_IsGlobal[slot] = true;
+			TDFX_Type[slot] = TDFX_TYPE_SHOCKWAVE;
+			TDFX_Player[slot] = INVALID_PLAYER_ID;
+			TDFX_Td[slot] = _:textid;
+			TDFX_Duration[slot] = duration;
+			TDFX_FloatA[slot] = centerX;
+			TDFX_FloatB[slot] = centerY;
+			TDFX_BoundMinX[slot] = baseX;
+			TDFX_BoundMinY[slot] = baseY;
+			TDFX_Step[slot] = fwIdx;
+			TDFX_Easing[slot] = 0;
+			TDFX_ExtraId[slot] = extra_id;
+			strmid(TDFX_Callback[slot], callback, 0, strlen(callback), 32);
+			TDFX_AutoHide[slot] = false;
+			TDFX_AutoDestroy[slot] = false;
+			TDFX_Loop[slot] = loop;
+			TDFX_Start[slot] = GetTickCount();
+
+			_TDFX_UpdateGlobalTD(textid, true);
+			TDFX_Timer[slot] = SetTimerEx(_TDFX_TICK_FUNC, TDFX_FRAME_INTERVAL, true, "i", slot);
+			return 1;
 		#endif
-
-		new bool:hasBox = false;
-		if (TDFX_ValidGlobal(textid))
-		{
-			hasBox = bool:(TDFX_GInfo[_:textid] & (1 << 3));
-		}
-		TDFX_FadeBox[slot] = hasBox;
-
-		TDFX_Used[slot] = true;
-		TDFX_IsGlobal[slot] = true;
-		TDFX_Type[slot] = TDFX_TYPE_SHOCKWAVE;
-		TDFX_Player[slot] = INVALID_PLAYER_ID;
-		TDFX_Td[slot] = _:textid;
-		TDFX_Duration[slot] = duration;
-		TDFX_FloatA[slot] = centerX;
-		TDFX_FloatB[slot] = centerY;
-		TDFX_BoundMinX[slot] = baseX;
-		TDFX_BoundMinY[slot] = baseY;
-		TDFX_Step[slot] = fwIdx;
-		TDFX_Easing[slot] = 0;
-		TDFX_ExtraId[slot] = extra_id;
-		strmid(TDFX_Callback[slot], callback, 0, strlen(callback), 32);
-		TDFX_AutoHide[slot] = false;
-		TDFX_AutoDestroy[slot] = false;
-		TDFX_Loop[slot] = loop;
-		TDFX_Start[slot] = GetTickCount();
-
-		_TDFX_UpdateGlobalTD(textid, true);
-		TDFX_Timer[slot] = SetTimerEx("TDFX_Tick", TDFX_FRAME_INTERVAL, true, "i", slot);
-		return 1;
 	#endif
 }
 
+#if !TDFX_MOTION_SUPPORTED
+	#pragma deprecated - TextDrawFX motion effect: needs open.mp to move a textdraw; on SA-MP it does nothing and returns 0 (check TDFX_MOTION_SUPPORTED)
+#endif
 stock WaveMotionTextDraw(Text:textid, const text[], Float:centerX, Float:centerY, Float:crestHeight = 14.0, Float:crestWidth = 2.5, direction = TDFX_DIR_LEFT_TO_RIGHT, duration = 2800, bool:loop = false, extra_id = 0, const callback[] = "")
 {
-	#if TDFX_MAX_GLOBAL_TD <= 0 || !defined TextDrawSetPos
+	#if !TDFX_MOTION_SUPPORTED
 		#pragma unused textid, text, centerX, centerY, crestHeight, crestWidth, direction, duration, loop, extra_id, callback
 		return 0;
 	#else
-		if (_:textid == 0xFFFF || _:textid < 0) return 0;
-		new slot = TDFX_FindGlobal(textid);
-		if (slot != -1) TDFX_Free(slot, false);
-		else
-		{
-			slot = TDFX_Alloc();
-			if (slot == -1) return 0;
-		}
-
-		new instIdx = TDFX_AllocCharInstance();
-		if (instIdx == -1) { TDFX_Free(slot, false); return 0; }
-
-		TDFX_CharIsGlobal[instIdx] = true;
-		TDFX_CharPlayer[instIdx] = INVALID_PLAYER_ID;
-		TDFX_CharTargetY[instIdx] = centerY;
-
-		new glyphChars[TDFX_MAX_CHAR_PARTS + 1];
-		new glyphTags[TDFX_MAX_CHAR_PARTS][16];
-		new rawLen = _TDFX_ParseGlyphs(text, glyphChars, glyphTags, TDFX_MAX_CHAR_PARTS);
-		TDFX_CharCount[instIdx] = rawLen;
-
-		new freeTD = TDFX_GetFreeGlobalTDCount();
-		if (freeTD < rawLen)
-		{
-			printf("[TextDrawFX] Warning: Server lacks free Global TextDraws (%d available, %d required) for WaveMotion.", freeTD, rawLen);
-			TDFX_FreeCharInstance(instIdx);
-			TDFX_Free(slot, false);
+		#if TDFX_MAX_GLOBAL_TD <= 0 || !defined TextDrawSetPos
+			#pragma unused textid, text, centerX, centerY, crestHeight, crestWidth, direction, duration, loop, extra_id, callback
 			return 0;
-		}
-
-		new font = 1;
-		new Float:lsX = 0.45, Float:lsY = 1.80;
-		new textCol = 0xFFFFFFFF;
-		#if defined TextDrawGetFont
-			font = _:TextDrawGetFont(textid);
 		#else
-			if (TDFX_ValidGlobal(textid)) font = (TDFX_GInfo[_:textid] & 7);
-		#endif
-		#if defined TextDrawGetLetterSize
-			TextDrawGetLetterSize(textid, lsX, lsY);
-		#else
-			if (TDFX_ValidGlobal(textid) && TDFX_GRemLetX[_:textid] > 0.0)
+			if (_:textid == 0xFFFF || _:textid < 0) return 0;
+			new slot = TDFX_FindGlobal(textid);
+			if (slot != -1) TDFX_Free(slot, false);
+			else
 			{
-				lsX = TDFX_GRemLetX[_:textid];
-				lsY = TDFX_GRemLetY[_:textid];
+				slot = TDFX_Alloc();
+				if (slot == -1) return 0;
 			}
-		#endif
-		#if defined _TDFX_TDGetColour
-			textCol = _TDFX_TDGetColour(textid);
-		#else
-			if (TDFX_ValidGlobal(textid) && TDFX_GRemText[_:textid] != 0)
-			{
-				textCol = TDFX_GRemText[_:textid];
-			}
-		#endif
 
-		new gAlign = 2;
-		#if defined TextDrawGetAlignment
-			gAlign = _:TextDrawGetAlignment(textid);
-		#else
-			#if TDFX_MAX_GLOBAL_TD > 0
-			if (TDFX_ValidGlobal(textid) && TDFX_GRemAlign[_:textid] != 0)
-			{
-				gAlign = TDFX_GRemAlign[_:textid];
-			}
-			#endif
-		#endif
-		new outline = 1;
-		#if TDFX_MAX_GLOBAL_TD > 0
-		if (TDFX_ValidGlobal(textid) && (TDFX_GInfo[_:textid] & (1 << 8)))
-		{
-			outline = (TDFX_GInfo[_:textid] >> 4) & 0x0F;
-		}
-		#endif
-		#if defined TextDrawGetOutline
-			outline = TextDrawGetOutline(textid);
-		#endif
-		_TDFX_LayoutChars(glyphChars, rawLen, font, lsX, centerX, 0.0, TDFX_CharTargetX[instIdx], gAlign, outline);
+			new instIdx = TDFX_AllocCharInstance();
+			if (instIdx == -1) { TDFX_Free(slot, false); return 0; }
 
-		for (new p = 0; p < rawLen; p++)
-		{
-			new charStr[24];
-			format(charStr, sizeof(charStr), "%s%c", glyphTags[p], glyphChars[p]);
+			TDFX_CharIsGlobal[instIdx] = true;
+			TDFX_CharPlayer[instIdx] = INVALID_PLAYER_ID;
+			TDFX_CharTargetY[instIdx] = centerY;
 
-			new Text:wgtd = TextDrawCreate(TDFX_CharTargetX[instIdx][p], centerY, charStr);
-			if (_:wgtd == 0xFFFF || _:wgtd < 0)
+			new glyphChars[TDFX_MAX_CHAR_PARTS + 1];
+			new glyphTags[TDFX_MAX_CHAR_PARTS][16];
+			new rawLen = _TDFX_ParseGlyphs(text, glyphChars, glyphTags, TDFX_MAX_CHAR_PARTS);
+			TDFX_CharCount[instIdx] = rawLen;
+
+			new freeTD = TDFX_GetFreeGlobalTDCount();
+			if (freeTD < rawLen)
 			{
-				for (new k = 0; k < p; k++)
-				{
-					if (TDFX_GCharParts[instIdx][k] != Text:INVALID_TEXT_DRAW)
-					{
-						TextDrawDestroy(TDFX_GCharParts[instIdx][k]);
-						TDFX_GCharParts[instIdx][k] = Text:INVALID_TEXT_DRAW;
-					}
-				}
+				printf("[TextDrawFX] Warning: Server lacks free Global TextDraws (%d available, %d required) for WaveMotion.", freeTD, rawLen);
 				TDFX_FreeCharInstance(instIdx);
 				TDFX_Free(slot, false);
 				return 0;
 			}
-			#if defined _INC_open_mp
-			TextDrawAlignment(wgtd, TEXT_DRAW_ALIGN_CENTER);
-			TextDrawFont(wgtd, t_TEXT_DRAW_FONT:font);
+
+			new font = 1;
+			new Float:lsX = 0.45, Float:lsY = 1.80;
+			new textCol = 0xFFFFFFFF;
+			#if defined TextDrawGetFont
+				font = _:TextDrawGetFont(textid);
 			#else
-			TextDrawAlignment(wgtd, 2);
-			TextDrawFont(wgtd, font);
+				if (TDFX_ValidGlobal(textid)) font = (TDFX_GInfo[_:textid] & 7);
 			#endif
-			TextDrawLetterSize(wgtd, lsX, lsY);
-			_TDFX_TDColour(wgtd, textCol);
-			TextDrawSetOutline(wgtd, outline);
-			_TDFX_UpdateGlobalChildTD(wgtd, textid);
-			TDFX_GCharParts[instIdx][p] = wgtd;
-		}
-
-		new bool:hasBox = false;
-		if (TDFX_ValidGlobal(textid))
-		{
-			hasBox = bool:(TDFX_GInfo[_:textid] & (1 << 3));
-		}
-		_TDFX_InitGlobalTD(textid);
-		if (hasBox)
-		{
-			_TDFX_TDColour(textid, (textCol & 0xFFFFFF00));
-			TextDrawSetString(textid, " ");
-			_TDFX_UpdateGlobalTD(textid, true);
-		}
-		else
-		{
-			_TDFX_HideGlobalTD(textid, false);
-		}
-
-		TDFX_Used[slot] = true;
-		TDFX_IsGlobal[slot] = true;
-		TDFX_Type[slot] = TDFX_TYPE_WAVEMOTION;
-		TDFX_Player[slot] = INVALID_PLAYER_ID;
-		TDFX_Td[slot] = _:textid;
-		TDFX_Base[slot] = textCol;
-		TDFX_FloatA[slot] = crestHeight;
-		TDFX_FloatB[slot] = crestWidth;
-		TDFX_Easing[slot] = direction;
-		TDFX_Duration[slot] = duration;
-		strmid(TDFX_Text[slot], text, 0, strlen(text), sizeof TDFX_Text[]);
-		TDFX_Step[slot] = instIdx;
-		TDFX_ExtraId[slot] = extra_id;
-		strmid(TDFX_Callback[slot], callback, 0, strlen(callback), 32);
-		TDFX_AutoHide[slot] = false;
-		TDFX_AutoDestroy[slot] = false;
-		TDFX_Loop[slot] = loop;
-		TDFX_Start[slot] = GetTickCount();
-
-		TDFX_Timer[slot] = SetTimerEx("TDFX_Tick", TDFX_FRAME_INTERVAL, true, "i", slot);
-		return 1;
-	#endif
-}
-
-stock HopLetterTextDraw(Text:textid, const text[], Float:centerX, Float:centerY, Float:hopHeight = 16.0, staggerMs = 90, hopDurationMs = 350, direction = TDFX_DIR_LEFT_TO_RIGHT, duration = 0, bool:loop = false, extra_id = 0, const callback[] = "")
-{
-	#if TDFX_MAX_GLOBAL_TD <= 0 || !defined TextDrawSetPos
-		#pragma unused textid, text, centerX, centerY, hopHeight, staggerMs, hopDurationMs, direction, duration, loop, extra_id, callback
-		return 0;
-	#else
-		if (_:textid == 0xFFFF || _:textid < 0) return 0;
-		new slot = TDFX_FindGlobal(textid);
-		if (slot != -1) TDFX_Free(slot, false);
-		else
-		{
-			slot = TDFX_Alloc();
-			if (slot == -1) return 0;
-		}
-
-		new instIdx = TDFX_AllocCharInstance();
-		if (instIdx == -1) { TDFX_Free(slot, false); return 0; }
-
-		TDFX_CharIsGlobal[instIdx] = true;
-		TDFX_CharPlayer[instIdx] = INVALID_PLAYER_ID;
-		TDFX_CharTargetY[instIdx] = centerY;
-
-		new glyphChars[TDFX_MAX_CHAR_PARTS + 1];
-		new glyphTags[TDFX_MAX_CHAR_PARTS][16];
-		new rawLen = _TDFX_ParseGlyphs(text, glyphChars, glyphTags, TDFX_MAX_CHAR_PARTS);
-		TDFX_CharCount[instIdx] = rawLen;
-
-		new freeTD = TDFX_GetFreeGlobalTDCount();
-		if (freeTD < rawLen)
-		{
-			printf("[TextDrawFX] Warning: Server lacks free Global TextDraws (%d available, %d required) for HopLetter.", freeTD, rawLen);
-			TDFX_FreeCharInstance(instIdx);
-			TDFX_Free(slot, false);
-			return 0;
-		}
-
-		new font = 1;
-		new Float:lsX = 0.45, Float:lsY = 1.80;
-		new textCol = 0xFFFFFFFF;
-		#if defined TextDrawGetFont
-			font = _:TextDrawGetFont(textid);
-		#else
-			if (TDFX_ValidGlobal(textid)) font = (TDFX_GInfo[_:textid] & 7);
-		#endif
-		#if defined TextDrawGetLetterSize
-			TextDrawGetLetterSize(textid, lsX, lsY);
-		#else
-			if (TDFX_ValidGlobal(textid) && TDFX_GRemLetX[_:textid] > 0.0)
-			{
-				lsX = TDFX_GRemLetX[_:textid];
-				lsY = TDFX_GRemLetY[_:textid];
-			}
-		#endif
-		#if defined _TDFX_TDGetColour
-			textCol = _TDFX_TDGetColour(textid);
-		#else
-			if (TDFX_ValidGlobal(textid) && TDFX_GRemText[_:textid] != 0)
-			{
-				textCol = TDFX_GRemText[_:textid];
-			}
-		#endif
-
-		new gAlign = 2;
-		#if defined TextDrawGetAlignment
-			gAlign = _:TextDrawGetAlignment(textid);
-		#else
-			#if TDFX_MAX_GLOBAL_TD > 0
-			if (TDFX_ValidGlobal(textid) && TDFX_GRemAlign[_:textid] != 0)
-			{
-				gAlign = TDFX_GRemAlign[_:textid];
-			}
-			#endif
-		#endif
-		new outline = 1;
-		#if TDFX_MAX_GLOBAL_TD > 0
-		if (TDFX_ValidGlobal(textid) && (TDFX_GInfo[_:textid] & (1 << 8)))
-		{
-			outline = (TDFX_GInfo[_:textid] >> 4) & 0x0F;
-		}
-		#endif
-		#if defined TextDrawGetOutline
-			outline = TextDrawGetOutline(textid);
-		#endif
-		_TDFX_LayoutChars(glyphChars, rawLen, font, lsX, centerX, 0.0, TDFX_CharTargetX[instIdx], gAlign, outline);
-
-		for (new p = 0; p < rawLen; p++)
-		{
-			new pIdx = (direction == TDFX_DIR_LEFT_TO_RIGHT) ? p : (rawLen - 1 - p);
-			TDFX_CharDelay[instIdx][pIdx] = p * staggerMs;
-
-			new charStr[24];
-			format(charStr, sizeof(charStr), "%s%c", glyphTags[pIdx], glyphChars[pIdx]);
-
-			new Text:hgtd = TextDrawCreate(TDFX_CharTargetX[instIdx][pIdx], centerY, charStr);
-			if (_:hgtd == 0xFFFF || _:hgtd < 0)
-			{
-				for (new k = 0; k < p; k++)
+			#if defined TextDrawGetLetterSize
+				TextDrawGetLetterSize(textid, lsX, lsY);
+			#else
+				if (TDFX_ValidGlobal(textid) && TDFX_GRemLetX[_:textid] > 0.0)
 				{
-					new prevIdx = (direction == TDFX_DIR_RIGHT_TO_LEFT) ? (rawLen - 1 - k) : k;
-					if (TDFX_GCharParts[instIdx][prevIdx] != Text:INVALID_TEXT_DRAW)
-					{
-						TextDrawDestroy(TDFX_GCharParts[instIdx][prevIdx]);
-						TDFX_GCharParts[instIdx][prevIdx] = Text:INVALID_TEXT_DRAW;
-					}
+					lsX = TDFX_GRemLetX[_:textid];
+					lsY = TDFX_GRemLetY[_:textid];
 				}
-				TDFX_FreeCharInstance(instIdx);
-				TDFX_Free(slot, false);
-				return 0;
-			}
-			#if defined _INC_open_mp
-			TextDrawAlignment(hgtd, TEXT_DRAW_ALIGN_CENTER);
-			TextDrawFont(hgtd, t_TEXT_DRAW_FONT:font);
-			#else
-			TextDrawAlignment(hgtd, 2);
-			TextDrawFont(hgtd, font);
 			#endif
-			TextDrawLetterSize(hgtd, lsX, lsY);
-			_TDFX_TDColour(hgtd, textCol);
-			TextDrawSetOutline(hgtd, outline);
-			_TDFX_UpdateGlobalChildTD(hgtd, textid);
-			TDFX_GCharParts[instIdx][pIdx] = hgtd;
-		}
+			#if defined _TDFX_TDGetColour
+				textCol = _TDFX_TDGetColour(textid);
+			#else
+				if (TDFX_ValidGlobal(textid) && TDFX_GRemText[_:textid] != 0)
+				{
+					textCol = TDFX_GRemText[_:textid];
+				}
+			#endif
 
-		new bool:hasBox = false;
-		if (TDFX_ValidGlobal(textid))
-		{
-			hasBox = bool:(TDFX_GInfo[_:textid] & (1 << 3));
-		}
-		_TDFX_InitGlobalTD(textid);
-		if (hasBox)
-		{
-			_TDFX_TDColour(textid, (textCol & 0xFFFFFF00));
-			TextDrawSetString(textid, " ");
-			_TDFX_UpdateGlobalTD(textid, true);
-		}
-		else
-		{
-			_TDFX_HideGlobalTD(textid, false);
-		}
-
-		new totalDur = duration;
-		if (totalDur <= 0)
-		{
-			if (direction == TDFX_DIR_BOUNCE)
+			new gAlign = 2;
+			#if defined TextDrawGetAlignment
+				gAlign = _:TextDrawGetAlignment(textid);
+			#else
+				#if TDFX_MAX_GLOBAL_TD > 0
+				if (TDFX_ValidGlobal(textid) && TDFX_GRemAlign[_:textid] != 0)
+				{
+					gAlign = TDFX_GRemAlign[_:textid];
+				}
+				#endif
+			#endif
+			new outline = 1;
+			#if TDFX_MAX_GLOBAL_TD > 0
+			if (TDFX_ValidGlobal(textid) && (TDFX_GInfo[_:textid] & (1 << 8)))
 			{
-				totalDur = ((rawLen - 1) * staggerMs * 2) + hopDurationMs + 100;
+				outline = (TDFX_GInfo[_:textid] >> 4) & 0x0F;
+			}
+			#endif
+			#if defined TextDrawGetOutline
+				outline = TextDrawGetOutline(textid);
+			#endif
+			_TDFX_LayoutChars(glyphChars, rawLen, font, lsX, centerX, 0.0, TDFX_CharTargetX[instIdx], gAlign, outline);
+
+			for (new p = 0; p < rawLen; p++)
+			{
+				new charStr[24];
+				format(charStr, sizeof(charStr), "%s%c", glyphTags[p], glyphChars[p]);
+
+				new Text:wgtd = TextDrawCreate(TDFX_CharTargetX[instIdx][p], centerY, charStr);
+				if (_:wgtd == 0xFFFF || _:wgtd < 0)
+				{
+					for (new k = 0; k < p; k++)
+					{
+						if (TDFX_GCharParts[instIdx][k] != Text:INVALID_TEXT_DRAW)
+						{
+							TextDrawDestroy(TDFX_GCharParts[instIdx][k]);
+							TDFX_GCharParts[instIdx][k] = Text:INVALID_TEXT_DRAW;
+						}
+					}
+					TDFX_FreeCharInstance(instIdx);
+					TDFX_Free(slot, false);
+					return 0;
+				}
+				#if defined _INC_open_mp
+				TextDrawAlignment(wgtd, TEXT_DRAW_ALIGN_CENTER);
+				TextDrawFont(wgtd, t_TEXT_DRAW_FONT:font);
+				#else
+				TextDrawAlignment(wgtd, 2);
+				TextDrawFont(wgtd, font);
+				#endif
+				TextDrawLetterSize(wgtd, lsX, lsY);
+				_TDFX_TDColour(wgtd, textCol);
+				TextDrawSetOutline(wgtd, outline);
+				_TDFX_UpdateGlobalChildTD(wgtd, _:textid);
+				TDFX_GCharParts[instIdx][p] = wgtd;
+			}
+
+			new bool:hasBox = false;
+			if (TDFX_ValidGlobal(textid))
+			{
+				hasBox = bool:(TDFX_GInfo[_:textid] & (1 << 3));
+			}
+			_TDFX_InitGlobalTD(textid);
+			if (hasBox)
+			{
+				_TDFX_TDColour(textid, (textCol & 0xFFFFFF00));
+				#if defined SAMP_CONST_CORRECT
+				TextDrawSetString(textid, " ");
+				#else
+				TDFX_ToSampStr(" ");
+				TextDrawSetString(textid, TDFX_SampStr);
+				#endif
+				_TDFX_UpdateGlobalTD(textid, true);
 			}
 			else
 			{
-				totalDur = (rawLen - 1) * staggerMs + hopDurationMs + 100;
+				_TDFX_HideGlobalTD(textid, false);
 			}
-		}
 
-		TDFX_Used[slot] = true;
-		TDFX_IsGlobal[slot] = true;
-		TDFX_Type[slot] = TDFX_TYPE_HOPLETTER;
-		TDFX_Player[slot] = INVALID_PLAYER_ID;
-		TDFX_Td[slot] = _:textid;
-		TDFX_Base[slot] = textCol;
-		TDFX_FloatA[slot] = hopHeight;
-		TDFX_FloatB[slot] = float(staggerMs);
-		TDFX_Easing[slot] = direction;
-		TDFX_Count[slot] = hopDurationMs;
-		TDFX_Duration[slot] = totalDur;
-		strmid(TDFX_Text[slot], text, 0, strlen(text), sizeof TDFX_Text[]);
-		TDFX_Step[slot] = instIdx;
-		TDFX_ExtraId[slot] = extra_id;
-		strmid(TDFX_Callback[slot], callback, 0, strlen(callback), 32);
-		TDFX_AutoHide[slot] = false;
-		TDFX_AutoDestroy[slot] = false;
-		TDFX_Loop[slot] = loop;
-		TDFX_Start[slot] = GetTickCount();
+			TDFX_Used[slot] = true;
+			TDFX_IsGlobal[slot] = true;
+			TDFX_Type[slot] = TDFX_TYPE_WAVEMOTION;
+			TDFX_Player[slot] = INVALID_PLAYER_ID;
+			TDFX_Td[slot] = _:textid;
+			TDFX_Base[slot] = textCol;
+			TDFX_FloatA[slot] = crestHeight;
+			TDFX_FloatB[slot] = crestWidth;
+			TDFX_Easing[slot] = direction;
+			TDFX_Duration[slot] = duration;
+			strmid(TDFX_Text[slot], text, 0, strlen(text), sizeof TDFX_Text[]);
+			TDFX_Step[slot] = instIdx;
+			TDFX_ExtraId[slot] = extra_id;
+			strmid(TDFX_Callback[slot], callback, 0, strlen(callback), 32);
+			TDFX_AutoHide[slot] = false;
+			TDFX_AutoDestroy[slot] = false;
+			TDFX_Loop[slot] = loop;
+			TDFX_Start[slot] = GetTickCount();
 
-		TDFX_Timer[slot] = SetTimerEx("TDFX_Tick", TDFX_FRAME_INTERVAL, true, "i", slot);
-		return 1;
+			TDFX_Timer[slot] = SetTimerEx(_TDFX_TICK_FUNC, TDFX_FRAME_INTERVAL, true, "i", slot);
+			return 1;
+		#endif
+	#endif
+}
+
+#if !TDFX_MOTION_SUPPORTED
+	#pragma deprecated - TextDrawFX motion effect: needs open.mp to move a textdraw; on SA-MP it does nothing and returns 0 (check TDFX_MOTION_SUPPORTED)
+#endif
+stock HopLetterTextDraw(Text:textid, const text[], Float:centerX, Float:centerY, Float:hopHeight = 16.0, staggerMs = 90, hopDurationMs = 350, direction = TDFX_DIR_LEFT_TO_RIGHT, duration = 0, bool:loop = false, extra_id = 0, const callback[] = "")
+{
+	#if !TDFX_MOTION_SUPPORTED
+		#pragma unused textid, text, centerX, centerY, hopHeight, staggerMs, hopDurationMs, direction, duration, loop, extra_id, callback
+		return 0;
+	#else
+		#if TDFX_MAX_GLOBAL_TD <= 0 || !defined TextDrawSetPos
+			#pragma unused textid, text, centerX, centerY, hopHeight, staggerMs, hopDurationMs, direction, duration, loop, extra_id, callback
+			return 0;
+		#else
+			if (_:textid == 0xFFFF || _:textid < 0) return 0;
+			new slot = TDFX_FindGlobal(textid);
+			if (slot != -1) TDFX_Free(slot, false);
+			else
+			{
+				slot = TDFX_Alloc();
+				if (slot == -1) return 0;
+			}
+
+			new instIdx = TDFX_AllocCharInstance();
+			if (instIdx == -1) { TDFX_Free(slot, false); return 0; }
+
+			TDFX_CharIsGlobal[instIdx] = true;
+			TDFX_CharPlayer[instIdx] = INVALID_PLAYER_ID;
+			TDFX_CharTargetY[instIdx] = centerY;
+
+			new glyphChars[TDFX_MAX_CHAR_PARTS + 1];
+			new glyphTags[TDFX_MAX_CHAR_PARTS][16];
+			new rawLen = _TDFX_ParseGlyphs(text, glyphChars, glyphTags, TDFX_MAX_CHAR_PARTS);
+			TDFX_CharCount[instIdx] = rawLen;
+
+			new freeTD = TDFX_GetFreeGlobalTDCount();
+			if (freeTD < rawLen)
+			{
+				printf("[TextDrawFX] Warning: Server lacks free Global TextDraws (%d available, %d required) for HopLetter.", freeTD, rawLen);
+				TDFX_FreeCharInstance(instIdx);
+				TDFX_Free(slot, false);
+				return 0;
+			}
+
+			new font = 1;
+			new Float:lsX = 0.45, Float:lsY = 1.80;
+			new textCol = 0xFFFFFFFF;
+			#if defined TextDrawGetFont
+				font = _:TextDrawGetFont(textid);
+			#else
+				if (TDFX_ValidGlobal(textid)) font = (TDFX_GInfo[_:textid] & 7);
+			#endif
+			#if defined TextDrawGetLetterSize
+				TextDrawGetLetterSize(textid, lsX, lsY);
+			#else
+				if (TDFX_ValidGlobal(textid) && TDFX_GRemLetX[_:textid] > 0.0)
+				{
+					lsX = TDFX_GRemLetX[_:textid];
+					lsY = TDFX_GRemLetY[_:textid];
+				}
+			#endif
+			#if defined _TDFX_TDGetColour
+				textCol = _TDFX_TDGetColour(textid);
+			#else
+				if (TDFX_ValidGlobal(textid) && TDFX_GRemText[_:textid] != 0)
+				{
+					textCol = TDFX_GRemText[_:textid];
+				}
+			#endif
+
+			new gAlign = 2;
+			#if defined TextDrawGetAlignment
+				gAlign = _:TextDrawGetAlignment(textid);
+			#else
+				#if TDFX_MAX_GLOBAL_TD > 0
+				if (TDFX_ValidGlobal(textid) && TDFX_GRemAlign[_:textid] != 0)
+				{
+					gAlign = TDFX_GRemAlign[_:textid];
+				}
+				#endif
+			#endif
+			new outline = 1;
+			#if TDFX_MAX_GLOBAL_TD > 0
+			if (TDFX_ValidGlobal(textid) && (TDFX_GInfo[_:textid] & (1 << 8)))
+			{
+				outline = (TDFX_GInfo[_:textid] >> 4) & 0x0F;
+			}
+			#endif
+			#if defined TextDrawGetOutline
+				outline = TextDrawGetOutline(textid);
+			#endif
+			_TDFX_LayoutChars(glyphChars, rawLen, font, lsX, centerX, 0.0, TDFX_CharTargetX[instIdx], gAlign, outline);
+
+			for (new p = 0; p < rawLen; p++)
+			{
+				new pIdx = (direction == TDFX_DIR_LEFT_TO_RIGHT) ? p : (rawLen - 1 - p);
+				TDFX_CharDelay[instIdx][pIdx] = p * staggerMs;
+
+				new charStr[24];
+				format(charStr, sizeof(charStr), "%s%c", glyphTags[pIdx], glyphChars[pIdx]);
+
+				new Text:hgtd = TextDrawCreate(TDFX_CharTargetX[instIdx][pIdx], centerY, charStr);
+				if (_:hgtd == 0xFFFF || _:hgtd < 0)
+				{
+					for (new k = 0; k < p; k++)
+					{
+						new prevIdx = (direction == TDFX_DIR_RIGHT_TO_LEFT) ? (rawLen - 1 - k) : k;
+						if (TDFX_GCharParts[instIdx][prevIdx] != Text:INVALID_TEXT_DRAW)
+						{
+							TextDrawDestroy(TDFX_GCharParts[instIdx][prevIdx]);
+							TDFX_GCharParts[instIdx][prevIdx] = Text:INVALID_TEXT_DRAW;
+						}
+					}
+					TDFX_FreeCharInstance(instIdx);
+					TDFX_Free(slot, false);
+					return 0;
+				}
+				#if defined _INC_open_mp
+				TextDrawAlignment(hgtd, TEXT_DRAW_ALIGN_CENTER);
+				TextDrawFont(hgtd, t_TEXT_DRAW_FONT:font);
+				#else
+				TextDrawAlignment(hgtd, 2);
+				TextDrawFont(hgtd, font);
+				#endif
+				TextDrawLetterSize(hgtd, lsX, lsY);
+				_TDFX_TDColour(hgtd, textCol);
+				TextDrawSetOutline(hgtd, outline);
+				_TDFX_UpdateGlobalChildTD(hgtd, _:textid);
+				TDFX_GCharParts[instIdx][pIdx] = hgtd;
+			}
+
+			new bool:hasBox = false;
+			if (TDFX_ValidGlobal(textid))
+			{
+				hasBox = bool:(TDFX_GInfo[_:textid] & (1 << 3));
+			}
+			_TDFX_InitGlobalTD(textid);
+			if (hasBox)
+			{
+				_TDFX_TDColour(textid, (textCol & 0xFFFFFF00));
+				#if defined SAMP_CONST_CORRECT
+				TextDrawSetString(textid, " ");
+				#else
+				TDFX_ToSampStr(" ");
+				TextDrawSetString(textid, TDFX_SampStr);
+				#endif
+				_TDFX_UpdateGlobalTD(textid, true);
+			}
+			else
+			{
+				_TDFX_HideGlobalTD(textid, false);
+			}
+
+			new totalDur = duration;
+			if (totalDur <= 0)
+			{
+				if (direction == TDFX_DIR_BOUNCE)
+				{
+					totalDur = ((rawLen - 1) * staggerMs * 2) + hopDurationMs + 100;
+				}
+				else
+				{
+					totalDur = (rawLen - 1) * staggerMs + hopDurationMs + 100;
+				}
+			}
+
+			TDFX_Used[slot] = true;
+			TDFX_IsGlobal[slot] = true;
+			TDFX_Type[slot] = TDFX_TYPE_HOPLETTER;
+			TDFX_Player[slot] = INVALID_PLAYER_ID;
+			TDFX_Td[slot] = _:textid;
+			TDFX_Base[slot] = textCol;
+			TDFX_FloatA[slot] = hopHeight;
+			TDFX_FloatB[slot] = float(staggerMs);
+			TDFX_Easing[slot] = direction;
+			TDFX_Count[slot] = hopDurationMs;
+			TDFX_Duration[slot] = totalDur;
+			strmid(TDFX_Text[slot], text, 0, strlen(text), sizeof TDFX_Text[]);
+			TDFX_Step[slot] = instIdx;
+			TDFX_ExtraId[slot] = extra_id;
+			strmid(TDFX_Callback[slot], callback, 0, strlen(callback), 32);
+			TDFX_AutoHide[slot] = false;
+			TDFX_AutoDestroy[slot] = false;
+			TDFX_Loop[slot] = loop;
+			TDFX_Start[slot] = GetTickCount();
+
+			TDFX_Timer[slot] = SetTimerEx(_TDFX_TICK_FUNC, TDFX_FRAME_INTERVAL, true, "i", slot);
+			return 1;
+		#endif
 	#endif
 }
 
@@ -9063,7 +9443,12 @@ stock bool:IsTextDrawFXActive(Text:textid)
 
 stock PlayerText:TDFX_CreatePlayerTextDraw(playerid, Float:x, Float:y, const text[])
 {
+	#if defined SAMP_CONST_CORRECT
 	new PlayerText:td = CreatePlayerTextDraw(playerid, x, y, text);
+	#else
+	TDFX_ToSampStr(text);
+	new PlayerText:td = CreatePlayerTextDraw(playerid, x, y, TDFX_SampStr);
+	#endif
 	if (TDFX_ValidPlayer(playerid, td))
 	{
 		TDFX_RemPosX[playerid][_:td] = x;
@@ -9115,7 +9500,12 @@ stock TDFX_PlayerTextDrawTextSize(playerid, PlayerText:textid, Float:x, Float:y)
 
 stock Text:TDFX_TextDrawCreate(Float:x, Float:y, const text[])
 {
+	#if defined SAMP_CONST_CORRECT
 	new Text:td = TextDrawCreate(x, y, text);
+	#else
+	TDFX_ToSampStr(text);
+	new Text:td = TextDrawCreate(x, y, TDFX_SampStr);
+	#endif
 	#if TDFX_MAX_GLOBAL_TD > 0
 		if (TDFX_ValidGlobal(td))
 		{
@@ -9216,6 +9606,36 @@ stock TDFX_TextDrawSetOutline(Text:textid, size)
 	#define _ALS_TextDrawSetOutline
 #endif
 #define TextDrawSetOutline TDFX_TextDrawSetOutline
+
+// SA-MP has no TextDrawGetFont / TextDrawIsBox: there the global effects read the font and the box from TDFX_GInfo,
+// which these two hooks keep (open.mp reads them back from the server and needs neither).
+#if !defined TextDrawGetFont
+stock TDFX_TextDrawFont(Text:textid, font)
+{
+	if (TDFX_ValidGlobal(textid)) TDFX_GInfo[_:textid] = (TDFX_GInfo[_:textid] & ~7) | (font & 7);
+	return TextDrawFont(textid, font);
+}
+#if defined _ALS_TextDrawFont
+	#undef TextDrawFont
+#else
+	#define _ALS_TextDrawFont
+#endif
+#define TextDrawFont TDFX_TextDrawFont
+#endif
+
+#if !defined TextDrawIsBox
+stock TDFX_TextDrawUseBox(Text:textid, {bool, _}:use)
+{
+	if (TDFX_ValidGlobal(textid)) TDFX_GInfo[_:textid] = use ? (TDFX_GInfo[_:textid] | 8) : (TDFX_GInfo[_:textid] & ~8);
+	return TextDrawUseBox(textid, use);
+}
+#if defined _ALS_TextDrawUseBox
+	#undef TextDrawUseBox
+#else
+	#define _ALS_TextDrawUseBox
+#endif
+#define TextDrawUseBox TDFX_TextDrawUseBox
+#endif
 #endif
 
 stock TDFX_PlayerTextDrawColor(playerid, PlayerText:textid, colour)
@@ -9450,13 +9870,21 @@ stock TDFX_PlayerTextDrawSetString(playerid, PlayerText:textid, const string[])
 			return 1;
 		}
 	}
+	#if defined SAMP_CONST_CORRECT
 	return PlayerTextDrawSetString(playerid, textid, string);
+	#else
+	TDFX_ToSampStr(string);
+	return PlayerTextDrawSetString(playerid, textid, TDFX_SampStr);
+	#endif
 }
 
-#if TDFX_MAX_GLOBAL_TD > 0
+// Hooked with or without global tracking: it keeps a running global effect's text in step and,
+// on SA-MP, accepts const strings like the TextDrawCreate hook.
 stock TDFX_TextDrawSetString(Text:textid, const string[])
 {
+	#if TDFX_MAX_GLOBAL_TD > 0
 	if (TDFX_ValidGlobal(textid)) TDFX_GRemBaseWidth[_:textid] = _TDFX_MeasureStringWidth(string, 1, 1.0, 1);
+	#endif
 	new slot = TDFX_FindGlobal(textid);
 	if (slot != -1)
 	{
@@ -9468,7 +9896,12 @@ stock TDFX_TextDrawSetString(Text:textid, const string[])
 			return 1;
 		}
 	}
+	#if defined SAMP_CONST_CORRECT
 	return TextDrawSetString(textid, string);
+	#else
+	TDFX_ToSampStr(string);
+	return TextDrawSetString(textid, TDFX_SampStr);
+	#endif
 }
 #if defined _ALS_TextDrawSetString
 	#undef TextDrawSetString
@@ -9476,7 +9909,6 @@ stock TDFX_TextDrawSetString(Text:textid, const string[])
 	#define _ALS_TextDrawSetString
 #endif
 #define TextDrawSetString TDFX_TextDrawSetString
-#endif
 #if defined _ALS_PlayerTextDrawSetString
 	#undef PlayerTextDrawSetString
 #else

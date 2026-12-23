@@ -2,7 +2,7 @@
 // 2D visual MapIcon editor (similar to the GangZone one) + Visual MapIcon List Window (IDs 0 to 63)
 import { MAP_ICONS, getMapIconInfo, getMapIconUrl, getNextMapIconName } from '../world/mapicons.js';
 import { makeMapIcon, nextMapIconSlot, mapIconSlots } from '../editor/project.js';
-import { app, esc, toast, copyText, arrowStep, themeVar, wrapSelect, withFieldDone } from './common.js';
+import { app, esc, toast, copyText, arrowStep, themeVar, wrapSelect, withFieldDone, plural, watchSize } from './common.js';
 import { parseAndNormalizeHexColor } from './gangzoneDialog.js';
 import { matches as keyIs } from './keymap.js';
 import { t } from './i18n.js';
@@ -244,7 +244,7 @@ export function initMapIconDialog() {
     miPushUndo();
     miLeftAt = app.project?.undoStack.at(-1);
   });
-  new ResizeObserver(() => { if (dialogEl.open) { resizeCanvas(); redrawCanvas(); } }).observe(dialogEl.querySelector('#miCanvasWrap'));
+  watchSize(() => { if (dialogEl.open) { resizeCanvas(); redrawCanvas(); } }, dialogEl.querySelector('#miCanvasWrap'));
 }
 
 // The slot of the icon (SetPlayerMapIcon 0 to 99): a field under the style one, and a warning above the list past 100 icons
@@ -981,7 +981,7 @@ function copyAllMapIconsPawn() {
     lines.push(`SetPlayerMapIcon(playerid, ${slots[i]},${m.x.toFixed(4)}, ${m.y.toFixed(4)}, ${m.z.toFixed(4)}, ${m.type ?? 0}, ${cHex}, ${m.style ?? 0});${comm}`);
   });
   copyText(lines.join('\n'));
-  toast(`${list.length} MapIcon(s) copiado(s) em formato Pawn!`, 'ok');
+  toast(plural(list.length, 'MapIcon copiado em formato Pawn!', 'MapIcons copiados em formato Pawn!'), 'ok');
 }
 
 // ============================================================================

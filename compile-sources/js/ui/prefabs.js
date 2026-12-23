@@ -8,16 +8,19 @@
 import * as THREE from 'three';
 import { app, toast, showPrompt, showConfirm, esc, plural, modelLabel, fileJson } from './common.js';
 import { t } from './i18n.js';
-import { newGroupId, prepareImportItems, relinkItems } from '../editor/project.js';
+import { newGroupId, prepareImportItems, relinkItems, dropLostLinks, dropLostCameras } from '../editor/project.js';
+import { takeParts } from '../editor/groupKeep.js';
+import { nameCopies } from '../editor/builtNames.js';
 import { importAny } from '../editor/importers.js';
 import { modelsOfItems, modelRef, linkModels, followModels } from '../editor/ownModels.js';
 import { adoptModels } from './customModels.js';
+import { moveRouteBy } from '../editor/moveRoute.js';
 
-const POS_KINDS = new Set(['objects', 'vehicles', 'actors', 'labels', 'pickups', 'checkpoints', 'mapIcons', 'spawns']);
+const POS_KINDS = new Set(['objects', 'vehicles', 'actors', 'labels', 'pickups', 'checkpoints', 'mapIcons', 'spawns', 'areas', 'bounds']);
 const DROP = ['origin', 'projectId', 'raw'];                  // what belongs to the project (the uid stays: it names the item to the others of the set)
 const D2R = Math.PI / 180;
-const KIND_LABEL = { objects: 'Objeto', vehicles: 'Veículo', actors: 'Actor', labels: 'Texto 3D', pickups: 'Pickup', checkpoints: 'Checkpoint', mapIcons: 'MapIcon', spawns: 'Spawn' };
-const KIND_ICON = { objects: 'i-cube', vehicles: 'i-car', actors: 'i-actor', labels: 'i-text3d', pickups: 'i-diamond', checkpoints: 'i-flag', mapIcons: 'i-map', spawns: 'i-user' };
+const KIND_LABEL = { objects: 'Objeto', vehicles: 'Veículo', actors: 'Actor', labels: 'Texto 3D', pickups: 'Pickup', checkpoints: 'Checkpoint', mapIcons: 'MapIcon', spawns: 'Spawn', areas: 'Área', bounds: 'Limite do mundo' };
+const KIND_ICON = { objects: 'i-cube', vehicles: 'i-car', actors: 'i-actor', labels: 'i-text3d', pickups: 'i-diamond', checkpoints: 'i-flag', mapIcons: 'i-map', spawns: 'i-user', areas: 'i-area', bounds: 'i-bounds' };
 let cache = null;
 
 export async function listPrefabs(force = false) {
@@ -28,7 +31,8 @@ export async function listPrefabs(force = false) {
 
 // Goes through the links of an item to other items (what it is attached to, the vehicles of its NPC): to(uid) gives the
 // uid to use, or nothing to undo the link
-function relink(o, to) {
+// has(uid): the links of the areas and of the actions that stay (by default those that to() keeps)
+function relink(o, to, has = (u) => !!to(u)) {
   if (o.attach?.to) { const v = to(o.attach.to); if (v) o.attach.to = v; else delete o.attach; }
   const n = o.npc;
   if (n) {
@@ -36,6 +40,7 @@ function relink(o, to) {
     if (n.surf?.uid) { const v = to(n.surf.uid); if (v) n.surf.uid = v; else n.surf = null; }
     for (const p of n.points || []) for (const a of p.acts || []) if (a.veh) a.veh = to(a.veh) || '';
   }
+  dropLostLinks(o, has);                                          // the areas and what the actions change
   return o;
 }
 const linksOf = (o) => { const out = []; relink(JSON.parse(JSON.stringify(o)), (u) => { out.push(u); return u; }); return out; };
@@ -62,8 +67,23 @@ export function withLinked(sel) {
 // The name of the file a prefab is kept in (as the server cleans it up), to know when two names are the same file
 const fileKey = (name) => String(name).replace(/[^\p{L}\p{N}_\-. ()]+/gu, '_').replace(/^[ .]+|[ .]+$/g, '').slice(0, 80).toLowerCase();
 
-// The items relative to the middle of their floor, ready to save (groups: they keep theirs)
-export function relative(items, groups = false) {
+// The groups that travel in a prefab even when the others do not: a construction of the room builder (its plan, so it can be changed
+// after it is placed) and its furniture
+export function keptGroups(items) {
+  const ids = new Set();
+  for (const it of items) {
+    const g = it.group;
+    if (g?.gen?.type !== 'rooms') continue;
+    ids.add(g.id);
+    if (g.gen.params?.plan?.furn) ids.add(g.gen.params.plan.furn);
+  }
+  return ids;
+}
+
+// The items relative to the middle of their floor, ready to save (groups: they keep theirs; else only the constructions keep theirs)
+// keepOut(uid): an item out of the set that the links of the areas and the actions may keep pointing to (a paste in the project that has it)
+export function relative(items, groups = false, keepOut = null) {
+  const keep = keptGroups(items);
   const box = new THREE.Box3();
   for (const it of items) box.expandByPoint(new THREE.Vector3(it.x, it.y, it.z));
   const c = box.getCenter(new THREE.Vector3());
@@ -73,10 +93,10 @@ export function relative(items, groups = false) {
     const o = JSON.parse(JSON.stringify(it));
     for (const k of DROP) delete o[k];
     o.x = +(o.x - c.x).toFixed(4); o.y = +(o.y - c.y).toFixed(4); o.z = +(o.z - c.z).toFixed(4);
-    relink(o, (u) => (inSet.has(u) ? u : null));                // the links to items out of the set do not travel
-    if (o.move) { o.move.targetX -= c.x; o.move.targetY -= c.y; o.move.targetZ -= c.z; }
+    relink(o, (u) => (inSet.has(u) ? u : null), (u) => inSet.has(u) || !!keepOut?.(u));   // the links to items out of the set do not travel
+    moveRouteBy(o, (q) => ({ x: q.x - c.x, y: q.y - c.y, z: q.z - c.z }));
     if (o.gate) { o.gate.ox -= c.x; o.gate.oy -= c.y; o.gate.oz -= c.z; }
-    if (!groups) delete o.group;
+    if (!groups && !keep.has(o.group?.id)) delete o.group;
     return o;
   });
 }
@@ -118,16 +138,16 @@ function joinItems(pf, fresh) {
 const sig = (it) => `${it.kind || 'objects'}:${(it.kind === 'actors' ? it.skin : it.model) ?? ''}`;
 
 // Items that turn around Z (the others only move)
-const ROT_KINDS = new Set(['objects', 'vehicles', 'actors', 'spawns']);
+const ROT_KINDS = new Set(['objects', 'vehicles', 'actors', 'spawns', 'areas']);
 const normDeg = (v) => +((((v % 360) + 360) % 360).toFixed(4));
 const rotXY = (x, y, a) => [x * Math.cos(a) - y * Math.sin(a), x * Math.sin(a) + y * Math.cos(a)];
 const r4 = (v) => +(+v || 0).toFixed(4);
 
 // A copy of an item without what belongs to its project (its group...); its links are seen to by who calls it
-function clean(it) {
+function clean(it, keep) {
   const o = JSON.parse(JSON.stringify(it));
   for (const k of DROP) delete o[k];
-  delete o.group;
+  if (!keep?.has(o.group?.id)) delete o.group;
   return o;
 }
 
@@ -137,11 +157,10 @@ function moveItem(o, turn, d) {
   [o.x, o.y] = rotXY(+o.x || 0, +o.y || 0, a);
   o.x = r4(o.x + d.x); o.y = r4(o.y + d.y); o.z = r4((+o.z || 0) + d.z);
   if (turn && ROT_KINDS.has(o.kind || 'objects')) o.rz = normDeg((+o.rz || 0) + turn);
-  if (o.move) {
-    [o.move.targetX, o.move.targetY] = rotXY(+o.move.targetX || 0, +o.move.targetY || 0, a);
-    o.move.targetX = r4(o.move.targetX + d.x); o.move.targetY = r4(o.move.targetY + d.y); o.move.targetZ = r4((+o.move.targetZ || 0) + d.z);
-    if (turn && o.move.targetRz !== undefined && o.move.targetRz !== -1000) o.move.targetRz = normDeg(o.move.targetRz + turn);
-  }
+  // (the stops of an object that moves by stages, or the target of an old movement)
+  moveRouteBy(o, (q) => { const [x, y] = rotXY(q.x, q.y, a); return { x: x + d.x, y: y + d.y, z: q.z + d.z }; }, turn);
+  if (turn && o.move?.stops) o.move.stops.forEach((q, k) => { if (k) q.rz = normDeg(q.rz); });
+  else if (turn && Number.isFinite(o.move?.targetRz) && o.move.targetRz !== -1000) o.move.targetRz = normDeg(o.move.targetRz);
   if (o.gate) {
     [o.gate.ox, o.gate.oy] = rotXY(+o.gate.ox || 0, +o.gate.oy || 0, a);
     o.gate.ox = r4(o.gate.ox + d.x); o.gate.oy = r4(o.gate.oy + d.y); o.gate.oz = r4((+o.gate.oz || 0) + d.z);
@@ -191,7 +210,8 @@ function newItemsFor(pf, world) {
     pl = findPlacement(mine.filter(i => (i.kind || 'objects') === 'objects'), copies, box.getCenter(new THREE.Vector3()));
   }
   const fresh = pl ? world.filter(w => !pl.used.has(w)) : world;
-  const items = pl ? fresh.map(w => moveItem(moveItem(clean(w), 0, { x: -pl.T.x, y: -pl.T.y, z: -pl.T.z }), -pl.turn, { x: 0, y: 0, z: 0 })) : relative(fresh);
+  const keep = keptGroups(fresh);
+  const items = pl ? fresh.map(w => moveItem(moveItem(clean(w, keep), 0, { x: -pl.T.x, y: -pl.T.y, z: -pl.T.z }), -pl.turn, { x: 0, y: 0, z: 0 })) : relative(fresh);
   // their links: to one another, or to the item of the prefab that the one in the map lines up with; then names of their own
   const own = new Set(fresh.map(w => w.uid)), lined = new Map(pl ? [...pl.used].map(([m, p]) => [m.uid, p.uid]) : []);
   for (const o of items) relink(o, (u) => (own.has(u) ? u : lined.get(u)));
@@ -205,6 +225,7 @@ export async function saveSelectionAsPrefab() {
   if (!chosen.length) { toast('Selecione os itens que vão formar o conjunto', 'warn'); return; }
   const sel = withLinked(chosen);
   const world = sel.map(s => ({ ...s.item, kind: s.kind }));
+  takeParts(app.project, world);                      // (only some pieces of a construction: they go as loose items)
   const items = relative(world);
   const list = [...await listPrefabs(true)];
   // The prefab most of the selected items were placed from goes first in the list
@@ -392,13 +413,13 @@ export async function insertPrefab(name) {
 // A set of items ({ name, items, models }) that follows the mouse until a click drops it. ownGroups: the items keep the groups they have, and do not
 // become one
 // here: it is dropped at once on the surface the camera looks at, without waiting for a click
-export async function placeSet(pf, { ownGroups = false, here = false } = {}) {
+export async function placeSet(pf, { ownGroups = false, here = false, keepOut = null } = {}) {
   const ed = app.editor, project = app.project;
   if (ed.isProjectReadonly(project)) { toast('Esse projeto está como não editável', 'warn'); return; }
   stopPlacingPrefab();
   ed.cancelPlacing();
   const sp = project.mode === 'sp';
-  const kept = JSON.parse(JSON.stringify(pf.items)).filter(it => !(sp && it.kind === 'labels') && !(it.kind === 'spawns' && (!sp || project.spawns?.length)));   // (a project has one spawn point)
+  const kept = JSON.parse(JSON.stringify(pf.items)).filter(it => !(sp && (it.kind === 'labels' || it.kind === 'bounds')) && !(it.kind === 'spawns' && (!sp || project.spawns?.length)));   // (a project has one spawn point)
   if (!kept.length) { toast(t('Nenhum item do conjunto "{0}" existe neste modo.', pf.name), 'warn'); return; }   // nothing was placed
   adoptModels(pf.models, kept);                                 // its own models take the ids they have here
   const token = {};
@@ -409,7 +430,7 @@ export async function placeSet(pf, { ownGroups = false, here = false } = {}) {
   if (placing !== token) { ghost.userData.dispose(); return; }
   // Until the mouse moves over the map, the set stands where the camera looks (a wall hit takes the ground at its foot)
   const at = ed.surfaceAhead(15, 300).point;
-  Object.assign(token, { pf, ownGroups, kept, left: pf.items.length - kept.length, lift: bottom === null ? 0 : -bottom, ghost, rz: 0, at, down: null });
+  Object.assign(token, { pf, ownGroups, keepOut, kept, left: pf.items.length - kept.length, lift: bottom === null ? 0 : -bottom, ghost, rz: 0, at, down: null });
   if (here) { dropPrefab(false); return; }
   ed.vp.scene.add(ghost);
   ed.clearSelection();                                          // no gizmo while placing (the dropped set is selected)
@@ -500,14 +521,17 @@ function dropPrefab(keep) {
   if (!pl?.ghost) return;
   if (ed.isProjectReadonly(project)) { toast('Esse projeto está como não editável', 'warn'); stopPlacingPrefab(); return; }
   const id = newGroupId();
+  const kept = keptGroups(pl.kept);                   // (a construction keeps its own group: its plan stays editable)
   const d = { x: pl.at.x, y: pl.at.y, z: pl.at.z + pl.lift };
   const items = relinkItems(pl.kept.map(it => {
     const o = moveItem(JSON.parse(JSON.stringify(it)), pl.rz, d);
-    if (!pl.ownGroups && (o.kind || 'objects') === 'objects') o.group = { id, name: pl.pf.name };
+    if (!pl.ownGroups && (o.kind || 'objects') === 'objects' && !kept.has(o.group?.id)) o.group = { id, name: pl.pf.name };
     return o;
   }));
+  nameCopies(project, items);
   const mine = new Set(items.map(o => o.uid));
-  for (const o of items) relink(o, (u) => (mine.has(u) ? u : null));   // (an item taken out of the set leaves nothing pointing to it)
+  if (!pl.ownGroups) for (const o of items) dropLostCameras(o, project);          // (the cameras of the project the set was saved in)
+  for (const o of items) relink(o, (u) => (mine.has(u) ? u : null), (u) => mine.has(u) || !!pl.keepOut?.(u));   // (an item taken out of the set leaves nothing pointing to it)
   const uids = project.addItems(pl.ownGroups ? 'Colar' : setName(pl), items);
   const { pf, left } = pl;
   if (!keep) { stopPlacingPrefab(); ed.select(uids); }
@@ -546,6 +570,7 @@ function itemText(it) {
   if (kind === 'actors') return `${t('Skin')} ${it.skin ?? 0}`;
   if (kind === 'labels') return String(it.text || '').replace(/\{[0-9a-f]{6}\}/gi, '').slice(0, 60);
   if (kind === 'mapIcons') return `#${it.type ?? it.markertype ?? 0}`;
+  if (kind === 'areas' || kind === 'bounds') return it.name || '';
   return '';
 }
 

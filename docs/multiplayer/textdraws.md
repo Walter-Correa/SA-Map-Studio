@@ -261,9 +261,18 @@ Every effect also has **Repeat** (off). The effects that do not fit the TextDraw
 `RainbowTextDraw` for a global TextDraw: each effect has both versions), imports every TextDrawFX function back and the
 test server runs the effect when the TextDraw appears.
 
-**Notes:** they work on PlayerTextDraws and global TextDraws, not on progress bars. In the test server the TextDraws,
-bars and effects start a moment after the player spawns. *Cinema bars* uses a second TextDraw of the project as the
-bottom bar.
+**Notes:**
+- They work on PlayerTextDraws and global TextDraws, not on progress bars. In the test server the
+  TextDraws, bars and effects start a moment after the player spawns. *Cinema bars* uses a second TextDraw of the
+  project as the bottom bar.
+- SA-MP has no function to move a TextDraw, so the 17 effects that move it show "(open.mp)" in the list: *Slide*,
+  *Bounce in the area*, *Bounce in the circle*, *Orbit*, *Shake*, *Float*, *Fireworks*, *Pendulum*, *Bouncing drop*,
+  *Whirlpool*, *Cinema bars*, *Letter rain*, *Short circuit*, *Hologram*, *Impact*, *Wave on the letters* and *Hopping
+  letters*. They can always be chosen and stay saved in the TextDraw; in the code exported for SA-MP (the server of the
+  [Export](export.md#code-for-sa-mp) window) they are left out, and the window says so. The other 21 effects work on
+  both servers.
+- Since TextDrawFX 2.3.0 (in the editor since 4.7.0) the exported code also compiles with the SA-MP 0.3.7 and 0.3.DL
+  includes. The include needs the Pawn 3.10 compiler or newer.
 
 ## Includes of the exported code
 

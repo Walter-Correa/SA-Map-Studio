@@ -358,21 +358,31 @@ export function textDrawTextWidth(td) {
   return Math.max(...lay.lines.map(l => l.width)) / UX;
 }
 
+// The letters in a color, as a copy of the whole atlas (1 MB): the last TINTS colors used stay, and a new one is painted over the oldest (a text that
+// changes color has a new one in every frame). The ones used a moment ago (ms) stay, however many there are: they are all on the screen
+const TINTS = 10, IN_USE = 100;
 function tinted(tex, r, g, b) {
   const at = fonts.atlas[tex];
   const key = `${r},${g},${b}`;
   let c = at.tinted.get(key);
   if (!c) {
-    c = document.createElement('canvas');
-    c.width = at.canvas.width; c.height = at.canvas.height;
+    for (const [old, was] of at.tinted) {
+      if (at.tinted.size < TINTS || performance.now() - was.used < IN_USE) break;
+      at.tinted.delete(old); c = was;
+    }
+    if (!c) {
+      c = document.createElement('canvas');
+      c.width = at.canvas.width; c.height = at.canvas.height;
+    }
     const x = c.getContext('2d');
+    x.globalCompositeOperation = 'copy';
     x.drawImage(at.canvas, 0, 0);
     x.globalCompositeOperation = 'source-in';
     x.fillStyle = `rgb(${r},${g},${b})`;
     x.fillRect(0, 0, c.width, c.height);
-    if (at.tinted.size > 48) at.tinted.clear();
     at.tinted.set(key, c);
-  }
+  } else if (at.tinted.size > 6) { at.tinted.delete(key); at.tinted.set(key, c); }
+  c.used = performance.now();
   return c;
 }
 

@@ -142,13 +142,27 @@ if exist "omp-server-source\pawno\pawncc.exe" (
         echo ERROR: the gamemode samapstudio.pwn did not compile.
         goto fail
     )
+    rem The same gamemode for the SA-MP servers (0.3.7 and 0.3.DL): SAMSP_SAMP keeps out the functions only open.mp has
+    echo Compiling gamemode samapstudio.pwn for SA-MP...
+    if exist "compile-sources\samapstudio_samp.amx" del /q "compile-sources\samapstudio_samp.amx"
+    "omp-server-source\pawno\pawncc.exe" "compile-sources\samapstudio.pwn" -o"compile-sources\samapstudio_samp.amx" -i"omp-server-source\pawno\include" -d1 -Z+ SAMSP_SAMP=1 > "build\pawncc_samp.log" 2>&1
+    if errorlevel 1 (
+        type "build\pawncc_samp.log"
+        echo ERROR: the gamemode samapstudio.pwn for SA-MP did not compile.
+        goto fail
+    )
 )
 if not exist "compile-sources\samapstudio.amx" (
     echo ERROR: compile-sources\samapstudio.amx is missing ^(the test gamemode^).
     goto fail
 )
+if not exist "compile-sources\samapstudio_samp.amx" (
+    echo ERROR: compile-sources\samapstudio_samp.amx is missing ^(the test gamemode for SA-MP^).
+    goto fail
+)
 
 if exist "%SRC%compile-sources\samapstudio.amx" copy /y "%SRC%compile-sources\samapstudio.amx" "%ST%\gamemodes\samapstudio.amx" >nul
+if exist "%SRC%compile-sources\samapstudio_samp.amx" copy /y "%SRC%compile-sources\samapstudio_samp.amx" "%ST%\gamemodes\samapstudio_samp.amx" >nul
 if exist "%SRC%compile-sources\samapstudio.pwn" copy /y "%SRC%compile-sources\samapstudio.pwn" "%ST%\gamemodes\samapstudio.pwn" >nul
 
 set "SRVSRC="

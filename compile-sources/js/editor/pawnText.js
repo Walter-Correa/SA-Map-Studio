@@ -33,6 +33,11 @@ export const chat = (key, ...args) => { const s = t(key, ...args); return latin1
 export const game = (key) => tGame(key, true);
 // A text inside a Pawn string ("%" would be read as a format by the functions that take one; plain: the ones that do not)
 export const pawnStr = (s, plain = false) => String(s).replace(/[\r\n]+/g, ' ').replace(/%/g, plain ? '%' : '').replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+// The text of a GameText: a code of the game (~r~, ~n~, ~k~~KEY~) or no "~" at all, since one left alone brings the player's game down
+export const gtText = (s) => String(s || '').replace(/~k~~[A-Z0-9_]+~|~[a-z<>]~|~/gi, (m) => (m === '~' ? '' : m));
+// A comment that ends in a "\" would go on in the next line of the script (error 049): something is put after it
+const NOTE_END = /^(?:[^"\n]|"(?:[^"\\\n]|\\.)*")*?\/\/[^\n]*\\[ \t]*$/;
+export const safeNote = (line) => (/\\[ \t]*$/.test(line) && NOTE_END.test(line) ? `${line.trimEnd()} .` : line);
 export const fl = (v) => { const s = String(Math.round((+v || 0) * 10000) / 10000); return /[.e]/.test(s) ? s : s + '.0'; };
 
 // The SA-MP chat only shows Windows-1252: letters outside it lose their accent (ł → l, ș → s, ơ → o);

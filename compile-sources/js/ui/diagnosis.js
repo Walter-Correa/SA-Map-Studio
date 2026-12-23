@@ -12,10 +12,11 @@ import { sanitizeIdent } from '../editor/pwn.js';
 import { listProjects } from './projects.js';
 import { openTextDrawEditor } from './textdrawEditor.js';
 import { showTrafficPoint } from './trafficPanel.js';
+import { testSpawn } from './dialogs.js';
 
 let fast = [], slow = [], raw = [], issues = [];
 let fastTimer = 0, slowTimer = 0, streamTimer = 0, lastCam = null, lastProject = null;
-let others = [], client = '', extrasAt = 0, ground = null, asking = '', hiddenOpen = false;
+let others = [], client = '', testKind = '', extrasAt = 0, ground = null, asking = '', hiddenOpen = false;
 const opened = new Set();                                  // issues whose list of items is open (kind + text)
 const off = new Set(store.get('diagOff', []));             // levels hidden from the list
 const LEVEL_KEYS = { error: 'Erros: {0}', warn: 'Avisos: {0}', hint: 'Dicas: {0}' };
@@ -24,17 +25,22 @@ const LEVEL_ALL = { error: 'Todos os erros', warn: 'Todos os avisos', hint: 'Tod
 const isMp = () => app.project?.mode !== 'sp';
 const panelOpen = () => { const p = $('#popDiagnosis'); return !!p && !p.hidden; };
 
-// What the checks look at: the server of the project, the objects of the export (or of the test) and the ANSI option
+// What the checks look at: the server chosen in the Export window (the kind of the test server for a test), the objects of the export
+// (or of the test) and the ANSI option
 function ctxFor(purpose = 'live', only = 'all') {
   const p = app.project, ex = store.get('export', {});
-  let streamer = (ex.fn || 'CreateDynamicObject') !== 'CreateObject', ansi = ex.ansi ?? true;
+  let streamer = (ex.fn || 'CreateDynamicObject') !== 'CreateObject', ansi = ex.ansi ?? true, server = p.server === 'samp' ? 'samp' : 'omp';
   if (purpose === 'export' && $('#dlgExport')?.open) {
     streamer = $('input[name="exFn"]:checked')?.value !== 'CreateObject';
     ansi = $('#exAnsi')?.checked ?? ansi;
+    server = $('input[name="exServer"]:checked')?.value === 'samp' ? 'samp' : 'omp';
   }
-  if (purpose === 'test') streamer = $('#testStreamer')?.checked ?? (store.get('test', {}).streamer ?? true);
-  return { project: p, mode: isMp() ? 'mp' : 'sp', server: p.server === 'samp' ? 'samp' : 'omp', streamer, ansi, client, purpose, only,
-    gd: app.gd, editor: app.editor, others, sanitize: sanitizeIdent, ground };
+  if (purpose === 'test') {
+    streamer = $('#testStreamer')?.checked ?? (store.get('test', {}).streamer ?? true);
+    if (testKind) server = testKind === 'omp' ? 'omp' : 'samp';
+  }
+  return { project: p, mode: isMp() ? 'mp' : 'sp', server, streamer, ansi, client, purpose, only,
+    gd: app.gd, editor: app.editor, others, sanitize: sanitizeIdent, ground, spawn: purpose === 'test' && isMp() ? testSpawn() : null };
 }
 
 // ---------------------------------------------------------------------------------------------- turned off and marked as ok
@@ -88,7 +94,7 @@ const merge = () => {
   badge();
   render();
 };
-const refreshSummaries = () => { for (const [sel, purpose] of [['#dlgExport', 'export'], ['#dlgTest', 'test'], ['#dlgSp', 'export']]) if ($(sel)?.open) summary($(sel), purpose); };
+const refreshSummaries = () => { for (const [sel, purpose] of [['#dlgExport', 'export'], ['#dlgTest', 'test'], ['#dlgSpTest', 'test'], ['#dlgSp', 'export']]) if ($(sel)?.open) summary($(sel), purpose); };
 function runFast() { clearTimeout(fastTimer); if (!app.project) return; fast = runChecks(ctxFor('live', 'fast')); merge(); }
 function runSlow() {
   clearTimeout(slowTimer);
@@ -224,6 +230,7 @@ function goTo(is, uids = is.uids) {
   const water = uids.find(u => p.kindOf(u) === 'waters');
   if (water) { app.emit('water-select', water); return; }
   if (is.node) { showTrafficPoint(is.node).then(ok => { if (!ok && is.at) ed.focusBox(new THREE.Box3().setFromCenterAndSize(new THREE.Vector3(is.at.x, is.at.y, is.at.z), new THREE.Vector3(6, 6, 4))); }); return; }
+  if (is.open) { is.open(); return; }                        // (a check of a window: it opens there, as the Radar and map tab)
   if (is.at) ed.focusBox(new THREE.Box3().setFromCenterAndSize(new THREE.Vector3(is.at.x, is.at.y, is.at.z), new THREE.Vector3(60, 60, 20)));
 }
 
@@ -236,6 +243,7 @@ async function refreshExtras() {
     const i = await (await fetch('/api/test/info')).json();
     client = i.sampVersion || (i.clients || []).find(c => c.id === i.clientId)?.version || '';
     if (client === '?') client = '';
+    testKind = i.serverKind || '';
   } catch { /* no test info */ }
   runFast();
 }
@@ -306,6 +314,7 @@ export function setupDiagnosis() {
   ed.on('change', () => requestDiagnosis());
   app.on('game-data', () => requestDiagnosis());           // the other mods of the game that are shown, or their order, changed (ui/gameMods.js)
   app.on('mods', () => requestDiagnosis());
+  app.on('radar', (why) => { if (why === 'inputs') requestDiagnosis(); });   // the squares of the radar the project changes were found (ui/radarState.js)
   // another project opened (setProject only tells the selection)
   ed.on('selection', () => { if (app.project !== lastProject) { lastProject = app.project; extrasAt = 0; requestDiagnosis(); } });
   lastProject = app.project;
@@ -378,7 +387,7 @@ export function setupDiagnosis() {
     });
   };
   watch('#dlgExport', 'export'); watch('#dlgTest', 'test'); watch('#dlgSpTest', 'test'); watch('#dlgSp', 'export');
-  $('#dlgExport')?.addEventListener('change', (e) => { if (e.target.name === 'exFn' || e.target.id === 'exAnsi') { summary($('#dlgExport'), 'export'); scheduleStreaming(); runFast(); } });
+  $('#dlgExport')?.addEventListener('change', (e) => { if (e.target.name === 'exFn' || e.target.name === 'exServer' || e.target.id === 'exAnsi') { summary($('#dlgExport'), 'export'); scheduleStreaming(); runFast(); } });
   $('#testStreamer')?.addEventListener('change', () => summary($('#dlgTest'), 'test'));
 
   // Streaming layer: View menu, Multiplayer only

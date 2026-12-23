@@ -93,6 +93,14 @@
     <symbol id="i-water-rect" viewBox="0 0 24 24"><rect x="4" y="6" width="16" height="12"/><path d="M7 12c1.200 0 1.200 1.200 2.500 1.200S10.800 12 12 12s1.200 1.200 2.500 1.200S15.800 12 17 12"/></symbol>
     <symbol id="i-water-outline" viewBox="0 0 24 24"><path d="M5 8l7-4 8 5-3 10-9 1-4-6z"/></symbol>
     <symbol id="i-water-dry" viewBox="0 0 24 24"><path d="M12 4c3.500 4.500 5 7 5 9.500a5 5 0 0 1-10 0C7 11 8.500 8.500 12 4z"/><path d="M5 5l14 14"/></symbol>
+    <symbol id="i-area" viewBox="0 0 24 24"><path d="M4 7l8-4 8 4v10l-8 4-8-4z" stroke-dasharray="3 2"/><circle cx="12" cy="12" r="2.500"/></symbol>
+    <symbol id="i-area-circle" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 12h8"/></symbol>
+    <symbol id="i-area-cylinder" viewBox="0 0 24 24"><ellipse cx="12" cy="6" rx="7" ry="2.500"/><path d="M5 6v12c0 1.400 3.100 2.500 7 2.500s7-1.100 7-2.500V6"/></symbol>
+    <symbol id="i-area-sphere" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><ellipse cx="12" cy="12" rx="8" ry="3"/></symbol>
+    <symbol id="i-area-rect" viewBox="0 0 24 24"><rect x="4" y="6" width="16" height="12"/></symbol>
+    <symbol id="i-area-cuboid" viewBox="0 0 24 24"><path d="M4 8l4-4h12v12l-4 4H4z"/><path d="M4 8h12v12M16 8l4-4"/></symbol>
+    <symbol id="i-area-polygon" viewBox="0 0 24 24"><path d="M5 9l6-5 8 3-1 10-8 3-6-5z"/><circle cx="5" cy="9" r="1"/><circle cx="19" cy="7" r="1"/></symbol>
+    <symbol id="i-bounds" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" stroke-dasharray="4 2"/><path d="M8 12h8M12 8v8"/></symbol>
     <symbol id="i-data" viewBox="0 0 24 24"><ellipse cx="12" cy="6" rx="7.500" ry="3"/><path d="M4.500 6v12c0 1.700 3.400 3 7.500 3s7.500-1.300 7.500-3V6M4.500 12c0 1.700 3.400 3 7.500 3s7.500-1.300 7.500-3"/></symbol>
     <symbol id="i-weather" viewBox="0 0 24 24"><path d="M9 20h8.300a3.600 3.600 0 0 0 .5-7.200 5 5 0 0 0-9.700 1.100A3.100 3.100 0 0 0 9 20z"/><path d="M5.600 11.500a3.500 3.500 0 1 1 6-3.200M8.500 1.800v1.400M2 8.300h1.400M3.900 3.700l1 1M13.100 3.700l-1 1"/></symbol>
     <symbol id="i-package" viewBox="0 0 24 24"><path d="M3.500 7.500L12 3l8.500 4.500v9L12 21l-8.500-4.500zM3.500 7.500L12 12l8.500-4.500M12 12v9M7.700 5.300l8.500 4.500v3.500"/></symbol>
@@ -219,8 +227,8 @@
     <div class="tb-end" id="barFile">
       <button id="btnImport" class="btn ghost" title="Importar mapa de qualquer arquivo"><svg><use href="#i-in"/></svg><span class="lbl2">Importar</span></button>
       <button id="btnExport" class="btn" title="Exportar mapa (Pawn, CreateObject, etc.)"><svg><use href="#i-out"/></svg><span class="lbl-export">Exportar</span></button>
-      <button id="btnSpTest" class="btn primary" title="Instala o mod e abre o jogo onde você escolher"><svg><use href="#i-gamepad"/></svg><span class="lbl-test">Testar no jogo</span></button>
-      <button id="btnTest" class="btn primary" title="Abre o GTA e coloca você no mapa (servidor de teste local)"><svg><use href="#i-gamepad"/></svg><span class="lbl-test">Testar</span></button>
+      <button id="btnSpTest" class="btn primary" title="Testa o mapa no jogo ou aqui no editor"><svg><use href="#i-gamepad"/></svg><span class="lbl-test">Testar</span></button>
+      <button id="btnTest" class="btn primary" title="Testa o mapa no servidor de teste ou aqui no editor"><svg><use href="#i-gamepad"/></svg><span class="lbl-test">Testar</span></button>
     </div>
     <!-- The buttons that the categories press (and that the design of two rows puts in the bar), with their panels -->
     <div class="tb-away" id="barAway">
@@ -252,12 +260,25 @@
       <div class="pop-anchor">
         <button id="btnView" class="btn ghost" title="Distância de visão, câmera e o que aparece no mapa"><svg><use href="#i-eye"/></svg><span class="lbl2">Visão</span></button>
         <div class="popover wide" id="popView" hidden>
+          <div class="pop-title">Câmera</div>
           <label class="field-row slider">Distância de visão <input type="range" id="viewDist" min="150" max="2500" step="50" value="500"><output id="viewDistOut">500 m</output></label>
           <label class="field-row slider">Velocidade da câmera <input type="range" id="camSpeed" min="2" max="300" step="1" value="25"><output id="camSpeedOut">25</output></label>
+          <label class="check" title="A câmera acelera, vira e para com suavidade, como numa filmagem, e desliza até o item ao usar Focar. A velocidade continua a do ajuste acima. Desligado, ela responde na hora, sem deslizar"><input type="checkbox" id="camCinema" checked> Movimento cinematográfico</label>
+          <label class="field-row slider" id="camSoftRow" title="Quanto a câmera desliza para começar e para parar. 100% é o movimento dos vídeos do mapa">Suavidade <input type="range" id="camSoft" min="25" max="300" step="25" value="100"><output id="camSoftOut">100%</output></label>
           <div class="pop-title" style="margin-top: 4px;">Ambiente no editor</div>
           <label class="field">Clima (0 a 45)<input type="number" id="viewWeather" data-weather step="1" min="0" max="45" value="10"></label>
           <label class="field">Horário (HH:MM)<input type="time" id="viewTime" value="10:00"></label>
           <label class="check" title="A noite e os interiores do jogo são bem escuros. Ligada, ficam mais claros para você ver o que edita. Desligada, ficam como no jogo"><input type="checkbox" id="brightNight" checked> Clarear a noite e os interiores</label>
+          <label class="check" title="A chuva cai em volta da câmera e respinga no chão, os raios clareiam o céu, a tempestade de areia passa e o sol ofusca, como no jogo. Desligado, só o céu e a luz mudam com o clima"><input type="checkbox" id="showWeather" checked> Mostrar a chuva, os raios e a areia do clima</label>
+          <label class="check" title="O barulho da chuva e os trovões do jogo enquanto você edita, no volume dos sons do editor"><input type="checkbox" id="weatherSound"> Tocar o som da chuva e dos trovões</label>
+          <div class="pop-title">Imagens, foto e vídeo</div>
+          <div class="media-pop">
+            <button type="button" class="btn small" id="btnRefImageAdd" title="Uma foto, uma planta ou um desenho no chão do mapa ou na frente da câmera, para construir por cima. Fica só no editor"><svg><use href="#i-image"/></svg>Adicionar imagem</button>
+            <button type="button" class="btn small" id="btnQuickPhoto" data-key="media.photo" title="Uma foto do mapa como você vê agora, sem a interface, com os ajustes da janela Foto e vídeo (F8)"><svg><use href="#i-camera"/></svg>Foto rápida</button>
+            <button type="button" class="btn small" id="btnMedia" title="Foto grande, pôster visto de cima e vídeo do mapa"><svg><use href="#i-image"/></svg>Foto e vídeo</button>
+          </div>
+          <div class="ri-list" id="refImageList"></div>
+          <div class="pop-title">O que aparece no mapa</div>
           <label class="check" title="Pinta por cima dos modelos, perto da câmera e no item selecionado, onde o jogador, os veículos e os tiros batem de verdade: cada cor é um tipo de superfície. As listras marcam os modelos sem colisão"><input type="checkbox" id="showCollision"> Mostrar a colisão</label>
           <label class="check"><input type="checkbox" id="showLod" checked> Mostrar LOD ao longe</label>
           <label class="check"><input type="checkbox" id="showWater" checked> Mostrar água</label>
@@ -265,15 +286,17 @@
           <label class="check sp-only" title="Exibe grama, arbustos e plantas gerados pelo jogo sobre o terreno"><input type="checkbox" id="showVegetation" checked> Mostrar vegetação do terreno</label>
           <label class="check" title="A placa verde no canto do mapa: a região, o bairro ou lugar onde a câmera está e a posição dela"><input type="checkbox" id="showRegionSign" checked> Mostrar a placa da região</label>
           <label class="check"><input type="checkbox" id="showSelectionBox"> Mostrar caixa de seleção</label>
-          <label class="check" title="O gizmo desliza sobre o objeto na direção da câmera, sem sair dele, e fica menor quanto mais perto a câmera estiver"><input type="checkbox" id="gizmoToCamera" checked> Mover o gizmo na direção da câmera</label>
           <label class="check" title="Uma mira discreta no centro da tela, mostrando para onde a câmera olha"><input type="checkbox" id="showCrosshair"> Mostrar mira no centro da tela</label>
           <label class="check" title="No canto de baixo do mapa: quantos quadros por segundo o mapa 3D desenha e quantos objetos do jogo estão carregados em volta da câmera"><input type="checkbox" id="showPerfHud" checked> Mostrar o contador de desempenho</label>
           <label class="check" title="Um círculo vermelho marca o ponto do mundo onde você clicou"><input type="checkbox" id="showClickMark" checked> Marcar o ponto do clique</label>
           <label class="check" title="O nome do modelo, embaixo da caixinha de cada partícula do mapa"><input type="checkbox" id="showFxNames" checked> Mostrar o nome das partículas</label>
           <label class="check" title="Moinhos, letreiros, cachoeiras, luzes que piscam e tudo o que o jogo anima sozinho. As luzes seguem a hora escolhida neste menu"><input type="checkbox" id="showObjectAnims" checked> Mostrar as animações dos objetos</label>
           <label class="check" title="Os actors e NPCs se mexem como no jogo: respiram parados, tocam a animação escolhida e, na prévia de um NPC, andam pela rota. Desligada, cada um fica parado na pose em que está"><input type="checkbox" id="showPedAnims" checked> Mostrar animação dos Actors e NPCs</label>
+          <label class="check" title="As árvores, os fios, as placas, as pontes e os veículos fazem sombra conforme a hora, e à noite os postes iluminam o chão, com os dados do próprio jogo"><input type="checkbox" id="showGroundLight" checked> Mostrar sombras e luz dos postes no chão</label>
           <label class="check" title="Com o item selecionado e a câmera perto, uma linha liga o objeto acoplado ao veículo ou objeto em que ele está preso"><input type="checkbox" id="showAttachLines" checked> Mostrar a ligação dos objetos acoplados</label>
           <label class="check mp-only" title="Quadrados coloridos sobre o mapa: quantos objetos do projeto o jogador tem por perto em cada lugar, comparado ao que um jogador pode ter (com o streamer, 500 no raio de stream). Pontos laranja marcam os objetos com a distância de stream a ajustar"><input type="checkbox" id="showStreaming"> Mostrar a densidade de streaming</label>
+          <div class="pop-title">Edição</div>
+          <label class="check" title="O gizmo desliza sobre o objeto na direção da câmera, sem sair dele, e fica menor quanto mais perto a câmera estiver"><input type="checkbox" id="gizmoToCamera" checked> Mover o gizmo na direção da câmera</label>
           <label class="check"><input type="checkbox" id="removeLod" checked> Ao remover ou tornar editável um prédio, levar o LOD junto</label>
           <label class="check"><input type="checkbox" id="autoCollapseSidebars"> Recolher menus laterais ao mover a câmera</label>
           <div class="pop-title">Barra superior</div>
@@ -315,11 +338,12 @@
       <button id="btnCheckpoints" class="btn ghost" title="Criar Checkpoint ou Race Checkpoint (Tipos 0 a 4)"><svg><use href="#i-flag"/></svg><span class="lbl2">Checkpoints</span></button>
       <button id="btnMapIcons" class="btn ghost" title="Criar e editar MapIcons no mapa (IDs 0 a 63)"><svg><use href="#i-radar"/></svg><span class="lbl2">MapIcons</span></button>
       <button id="btnGangZones" class="btn ghost" title="Criar e editar GangZones no mapa do radar"><svg><use href="#i-map"/></svg><span class="lbl2">GangZones</span></button>
+      <button id="btnAreas" class="btn ghost" aria-pressed="false" title="Áreas: círculos, cilindros, esferas, retângulos, cuboides e polígonos que disparam ações quando o jogador entra, sai ou fica dentro"><svg><use href="#i-area"/></svg><span class="lbl2">Áreas</span></button>
       <button id="btnTextDraws" class="btn ghost" title="Editor visual de TextDraws (640x448)"><svg><use href="#i-text"/></svg><span class="lbl2">TextDraws</span></button>
       <button id="btn3DText" class="btn ghost" title="Criar Texto 3D no mapa"><svg><use href="#i-text3d"/></svg><span class="lbl2">3DTexts</span></button>
       <button id="btnSounds" class="btn ghost" title="Catálogo de sons (PlayerPlaySound) com prévia de áudio"><svg><use href="#i-sound"/></svg><span class="lbl2">Sons</span></button>
       <button id="btnColors" class="btn ghost" title="Seletor e conversor de cores"><svg><use href="#i-palette"/></svg><span class="lbl2">Cores</span></button>
-      <button id="btnWorld" class="btn ghost" title="Ponto inicial do jogador, clima e hora do mundo"><svg><use href="#i-weather"/></svg><span class="lbl2">Mundo</span></button>
+      <button id="btnWorld" class="btn ghost" title="Ponto inicial do jogador, clima e hora fixos, as cores do céu de cada clima e hora, e o radar e o mapa do menu"><svg><use href="#i-weather"/></svg><span class="lbl2">Mundo</span></button>
       <button id="btnData" class="btn ghost" title="Handling dos veículos, distância de visão e texturas trocadas no mapa todo"><svg><use href="#i-data"/></svg><span class="lbl2">Dados</span></button>
       <button id="btnModels" class="btn ghost" title="Modelos próprios (.dff, .txd, .col) para usar como objetos"><svg><use href="#i-package"/></svg><span class="lbl2">Modelos</span></button>
       <div class="pop-anchor">
@@ -409,6 +433,7 @@
         <svg><use href="#i-search"/></svg>
         <input id="outlineSearch" type="search" placeholder="Filtrar o projeto" aria-label="Filtrar o projeto" spellcheck="false">
       </div>
+      <div class="outline-find"><button type="button" class="btn small block" id="btnFindReplace" title="Troca modelos, texturas, textos e cores em vários itens de uma vez"><svg><use href="#i-search"/></svg> Localizar e substituir</button></div>
       <div class="outline-actions" style="display:flex; justify-content:space-between; align-items:center; padding: 4px 6px 8px; gap:6px;">
         <button type="button" class="btn small" id="btnInvertOutline" title="Inverter ordem dos itens (mais recentes / mais antigos primeiro)" style="font-size:11px; padding:4px 8px; flex:1;">
           <svg style="width:14px;height:14px;"><use href="#i-rotate"/></svg> Inverter ordem
@@ -679,6 +704,7 @@
     </form>
     <p class="insp-note" id="cmInfo"></p>
     <div id="cmLists">
+    <div class="cm-light-all" id="cmLightAll" hidden><span class="insp-note" id="cmLightText"></span><button type="button" class="btn small" id="cmLightGo">Atualizar a luz de todos</button><button type="button" class="btn small" id="cmLightFolder" title="Abre a pasta com os arquivos que os modelos tinham antes de atualizar a luz"><svg><use href="#i-folder"/></svg>Pasta das cópias</button></div>
     <div class="cm-list-head"><h3>Modelos deste projeto <span id="cmCountP"></span></h3><span class="insp-note">Clique num modelo para ver as imagens e os índices dele.</span><button type="button" class="btn small" id="cmFolderP" title="Abre a pasta dos modelos deste projeto"><svg><use href="#i-folder"/></svg>Abrir pasta</button><span class="cm-history"><button type="button" class="btn icon small" id="cmUndo" title="Nada para desfazer" aria-label="Desfazer" disabled><svg><use href="#i-undo"/></svg></button><button type="button" class="btn icon small" id="cmRedo" title="Nada para refazer" aria-label="Refazer" disabled><svg><use href="#i-redo"/></svg></button></span></div>
     <ul class="sp-mod-list cm-list" id="cmListP"></ul>
     <div class="cm-list-head"><h3>Catálogo <span id="cmCount"></span></h3><span class="insp-note">O mesmo em todos os projetos.</span><button type="button" class="btn small" id="cmFolder" title="Abre a pasta projects\models, com uma pasta por modelo"><svg><use href="#i-folder"/></svg>Abrir pasta</button></div>
@@ -727,7 +753,10 @@
 
 <dialog class="dialog narrow" id="dlgWorld">
   <div class="dialog-body">
-    <header class="dialog-head"><h2>Mundo</h2><button class="btn icon" id="worldClose" aria-label="Fechar"><svg><use href="#i-x"/></svg></button></header>
+    <header class="dialog-head world-head"><h2>Mundo</h2>
+      <div class="seg world-tabs" id="worldTabs" role="tablist" aria-label="Partes do mundo"><button type="button" class="seg-btn active" role="tab" id="worldTabStart" data-world-tab="start" aria-selected="true" aria-controls="worldStart">Início</button><button type="button" class="seg-btn" role="tab" id="worldTabSky" data-world-tab="sky" aria-selected="false" aria-controls="worldSky">Céu e clima</button><button type="button" class="seg-btn" role="tab" id="worldTabRadar" data-world-tab="radar" aria-selected="false" aria-controls="worldRadar">Radar e mapa</button></div>
+      <button class="btn icon" id="worldClose" aria-label="Fechar"><svg><use href="#i-x"/></svg></button></header>
+    <div class="world-panel" id="worldStart" role="tabpanel" aria-labelledby="worldTabStart">
     <p class="sp-lead">Ajustes do mundo para este mod. O que ficar desligado não é alterado.</p>
     <fieldset class="door-side"><legend>Local de spawn do jogador</legend>
       <p class="insp-note" id="wsSpawnNote"></p>
@@ -754,6 +783,9 @@
         <label class="door-num"><span>Horário (HH:MM)</span><input type="time" id="wsTime"></label>
       </div>
     </fieldset>
+    </div>
+    <div class="world-panel sky-panel" id="worldSky" role="tabpanel" aria-labelledby="worldTabSky" hidden></div>
+    <div class="world-panel radar-panel" id="worldRadar" role="tabpanel" aria-labelledby="worldTabRadar" hidden></div>
   </div>
 </dialog>
 
@@ -796,24 +828,46 @@
   </div>
 </dialog>
 
-<dialog class="dialog narrow" id="dlgSpTest">
+<dialog class="dialog narrow test-dialog" id="dlgSpTest">
   <form method="dialog" class="dialog-body">
-    <header class="dialog-head"><h2>Testar no jogo</h2><button type="button" class="btn icon" value="close" data-close aria-label="Fechar"><svg><use href="#i-x"/></svg></button></header>
-    <p class="sp-lead">Instala o mod do projeto e abre o jogo. <span data-linked>Com ele aberto, o que você mudar no mapa aparece no jogo na hora.</span></p>
-    <p class="insp-note" id="spTestNoCleo" hidden>O jogo não tem o CLEO: ele só abre, sem escolher onde começar e sem mostrar as mudanças na hora.</p>
-    <div class="sp-test-group" data-linked>
-      <div class="insp-label">Onde começar</div>
-      <label class="radio"><input type="radio" name="spWhere" value="camera" checked> Na superfície, onde a câmera está olhando</label>
-      <label class="radio"><input type="radio" name="spWhere" value="selection"> Em cima do objeto selecionado</label>
-      <label class="radio"><input type="radio" name="spWhere" value="map"><span id="spWhereSpawn">No local de spawn do projeto</span><span id="spWhereGame">Onde o jogo começa</span></label>
+    <header class="dialog-head"><h2>Testar o mapa</h2><button type="button" class="btn icon" value="close" data-close aria-label="Fechar"><svg><use href="#i-x"/></svg></button></header>
+    <div class="test-common">
+      <div class="sp-test-group">
+        <div class="insp-label">Onde começar</div>
+        <label class="radio"><input type="radio" name="spWhere" value="camera" checked> Na superfície, onde a câmera está olhando</label>
+        <label class="radio"><input type="radio" name="spWhere" value="selection"> Em cima do objeto selecionado</label>
+        <label class="radio"><input type="radio" name="spWhere" value="map"><span id="spWhereSpawn">No local de spawn do projeto</span><span id="spWhereGame">Onde o jogo começa</span></label>
+      </div>
+      <div class="test-skin-env">
+        <div class="test-skin">
+          <div class="insp-label">Skin</div>
+          <div class="setup-row"><span class="num-step"><input type="number" id="spTestSkin" min="0" max="299" step="1" value="0" aria-label="Skin"><span class="vec-arrows"><button type="button" class="vec-arrow-btn up" data-num-step="1" title="Aumentar" aria-label="Aumentar" tabindex="-1">▲</button><button type="button" class="vec-arrow-btn down" data-num-step="-1" title="Diminuir" aria-label="Diminuir" tabindex="-1">▼</button></span></span><button type="button" class="btn" id="spTestSkinPick"><svg><use href="#i-user"/></svg>Escolher</button></div>
+          <p class="insp-note" id="spTestSkinNote" hidden>No jogo, esta skin não vale para o jogador: ele continua o CJ.</p>
+        </div>
+        <div class="test-env">
+          <div class="insp-label">Horário e clima</div>
+          <div class="pair test-env-pair">
+            <label>Horário (HH:MM)<input type="time" id="spTestTime" value="10:00"></label>
+            <label>Clima (0 a 45)<span class="num-step"><input type="number" id="spTestWeather" data-weather step="1" min="0" max="45" value="10"><span class="vec-arrows"><button type="button" class="vec-arrow-btn up" data-num-step="1" title="Aumentar" aria-label="Aumentar" tabindex="-1">▲</button><button type="button" class="vec-arrow-btn down" data-num-step="-1" title="Diminuir" aria-label="Diminuir" tabindex="-1">▼</button></span></span></label>
+          </div>
+        </div>
+      </div>
     </div>
-    <div class="sp-test-group" data-linked>
-      <div class="insp-label">Opções</div>
-      <label class="check"><input type="checkbox" id="spTestEnv"> Usar o clima e o horário do menu Visão</label>
-      <label class="check" title="O editor aperta as teclas de um jogo novo por você. Seus jogos salvos e as opções do jogo não mudam"><input type="checkbox" id="spTestSkip"> Entrar direto no mapa, sem vídeos, menu e introdução</label>
+    <div class="test-only">
+      <div class="insp-label test-only-head">Só no jogo</div>
+      <p class="sp-lead">Instala o mod do projeto e abre o jogo. <span data-linked>Com ele aberto, o que você mudar no mapa aparece no jogo na hora.</span></p>
+      <p class="insp-note" id="spTestNoCleo" hidden>O jogo não tem o CLEO: ele só abre, sem escolher onde começar e sem mostrar as mudanças na hora.</p>
+      <div class="sp-test-group" data-linked>
+        <label class="check" title="Sem marcar, o jogo segue com o horário e o clima dele"><input type="checkbox" id="spTestEnv"> Usar no jogo o horário e o clima acima</label>
+        <label class="check" title="O editor aperta as teclas de um jogo novo por você. Até o CJ chegar ao lugar do teste, o mouse e o teclado não fazem nada no jogo, para não atrapalhar (Alt + Tab solta os dois). Seus jogos salvos e as opções do jogo não mudam"><input type="checkbox" id="spTestSkip"> Entrar direto no mapa, sem vídeos, menu e introdução</label>
+      </div>
+      <p class="insp-note" id="spTestOpen" hidden>O jogo do último teste está aberto: ele será fechado primeiro.</p>
     </div>
-    <p class="insp-note" id="spTestOpen" hidden>O jogo do último teste está aberto: ele será fechado primeiro.</p>
-    <footer class="dialog-foot"><button type="button" class="btn primary" id="spTestGo"><svg><use href="#i-gamepad"/></svg>Testar agora</button></footer>
+    <footer class="dialog-foot test-foot">
+      <button type="button" class="btn" id="spTestWalk" title="Anda pelo mapa aqui no editor, com a colisão do jogo"><svg><use href="#i-actor"/></svg>Testar no editor</button>
+      <button type="button" class="btn primary" id="spTestGo"><svg><use href="#i-gamepad"/></svg>Testar no jogo</button>
+    </footer>
+    <p class="test-note">Testar no editor começa na hora, mas não é o jogo: confira no jogo o que precisa ficar certo.</p>
   </form>
 </dialog>
 
@@ -829,13 +883,24 @@
           <label class="radio" title="Mapa salvo do Texture Studio: vai na pasta scriptfiles/tstudio/SavedMaps e abre com /loadmap"><input type="radio" name="exFormat" value="db"> Texture Studio (.db)</label>
           <label class="radio" title="Mapa do MTA:SA (XML), para um resource de mapa"><input type="radio" name="exFormat" value="map"> MTA:SA (.map)</label>
         </fieldset>
+        <fieldset id="exServerBox">
+          <legend>Servidor</legend>
+          <label class="radio"><input type="radio" name="exServer" value="omp" checked> open.mp</label>
+          <label class="radio"><input type="radio" name="exServer" value="samp"> SA-MP</label>
+          <div class="export-loss export-samp" id="exSampLoss" hidden></div>
+        </fieldset>
         <fieldset id="pwnOptions">
           <legend>Objetos</legend>
           <label class="radio"><input type="radio" name="exFn" value="CreateDynamicObject" checked> CreateDynamicObject (streamer)</label>
           <label class="radio"><input type="radio" name="exFn" value="CreateObject"> CreateObject</label>
+          <div id="exAreasBox" hidden>
+            <legend class="sub">Áreas</legend>
+            <label class="radio" title="As áreas do Streamer: OnPlayerEnterDynamicArea e OnPlayerLeaveDynamicArea, e itens que só aparecem dentro delas"><input type="radio" name="exAreas" value="streamer"> Áreas com o Streamer</label>
+            <label class="radio" title="O próprio script confere as áreas a cada meio segundo, sem plugin"><input type="radio" name="exAreas" value="plain"> Áreas sem o Streamer</label>
+          </div>
           <legend class="sub">Organização</legend>
-          <label class="radio"><input type="radio" name="exLayout" value="module" checked> Funções prontas para usar</label>
-          <label class="radio"><input type="radio" name="exLayout" value="lines"> Só as linhas</label>
+          <label class="radio" title="Tudo dentro de funções, com o que cada item faz no jogo já pronto (áreas, portões, sequências, NPCs)"><input type="radio" name="exLayout" value="module" checked> Funções prontas para usar</label>
+          <label class="radio" title="Só as chamadas que criam cada item, com as configurações dele, separadas por tipo e sem nenhuma função"><input type="radio" name="exLayout" value="lines"> Só as linhas</label>
           <label class="radio" title="Script completo: cria tudo ao carregar, destrói ao descarregar e tem comandos para testar (/fs)"><input type="radio" name="exLayout" value="filterscript"> Exportar como filterscript</label>
           <label class="radio" title="Arquivo .inc para o gamemode: se liga sozinho aos callbacks, sem nada para chamar"><input type="radio" name="exLayout" value="include"> Exportar como include</label>
           <legend class="sub">Incluir</legend>
@@ -863,6 +928,7 @@
   </form>
 </dialog>
 
+
 <dialog class="dialog" id="dlgImport">
   <form method="dialog" class="dialog-body">
     <header class="dialog-head"><h2>Importar mapa</h2><button type="button" class="btn icon" value="close" data-close aria-label="Fechar"><svg><use href="#i-x"/></svg></button></header>
@@ -884,9 +950,137 @@
   </form>
 </dialog>
 
-<dialog class="dialog" id="dlgTest" style="width: min(1140px, 95vw); max-width: 1140px; height: min(686px, 90vh); min-height: min(686px, 90vh);">
-  <form method="dialog" class="dialog-body" style="padding: 26px 32px; gap: 18px; height: 100%; max-height: 90vh; justify-content: space-between; box-sizing: border-box;">
-    <header class="dialog-head"><h2 style="font-size: 24px;">Testar o mapa no jogo</h2><button type="button" class="btn icon" value="close" data-close aria-label="Fechar"><svg><use href="#i-x"/></svg></button></header>
+<dialog class="dialog media-dialog" id="dlgMedia">
+  <form method="dialog" class="dialog-body">
+    <header class="dialog-head"><h2>Foto e vídeo</h2>
+      <div class="seg media-tabs" id="mediaTabs" role="tablist" aria-label="Foto, pôster ou vídeo">
+        <button type="button" class="seg-btn active" role="tab" data-media-tab="photo" aria-selected="true">Foto</button>
+        <button type="button" class="seg-btn" role="tab" data-media-tab="poster" aria-selected="false">Pôster</button>
+        <button type="button" class="seg-btn" role="tab" data-media-tab="video" aria-selected="false">Vídeo</button>
+      </div>
+      <button type="button" class="btn icon" value="close" data-close aria-label="Fechar"><svg><use href="#i-x"/></svg></button></header>
+    <div class="media-common">
+      <label class="check" title="O clima e o horário do projeto e do menu Visão não mudam: estes valem só enquanto a foto ou o vídeo é feito"><input type="checkbox" id="mediaEnvOwn"> Outro clima e horário só na foto ou no vídeo</label>
+      <div class="pair" id="mediaEnvFields">
+        <label>Horário (HH:MM)<input type="time" id="mediaTime" value="12:00"></label>
+        <label>Clima (0 a 45)<span class="num-step"><input type="number" id="mediaWeather" data-weather step="1" min="0" max="45" value="1"><span class="vec-arrows"><button type="button" class="vec-arrow-btn up" data-num-step="1" title="Aumentar" aria-label="Aumentar" tabindex="-1">▲</button><button type="button" class="vec-arrow-btn down" data-num-step="-1" title="Diminuir" aria-label="Diminuir" tabindex="-1">▼</button></span></span></label>
+      </div>
+      <label class="check" title="As caixas, linhas, ícones e áreas que só o editor mostra. Desligada, fica só o que o jogo desenha"><input type="checkbox" id="mediaMarkers"> Mostrar os marcadores do editor</label>
+      <label class="check" id="mediaScreenRow" title="Vida, dinheiro, radar, textos e TextDraws por cima da foto, como na tela do teste" hidden><input type="checkbox" id="mediaScreen" checked> Foto com a tela do jogo</label>
+    </div>
+    <div class="media-panel" data-media-panel="photo">
+      <div class="insp-label">Tamanho da foto</div>
+      <div class="seg media-scale" id="mediaScale" role="radiogroup" aria-label="Tamanho da foto">
+        <button type="button" class="seg-btn active" data-scale="1">1 vez a tela</button>
+        <button type="button" class="seg-btn" data-scale="2">2 vezes</button>
+        <button type="button" class="seg-btn" data-scale="3">3 vezes</button>
+        <button type="button" class="seg-btn" data-scale="4">4 vezes</button>
+      </div>
+      <p class="insp-note" id="mediaPhotoInfo"></p>
+      <p class="insp-note" id="mediaQuickNote"></p>
+      <div class="media-actions"><button type="button" class="btn primary" id="mediaPhotoGo"><svg><use href="#i-camera"/></svg>Tirar a foto</button></div>
+    </div>
+    <div class="media-panel" data-media-panel="poster" hidden>
+      <label class="field">Região<select id="mediaRegion">
+        <option value="project">Todos os itens do projeto</option>
+        <option value="selection">Os itens selecionados</option>
+        <option value="camera">Em volta do ponto que a câmera olha</option>
+      </select></label>
+      <div class="pair">
+        <label>Largura em volta da câmera (m)<span class="num-step"><input type="number" id="mediaAround" step="50" min="50" max="6000" value="400"><span class="vec-arrows"><button type="button" class="vec-arrow-btn up" data-num-step="1" title="Aumentar" aria-label="Aumentar" tabindex="-1">▲</button><button type="button" class="vec-arrow-btn down" data-num-step="-1" title="Diminuir" aria-label="Diminuir" tabindex="-1">▼</button></span></span></label>
+        <label>Margem (m)<span class="num-step"><input type="number" id="mediaMargin" step="5" min="0" max="500" value="20"><span class="vec-arrows"><button type="button" class="vec-arrow-btn up" data-num-step="1" title="Aumentar" aria-label="Aumentar" tabindex="-1">▲</button><button type="button" class="vec-arrow-btn down" data-num-step="-1" title="Diminuir" aria-label="Diminuir" tabindex="-1">▼</button></span></span></label>
+      </div>
+      <div class="pair media-box">
+        <label>Oeste (X)<span class="num-step"><input type="number" id="mediaX0" step="10" min="-6000" max="6000"><span class="vec-arrows"><button type="button" class="vec-arrow-btn up" data-num-step="1" title="Aumentar" aria-label="Aumentar" tabindex="-1">▲</button><button type="button" class="vec-arrow-btn down" data-num-step="-1" title="Diminuir" aria-label="Diminuir" tabindex="-1">▼</button></span></span></label>
+        <label>Leste (X)<span class="num-step"><input type="number" id="mediaX1" step="10" min="-6000" max="6000"><span class="vec-arrows"><button type="button" class="vec-arrow-btn up" data-num-step="1" title="Aumentar" aria-label="Aumentar" tabindex="-1">▲</button><button type="button" class="vec-arrow-btn down" data-num-step="-1" title="Diminuir" aria-label="Diminuir" tabindex="-1">▼</button></span></span></label>
+        <label>Sul (Y)<span class="num-step"><input type="number" id="mediaY0" step="10" min="-6000" max="6000"><span class="vec-arrows"><button type="button" class="vec-arrow-btn up" data-num-step="1" title="Aumentar" aria-label="Aumentar" tabindex="-1">▲</button><button type="button" class="vec-arrow-btn down" data-num-step="-1" title="Diminuir" aria-label="Diminuir" tabindex="-1">▼</button></span></span></label>
+        <label>Norte (Y)<span class="num-step"><input type="number" id="mediaY1" step="10" min="-6000" max="6000"><span class="vec-arrows"><button type="button" class="vec-arrow-btn up" data-num-step="1" title="Aumentar" aria-label="Aumentar" tabindex="-1">▲</button><button type="button" class="vec-arrow-btn down" data-num-step="-1" title="Diminuir" aria-label="Diminuir" tabindex="-1">▼</button></span></span></label>
+      </div>
+      <label class="field">Lado maior da imagem<select id="mediaPosterSize">
+        <option value="2048">2048 pixels</option>
+        <option value="4096" selected>4096 pixels</option>
+        <option value="8192">8192 pixels</option>
+      </select></label>
+      <label class="check" title="Uma faixa embaixo do pôster com o nome do projeto, a escala, o norte e quantos itens de cada tipo estão na região, com o símbolo de cada um no mapa"><input type="checkbox" id="mediaLegend" checked> Legenda dos itens</label>
+      <p class="insp-note" id="mediaPosterInfo"></p>
+      <div class="media-actions"><button type="button" class="btn primary" id="mediaPosterGo"><svg><use href="#i-image"/></svg>Fazer o pôster</button></div>
+    </div>
+    <div class="media-panel" data-media-panel="video" hidden>
+      <p class="insp-note warn" id="mediaNoVideo" hidden></p>
+      <label class="field">Modo<select id="mediaMode">
+        <option value="orbit">Órbita em volta da seleção</option>
+        <option value="path">Voo por um caminho de câmera</option>
+        <option value="free">Câmera livre pelo mapa</option>
+        <option value="walk">Gravação do Testar no editor</option>
+      </select></label>
+      <div class="media-mode" data-media-mode="orbit">
+        <div class="pair">
+          <label>Duração (s)<span class="num-step"><input type="number" id="mediaOrbitTime" step="1" min="2" max="600" value="12"><span class="vec-arrows"><button type="button" class="vec-arrow-btn up" data-num-step="1" title="Aumentar" aria-label="Aumentar" tabindex="-1">▲</button><button type="button" class="vec-arrow-btn down" data-num-step="-1" title="Diminuir" aria-label="Diminuir" tabindex="-1">▼</button></span></span></label>
+          <label>Voltas<span class="num-step"><input type="number" id="mediaOrbitTurns" step="0.25" min="0.25" max="10" value="1"><span class="vec-arrows"><button type="button" class="vec-arrow-btn up" data-num-step="1" title="Aumentar" aria-label="Aumentar" tabindex="-1">▲</button><button type="button" class="vec-arrow-btn down" data-num-step="-1" title="Diminuir" aria-label="Diminuir" tabindex="-1">▼</button></span></span></label>
+        </div>
+        <label class="check"><input type="checkbox" id="mediaOrbitCw"> Girar no sentido horário</label>
+        <p class="insp-note">A câmera começa onde está agora e gira em volta do centro dos itens selecionados (sem seleção, em volta do ponto que ela olha), na mesma distância e altura.</p>
+      </div>
+      <div class="media-mode" data-media-mode="path" hidden>
+        <label class="field">Caminho<select id="mediaPath"></select></label>
+        <div class="media-path-row">
+          <input id="mediaPathName" maxlength="60" spellcheck="false" aria-label="Nome do caminho">
+          <button type="button" class="btn small" id="mediaPathNew"><svg><use href="#i-plus"/></svg>Novo caminho</button>
+          <button type="button" class="btn small danger" id="mediaPathDel"><svg><use href="#i-trash"/></svg>Apagar</button>
+        </div>
+        <div class="media-points" id="mediaPoints"></div>
+        <button type="button" class="btn small block" id="mediaPointAdd"><svg><use href="#i-camera"/></svg>Adicionar a câmera atual como ponto</button>
+        <p class="insp-note" id="mediaPathInfo"></p>
+      </div>
+      <div class="media-mode" data-media-mode="free" hidden>
+        <label class="check"><input type="checkbox" id="mediaSmooth" checked> Suavizar o movimento da câmera</label>
+        <p class="insp-note">Grava a câmera enquanto você a move pelo mapa, com o mouse e as teclas de sempre. Primeiro leve a câmera ao começo e clique em Gravar na barra sobre o mapa; Parar ou Esc termina e salva o vídeo. Num computador lento o mapa anda mais devagar enquanto grava, e o vídeo sai liso.</p>
+      </div>
+      <div class="media-mode" data-media-mode="walk" hidden>
+        <p class="insp-note">Começa o Testar no editor onde a câmera olha e grava até você apertar Parar ou sair do teste (Esc solta o mouse, para usar a barra). O jogo anda no ritmo em que o computador desenha cada quadro: num computador lento ele fica mais devagar enquanto grava, e o vídeo sai liso.</p>
+      </div>
+      <div class="pair">
+        <label>Resolução<select id="mediaRes">
+          <option value="1280x720">1280 × 720</option>
+          <option value="1920x1080" selected>1920 × 1080</option>
+          <option value="2560x1440">2560 × 1440</option>
+          <option value="3840x2160">3840 × 2160</option>
+        </select></label>
+        <label>Quadros por segundo<select id="mediaFps">
+          <option value="24">24</option>
+          <option value="30" selected>30</option>
+          <option value="60">60</option>
+        </select></label>
+      </div>
+      <p class="insp-note" id="mediaVideoInfo"></p>
+      <div class="media-actions"><button type="button" class="btn primary" id="mediaVideoGo"><svg><use href="#i-camera"/></svg>Gravar o vídeo</button></div>
+    </div>
+  </form>
+</dialog>
+
+<dialog class="dialog test-dialog" id="dlgTest">
+  <form method="dialog" class="dialog-body">
+    <header class="dialog-head"><h2>Testar o mapa</h2><button type="button" class="btn icon" value="close" data-close aria-label="Fechar"><svg><use href="#i-x"/></svg></button></header>
+    <div class="test-common">
+      <div class="test-stack">
+        <div class="insp-label">Onde começar</div>
+        <label class="radio"><input type="radio" name="testSpawn" value="camera" checked> Na superfície, onde a câmera está olhando</label>
+        <label class="radio"><input type="radio" name="testSpawn" value="center"> No centro do mapa do projeto</label>
+        <label class="radio"><input type="radio" name="testSpawn" value="selection"> Em cima do objeto selecionado</label>
+      </div>
+      <div class="test-skin">
+        <div class="insp-label">Skin</div>
+        <div class="setup-row"><span class="num-step"><input type="number" id="testSkin" min="0" max="32767" step="1" value="0" aria-label="Skin"><span class="vec-arrows"><button type="button" class="vec-arrow-btn up" data-num-step="1" title="Aumentar" aria-label="Aumentar" tabindex="-1">▲</button><button type="button" class="vec-arrow-btn down" data-num-step="-1" title="Diminuir" aria-label="Diminuir" tabindex="-1">▼</button></span></span><button type="button" class="btn" id="testSkinPick"><svg><use href="#i-user"/></svg>Escolher</button></div>
+      </div>
+      <div class="test-env">
+        <div class="insp-label">Horário e clima</div>
+        <div class="pair test-env-pair">
+          <label>Horário (HH:MM)<input type="time" id="testTime" value="10:00"></label>
+          <label>Clima (0 a 45)<span class="num-step"><input type="number" id="testWeather" data-weather step="1" min="0" max="45" value="10"><span class="vec-arrows"><button type="button" class="vec-arrow-btn up" data-num-step="1" title="Aumentar" aria-label="Aumentar" tabindex="-1">▲</button><button type="button" class="vec-arrow-btn down" data-num-step="-1" title="Diminuir" aria-label="Diminuir" tabindex="-1">▼</button></span></span></label>
+        </div>
+      </div>
+    </div>
+    <div class="insp-label test-only-head">Só no servidor de teste</div>
     <div class="test-columns">
       <div class="test-col">
         <div>
@@ -919,21 +1113,11 @@
           </div>
           <div class="insp-note" id="testServerInfo"></div>
         </div>
-        <div class="test-stack">
-          <div class="insp-label">Onde nascer</div>
-          <label class="radio"><input type="radio" name="testSpawn" value="camera" checked> Na superfície, onde a câmera está olhando</label>
-          <label class="radio"><input type="radio" name="testSpawn" value="center"> No centro do mapa do projeto</label>
-          <label class="radio"><input type="radio" name="testSpawn" value="selection"> Em cima do objeto selecionado</label>
-        </div>
         <div>
-          <div class="insp-label">Local e Ambiente no jogo</div>
+          <div class="insp-label">Local no jogo</div>
           <div class="pair where-pair">
-            <label>Interior<input type="number" id="testInterior" step="1" min="0" value="0"></label>
-            <label>Mundo virtual<input type="number" id="testWorld" step="1" min="0" value="0"></label>
-            <label>Horário (HH:MM)<input type="time" id="testTime" value="10:00"></label>
-          </div>
-          <div class="pair weather-pair">
-            <label>Clima (0 a 45)<input type="number" id="testWeather" data-weather step="1" min="0" max="45" value="10"></label>
+            <label>Interior<span class="num-step"><input type="number" id="testInterior" step="1" min="0" value="0"><span class="vec-arrows"><button type="button" class="vec-arrow-btn up" data-num-step="1" title="Aumentar" aria-label="Aumentar" tabindex="-1">▲</button><button type="button" class="vec-arrow-btn down" data-num-step="-1" title="Diminuir" aria-label="Diminuir" tabindex="-1">▼</button></span></span></label>
+            <label>Mundo virtual<span class="num-step"><input type="number" id="testWorld" step="1" min="0" value="0"><span class="vec-arrows"><button type="button" class="vec-arrow-btn up" data-num-step="1" title="Aumentar" aria-label="Aumentar" tabindex="-1">▲</button><button type="button" class="vec-arrow-btn down" data-num-step="-1" title="Diminuir" aria-label="Diminuir" tabindex="-1">▼</button></span></span></label>
           </div>
         </div>
       </div>
@@ -941,7 +1125,7 @@
       <div class="test-col">
         <div class="test-stack">
           <div class="insp-label">Opções</div>
-          <label class="check" title="Você nasce no lugar escolhido em Onde nascer já voando com a câmera livre, como no /fly. Para descer ali, digite /fly no jogo"><input type="checkbox" id="testFly"> Iniciar no modo de voo</label>
+          <label class="check" title="Você nasce no lugar escolhido em Onde começar já voando com a câmera livre, como no /fly. Para descer ali, digite /fly no jogo"><input type="checkbox" id="testFly"> Iniciar no modo de voo</label>
           <label class="check" title="Desligado: cada skin anda e corre do seu jeito, também os NPCs (use_player_ped_anims do servidor; vale para todos os jogadores)"><input type="checkbox" id="testPedAnims" checked> Todos andam e correm como o CJ</label>
           <label class="check" title="Vida infinita e veículo sempre consertado; no jogo, /god liga e desliga"><input type="checkbox" id="testGod" checked> Entrar em god mode</label>
           <label class="check"><input type="checkbox" id="testStreamer" checked> Usar plugin Streamer (itens dinâmicos)</label>
@@ -951,11 +1135,13 @@
         <pre class="code log" id="testLog" hidden></pre>
       </div>
     </div>
-    <footer class="dialog-foot" style="padding-top: 12px; border-top: 1px solid var(--line);">
-      <span class="foot-note" id="testStatus" style="font-size: 13px;"></span>
-      <button type="button" class="btn ghost" id="testStop" hidden style="height: 38px;"><svg><use href="#i-stop"/></svg>Parar servidor</button>
-      <button type="button" class="btn primary" id="testGo" style="height: 38px; padding: 0 22px; font-size: 14.5px;"><svg><use href="#i-gamepad"/></svg>Testar agora</button>
+    <footer class="dialog-foot test-foot">
+      <span class="foot-note" id="testStatus"></span>
+      <button type="button" class="btn ghost" id="testStop" hidden><svg><use href="#i-stop"/></svg>Parar servidor</button>
+      <button type="button" class="btn" id="testWalk" title="Anda pelo mapa aqui no editor, com a colisão do jogo"><svg><use href="#i-actor"/></svg>Testar no editor</button>
+      <button type="button" class="btn primary" id="testGo"><svg><use href="#i-gamepad"/></svg>Testar no servidor</button>
     </footer>
+    <p class="test-note">Testar no editor começa na hora, mas não é o jogo: confira no jogo o que precisa ficar certo.</p>
   </form>
 </dialog>
 

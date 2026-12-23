@@ -5,12 +5,13 @@
 // This module only knows the 3D side; the windows, buttons and texts live in ui/editTools.js.
 import * as THREE from 'three';
 import { getLocalBox } from './editor.js';
+import { nextStep } from './undoScope.js';
 
 const R2D = 180 / Math.PI;
 const round = (v, d = 4) => Math.round(v * 10 ** d) / 10 ** d;
 const normDeg = (a) => { let v = ((a % 360) + 360) % 360; if (v > 359.99995) v = 0; return round(v, 4); };
 // Kinds that only turn around Z (the game gives them a heading, not a full rotation)
-const YAW_ONLY = new Set(['vehicles', 'actors', 'labels', 'pickups', 'checkpoints', 'mapIcons', 'spawns']);
+const YAW_ONLY = new Set(['vehicles', 'actors', 'labels', 'pickups', 'checkpoints', 'mapIcons', 'spawns', 'areas', 'bounds']);
 const MOVABLE = new Set(['objects', ...YAW_ONLY]);
 
 // ------------------------------------------------------------------------------------------------ boxes
@@ -230,14 +231,15 @@ export class TapeMeasure {
     this.past = [];              // the points before each change (undo) and after each undone change (redo)
     this.future = [];
   }
-  keep() { this.past.push(this.points); this.future = []; }
+  // (each step has its number in the order of everything done in the editor: editor/undoScope.js)
+  keep() { this.past.push({ points: this.points, n: nextStep() }); this.future = []; }
   add(p) { this.keep(); this.points = [...this.points, p.clone()]; this.redraw(); }
   // Puts point i in another place (a new list, so the undo history keeps the old one; keep() comes before)
   movePoint(i, p) { this.points = this.points.map((q, k) => (k === i ? p.clone() : q)); this.redraw(); }
   get canUndo() { return this.past.length > 0; }
   get canRedo() { return this.future.length > 0; }
-  undo() { if (!this.past.length) return false; this.future.push(this.points); this.points = this.past.pop(); this.redraw(); return true; }
-  redo() { if (!this.future.length) return false; this.past.push(this.points); this.points = this.future.pop(); this.redraw(); return true; }
+  undo() { if (!this.past.length) return false; this.future.push({ points: this.points, n: nextStep() }); this.points = this.past.pop().points; this.redraw(); return true; }
+  redo() { if (!this.future.length) return false; this.past.push({ points: this.points, n: nextStep() }); this.points = this.future.pop().points; this.redraw(); return true; }
   // Clear can be undone; reset (closing the tool) forgets everything
   clear() { if (this.points.length) this.keep(); this.points = []; this.hover = null; this.redraw(); }
   reset() { this.points = []; this.past = []; this.future = []; this.hover = null; this.redraw(); }

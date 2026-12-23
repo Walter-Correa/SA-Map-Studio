@@ -60,6 +60,8 @@ export class GameData {
     this.layer = null;            // the other mods of the Modloader that are shown (ModLayer), only in the Singleplayer
     this.iplFiles = new Map();    // name of a map file -> { name, file, count, mod, parts: how many binary parts, partMods }
     this.modIds = new Map();      // model id -> [{ mod, model, file, off }] of every mod of the folder (see gameMods.js)
+    this.iplOrder = [];           // the IPL lines of gta.dat, in their order (the zones of the game: ui/gameZoneState.js)
+    this.zoneTexts = new Map();   // path of a map file read here that has zones (light boxes...) -> its text
   }
 
   // singleplayer: what the original game has, plus the objects of SA-MP when it is installed (SAMP/SAMP.ide and its models: the mod brings their
@@ -190,6 +192,8 @@ export class GameData {
 
     // ---- IPL texto ----
     const iplList = [...gtaDat.ipl.filter(p => !SKIP_IPL.test(p)), ...(singleplayer ? [] : ['SAMP/SAMP.ipl'])];
+    this.iplOrder = gtaDat.ipl.map(p => p.replace(/\\/g, '/'));
+    this.zoneTexts = new Map();
     const textIpl = new Map(); // nome-base -> {start, count}
     done = 0;
     const iplTexts = new Array(iplList.length);
@@ -199,6 +203,7 @@ export class GameData {
     });
     iplList.forEach((p, k) => {
       if (!iplTexts[k]) return;
+      if (/^[ \t]*(zone|cull|tcyc|auzo)[ \t]*\r?$/im.test(iplTexts[k])) this.zoneTexts.set(p.replace(/\\/g, '/'), iplTexts[k]);
       const base = p.replace(/\\/g, '/').split('/').pop().replace(/\.ipl$/i, '').toLowerCase();
       const { inst } = parseIplText(iplTexts[k]);
       // map: position in the file -> global index (the IPL's "lod" points to the position in the file)
@@ -272,7 +277,7 @@ export class GameData {
       qx: it.qx, qy: it.qy, qz: it.qz, qw: it.qw,
       // The high bits of the "interior" field are game flags (unimportant, tunnel...):
       // the interior number is only in the low byte
-      interior: flags & 0xff,
+      interior: flags & 0xff, wet: (flags & 0x400) !== 0,
       rawLod: it.lod,
       lodIndex: -1,
       ipl: base,

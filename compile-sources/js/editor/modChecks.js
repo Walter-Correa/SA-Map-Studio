@@ -21,7 +21,7 @@ registerCheck('mod-files', 'sp', (ctx) => {
   for (const m of activeMods()) for (const [rel, , , flag] of m.files) {
     const name = fileName(rel.toLowerCase());
     if (!mine.has(name) || name === 'water.dat') continue;            // (the Modloader joins the water of both)
-    const scene = name.endsWith('.ipl') && !flag;                     // (the order of these is another: see readOrder in world/gameMods.js)
+    const scene = /\.(ipl|zon)$/.test(name) && !flag;                     // (the order of these is another: see readOrder in world/gameMods.js)
     if (scene && lost.get(name) === undefined) lost.set(name, hasInstalled(modScan(), ctx.project, name) ? sceneWinner(modScan(), ctx.project, name) : '');
     const to = scene ? (lost.get(name) === m.folder ? again : modIsShown(m.folder) ? null : unseen) : beatsEditor(m) ? later : modIsShown(m.folder) ? null : unseen;
     if (to) { if (!to.has(m)) to.set(m, new Set()); to.get(m).add(name); }

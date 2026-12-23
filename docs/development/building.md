@@ -53,8 +53,8 @@ Before building, `build.bat` runs:
 - `compile-sources\sync_version.py`: copies the editor version (VERSION of `serve.py`) to `version_info.txt`.
 - `compile-sources\i18n_check.py`: the translations (see [Languages](languages.md)). A missing translation stops the
   build; its quality warnings do not.
-- `compile-sources\docs_check.py`: the links of `README.md` and `docs\` and the interface paths of the docs (see
-  [Writing the docs](documentation.md)). It only warns: the build goes on.
+- `compile-sources\docs_check.py`: the links of `README.md` and `docs\`, the interface paths of the docs and the rules of
+  `ai-rules.md` that can be measured (see [Writing the docs](documentation.md)). It only warns: the build goes on.
 
 The GitHub Actions workflow `build.yml` checks the translations and builds on every push to `main` (pushes that only change the README, `ai-rules.md`, the docs or the license do not build); `release.yml` publishes a release and reads its notes from the
 version history of the README. Below them, `.github/release-prs.ps1` adds an open "Pull requests merged" block with

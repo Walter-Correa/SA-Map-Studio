@@ -4,6 +4,14 @@ import { uiLocale, t } from './i18n.js';
 export const $ = (s, r = document) => r.querySelector(s);
 // Value of a CSS variable of the current theme (canvases cannot use var()), with a fallback
 export const themeVar = (name, fallback) => getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
+// Calls fn after any of the elements changes its size, in the next frame: a size changed while the browser is telling about the sizes is an error for it
+// ("ResizeObserver loop completed with undelivered notifications")
+export function watchSize(fn, ...els) {
+  let next = 0;
+  const ro = new ResizeObserver(() => { cancelAnimationFrame(next); next = requestAnimationFrame(() => fn()); });
+  for (const el of els) if (el) ro.observe(el);
+  return ro;
+}
 export const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 export const fmt = (v, d = 4) => { const s = (Number(v) || 0).toFixed(d); return s.includes('.') ? s.replace(/\.?0+$/, '') || '0' : s; };
@@ -11,7 +19,7 @@ export const plural = (n, um, varios) => `${n.toLocaleString(uiLocale())} ${n ==
 
 export const store = {
   get(k, def) { try { const v = localStorage.getItem('samap.' + k); return v === null ? def : JSON.parse(v); } catch { return def; } },
-  set(k, v) { try { localStorage.setItem('samap.' + k, JSON.stringify(v)); } catch { /* no storage */ } },
+  set(k, v) { try { localStorage.setItem('samap.' + k, JSON.stringify(v)); return true; } catch { return false; /* no storage, or it is full */ } },
 };
 
 // Program pieces (filled in at initialization)

@@ -15,7 +15,7 @@
 // marks as ok is check + kind).
 import * as THREE from 'three';
 import { t } from '../ui/i18n.js';
-import { npcLimit, npcRole, doorSideSet, doorReady, doorLanding, doorCpSize, DOOR_PICKUP_REACH, modelLibrary } from './project.js';
+import { npcLimit, npcRole, doorSideSet, doorReady, doorLanding, doorCpSize, DOOR_PICKUP_REACH, modelLibrary, itemActions } from './project.js';
 import { isText } from './materials.js';
 import { gateDistance } from './gates.js';
 import { ascii, gameCodes, cutText, giveVehicleOk } from '../formats/cleo.js';
@@ -71,8 +71,8 @@ export function mpLimits(server) {
 export const STREAMER = { objectsVisible: 500, objectStream: 300, objectDraw: 300 };
 
 // ---------------------------------------------------------------------------------------------- helpers
-const KIND_NAMES = { objects: 'objeto', vehicles: 'veículo', actors: 'actor', pickups: 'pickup', labels: 'texto 3D', checkpoints: 'checkpoint', mapIcons: 'MapIcon', textDraws: 'TextDraw', gangZones: 'GangZone' };
-const posKinds = ['objects', 'vehicles', 'actors', 'pickups', 'labels', 'checkpoints', 'mapIcons'];
+const KIND_NAMES = { objects: 'Objeto', vehicles: 'Veículo', actors: 'Actor', pickups: 'Pickup', labels: 'Texto 3D', checkpoints: 'Checkpoint', mapIcons: 'MapIcon', textDraws: 'TextDraw', gangZones: 'GangZone', areas: 'Área', sequences: 'Sequência' };
+const posKinds = ['objects', 'vehicles', 'actors', 'pickups', 'labels', 'checkpoints', 'mapIcons', 'areas'];
 const near = (a, b, e) => Math.abs(a - b) <= e;
 // the items a fix takes: all of them, or only those still on the list (the others were marked as ok)
 const pick = (uids, keep) => (keep ? uids.filter(u => keep.has(u)) : uids);
@@ -148,12 +148,11 @@ registerCheck('sp-limits', 'sp', (ctx) => {
   if (roles.length > limit) out.push({ kind: 'npcs', level: 'error', uids: p.actors.slice(limit).map(a => a.uid), text: t('Com esse comportamento o projeto aceita até {0} NPCs, e ele já tem {1}. Remova NPCs antes.', limit, roles.length) });
   // Messages of the actions: the game has only the plain letters (the others become ?) and a box takes up to MSG_MAX of them
   const lost = [], cut = [];
-  for (const it of [...p.checkpoints, ...p.pickups]) {
-    const text = it.action?.text;
-    if (!text) continue;
+  const said = (it) => [...itemActions(it).map(a => a.text), ...(it.steps || []).map(s => s.text), it.endText, it.failText].filter(Boolean);
+  for (const it of [...p.checkpoints, ...p.pickups, ...(p.areas || []), ...(p.sequences || [])]) for (const text of said(it)) {
     const plain = gameCodes(ascii(text));
-    if (/\?/.test(ascii(text).replace(/\?/g, (m, i) => (text[i] === '?' ? '' : m)))) lost.push(it.uid);
-    if (cutText(plain).length < plain.length) cut.push(it.uid);
+    if (/\?/.test(ascii(text).replace(/\?/g, (m, i) => (text[i] === '?' ? '' : m))) && !lost.includes(it.uid)) lost.push(it.uid);
+    if (cutText(plain).length < plain.length && !cut.includes(it.uid)) cut.push(it.uid);
   }
   if (lost.length) out.push({ kind: 'letters', level: 'warn', uids: lost, text: t('Mensagens com letras que o jogo não tem: no jogo elas viram "?".') });
   if (cut.length) out.push({ kind: 'long', level: 'warn', uids: cut, text: t('Mensagens longas demais para a caixa do jogo: o fim delas é cortado.') });
@@ -355,7 +354,7 @@ registerCheck('coplanar', 'both', (ctx) => {
     if (lb.isEmpty()) continue;
     const r = lb.getSize(new THREE.Vector3()).length() / 2;
     const c = lb.getCenter(new THREE.Vector3()).applyMatrix4(node.matrixWorld);
-    info.push({ uid: o.uid, node, c, r, faces: null });
+    info.push({ uid: o.uid, node, c, r, faces: null, room: o.group?.gen?.type === 'rooms' ? o.group.id : null });
   }
   const cell = 40, grid = new Map(), key = (x, y) => `${x},${y}`;
   for (const it of info) { const k = key(Math.floor(it.c.x / cell), Math.floor(it.c.y / cell)); if (!grid.has(k)) grid.set(k, []); grid.get(k).push(it); }
@@ -366,6 +365,8 @@ registerCheck('coplanar', 'both', (ctx) => {
       for (const b of grid.get(key(gx + dx, gy + dy)) || []) {
         // (two boxes on the very same spot are an exact copy or the same model twice: that is the exact-copy check)
         if (b.uid <= a.uid || a.c.distanceTo(b.c) > a.r + b.r + 0.01 || a.c.distanceTo(b.c) < 0.001) continue;
+        // (the pieces of one construction of the room builder: it lays them apart where their faces would show; where they touch, it is inside a wall)
+        if (a.room && a.room === b.room) continue;
         a.faces ||= facesOf(a.node); b.faces ||= facesOf(b.node);
         let hit = false;
         for (const fa of a.faces) { for (const fb of b.faces) if (fa.n.dot(fb.n) > 0.9999 && Math.abs(fa.d - fb.d) <= 0.003 && facesOverlap(fa, fb)) { hit = true; break; } if (hit) break; }
@@ -407,8 +408,8 @@ registerCheck('material-index', 'both', (ctx) => {
 // collision of the game's models (world/groundCol.js, ctx.ground), whether that part of the map is loaded or not, and from the
 // project's objects (their collision, or the loaded model of an own model). An item whose place is still being read is left for the
 // next run. (It looked only 8 m up, so an item deeper than that was not seen)
-const BURIED_UP = 8, BURIED_FEET = 1.6;
-const BURIED_TOP = 700, BURIED_BOTTOM = -300;   // the vertical line goes from above the highest ground (Mount Chiliad, about 530 m) to below the sea floor
+export const BURIED_UP = 8, BURIED_FEET = 1.6;
+export const BURIED_TOP = 700, BURIED_BOTTOM = -300;   // the vertical line goes from above the highest ground (Mount Chiliad, about 530 m) to below the sea floor
 // The objects of the project as ground: near(x, y) gives the ones around a place for surfacesAt of world/groundCol.js (null while one of them is being read)
 // and rays(x, y, top, bottom) the heights of the own models there, which have no collision in the files of the game
 export function projectCols(ctx) {

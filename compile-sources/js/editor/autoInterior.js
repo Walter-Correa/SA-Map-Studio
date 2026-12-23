@@ -484,6 +484,10 @@ export async function generateInterior(params, env) {
 
   // ---- furniture
   let furnished = 0;
-  if (params.furniture > 0) furnished = await furnish(rooms, doors, { ...params, hasCeiling: !!params.ceiling }, env, rng, place, edges);
-  return { items, notes: [], dropped, entranceTo: entry.entrance ? entry.type : null, made: items.length, rooms: rooms.length, doors: doors.length, furniture: furnished, size: { w: Math.max(...rooms.map(r => r.x1)) * UNIT, d: Math.max(...rooms.map(r => r.y1)) * UNIT } };
+  // (the furniture is marked: it goes to a group of its own, apart from the construction)
+  const placeFurniture = (...a) => { const it = place(...a); it.furniture = true; return it; };
+  if (params.furniture > 0) furnished = await furnish(rooms, doors, { ...params, hasCeiling: !!params.ceiling }, env, rng, placeFurniture, edges);
+  // the layout, for the plan of the room builder (editor/roomBridge.js)
+  const layout = { unit: UNIT, ceil: !!params.ceiling, frame: { ...env.origin }, stories: [{ rooms: rooms.map(r => ({ x0: r.x0, y0: r.y0, x1: r.x1, y1: r.y1, type: r.type, wallStyle: r.wallStyle, floorStyle: r.floorStyle, ceilStyle: r.ceilStyle })), doors: doors.map(d => ({ ...d })), stairs: [] }] };
+  return { items, notes: [], dropped, entranceTo: entry.entrance ? entry.type : null, made: items.length, rooms: rooms.length, doors: doors.length, furniture: furnished, size: { w: Math.max(...rooms.map(r => r.x1)) * UNIT, d: Math.max(...rooms.map(r => r.y1)) * UNIT }, layout };
 }

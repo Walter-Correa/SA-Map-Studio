@@ -10,6 +10,7 @@ import { TrafficView, COLORS, NODE_COLORS } from '../editor/trafficView.js';
 import { wayOf, wayOfPieces, groundFit, surfaceNear } from '../editor/trafficWay.js';
 import { gridGroundZ, pointBase } from '../editor/raceAuto.js';
 import { TrafficPreview } from '../world/trafficPreview.js';
+import { zoneDensity, zonesBase } from './gameZoneState.js';
 import { groundAt, groundUnder } from '../editor/groundFollow.js';
 import { MAX_LANE_RECORDS, AREAS, parsePathNodes, areaAt } from '../formats/pathNodes.js';
 import { parseGpsNodes, gpsToFiles, writeGpsNodes } from '../formats/gpsNodes.js';
@@ -17,6 +18,7 @@ import { stopMeasure } from './editTools.js';
 import { closeBuilder } from './builder.js';
 import { closeBrush } from './brush.js';
 import { closeWater } from './waterTool.js';
+import { openScope, closeScope, scopeChanged, DRAFT } from '../editor/undoScope.js';
 
 const DEFAULTS = { type: 'car', go: 1, back: 1, mid: 0, curve: true, walk: true, highway: false, parking: false, police: false, amount: 15, cross: true };
 const SHOWN = { car: true, ped: true, boat: true };
@@ -227,10 +229,16 @@ function change(label, fn) {
     toast('Não cabe: esta região do mapa já tem o máximo de trechos de rua que o jogo aceita. Use menos pontos ou tire ruas daqui', 'err', 6000);
     return back();
   }
-  if (file) { file.undo.push(before); if (file.undo.length > 200) file.undo.shift(); file.redo.length = 0; render(); app.emit('traffic-file'); }
+  if (file) { file.undo.push(before); trimSteps(file.undo); file.redo.length = 0; render(); app.emit('traffic-file'); }
   else p.touch('traffic', label);
   redraw();
   return true;
+}
+
+// The undo of a file: at most 200 steps and about 96 MB of them (each one is the whole of what changed in the streets)
+function trimSteps(list) {
+  let n = list.reduce((s, x) => s + x.length, 0);
+  while (list.length > 200 || (n > 96e6 && list.length > 5)) n -= list.shift().length;
 }
 
 // After an undo or a change: what does not exist any more is not selected
@@ -293,6 +301,7 @@ function select(hit, add = false, street = false) {
     else if (add && sel.links.has(hit.link)) sel.links.delete(hit.link);
     else sel.links.add(hit.link);
   }
+  if (hit) app.editor.clearSelection();
   redraw(); render();
 }
 
@@ -322,6 +331,7 @@ function joinEnds() {
 }
 const line = (ground = groundOf()) => wayOf(app.editor, marks, { curve: opts.curve, water: opts.type === 'boat', ground });
 function updateWay() {
+  scopeChanged();
   const turn = ++wayTurn;
   requestAnimationFrame(() => {
     if (turn !== wayTurn || !on || !view) return;
@@ -532,7 +542,7 @@ const POLES = [1350, 1283, 1315, 1284, 1351, 1352, 3855, 3516];                 
 const polesAt = (id) => { const at = net.node(id); return project().objects.filter(o => o.comment === POLE_TAG && Math.hypot(o.x - at.x, o.y - at.y) < 30); };
 let poleModel = POLE;
 async function lightPoles(id, yes) {
-  const p = project(), at = net.node(id), n0 = p.undoStack.length, step = p.undoStack[n0 - 1];
+  const p = project(), at = net.node(id), step = p.undoStack.at(-1);
   const old = polesAt(id), model = poleModel;
   const items = [];
   if (yes) {
@@ -548,10 +558,14 @@ async function lightPoles(id, yes) {
       items.push({ model, x, y, z: z - (box ? box.min.z : 0), rz: (Math.atan2(-tx, ty) * 180) / Math.PI, comment: POLE_TAG });
     }
   }
+  const last = p.undoStack.at(-1);
   if (old.length) p.deleteItems('Alterar semáforo', old.map(o => o.uid));
   if (items.length) p.addItems('Alterar semáforo', 'objects', items);
   // (one step of undo with the light)
-  if (step && p.undoStack[n0 - 1] === step) for (const op of p.undoStack.splice(n0)) { step.before.push(...op.before); step.after.push(...op.after); }
+  if (step && p.undoStack.includes(step)) {
+    for (const op of p.undoStack.splice(p.undoStack.lastIndexOf(last) + 1)) { step.before.push(...op.before); step.after.push(...op.after); }
+    step._bytes = undefined;
+  }
   if (on) render();                                                              // (the choice of their model)
 }
 
@@ -601,6 +615,8 @@ function bindMap() {
   dom.parentElement.addEventListener('pointerdown', (e) => {
     if (!on || e.button !== 0 || e.target !== dom || !view) return;
     if (app.editor.clickHook !== own) { closeTraffic(); return; }                      // another tool took the clicks on the map
+    // (the manipulator of an item selected with the panel open is the editor's)
+    if (tab !== 'new' && app.editor.selection.length && app.editor.gizmoUnderPointer(e)) return;
     e.stopPropagation(); e.preventDefault();
     document.activeElement?.blur?.();
     if (tab === 'new') { mark(e); return; }
@@ -610,7 +626,7 @@ function bindMap() {
       let id = null;
       if (change('Inserir ponto na rua', () => { id = net.split(hit.link, hit.f); settle([id]); })) { select({ node: id }); startDrag(e, id); }
     } else if (hit?.node && !add) { if (!sel.nodes.has(hit.node)) select(hit); startDrag(e, hit.node); }
-    else if (hit || !add) select(hit, add, twice);
+    else if (hit || !add) { select(hit, add, twice); if (!hit && !app.editor.pickItem(e)) app.editor.clearSelection(); }
   }, true);
   window.addEventListener('pointermove', (e) => {
     if (!on || !view) return;
@@ -633,6 +649,8 @@ function bindMap() {
   window.addEventListener('pointercancel', () => { if (drag) endDrag(); });
   window.addEventListener('keydown', (e) => {
     if (!on || !view || e.target.closest?.('input:not([type="checkbox"]), textarea, dialog') || document.querySelector('dialog[open]:not(.docked)')) return;
+    // (an item of the project selected and nothing of the streets: its keys are the editor's)
+    if (tab !== 'new' && !drag && app.editor.selection.length && !sel.nodes.size && !sel.links.size) { if (e.key !== 'Escape') return; app.editor.clearSelection(); e.stopPropagation(); e.preventDefault(); return; }
     const fresh = tab === 'new', a = { Delete: fresh ? 'undo-mark' : 'del', Backspace: fresh && 'undo-mark', Enter: fresh && !e.target.closest?.('button, select') && 'create' }[e.key];
     if (e.key === 'Escape') {
       if (drag) endDrag(true);
@@ -980,7 +998,8 @@ function build() {
   });
 }
 function setMoving(yes) {
-  if (yes && !preview && view) { preview = new TrafficPreview(app.editor, net); preview.shown = { ...view.shown }; }
+  if (yes) zonesBase();
+  if (yes && !preview && view) { preview = new TrafficPreview(app.editor, net); preview.shown = { ...view.shown }; preview.density = zoneDensity; }
   else if (!yes && preview) { preview.dispose(); preview = null; }
   app.vp.requestRender();
 }
@@ -996,6 +1015,7 @@ export async function openTraffic() {
   for (const k of Object.keys(DEFAULTS)) if (typeof saved[k] === typeof DEFAULTS[k]) opts[k] = saved[k];
   if (!opts.go && !opts.back) opts.go = 1;
   on = true; marks = []; pts = []; hover = null;
+  openScope('traffic', { local: { undo: () => (tab === 'new' && marks.length ? DRAFT : 0), redo: () => 0, step: () => act('undo-mark') } });
   tab = pieces.length || saved.tab === 'new' ? 'new' : 'sel';
   prevHook = ed.clickHook;
   // (a click does not select objects meanwhile. Left behind by another tool that took the clicks and gives them back later, it gives the click back too)
@@ -1036,6 +1056,7 @@ export function closeTraffic() {
   if (drag) endDrag();
   keep();
   on = false; opening = null;
+  closeScope('traffic');
   setMoving(false);
   view?.dispose(); view = null;
   sel.nodes.clear(); sel.links.clear(); marks = []; pts = []; pieces = [];
@@ -1051,7 +1072,7 @@ export function closeTraffic() {
 export function setupTraffic() {
   $('#btnTraffic')?.addEventListener('click', () => (on ? closeTraffic() : openTraffic()));
   app.editor.on('placing', () => { if (on && app.editor.placing) closeTraffic(); });
-  app.on('map-tool', (who) => { if (who === 'door') closeTraffic(); });
+  app.on('map-tool', (who) => { if (who === 'door' || who === 'walk') closeTraffic(); });
   app.on('project-closing', () => { if (drag) endDrag(true); closeTraffic(); });        // (what was being dragged does not go into the next project)
   app.on('game-data', closeTraffic);
   app.on('project-change', (ch) => { if (on && !drag && ['extras', 'undo', 'redo'].includes(ch?.type)) refresh(); });

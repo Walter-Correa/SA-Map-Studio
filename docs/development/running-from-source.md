@@ -25,6 +25,7 @@ py -3 serve.py --gta "D:\Games\GTA San Andreas"
 **Notes:**
 - Only the Python standard library is needed; pywebview is optional (without it, the editor opens in the browser). See
   the [requirements to keep developing](building.md#requirements-to-keep-developing-on-another-pc).
-- The test gamemode (`samapstudio.amx`) is not in the repository: `build.bat` compiles it, and when running from source
-  the editor compiles it on the first "Test in game" (and again whenever `samapstudio.pwn` changes).
+- The test gamemodes (`samapstudio.amx` for open.mp, `samapstudio_samp.amx` for SA-MP, both from `samapstudio.pwn`) are
+  not in the repository: `build.bat` compiles them, and when running from source the editor compiles the one of the server
+  on the first "Test on server" (and again whenever `samapstudio.pwn` changes).
 - To test the new release notice without a release, see [Interface](../both-modes/interface.md#new-release-notice-and-update-now).

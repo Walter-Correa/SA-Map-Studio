@@ -6,6 +6,10 @@ import { app, $, esc, toast } from './common.js';
 import { t } from './i18n.js';
 import { generateInterior, ROOM_TYPES, WALL_STYLES } from '../editor/autoInterior.js';
 import { generateHouse } from '../editor/autoHouse.js';
+import { planFromGrid } from '../editor/roomBridge.js';
+import { toPlan } from '../editor/roomPlan.js';
+import { pieceKey, lookKey } from '../editor/roomPieces.js';
+import { newGroupId, makeObject } from '../editor/project.js';
 import { generateMaze, generateMap, MAX_MAZE, MAX_LEVELS } from '../editor/autoStructures.js';
 
 const D2R = Math.PI / 180, R2D = 180 / Math.PI;
@@ -171,6 +175,35 @@ function limited(sel, lo, hi, name, notes) {
   return v;
 }
 
+// An interior or a house is a construction of the room builder (Montar > Cômodos): its pieces are a group that keeps the plan ("Editar a planta"
+// opens it there) and its furniture is a group of its own
+function asConstruction(project, data, layout, nameOf) {
+  const plan = planFromGrid(layout), fr = layout.frame;
+  const id = newGroupId(), furnId = data.some(it => it.furniture) ? newGroupId() : null;
+  const name = constructionName(project, nameOf);
+  const anchor = data.find(it => !it.furniture);
+  if (!anchor || !plan.stories.some(s => s.rooms.length)) return;
+  const local = toPlan(fr, [anchor.x, anchor.y]);
+  plan.at = [local[0], local[1], (anchor.z || 0) - fr.z, (((anchor.rz || 0) - fr.yaw) % 360 + 360) % 360].map(v => Math.round(v * 1e4) / 1e4);
+  plan.furn = furnId;
+  let n = 0;
+  for (const it of data) {
+    if (it.furniture) { delete it.furniture; it.group = { id: furnId, name: t('Móveis de {0}', name) }; continue; }
+    it.group = { id, name, gen: { type: 'rooms', params: it === anchor ? { plan } : {} }, src: 0, n: n++ };
+    // (the place and the look it is made with, so the builder knows what was changed by hand)
+    const [x, y] = toPlan(fr, [it.x, it.y]), made = makeObject({ ...it, group: null });
+    it.group.k = pieceKey({ ...made, x, y, z: it.z - fr.z, rz: (it.rz || 0) - fr.yaw });
+    it.group.l = lookKey(made);
+  }
+}
+// "Interior 1", "Casa 2"...: the next name of its kind in the project (nameOf(k) gives the name number k)
+function constructionName(project, nameOf) {
+  const taken = new Set(project.objects.map(o => o.group?.name).filter(Boolean));
+  let k = 1;
+  while (taken.has(nameOf(k))) k++;
+  return nameOf(k);
+}
+
 async function create(again) {
   if (busy) return;
   busy = true;
@@ -233,7 +266,7 @@ async function create(again) {
         levels: limited('#acMapLevels', 1, MAX_LEVELS, t('Altura das paredes (camadas)'), notes), wallStyle: +$('#acMapWall', dlg).value, floorStyle: +$('#acMapFloor', dlg).value,
         floor: $('#acMapGround', dlg).checked, ceiling: $('#acMapCeiling', dlg).checked, seed }, env);
     }
-    if (result.dropped) notes.push(t('{0} cômodo(s) não couberam no contorno e ficaram de fora.', result.dropped));
+    if (result.dropped) notes.push(t(result.dropped === 1 ? '{0} cômodo não coube no contorno e ficou de fora.' : '{0} cômodos não couberam no contorno e ficaram de fora.', result.dropped));
     if (!result.items.length) {
       const why = result.notes.includes('sem-samp') ? t('Faltam as peças do SA-MP (SAMP.img e SAMP.ide na pasta do GTA): elas são o que monta este mapa.') : t('Não consegui montar nada com essas opções.');
       info.textContent = why;
@@ -241,6 +274,7 @@ async function create(again) {
     }
     const label = LABELS[kind];
     const data = result.items.map(it => ({ kind: 'objects', ...it, world: acNumber('#acWorld'), interior: acNumber('#acInt') }));
+    if (result.layout) asConstruction(project, data, result.layout, result.floors > 1 ? (k) => t('Casa {0}', k) : (k) => t('Interior {0}', k));
     const uids = project.addItems(label, data);
     last = { uids, seq: project.undoStack[project.undoStack.length - 1]?._seq };
     app.editor.select(uids);

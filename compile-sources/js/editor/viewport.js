@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 // 3D viewport: renderer, scene, sky and editor-style free camera (the water is in world/water.js).
 import * as THREE from 'three';
+import { throughHoles } from './pickHoles.js';
 
 THREE.Object3D.DEFAULT_UP.set(0, 0, 1);
 THREE.ColorManagement.enabled = false;
@@ -24,12 +25,20 @@ export function setCameraKeys(map) {
 const SKY_TOP = new THREE.Color(0x6f9fd0);
 const SKY_HORIZON = new THREE.Color(0xd8c9a8);
 
+// The camera flies in one of two ways. Straight: every key, turn of the mouse and step of the wheel is applied at once. Cinematic (smooth): it
+// goes into what is still to be done (rest) and the camera takes a part of that on every frame, so it starts and stops softly, with no jerk;
+// it gets to the same place and at the same speed as in the straight way. Whoever puts the camera somewhere (setPose, lookAt) cancels the rest.
+const SOFT = 0.14;               // seconds the camera is behind, at 100%
+const GLIDE_REACH = 80;          // m: farther than this it is sent there at once
+
 export class FlyCamera {
   constructor(camera, dom) {
     this.camera = camera;
     this.dom = dom;
     this.yaw = 0; this.pitch = -0.2;
-    this.speed = 25;           // unidades por segundo
+    this.speed = 25;           // units per second
+    this.smooth = false; this.softness = 1;                // (the View menu: "Movimento cinematográfico" and how soft it is)
+    this.rest = { pos: new THREE.Vector3(), yaw: 0, pitch: 0 }; this.gliding = false;
     this.keys = new Set();
     this.looking = false;
     this.panning = false;
@@ -76,7 +85,7 @@ export class FlyCamera {
 
     const kd = (e) => {
       if (!this.enabled || isTyping(e)) return;
-      if (document.querySelector(MODAL)) return;
+      if (modalOpen()) return;
       if (e.ctrlKey || e.metaKey) return;
       const k = e.code;
       if (MOVE_KEYS.has(k)) {
@@ -240,33 +249,36 @@ export class FlyCamera {
       this.lastY = e.clientY;
 
       if (this.looking) {
-        this.yaw -= dx * 0.0035;
-        this.pitch = Math.max(-1.55, Math.min(1.55, this.pitch - dy * 0.0035));
-        this.apply();
+        this.turn(-dx * 0.0035, -dy * 0.0035);
       } else if (this.panning) {
         const right = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 0);
         const up = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 1);
         const s = this.speed * 0.01;
-        camera.position.addScaledVector(right, -dx * s).addScaledVector(up, dy * s);
-        this.onMove?.();
+        this.move(right.multiplyScalar(-dx * s).addScaledVector(up, dy * s));
       }
     });
     dom.addEventListener('wheel', (e) => {
       if (!this.enabled) return;
       e.preventDefault();
       setMoving(true);
-      if (this.looking) {
-        this.speed = Math.max(2, Math.min(800, this.speed * (e.deltaY < 0 ? 1.2 : 1 / 1.2)));
-        this.onSpeed?.(this.speed);
-        setMoving(false);
-        return;
-      }
-      const dir = new THREE.Vector3(); camera.getWorldDirection(dir);
-      camera.position.addScaledVector(dir, (e.deltaY < 0 ? 1 : -1) * Math.max(2, this.speed * 0.25));
-      this.onMove?.();
+      this.wheel(e.deltaY, this.looking);
       setMoving(false);
     }, { passive: false });
     this.apply();
+  }
+
+  // The wheel: how fast the camera goes while it is being turned (looking), else a step ahead or back
+  wheel(deltaY, looking) {
+    if (looking) {
+      this.speed = Math.max(2, Math.min(800, this.speed * (deltaY < 0 ? 1.2 : 1 / 1.2)));
+      this.onSpeed?.(this.speed);
+    } else this.move(this.aim().multiplyScalar((deltaY < 0 ? 1 : -1) * Math.max(2, this.speed * 0.25)));
+  }
+  // A key held or let go that someone else got (the free camera of Test in editor: ui/walkTools.js). true: it is one of the camera
+  hold(code, down) {
+    if (!MOVE_KEYS.has(code)) return false;
+    if (down) this.keys.add(code); else this.keys.delete(code);
+    return true;
   }
 
   scheduleRecenter() {
@@ -305,6 +317,48 @@ export class FlyCamera {
     return out.set(Math.cos(this.pitch) * Math.cos(this.yaw), Math.cos(this.pitch) * Math.sin(this.yaw), Math.sin(this.pitch));
   }
 
+  // Moves and turns by this much: now, or little by little in the cinematic way
+  move(v) {
+    if (this.smooth) { this.rest.pos.add(v); this.gliding = true; return; }
+    this.camera.position.add(v);
+    this.camera.updateMatrixWorld();
+    this.onMove?.();
+  }
+  turn(yaw, pitch) {
+    const r = this.smooth ? this.rest : null, up = Math.max(-1.55, Math.min(1.55, this.pitch + (r?.pitch || 0) + pitch));
+    if (r) { r.yaw += yaw; r.pitch = up - this.pitch; this.gliding = true; return; }
+    this.yaw += yaw; this.pitch = up;
+    this.apply();
+  }
+  // Nothing left to do: the camera stops where it is
+  still() { if (!this.gliding) return; this.rest.pos.set(0, 0, 0); this.rest.yaw = this.rest.pitch = 0; this.gliding = false; }
+  setSmooth(on, softness = 1) { this.softness = softness; if (this.smooth !== on) { this.still(); this.smooth = on; } }
+  // Where it is going to be when it stops, and the way it will be looking
+  goal() { return { pos: this.camera.position.clone().add(this.rest.pos), yaw: this.yaw + this.rest.yaw, pitch: this.pitch + this.rest.pitch }; }
+  aim() { const p = this.pitch + this.rest.pitch, y = this.yaw + this.rest.yaw; return new THREE.Vector3(Math.cos(p) * Math.cos(y), Math.cos(p) * Math.sin(y), Math.sin(p)); }
+  // Goes to a place, looking at a point of it: gliding when it is near and the cinematic way is on
+  goTo(pos, at) {
+    if (!this.smooth || !this.enabled || document.hidden || this.camera.position.distanceTo(pos) > GLIDE_REACH) { this.camera.position.copy(pos); this.lookAt(at); return; }
+    const d = new THREE.Vector3().subVectors(at, pos);
+    if (d.lengthSq() < 1e-6) return;
+    d.normalize();
+    const yaw = Math.atan2(d.y, d.x) - this.yaw;
+    this.rest.pos.subVectors(pos, this.camera.position);
+    this.rest.yaw = Math.atan2(Math.sin(yaw), Math.cos(yaw));
+    this.rest.pitch = Math.asin(Math.max(-1, Math.min(1, d.z))) - this.pitch;
+    this.gliding = true;
+  }
+  glide(dt) {
+    const r = this.rest;
+    let u = 1 - Math.exp(-dt / (SOFT * this.softness));
+    if (r.pos.lengthSq() < 1e-6 && Math.abs(r.yaw) + Math.abs(r.pitch) < 4e-5) u = 1;
+    this.camera.position.addScaledVector(r.pos, u);
+    this.yaw += r.yaw * u; this.pitch += r.pitch * u;
+    if (u === 1) this.still(); else { r.pos.multiplyScalar(1 - u); r.yaw *= 1 - u; r.pitch *= 1 - u; }
+    this.apply();
+    this.onMove?.();
+  }
+
   apply() {
     const target = this.camera.position.clone().add(this.direction());
     this.camera.up.set(0, 0, 1);
@@ -316,23 +370,31 @@ export class FlyCamera {
     const d = new THREE.Vector3().subVectors(point, this.camera.position);
     if (d.lengthSq() < 1e-6) return;
     d.normalize();
+    this.still();
     this.yaw = Math.atan2(d.y, d.x);
     this.pitch = Math.asin(Math.max(-1, Math.min(1, d.z)));
     this.apply();
   }
 
   setPose(pos, yaw, pitch) {
+    this.still();
     this.camera.position.copy(pos);
     this.yaw = yaw; this.pitch = pitch;
     this.apply();
   }
 
   update(dt) {
-    if (!this.enabled) return false;
+    if (!this.enabled) { this.still(); return false; }
+    const moved = this.drive(dt);
+    if (this.gliding) this.glide(dt);
+    return moved || this.gliding;
+  }
+
+  // What the keys and the mouse at the edge of the window ask for in this frame
+  drive(dt) {
     let moved = false;
     if (this.looking && this._edgeDir) {
-      this.yaw -= this._edgeDir * (this._edgeSpeed || 2.5) * dt;
-      this.apply();
+      this.turn(-this._edgeDir * (this._edgeSpeed || 2.5) * dt, 0);
       this.onMove?.();
       moved = true;
     }
@@ -342,8 +404,8 @@ export class FlyCamera {
     let mult = 1;
     if (held('fast')) mult = 4;
     if (held('slow')) mult = 0.25;
-    const fwd = this.direction();
-    const right = new THREE.Vector3(Math.sin(this.yaw), -Math.cos(this.yaw), 0);
+    const fwd = this.aim(), yaw = this.yaw + this.rest.yaw;
+    const right = new THREE.Vector3(Math.sin(yaw), -Math.cos(yaw), 0);
     const v = new THREE.Vector3();
     if (held('forward')) v.add(fwd);
     if (held('back')) v.sub(fwd);
@@ -353,9 +415,7 @@ export class FlyCamera {
     if (held('down')) v.z -= 1;
     if (v.lengthSq() === 0) return false;
     v.normalize().multiplyScalar(this.speed * mult * dt);
-    this.camera.position.add(v);
-    this.camera.updateMatrixWorld();
-    this.onMove?.();
+    this.move(v);
     return true;
   }
 }
@@ -365,8 +425,15 @@ export function isTyping(e) {
   return t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable);
 }
 
-// A window in front of the map (the Export window beside the map leaves the map free)
-export const MODAL = 'dialog[open]:not(.docked)';
+// A window in front of the map (the Export window and the panels docked beside the map leave the map free)
+export const MODAL = 'dialog[open]:not(.docked):not(.docked-right)';
+// A window open over the map (MODAL), asked every frame: a selector looks through the whole page, which the lists of a big project make
+// long (0.8 ms with 3000 objects); the windows of the page are a few
+const DIALOGS = document.getElementsByTagName('dialog');
+export function modalOpen() {
+  for (let i = 0; i < DIALOGS.length; i++) { const d = DIALOGS[i]; if (d.open && !d.classList.contains('docked') && !d.classList.contains('docked-right')) return true; }
+  return false;
+}
 
 // Is the object drawn: it and every node above it are visible (three.js picks parts of hidden nodes too)
 export function isShown(o) {
@@ -377,7 +444,7 @@ export function isShown(o) {
 export class Viewport {
   constructor(container) {
     this.container = container;
-    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance', preserveDrawingBuffer: false });
+    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance', preserveDrawingBuffer: false, stencil: true });
     renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.0));
     container.appendChild(renderer.domElement);
@@ -413,6 +480,7 @@ export class Viewport {
     });
     this._ro.observe(container);
     this.resize(true);
+    this.applySize();
 
     let lastRenderTime = 0;
     const loop = (timestamp) => {
@@ -420,13 +488,13 @@ export class Viewport {
 
       // Dynamic frame rate (FPS) control for smart CPU saving:
       const isHidden = document.hidden;
-      const isModalOpen = Boolean(document.querySelector(MODAL)) && !this.liveModal?.();   // liveModal: a window shows something moving in the map
+      const isModalOpen = modalOpen() && !this.liveModal?.();   // liveModal: a window shows something moving in the map
       const isCameraActive = this.fly?._movingState || this.fly?.looking || this.fly?.panning || (this.fly?.keys?.size > 0);
       const isInteracting = isCameraActive || this.renderRequested || this.isBusy?.();   // isBusy: an item is being dragged
 
       let targetFps = 60; // Default limit of 60 FPS (fluid and smooth, eliminating the waste of 144Hz/240Hz)
-      if (isHidden) {
-        targetFps = 2; // Hidden tab or minimized: 2 FPS (almost 0% CPU)
+      if (isHidden || this.lowFps) {
+        targetFps = 2; // Hidden tab or minimized, or the models of a photo of the radar loading (ui/radarPhoto.js): 2 FPS (almost 0% CPU)
       } else if (isModalOpen || !isInteracting) {
         // Idle (camera not moving) or a window open over the map: 30 FPS (perfect pickup animation with very low CPU).
         // A window used to drop it to 5 FPS: as no step of time goes past 0.1 s (dt below), everything moving in the map
@@ -436,20 +504,17 @@ export class Viewport {
 
       const minInterval = 1000 / targetFps;
       const elapsed = timestamp - lastRenderTime;
-      if (elapsed < minInterval - 1) return;                  // (the clock of the screen shakes a little: without the slack a frame was lost now and then)
+      // (a new size empties the picture: it is given here and drawn at once, or the map would blink)
+      const sized = this.applySize();
+      if (elapsed < minInterval - 1 && !sized) return;                  // (the clock of the screen shakes a little: without the slack a frame was lost now and then)
 
       lastRenderTime = timestamp - (elapsed % minInterval);
 
       this.timer.update();
       const dt = Math.min(0.1, this.timer.getDelta());
-      for (const cb of this.frameCallbacks) cb(dt);
-      this.fly.update(dt);
-      this.renderer.setRenderTarget(null);                   // the map is always drawn on the screen
-      if (this.gameLight) {
-        this.gameLight.update(this.camera);
-        this.gameLight.begin();
-        try { this.renderer.render(this.scene, this.camera); } finally { this.gameLight.end(); }
-      } else this.renderer.render(this.scene, this.camera);
+      if (this.capture) return;                              // (a video being made draws its own frames, one fixed step each: ui/media.js)
+      this.step(dt);
+      this.draw();
       this._fpsT += dt; this._fpsN++;
       if (this._fpsT >= 0.5) { this.fps = Math.round(this._fpsN / this._fpsT); this._fpsT = 0; this._fpsN = 0; }
       this.renderRequested = false;
@@ -488,6 +553,7 @@ export class Viewport {
   // The sky and the light of the game's own timecyc.dat (world/gameLight.js), when the file could be read
   setGameLight(l) {
     this.gameLight = l;
+    if (l) { l.override = this.skyTable || null; l.own = this.lightBoxes || null; }     // (the sky and the light zones of the project: ui/skyState.js, ui/gameZoneState.js)
     this.brightNight = this._brightNight ?? true;
     this.scene.background = l ? null : this.skyTexture;
     if (this._env) this.setEnvironment(...this._env);
@@ -498,6 +564,15 @@ export class Viewport {
     this._brightNight = on;
     if (this.gameLight && this.gameLight.readable !== on) { this.gameLight.readable = on; this.gameLight.key = ''; this.requestRender(); }
   }
+
+  // The Sky and weather tab of the World window: the map as far as the game draws it (far clip and fog start of the hour: world/gameLight.js)
+  set exactSky(on) {
+    if (this._exactSky === !!on) return;
+    this._exactSky = !!on;
+    if (this.gameLight) this.gameLight.key = '';
+    this.requestRender();
+  }
+  get exactSky() { return !!this._exactSky; }
 
   // The interiors of the game (high above the map) are seen with the same sky, weather and hour as the rest of the map.
   // Without the timecyc.dat of the game, the colors below (a plain sky and light for each kind of weather and part of the day)
@@ -659,7 +734,19 @@ export class Viewport {
 
   get dom() { return this.container; }
 
+  // The size asked for by resize(), given right before the map is drawn. true when it changed
+  applySize() {
+    const size = this._size, c = this.renderer.domElement, d = this.renderer.getPixelRatio();
+    if (!size || this.capture) return false;
+    this._size = null;
+    if (c.width === Math.floor(size[0] * d) && c.height === Math.floor(size[1] * d)) return false;
+    this.renderer.setSize(...size, false);
+    return true;
+  }
+
+  // drawAt: [width, height] in pixels when what is drawn has not the size it has on the page (the test in the editor: ui/walkScreen.js)
   resize(immediate = false) {
+    if (this.capture) return;                                // (a video keeps its own size until it ends)
     const w = this.container.clientWidth, h = this.container.clientHeight;
     if (!w || !h) return;
     if (this._lastW === w && this._lastH === h) return;
@@ -671,14 +758,14 @@ export class Viewport {
 
     if (this._resizeTimer) clearTimeout(this._resizeTimer);
     if (immediate) {
-      this.renderer.setSize(w, h, false);
+      this._size = this.drawAt || [w, h];
     } else {
       this._resizeTimer = setTimeout(() => {
         this._resizeTimer = null;
-        if (this.renderer && this.container) {
+        if (this.renderer && this.container && !this.capture) {
           const cw = this.container.clientWidth, ch = this.container.clientHeight;
           if (cw && ch) {
-            this.renderer.setSize(cw, ch, false);
+            this._size = this.drawAt || [cw, ch];
             this.camera.aspect = cw / ch;
             this.camera.updateProjectionMatrix();
             this.renderRequested = true;
@@ -690,17 +777,48 @@ export class Viewport {
 
   onFrame(cb) { this.frameCallbacks.push(cb); }
 
+  // One step of everything that moves in the map (dt: seconds)
+  step(dt) {
+    for (const cb of this.frameCallbacks) cb(dt);
+    this.fly.update(dt);
+  }
+
+  // Draws the map: on the screen, or into target (a photo or a poster: ui/media.js) seen from another camera. lightAt: where the light of
+  // the game is taken (a poster sees the map from far above, where the game has the light of its rooms); fog: false draws without it
+  draw(camera = this.camera, target = null, lightAt = camera, { fog = true } = {}) {
+    const r = this.renderer, f = this.scene.fog, light = this.gameLight;
+    r.setRenderTarget(target);                               // (with no target, the map is drawn on the screen)
+    light?.update(lightAt);
+    const far = camera.far, clip = light && camera.isPerspectiveCamera ? light.clip : 0;   // (the Sky and weather tab: nothing past the far clip of the game)
+    const fogWas = f && !fog ? [f.near, f.far] : null;
+    if (clip) { camera.far = clip; camera.updateProjectionMatrix(); }
+    // (the shadows need a stencil: world/castShadows.js; a poster sees far more than the places near the camera that have them and the light of the lamps)
+    const off = [this.stencilled && (!fog || (target && !target.stencilBuffer)) ? this.stencilled : null, ...(fog ? [] : [this.lampPools, this.nightSky, ...(this.weatherLayers || [])])].filter(o => o?.visible);
+    for (const o of off) o.visible = false;
+    if (fogWas) { f.near = 1e7; f.far = 2e7; }               // (pushed away, not taken off: the shaders stay as they are)
+    light?.begin();
+    try { r.render(this.scene, camera); } finally {
+      light?.end();
+      for (const o of off) o.visible = true;
+      if (fogWas) [f.near, f.far] = fogWas;
+      if (clip) { camera.far = far; camera.updateProjectionMatrix(); }
+      if (target) r.setRenderTarget(null);
+    }
+  }
+
+
   ndc(e) {
     const r = this.renderer.domElement.getBoundingClientRect();
     return new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
   }
 
-  // The nearest hit that is drawn (a part inside a hidden node does not count) and that accept() takes
+  // The nearest hit that is drawn (a part inside a hidden node does not count) and that accept() takes; an item of the project is also taken
+  // through the gaps of what is in front of it
   raycast(ndc, objects, far = Math.max(4000, this.camera.far), accept = null) {
     const rc = new THREE.Raycaster();
     rc.setFromCamera(ndc, this.camera);
     rc.far = far;
     const hits = rc.intersectObjects(objects, true);
-    return hits.find(h => isShown(h.object) && !h.object.userData.noPick && (!accept || accept(h))) || null;
+    return throughHoles(hits.filter(h => isShown(h.object) && !h.object.userData.noPick && (!accept || accept(h))));
   }
 }

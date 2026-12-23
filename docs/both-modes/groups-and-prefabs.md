@@ -12,7 +12,8 @@
 
 ## Groups
 
-A click on a piece selects its whole group; `Alt` + click selects a single piece. Only objects go into groups.
+A click on a piece selects its whole group; `Alt` + click selects a single piece (the opposite in the buildings of
+[Rooms](rooms.md#editing-the-pieces-one-by-one)). Only objects go into groups.
 
 **Path:** Select an object > Right panel > Group\
 **Modes:** `MP` `SP`\

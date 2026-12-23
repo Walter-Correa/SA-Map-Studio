@@ -3,6 +3,8 @@
 // they go, their size, color and picture all come from the game's own file (models/effects.fxp), so an effect shows in the map where it shows in the game.
 // Some are born away from the point of the object: the main flame of fire_bike, for instance, starts 30 cm ahead of it.
 import * as THREE from 'three';
+import { clockNow } from './clock.js';
+import { lightUniforms } from './gameLight.js';
 
 const MAX_PARTICLES = 6000, MAX_EFFECTS = 80;
 const RAD = Math.PI / 180;
@@ -62,9 +64,12 @@ const rnd = (a = 0, b = 1) => a + (b - a) * random();
 const rnd1 = () => random() * 2 - 1;
 
 // ---------- One effect in the map ----------
+const HERE = [0, 0, 0], STILL = new THREE.Matrix4();
 const tmp = new THREE.Vector3(), dir = new THREE.Vector3(), side = new THREE.Vector3(), up2 = new THREE.Vector3(), origin = new THREE.Vector3();
 
-class Effect {
+// (single: one that plays once does not play again; idle: nothing new is born; drift: a speed all its particles start with; share: only this much of what is
+// due is born; held: the time of the effect stays there, 0 to 1; only: just this emitter works. All for the test in the editor, world/gameFx.js)
+export class Effect {
   constructor(def, name) {
     this.def = def;
     this.name = name;
@@ -74,18 +79,19 @@ class Effect {
     this.rest = 0;                                              // seconds until an effect that plays once plays again
     this.wait = 0;                                              // pause between two turns of one that repeats
     this.count = 0;
+    this.single = this.idle = false; this.drift = null; this.share = 1; this.held = this.only = null;
   }
 
   // spot: the point of the effect in its object; m: the matrix of the object; d: how far the camera is
   step(dt, spot, m, d, room) {
     const { def } = this;
     if (this.rest > 0) { this.rest -= dt; if (this.rest <= 0) { this.time = 0; this.due.fill(0); } }
-    let on = this.rest <= 0 && this.wait <= 0;
+    let on = !this.idle && this.rest <= 0 && this.wait <= 0;
     if (this.wait > 0) { this.wait -= dt; if (this.wait <= 0) this.time = 0; }
     if (on) {
-      this.time += dt;
+      if (this.held === null) this.time += dt; else this.time = this.held * def.length * 0.999;
       if (this.time >= def.length) {
-        if (def.once) { on = false; this.time = def.length; if (!this.count) this.rest = 1.5; } // it would not be seen again: the editor repeats it
+        if (def.once) { on = false; this.time = def.length; if (!this.count && !this.single) this.rest = 1.5; } // it would not be seen again: the editor repeats it
         else if (def.pause > 0 || def.lengths[1] > 0) this.wait = rnd(def.pause, Math.max(def.pause, def.lengths[1] || 0));
         else this.time %= def.length;
       }
@@ -95,9 +101,9 @@ class Effect {
     def.emitters.forEach((em, i) => {
       const list = this.lists[i];
       for (let k = list.length - 1; k >= 0; k--) if (!this.move(em, list[k], dt)) { list[k] = list[list.length - 1]; list.pop(); }
-      if (on && !em.parts.has('HEATHAZE')) {                     // the haze only bends what is behind it: there is nothing to draw
+      if (on && (this.only === null || this.only === i) && !em.parts.has('HEATHAZE')) {                     // the haze only bends what is behind it: there is nothing to draw
         const lod = em.far > em.near ? 1 - Math.min(1, Math.max(0, (d - em.near) / (em.far - em.near))) : d <= em.near ? 1 : 0;
-        this.due[i] += at(em.parts.get('EMRATE')?.v.RATE, this.time, 10) * dt * lod;
+        this.due[i] += at(em.parts.get('EMRATE')?.v.RATE, this.time, 10) * dt * lod * this.share;
         while (this.due[i] >= 1) { this.due[i]--; if (room > 0) { room--; list.push(this.born(em, spot, m)); } }
       }
       this.count += list.length;
@@ -137,7 +143,16 @@ class Effect {
       p.vx = dir.x; p.vy = dir.y; p.vz = dir.z;
     }
     if (em.parts.has('ATTRACTPT')) p.from = [origin.x, origin.y, origin.z];
+    if (this.drift) { p.vx += this.drift[0]; p.vy += this.drift[1]; p.vz += this.drift[2]; }
     return p;
+  }
+  // One more particle of its first emitter, there and going that way, as the game makes the smoke of a tyre or a spark. k: { r, g, b, a, size, life }, how much
+  // of its own color, size and life it has
+  one(x, y, z, vx, vy, vz, k) {
+    const p = this.born(this.def.emitters[0], HERE, STILL);
+    p.x += x; p.y += y; p.z += z; p.vx = vx; p.vy = vy; p.vz = vz;
+    p.life = Math.max(0.02, p.life * (k.life ?? 1)); p.k = k; if (k.turn !== undefined) p.turn = k.turn;
+    this.lists[0].push(p);
   }
 
   // false when its life is over
@@ -169,6 +184,7 @@ class Effect {
         else if (left) p.turn -= (ccw0 + (ccw - ccw0) * (right ? p.spin * 2 - 1 : p.spin)) * RAD * dt;
       }
     }
+    if (p.k?.float !== undefined) { p.z = p.k.float; p.vz = 0; }                // (on the water: FX_INFO_FLOAT_DATA)
     return true;
   }
 }
@@ -179,11 +195,16 @@ attribute vec4 tint;
 varying vec2 vAt;
 varying vec4 vTint;
 void main() { vAt = uv; vTint = tint; gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.0); }`;
+// (the filter of the picture is over them too, and what does not shine by itself is darker at night: world/gameLight.js)
+const DIM = 0.6;
 const FRAG = `
 uniform sampler2D picture;
+uniform vec4 saLight;
+uniform vec4 saGain;
+uniform float dim, own;
 varying vec2 vAt;
 varying vec4 vTint;
-void main() { gl_FragColor = texture2D(picture, vAt) * vTint; }`;
+void main() { gl_FragColor = texture2D(picture, vAt) * vTint; gl_FragColor.rgb *= saGain.rgb * (1.0 - dim * saLight.w) * mix(1.0, gl_FragColor.a, own); }`;
 // The way of mixing with what is behind, by the number in the file
 const FACTORS = [THREE.ZeroFactor, THREE.OneFactor, THREE.SrcColorFactor, THREE.OneMinusSrcColorFactor, THREE.SrcAlphaFactor, THREE.OneMinusSrcAlphaFactor,
   THREE.DstAlphaFactor, THREE.OneMinusDstAlphaFactor, THREE.DstColorFactor, THREE.OneMinusDstColorFactor];
@@ -213,7 +234,7 @@ export function effectFiles(models) {
 // ---------- Drawing the particles ----------
 // Four corners for each one, facing the camera, lying flat or along its way. seeThrough: for a picture with nothing behind
 // (the catalog), where the particles must also leave how much they cover
-function painter(pictures, max, seeThrough = false) {
+export function painter(pictures, max, seeThrough = false) {
   const geo = new THREE.BufferGeometry();
   const pos = new THREE.BufferAttribute(new Float32Array(max * 12), 3), uv = new THREE.BufferAttribute(new Float32Array(max * 8), 2);
   const tint = new THREE.BufferAttribute(new Float32Array(max * 16), 4), index = new Uint16Array(max * 6);
@@ -226,16 +247,18 @@ function painter(pictures, max, seeThrough = false) {
   mesh.raycast = () => {};
   mesh.userData.noPick = true;
 
-  const material = (picture, blend) => {
-    const key = picture + '|' + blend;
+  const material = (picture, blend, lit) => {
+    const key = picture + '|' + blend + '|' + lit;
     let i = matOf.get(key);
     if (i === undefined) {
       const t = pictures.get(picture);
       if (!t) return -1;
       i = mats.length;
+      // (times its opacity by now, own: a color above white must not be cut before it is mixed)
+      const own = blend[0] === 4 || !FACTORS[blend[0]];
       mats.push(new THREE.ShaderMaterial({
-        uniforms: { picture: { value: t } }, vertexShader: VERT, fragmentShader: FRAG, transparent: true, depthWrite: false, side: THREE.DoubleSide,
-        blending: THREE.CustomBlending, blendSrc: FACTORS[blend[0]] ?? THREE.SrcAlphaFactor, blendDst: FACTORS[blend[1]] ?? THREE.OneMinusSrcAlphaFactor,
+        uniforms: { picture: { value: t }, dim: { value: lit ? 0 : DIM }, own: { value: own ? 1 : 0 }, ...lightUniforms }, vertexShader: VERT, fragmentShader: FRAG, transparent: true, depthWrite: false, side: THREE.DoubleSide,
+        blending: THREE.CustomBlending, blendSrc: own ? THREE.OneFactor : FACTORS[blend[0]], blendDst: FACTORS[blend[1]] ?? THREE.OneMinusSrcAlphaFactor,
         // in the map its picture stays opaque; in the catalog the cover adds up, so a flame on nothing is still seen
         blendSrcAlpha: seeThrough ? THREE.OneFactor : THREE.ZeroFactor, blendDstAlpha: seeThrough ? THREE.OneMinusSrcAlphaFactor : THREE.OneFactor,
       }));
@@ -252,7 +275,7 @@ function painter(pictures, max, seeThrough = false) {
     uv.setXY(k, s, t);
     tint.setXYZW(k, c[0], c[1], c[2], c[3]);
   };
-  const color = [1, 1, 1, 1];
+  const color = [1, 1, 1, 1], RGB = ['RED', 'GREEN', 'BLUE'], RGB_MIN = RGB.map(k => k + 'MIN'), RGB_MAX = RGB.map(k => k + 'MAX');
   const put = (fx, em, q) => {
     const own = q.age / q.life, all = fx.time / fx.def.length;
     const val = (part, key, otherwise) => at(part.v[key], part.perParticle ? own : all, otherwise);
@@ -271,10 +294,12 @@ function painter(pictures, max, seeThrough = false) {
     if (tone) {
       if (tone.v.RED) {
         const more = tone.v.BIAS ? val(tone, 'BIAS') * (q.a * 2 - 1) : 0;
-        for (const [i, key] of [[0, 'RED'], [1, 'GREEN'], [2, 'BLUE']]) color[i] = Math.min(255, Math.max(0, val(tone, key) + more)) / 255;
-      } else for (const [i, key, k] of [[0, 'RED', q.a], [1, 'GREEN', q.b], [2, 'BLUE', q.c]]) { const a = val(tone, key + 'MIN', 255), b = val(tone, key + 'MAX', 255); color[i] = (a + (b - a) * k) / 255; }
+        for (let i = 0; i < 3; i++) color[i] = Math.min(255, Math.max(0, val(tone, RGB[i]) + more)) / 255;
+      } else for (let i = 0; i < 3; i++) { const a = val(tone, RGB_MIN[i], 255), b = val(tone, RGB_MAX[i], 255); color[i] = (a + (b - a) * (i ? i > 1 ? q.c : q.b : q.a)) / 255; }
       color[3] = val(tone, 'ALPHA', 255) / 255;
     }
+    const mine = q.k;
+    if (mine) { color[0] *= mine.r ?? 1; color[1] *= mine.g ?? 1; color[2] *= mine.b ?? 1; color[3] *= mine.a ?? 1; w *= mine.size ?? 1; h *= mine.size ?? 1; }
     if (color[3] <= 0.003) return;
     cover += Math.abs(w * h) * color[3] * Math.max(color[0], color[1], color[2]);
     // Facing the camera, lying flat or along its way
@@ -295,7 +320,7 @@ function painter(pictures, max, seeThrough = false) {
     let picture = em.textures[0];
     const anim = parts.get('ANIMTEX');
     if (anim) picture = em.textures[Math.round(val(anim, 'TEXID', 1)) - 1] || picture;
-    const mat = material(picture, em.blend);
+    const mat = material(picture, em.blend, parts.has('SELFLIT'));
     if (mat < 0 || count >= max) return;
     const k = count * 4;
     corner(k, left * w, top * h, 0, 0, color);
@@ -321,6 +346,7 @@ function painter(pictures, max, seeThrough = false) {
       if (count) for (const a of [pos, uv, tint]) { a.clearUpdateRanges(); a.addUpdateRange(0, count * 4 * a.itemSize); a.needsUpdate = true; }
     },
     // the space the drawn particles take
+    dispose() { mesh.removeFromParent(); geo.dispose(); for (const m of mats) m.dispose(); },
     box(target) { target.makeEmpty(); for (let i = 0; i < count * 4; i++) target.expandByPoint(p.fromBufferAttribute(pos, i)); return target; },
   };
 }
@@ -335,6 +361,7 @@ export function startObjectEffects(vp, models, streamer, ed) {
     paint = painter(files.pictures, MAX_PARTICLES);
     paint.mesh.renderOrder = 890;                               // after the map and its glass, before the lights and the marks of the editor
     paint.mesh.visible = false;
+    paint.mesh.userData.inGame = true;   // (the game draws it too: a photo without the marks of the editor keeps it, ui/media.js)
     vp.scene.add(paint.mesh);
     state.ready = true;
   });
@@ -384,7 +411,7 @@ export function startObjectEffects(vp, models, streamer, ed) {
 
   vp.onFrame(() => {
     if (!state.ready) return;
-    const now = performance.now(), dt = Math.min(0.05, last ? (now - last) / 1000 : 0);
+    const now = clockNow(), dt = Math.min(0.05, last ? (now - last) / 1000 : 0);
     last = now;
     vp.camera.getWorldPosition(cam);
     if (now >= nextLook) { nextLook = now + 250; look(); }

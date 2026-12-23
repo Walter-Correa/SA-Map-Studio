@@ -8,6 +8,7 @@ import { t, uiLocale, onLanguageChange } from './i18n.js';
 import { keysOf, showKey } from './keymap.js';
 import { PIVOT_MODES, pivotFor, PivotMarker, separateCoplanar, itemsInLasso, TapeMeasure } from '../editor/editTools.js';
 import { newGroupId } from '../editor/project.js';
+import { constructionFor, furnitureOf } from '../editor/groupKeep.js';
 import { saveSelectionAsPrefab } from './prefabs.js';
 import { openBuilder, stopPathPicking } from './builder.js';
 import { brushOpen, closeBrush } from './brush.js';
@@ -16,6 +17,7 @@ import { closeWater } from './waterTool.js';
 import { alignSection, bindAlign, setupAlign, repeatSection, bindRepeat, loadRepeatSettings } from './align.js';
 import { setupRefPoints, refPoints, refPoint } from './refPoints.js';
 import { snapNear } from '../editor/align.js';
+import { openScope, closeScope, scopeChanged } from '../editor/undoScope.js';
 
 const PIVOT_LABEL = { origin: 'Origem', center: 'Centro', base: 'Base', point: 'Ponto' };
 const PIVOT_TOAST = { origin: 'Ponto de giro: origem', center: 'Ponto de giro: centro', base: 'Ponto de giro: base', point: 'Ponto de giro: ponto escolhido' };
@@ -184,7 +186,7 @@ function ensureMeasureUi() {
     if (b.dataset.m === 'close') stopMeasure();
     else if (b.dataset.m === 'clear') { tape.clear(); ended = false; renderMeasure(); }
     else if (b.dataset.m === 'undo') undoMeasure();
-    else if (b.dataset.m === 'redo') { if (tape.redo()) { ended = false; renderMeasure(); } }
+    else if (b.dataset.m === 'redo') redoMeasure();
     else if (b.dataset.m === 'copy') copyMeasure();
   });
   const snapBox = $('#measureSnap', panel);
@@ -321,6 +323,7 @@ function startMeasure() {
   };
   ed.clickHook = ownHook;
   ed.measuring = true;
+  openScope('tape', { local: { undo: () => tape.past.at(-1)?.n || 0, redo: () => tape.future.at(-1)?.n || 0, step: (redo) => (redo ? redoMeasure() : undoMeasure()) } });
   ed.attachGizmo();
   panel.hidden = false;
   $('#btnMeasure')?.setAttribute('aria-pressed', 'true');
@@ -330,6 +333,7 @@ function startMeasure() {
 function stopMeasure() {
   if (!measuring) return;
   measuring = false;
+  closeScope('tape');
   const ed = app.editor;
   if (ed.clickHook === ownHook) ed.clickHook = prevHook;
   prevHook = ownHook = null;
@@ -349,10 +353,13 @@ function undoMeasure() {
   renderMeasure();
 }
 
+function redoMeasure() { if (tape.redo()) { ended = false; renderMeasure(); } }
+
 function heading(h) { return h === null ? '—' : `${num(h, 1)}°`; }
 
 function renderMeasure() {
   if (!panel) return;
+  scopeChanged();
   const st = tape.stats();
   const last = st.parts[st.parts.length - 1];
   const rows = [];
@@ -434,6 +441,13 @@ export function bindEditTools() {
     else if (b.dataset.editTool === 'ungroup') groupSelection(false);
     else if (b.dataset.editTool === 'prefab') saveSelectionAsPrefab();
     else if (b.dataset.editTool === 'regen') openBuilder('repeat');
+    else if (b.dataset.editTool === 'plan') { const s = app.editor.selectedObjects()[0], id = s && constructionFor(s.project, s.item.group); if (id) openBuilder('rooms', id); }
+    else if (b.dataset.editTool.startsWith('whole')) {
+      const s = app.editor.selectedObjects()[0], id = s && constructionFor(s.project, s.item.group), kind = b.dataset.editTool.slice(5);
+      const furn = id && furnitureOf(s.project, s.project.objects.find(o => o.group?.id === id)?.group);
+      if (id) app.editor.select(s.project.objects.filter(o => (kind !== 'furn' && o.group?.id === id) || (kind !== 'rooms' && furn && o.group?.id === furn)).map(o => o.uid));
+    }
+    else if (b.dataset.editTool === 'terrain') { const g = app.editor.selectedObjects()[0]?.item.group; if (g) openBuilder('terrain', g.id); }
     else if (b.dataset.editTool === 'faces') {
       const n = separateCoplanar(ed, +($('#faceStep', root)?.value || 0.01));
       if (n) { ed.attachGizmo(); ed.refreshSelectionBoxes(); toast(n === 1 ? 'Um objeto afastado' : `${n} objetos afastados`); }
@@ -492,13 +506,24 @@ function groupRow() {
   const objs = app.editor.selectedObjects();
   const ids = new Set(objs.map(s => s.item.group?.id || ''));
   const one = ids.size === 1 && !ids.has('') ? objs[0].item.group : null;
-  const gen = one?.gen && one.gen.type !== 'path';
-  return `<div class="insp-label"><span>Grupo</span>${one ? ` <span class="tag" translate="no">${esc(one.name || '')}</span>` : ''}</div>
+  const gen = one?.gen && one.gen.type !== 'path' && one.gen.type !== 'rooms' && one.gen.type !== 'terrain';
+  const terrain = one?.gen?.type === 'terrain', p = objs[0]?.project;
+  // a piece of a construction or of its furniture: the ways to take more of it at once
+  // (the furniture has a group of its own: both chosen together are still one construction)
+  const homes = new Set(objs.map(s => (s.project === p && s.item.group ? s.item.group.id : null)));
+  const of = p && !homes.has(null) ? new Set([...homes].map(id => constructionFor(p, objs.find(s => s.item.group.id === id).item.group))) : new Set();
+  const home = of.size === 1 ? [...of][0] : null, furn = home ? furnitureOf(p, p.objects.find(o => o.group?.id === home)?.group) : null;
+  const picks = !home ? '' : `<div class="insp-label"><span>${esc(t('Selecionar da construção'))}</span></div><div class="btn-row">
+      <button type="button" class="btn small" data-edit-tool="wholeall" title="${esc(t('Todas as peças da construção (o mesmo que Alt + clique numa peça)'))}">${esc(furn ? t('Tudo, com os móveis') : t('Todas as peças'))}</button>
+      ${furn ? `<button type="button" class="btn small" data-edit-tool="wholerooms">${esc(t('Só a construção'))}</button><button type="button" class="btn small" data-edit-tool="wholefurn">${esc(t('Só os móveis'))}</button>` : ''}</div>`;
+  return `${picks}<div class="insp-label"><span>Grupo</span>${one ? ` <span class="tag" translate="no">${esc(one.name || '')}</span>` : ''}</div>
     <div class="btn-row">
       ${one ? '' : objs.length > 1 ? '<button type="button" class="btn small" data-edit-tool="group" title="Um clique em qualquer peça seleciona o grupo todo (Alt + clique pega só a peça)">Agrupar</button>'
         : '<button type="button" class="btn small" disabled title="Selecione 2 ou mais objetos (Shift + clique) para agrupar. Só objetos entram em grupos.">Agrupar</button>'}
       ${[...ids].some(Boolean) ? '<button type="button" class="btn small" data-edit-tool="ungroup">Desagrupar</button>' : ''}
       ${gen ? '<button type="button" class="btn small" data-edit-tool="regen" title="Abre a repetição com os valores dela para mudar">Mudar repetição</button>' : ''}
+      ${home ? `<button type="button" class="btn small" data-edit-tool="plan" title="${esc(t('Abre a planta da construção no Montar (Cômodos) para mudar'))}">${esc(t('Editar a planta'))}</button>` : ''}
+      ${terrain ? `<button type="button" class="btn small" data-edit-tool="terrain" title="${esc(t('Abre o terreno no Montar (Terreno) para mudar'))}">${esc(t('Editar o terreno'))}</button>` : ''}
       <button type="button" class="btn small" data-edit-tool="prefab" title="Guarda os itens selecionados para colocar de novo em qualquer projeto (catálogo, atalho Conjuntos)">Salvar como conjunto</button>
     </div>`;
 }

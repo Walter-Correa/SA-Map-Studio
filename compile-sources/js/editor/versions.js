@@ -2,10 +2,12 @@
 // What changed between two states of a project (a restore point and how it is now), item by item, and the way back: of everything, of some items or of one,
 // always as one step of undo. An item brings along what it cannot be without: what it was attached to, the race of a point, the building that left the
 // game's map when it became an object.
-export const ITEM_KINDS = ['objects', 'vehicles', 'actors', 'removed', 'vegRemoved', 'labels', 'pickups', 'gangZones', 'textDraws', 'checkpoints', 'mapIcons', 'spawns', 'races', 'waters'];
-const EXTRA_KEYS = ['world', 'retex', 'handling', 'weapons', 'drawDist', 'traffic'];      // settings compared as a whole (the entrances go one by one)
-const STATE_KEYS = ['cameras', 'server', 'recordings'];
-const SKIP = new Set(['uid', 'projectId', 'raw', 'nextx', 'nexty', 'nextz', 'airAuto', 'waterAuto', 'lean', 'brush']);       // (worked out by the editor)
+import { areaLinks } from './project.js';
+
+export const ITEM_KINDS = ['objects', 'vehicles', 'actors', 'removed', 'vegRemoved', 'labels', 'pickups', 'gangZones', 'textDraws', 'checkpoints', 'mapIcons', 'spawns', 'races', 'waters', 'areas', 'bounds', 'sequences'];
+const EXTRA_KEYS = ['world', 'retex', 'handling', 'weapons', 'drawDist', 'traffic', 'timecyc', 'gameZones', 'radar'];      // settings compared as a whole (the entrances go one by one)
+const STATE_KEYS = ['cameras', 'server', 'recordings', 'refImages', 'media'];
+const SKIP = new Set(['uid', 'projectId', 'raw', 'nextx', 'nexty', 'nextz', 'hasNext', 'airAuto', 'waterAuto', 'lean', 'brush']);       // (worked out by the editor)
 const EMPTY = (v) => v === undefined || v === null || v === '' || v === false || (Array.isArray(v) && !v.length) || (typeof v === 'object' && !Array.isArray(v) && !Object.keys(v).length);
 
 // Equal, not minding the order of the keys, the empty values and the last digits of a number
@@ -42,7 +44,7 @@ export function compareProjects(now, then) {
 
 const near = (a, b) => a && b && Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z) < 0.3;
 const places = (o) => [o?.origin, o?.lod?.origin].filter(Boolean);
-const partsOf = (o) => [o?.attach?.to, o?.route, o?.npc?.vehicle?.uid, o?.npc?.surf?.uid, ...(o?.npc?.points || []).flatMap(p => (p.acts || []).map(a => a.veh))].filter(Boolean);
+const partsOf = (o) => [o?.attach?.to, o?.route, o?.npc?.vehicle?.uid, o?.npc?.surf?.uid, ...(o?.npc?.points || []).flatMap(p => (p.acts || []).map(a => a.veh)), ...areaLinks(o)].filter(Boolean);
 
 // The rows that go back together with these ones
 export function withNeeded(rows, all) {

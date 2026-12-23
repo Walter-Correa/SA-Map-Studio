@@ -4,7 +4,9 @@
 // item can be copied to others, and three numbers pasted in X, Y or Z fill the three fields. What was copied stays after the editor is closed.
 import { app, $, $$, esc, plural, store, toast, copyText } from './common.js';
 import { t } from './i18n.js';
-import { relinkItems } from '../editor/project.js';
+import { relinkItems, dropLostLinks, dropLostCameras } from '../editor/project.js';
+import { takeParts, backParts } from '../editor/groupKeep.js';
+import { nameCopies } from '../editor/builtNames.js';
 import { modelsOfItems, modelRef } from '../editor/ownModels.js';
 import { adoptModels } from './customModels.js';
 import { withLinked, placeSet, relative } from './prefabs.js';
@@ -33,7 +35,8 @@ export function copySelection() {
     const r = g && p.removed.find(r => sameSpot(r, g) && !removed.some(x => x.model === r.model && sameSpot(x, r)));
     if (r) removed.push({ kind: 'removed', model: r.model, x: r.x, y: r.y, z: r.z, radius: r.radius, name: r.name });
   }
-  const clip = { items, removed, models: modelsOfItems(p.customModels, items).map(modelRef) };
+  const parts = takeParts(p, items);                              // (only some pieces of a construction: they are not another construction)
+  const clip = { items, removed, parts, models: modelsOfItems(p.customModels, items).map(modelRef) };
   try { localStorage.setItem('samap.clip', JSON.stringify(clip)); } catch { toast('A seleção é grande demais para copiar. Use Salvar como conjunto.', 'warn', 5000); return true; }
   toast(t('Copiado: {0}. Ctrl+V cola, também em outro projeto, e você escolhe onde.', plural(items.length, 'item', 'itens')), 'ok', 4500);
   return true;
@@ -44,7 +47,7 @@ function clipItems() {
   const clip = store.get('clip', null), p = app.project, sp = p.mode === 'sp';
   if (!Array.isArray(clip?.items) || !clip.items.length) { toast('Nada copiado ainda: selecione itens e aperte Ctrl+C', 'warn'); return null; }
   if (app.editor.isProjectReadonly(p)) { toast('Esse projeto está como não editável', 'warn'); return null; }
-  const items = clip.items.filter(it => !(sp && ['labels', 'gangZones'].includes(it.kind)) && !(it.kind === 'spawns' && (!sp || p.spawns?.length)));
+  const items = clip.items.filter(it => !(sp && ['labels', 'gangZones', 'bounds'].includes(it.kind)) && !(it.kind === 'spawns' && (!sp || p.spawns?.length)));
   if (!items.length) { toast('Os itens copiados não existem neste modo', 'warn'); return null; }
   return { clip, items, left: clip.items.length - items.length };
 }
@@ -60,11 +63,16 @@ export function pasteItems() {
     delete o.projectId; delete o.raw;
     if (o.route && !p.races?.some(r => r.uid === o.route)) delete o.route;
     if (o.attach?.to && !uids.has(o.attach.to) && !p.find(o.attach.to)) delete o.attach;
+    dropLostLinks(o, (u) => uids.has(u) || !!p.find(u));            // (in another project the areas and the targets of the actions may not be there)
+    dropLostCameras(o, p);                                           // (nor the cameras)
     // The building itself, where this project does not have it yet: the original goes out here too. Else it is one more copy of it
     if (o.origin && p.objects.some(x => x.origin && x.origin.file === o.origin.file && x.origin.idx === o.origin.idx)) o.origin = null;
     else if (o.origin) for (const r of clip.removed || []) if ([o.origin, o.lod?.origin].some(g => g && sameSpot(g, r)) && !gone(p, r)) extra.push(clone(r));
   }
+  const back = backParts(p, items, clip.parts);
   relinkItems(items);
+  back();
+  nameCopies(p, items);
   const made = p.addItems(items.length > 1 ? `Colar ${items.length} itens` : 'Colar', [...extra, ...items]);
   const mine = new Set(items.map(i => i.uid)), chosen = made.filter(u => mine.has(u));
   if (items.some(i => i.kind === 'checkpoints')) app.editor.refreshCheckpointsChain();
@@ -136,7 +144,9 @@ export function pasteAtMouse(here = false) {
   if (!c) return;
   const items = c.items.filter(i => !SIMPLE.has(i.kind));
   if (!items.length) { pasteItems(); return; }
-  placeSet({ name: t('Itens copiados'), items: relative(items, true), models: c.clip.models }, { ownGroups: true, here });
+  // the areas and the targets of the actions that this project has stay linked, as in a paste in the same place
+  const has = (u) => !!app.project.find(u);
+  placeSet({ name: t('Itens copiados'), items: relative(items, true, has).map(o => dropLostCameras(o, app.project)), models: c.clip.models }, { ownGroups: true, here, keepOut: has });
 }
 
 // ---------------------------------------------------------------------------  position and rotation

@@ -7,6 +7,7 @@ import { TEXTURE_CATEGORIES } from '../world/categories.js';
 import { isText, normalizeMaterial } from '../editor/materials.js';
 import { app, $, $$, esc, plural, store, toast, modelLabel, showPrompt } from './common.js';
 import { addRetex } from './dataDialog.js';
+import { openScope, closeScope } from '../editor/undoScope.js';
 
 let filtered = [];
 let filter = 'Todas';
@@ -122,6 +123,9 @@ export function setupTexturesTab() {
     }
     if (e.target.closest('.fav')) { toggleFav(item.key); return; }
     endTrial();
+    // a tool waits for a texture (the finishes of the room builder): it takes this one
+    if (app.texturePick) { app.texturePick({ model: item.model, txd: item.txd, texture: item.name }); return; }
+    if (app.textureTarget?.({ model: item.model, txd: item.txd, texture: item.name })) return;       // (the terrain being changed in Montar)
     if (brushOn) { setBrushTexture({ model: item.model, txd: item.txd, texture: item.name }); return; }
     applyLibraryTexture(item);
   });
@@ -412,6 +416,7 @@ let brush = null;          // { model, txd, texture } the brush paints with
 
 function setBrush(on) {
   brushOn = !!on;
+  if (brushOn) openScope('textures'); else closeScope('textures');
   $('#btnTexBrush')?.setAttribute('aria-pressed', String(brushOn));
   if (brushOn) { endTrial(); app.editor.setMode('texture'); toast('Pincel ligado: clique nas partes dos objetos para pintar. Esc desliga.', 'ok', 4000); }
   updateTarget();

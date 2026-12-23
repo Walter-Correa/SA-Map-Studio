@@ -68,9 +68,7 @@ function record(label, before) {
   // (newer than every step of the open projects: the undo button takes the newest step of all of them)
   const all = [p, ...[...(app.editor?.extraProjects?.values?.() || [])].map(e => e?.project)].filter(q => q?.undoStack);
   const top = Math.max(0, ...all.flatMap(q => [...q.undoStack, ...q.redoStack].map(o => Math.max(o._seq || 0, o._redoSeq || 0))));
-  p.undoStack.push({ label, before: [], after: [], refPoints: { before, after }, _seq: top + 0.001 });
-  if (p.undoStack.length > 200) p.undoStack.shift();
-  p.redoStack.length = 0;
+  p.pushStep({ label, before: [], after: [], refPoints: { before, after }, _seq: top + 0.001 });
   app.emit('project-change', { type: 'ref-points', uids: [] });
 }
 const snap = () => JSON.stringify(points);

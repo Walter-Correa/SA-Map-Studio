@@ -14,6 +14,7 @@ import { stopMeasure } from './editTools.js';
 import { closeBuilder } from './builder.js';
 import { closeTraffic } from './trafficPanel.js';
 import { closeWater } from './waterTool.js';
+import { openScope, closeScope } from '../editor/undoScope.js';
 
 const STROKE_MAX = 1000;                          // objects of one stroke
 const RING = 40;                                  // points of the circle drawn on the ground
@@ -83,7 +84,7 @@ function room(place) {
   const p = app.project;
   if (!isMp()) return { left: Infinity, text: t('Objetos no projeto: {0}', num(p.objects.length)) };
   if ((store.get('export', {}).fn || 'CreateDynamicObject') === 'CreateObject') {
-    const max = mpLimits(p.server === 'samp' ? 'samp' : 'omp').objects;
+    const max = mpLimits('omp').objects;      // (while editing: the open.mp limits; the Export window says what SA-MP leaves out)
     return { left: Math.max(0, max - p.objects.length), text: t('Objetos no projeto: {0} de {1}', num(p.objects.length), num(max)), full: p.objects.length >= max };
   }
   if (!place) return { left: Infinity, text: t('Objetos no projeto: {0}', num(p.objects.length)) };
@@ -385,6 +386,7 @@ export function openBrush() {
   before = ed.selectedObjects().map(s => s.item.model);
   ed.clearSelection();
   on = true; erasing = held = false;
+  openScope('brush');
   prevHook = ed.clickHook;
   // (a click does not select objects meanwhile. Left behind by another tool that took the clicks and gives them back later, it gives the click back too)
   const hook = own = ed.clickHook = () => { if (on && own === hook) return true; if (ed.clickHook === hook) ed.clickHook = null; return false; };
@@ -398,6 +400,7 @@ export function closeBrush() {
   if (!on) return;
   finish();
   on = false; at = null;
+  closeScope('brush');
   if (app.editor.clickHook === own) app.editor.clickHook = prevHook;
   own = prevHook = null;
   drawRing();
@@ -410,7 +413,7 @@ export function setupBrush() {
   $('#btnBrush')?.addEventListener('click', () => (on ? closeBrush() : openBrush()));
   // another tool takes the map: the brush gives way
   app.editor.on('placing', () => { if (on && app.editor.placing) closeBrush(); });
-  app.on('map-tool', (who) => { if (who === 'door') closeBrush(); });
+  app.on('map-tool', (who) => { if (who === 'door' || who === 'walk') closeBrush(); });
   app.on('project-closing', () => { finish(true); closeBrush(); });                   // (a stroke that was being made does not go into the next project)
   app.on('project-change', () => { if (on && !stroke) info(); });
 }

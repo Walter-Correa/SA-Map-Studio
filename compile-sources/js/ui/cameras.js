@@ -60,6 +60,7 @@ export function setupCameras() {
     if (el) { el.scrollIntoView({ block: 'nearest' }); el.classList.add('cam-flash'); setTimeout(() => el.classList.remove('cam-flash'), 1200); }
   });
   app.on('project-closing', stopPreview);
+  app.on('map-tool', (who) => { if (who === 'walk') stopPreview(); });
   app.vp.onFrame((dt) => tickPreview(dt));
   window.addEventListener('keydown', (e) => { if (preview && e.key === 'Escape') { e.stopImmediatePropagation(); stopPreview(); } }, true);
   $('#camPreviewStop').onclick = stopPreview;

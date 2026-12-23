@@ -105,18 +105,22 @@ class GroundCache {
     // (read again every few seconds: the map near the camera comes in after the low detail of far away. Meanwhile the reading from before
     // is used, so a wheel never goes without ground)
     if ((this.age += 1) > 180) { this.age = 0; this.old = this.map; this.map = new Map(); }
-    const until = performance.now() + ms, fresh = [...this.fresh].filter(k => this.todo.has(k)).map(k => [k, this.todo.get(k)]);
-    this.fresh.clear(); this.spent = 0; this.fineMs = 0;
+    const until = performance.now() + ms;
+    this.spent = 0; this.fineMs = 0;
     if ((this.age % 180) === 0 || this.fine.size > 40000) this.fine.clear();
-    for (const [k, [i, j, lv]] of [...fresh, ...this.todo]) {
-      if (count-- <= 0 || performance.now() > until) break;
-      if (!this.todo.has(k)) continue;
+    const one = (k, [i, j, lv]) => {                                       // (false: enough for now)
+      if (count-- <= 0 || performance.now() > until) return false;
       this.todo.delete(k);
       const x = (i + 0.5) * CELL, y = (j + 0.5) * CELL;
       const list = this.ed.getSurfacesAt(x, y, (lv + 1) * BAND + OVER + 1, BAND + OVER + UNDER + 2, this.around ? this.targetsAt(x, y) : undefined);
       this.map.set(k, list);
       if (!list.length) this.empty.add(k);
-    }
+      return true;
+    };
+    let more = true;
+    for (const k of this.fresh) { const v = this.todo.get(k); if (v && !(more = one(k, v))) break; }
+    this.fresh.clear();
+    if (more) for (const [k, v] of this.todo) if (!one(k, v)) break;
     // (a square with nothing may have been read before the model there came in: read again soon)
     if (this.age % EMPTY_AGAIN === 0) { for (const k of this.empty) this.map.delete(k); this.empty.clear(); }
     if (this.map.size > 60000) { this.map.clear(); this.old.clear(); this.empty.clear(); }
@@ -133,7 +137,9 @@ export class TrafficPreview {
     this.holds = new Map(); this.clock = 0;                       // junction -> { m, came, since }: the vehicle crossing it (one at a time, or the ones behind it)
     this.ground = new GroundCache(ed);
     this.shown = { car: true, boat: true, ped: true };
+    this.density = null;                                          // (x, y, kind) -> how many of that kind there, against the usual (the game zones)
     ed.vp.scene.add(this.group);
+    this.group.userData.inGame = true;   // (the game draws it too: a photo without the marks of the editor keeps it, ui/media.js)
   }
 
   tick(dt) {
@@ -155,7 +161,8 @@ export class TrafficPreview {
   }
 
   async spawn(c) {
-    const kinds = Object.keys(KINDS).filter(k => this.shown[k] && this.list.filter(m => m.type === k).length < KINDS[k].max);
+    const most = (k) => (k === 'boat' || !this.density ? KINDS[k].max : Math.round(KINDS[k].max * Math.max(0, Math.min(2.5, this.density(c.x, c.y, k) ?? 1))));
+    const kinds = Object.keys(KINDS).filter(k => this.shown[k] && this.list.filter(m => m.type === k).length < most(k));
     if (!kinds.length) return;
     const type = any(kinds), a = Math.random() * Math.PI * 2, r = NEAR + Math.random() * (FAR - NEAR);
     const from = any(this.net.nodesNear(c.x + Math.cos(a) * r, c.y + Math.sin(a) * r, 35, type).filter(n => !n.off && Math.random() * 15 < n.amount) || []);

@@ -7,13 +7,21 @@ import { makeCustomModel, mpFileName, modelLibrary } from './project.js';
 export const customName = (id) => 'samsp_c' + id;
 
 const sprite = (td) => /^mdl-(\d+):/i.exec(String(td?.text || ''));
-const materialsOf = (o) => [...(o.materials || []), ...(o.spare?.materials || []), ...(o.firstLook?.materials || [])];
+const materialsOf = (o) => [...(o.materials || []), ...(o.spare?.materials || []), ...(o.firstLook?.materials || []), ...builtLooks(o)];
+// The textures a terrain or a construction is made with that come from an own model (kept with the plan, in the group of its pieces)
+const ownTexture = (l) => /^samsp_c\d+$/i.test(String(l?.txd || ''));
+function builtLooks(o) {
+  const q = o.group?.gen?.params;
+  if (!q?.terrain && !q?.plan) return [];
+  return [...(q.terrain?.layers || []), ...(q.plan?.stories || []).flatMap(s => (s.rooms || []).flatMap(r => Object.values(r.fin || {})))].filter(ownTexture);
+}
 
 // The models of a list that these items use
 export function modelsOfItems(models, items) {
   const ids = new Set(), mps = new Set();
   for (const it of items) {
     for (const id of [it.model, it.firstModel]) if (Number.isInteger(id)) ids.add(id);
+    if (it.lod && it.lod.of === it.model) ids.add(it.lod.model);       // (an own model as the far version of a piece: of a sculpted terrain)
     for (const m of materialsOf(it)) ids.add(m.model);
     const s = sprite(it);
     if (s) mps.add(-s[1]);
@@ -22,7 +30,7 @@ export function modelsOfItems(models, items) {
 }
 
 // What a project or a prefab keeps of a model: its code, the ids its items have there and enough to show what it was
-export const modelRef = ({ asset, id, mpId, label, kind, baseId, world, drawDist, textures }) => ({ asset, id, mpId, label, kind, baseId, world, drawDist, textures });
+export const modelRef = ({ asset, id, mpId, label, kind, baseId, world, drawDist, textures, shade }) => ({ asset, id, mpId, label, kind, baseId, world, drawDist, textures, shade });
 
 // Finds among the models there are (here) the ones that a project, a prefab or a file names, by their code; a model made again by
 // hand has another code and is found by its name. The ones that are not there are added to `lost`: their items stay in the map,
@@ -53,6 +61,7 @@ export function followModels(items, { ids, mps }) {
   for (const it of items) {
     if (ids.has(it.model)) it.model = ids.get(it.model);
     if (ids.has(it.firstModel)) it.firstModel = ids.get(it.firstModel);
+    if (it.lod) { if (ids.has(it.lod.of)) it.lod.of = ids.get(it.lod.of); if (ids.has(it.lod.model)) it.lod.model = ids.get(it.lod.model); }
     for (const m of materialsOf(it)) if (ids.has(m.model)) { m.model = ids.get(m.model); m.txd = customName(m.model); }
     const s = sprite(it);
     if (s && mps.has(-s[1])) it.text = `mdl-${Math.abs(mps.get(-s[1]))}:${String(it.text).slice(s[0].length)}`;

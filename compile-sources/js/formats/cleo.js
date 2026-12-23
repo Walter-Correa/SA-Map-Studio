@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 // A tiny assembler for CLEO scripts (.cs): raw SCM bytecode, no header. It only knows what the Singleplayer mod's script needs.
-// Every instruction is: opcode (2 bytes), then its arguments, each with a type byte (1 = int32, 6 = float32, 3 = local variable).
+// Every instruction is: opcode (2 bytes), then its arguments, each with a type byte (1 = int32, 6 = float32, 3 = local variable, 2 = a variable of the game's script).
 // A jump goes to an absolute offset inside the file, written as a NEGATIVE int32 (that is how CLEO scripts tell it from the main script's).
 import { WEAPONS, AMMO_WEAPONS, weaponModel } from '../world/spWeapons.js';
 import { spSkinOk } from '../editor/project.js';
@@ -8,11 +8,20 @@ import { spSkinOk } from '../editor/project.js';
 export const int = (v) => ({ t: 1, v });
 export const flt = (v) => ({ t: 6, v });
 export const lv = (i) => ({ t: 3, v: i });
+// A variable of the game's own script (main.scm): its number (type 2, then its place in bytes)
+export const gv = (i) => ({ t: 2, v: i });
+// $ONMISSION of the game's script: 1 while a mission is on (no other mission starts, the game's save spots do not save)
+export const ON_MISSION = 409;
+// CLEO shared variable: the game's time (ms) when a race or a sequence of the mod last ran ($ONMISSION is theirs then). Within BUSY ms of it no other
+// race starts, so the player can go through the start marker of another race while racing
+export const BUSY_VAR = 1004, BUSY = 1500;
 export const ref = (name) => ({ ref: name });
 // A text: up to 7 letters is the game's 8-byte text (type 9); a longer one is CLEO's own text (type 14: length, then the letters)
 export const str = (s) => ({ s: String(s) });
 // A text for the game's own opcodes (animations): up to 7 letters is type 9 (8 bytes), up to 15 is type 15 (16 bytes). Type 14 is only understood by CLEO's opcodes
 export const strn = (s) => ({ s: String(s), native: true });
+// A text of the game's own letters (the accents of its font are codes from 0x80 up, as in its .gxt): every byte goes as it is
+export const gstr = (s) => ({ s: String(s), full: true });
 
 // ---------------------------------------------------------------------------  the scripts of the mod while "Test in game" is linked to the game
 // The test starts its own copies of the scripts of the mod, so that it can change them with the game open (see cleoLive.js). The shared variables
@@ -21,7 +30,17 @@ export const strn = (s) => ({ s: String(s), native: true });
 //   as soon as there is a player
 // - LIVE_GENS + category: the copy of the scripts of each category that is in charge. An older copy takes away what it made and ends
 export const LIVE_WORLD = 1013, LIVE_TAKEN = 1014, LIVE_GENS = 1015;
-export const LIVE_CATEGORIES = ['vehicles', 'npcs', 'pickups', 'checkpoints', 'icons', 'movers', 'gates'];
+export const LIVE_CATEGORIES = ['vehicles', 'npcs', 'pickups', 'checkpoints', 'icons', 'movers', 'gates', 'areas'];
+// The last shared variable: an action (of an area, a checkpoint, a pickup or a menu) asks a gate of this mod to open, close or switch. The gate's
+// script takes the request and clears it (cleoGates.js)
+export const GATE_REQ = 1023;
+// The request: the mod, the gate (its place among the gates of the mod) and what to do (1 open, 2 close, 3 switch)
+export const gateRequest = (gid, op) => ((((modNumber & 0x7FFF) * 4096) + (gid & 4095) + 1) * 4) + (op & 3);
+// An action asks an object of this mod that moves by stages to start (0), stop (1), go to its next stop (2) or to one stop (3): its script takes
+// the request and clears it (cleoRoutes.js)
+export const ROUTE_REQ = 1003;
+// The request: the mod, the route (its place among the routes of the mod) and what to do (the stop, for 3), below 2^31
+export const routeRequest = (rid, op, stop = 0) => ((((modNumber & 0x3FFF) * 1024) + (rid % 1023) + 1) * 128) + ((op & 3) * 32) + (op === 3 ? stop & 31 : 0);
 let modNumber = 0, stopOf = null;
 // The number of the mod whose scripts are made next (see modTag)
 export const setModNumber = (n) => { modNumber = n | 0; };
@@ -59,7 +78,7 @@ export class Asm {
 
   build() {
     if (stopOf) withStop(this, stopOf);
-    const size = (a) => (a.end ? 1 : a.ref ? 5 : a.s !== undefined ? (a.s.length <= 7 ? 9 : a.native ? 17 : 2 + a.s.length) : a.t === 3 ? 3 : 5);
+    const size = (a) => (a.end ? 1 : a.ref ? 5 : a.s !== undefined ? (a.s.length <= 7 && !a.full ? 9 : a.native ? 17 : 2 + a.s.length) : a.t === 3 || a.t === 2 ? 3 : 5);
     const labels = new Map();
     let pos = 0;
     for (const it of this.items) {
@@ -84,11 +103,13 @@ export class Asm {
           if (!labels.has(a.ref)) throw new Error('label ' + a.ref);
           out[at++] = 1; dv.setInt32(at, -labels.get(a.ref), true); at += 4;
         } else if (a.s !== undefined) {
-          if (a.s.length <= 7) { out[at++] = 9; for (let k = 0; k < 8; k++) out[at + k] = a.s.charCodeAt(k) & 0x7f || 0; at += 8; }
+          if (a.s.length <= 7 && !a.full) { out[at++] = 9; for (let k = 0; k < 8; k++) out[at + k] = a.s.charCodeAt(k) & 0x7f || 0; at += 8; }
           else if (a.native) { if (a.s.length > 15) throw new Error('text'); out[at++] = 15; for (let k = 0; k < 16; k++) out[at + k] = a.s.charCodeAt(k) & 0x7f || 0; at += 16; }
-          else { if (a.s.length > TEXT_LIMIT) throw new Error('A text of the CLEO script has more than 255 letters: ' + a.s.slice(0, 40)); out[at++] = 14; out[at++] = a.s.length; for (let k = 0; k < a.s.length; k++) out[at++] = a.s.charCodeAt(k) & 0x7f; }
+          else { if (a.s.length > TEXT_LIMIT) throw new Error('A text of the CLEO script has more than 255 letters: ' + a.s.slice(0, 40)); out[at++] = 14; out[at++] = a.s.length; for (let k = 0; k < a.s.length; k++) out[at++] = a.s.charCodeAt(k) & (a.full ? 0xff : 0x7f); }
         } else if (a.t === 3) {
           out[at++] = 3; dv.setUint16(at, a.v, true); at += 2;
+        } else if (a.t === 2) {
+          out[at++] = 2; dv.setUint16(at, a.v * 4, true); at += 2;
         } else if (a.t === 6) {
           out[at++] = 6; dv.setFloat32(at, a.v, true); at += 4;
         } else {
@@ -404,7 +425,7 @@ export function scriptStart(a) {
 
 // Waits until the game has a player to talk about (before that its handle means nothing). In a game opened by the test the scripts of the mod end here:
 // the test does their work (`given`: the shared variable that says it)
-function waitPlayer(a, given = LIVE_TAKEN) {
+export function waitPlayer(a, given = LIVE_TAKEN) {
   a.label('wp').op(0x0001, int(250));
   a.op(0x00D6, int(0)).op(0x0256, int(0)).op(0x004D, ref('wp'));
   if (!stopOf && modNumber) {
@@ -432,30 +453,50 @@ export function loadModel(a, model, tag) {
 
 // The objects attached to what the script made (a car, an object that moves, a gate): each one is made where the editor shows it and attached
 // at its offsets, with its handle in the variable `first` + its index. On a car they have no collision (a solid one would push the car around).
-// kids: { model, x, y, z, ox, oy, oz, rx, ry, rz }. `tag` makes the labels unique.
+// kids: { model, x, y, z, ox, oy, oz, rx, ry, rz }. `tag` makes the labels unique. first: with a label (a text) in place of a variable, the
+// handles stay there, in the script itself (4 bytes for each one, see Asm.raw), and T0 and T1 are used: for more objects than the variables hold
+// loadKids comes before the thing that carries them is made: a script that waited for a model with half of them made would leave them in a game
+// saved at that moment
+export function loadKids(a, kids, tag) { [...new Set(kids.map(k => k.model))].forEach((m, j) => loadModel(a, m, `${tag}m${j}`)); }
+const kidAt = (a, first, j) => a.op(0x0AC6, ref(first), lv(T1)).op(0x000A, lv(T1), int(4 * j));
 export function attachKids(a, kids, host, car, first, tag) {
+  const kept = typeof first === 'string';
   kids.forEach((k, j) => {
-    const h = lv(first + j);
-    loadModel(a, k.model, `${tag}_${j}`);
-    a.op(0x0107, int(k.model), flt(k.x), flt(k.y), flt(k.z), h);
-    a.op(0x0249, int(k.model));
-    a.op(car ? 0x0681 : 0x069B, h, lv(host), flt(k.ox), flt(k.oy), flt(k.oz), flt(k.rx), flt(k.ry), flt(k.rz));
+    const h = lv(kept ? T0 : first + j);
+    a.op(0x029B, int(k.model), flt(k.x), flt(k.y), flt(k.z), h);                                // (0107 would put it half its height above)
+    a.op(car ? 0x0681 : 0x069A, h, lv(host), flt(k.ox), flt(k.oy), flt(k.oz), flt(k.rx), flt(k.ry), flt(k.rz));
     if (car) a.op(0x0382, h, int(0));
+    if (kept) kidAt(a, first, j).op(0x0A8C, lv(T1), int(4), h, int(0));
   });
+  for (const m of new Set(kids.map(k => k.model))) a.op(0x0249, int(m));
+}
+// The speed of an object that a script moves by its position: the game takes who stands on something along by its speed (CPhysical: move speed at
+// +0x44, turn speed at +0x50, for 1/50 s), so without it he stays in the air while a lift or a ferry leaves. from, to: the poses of the way, ms: its
+// time; no way: it stands still. The turn counts only when it is a level one. tmp: a free variable
+export function objectSpeed(a, obj, tmp, from = null, to = null, ms = 0) {
+  const s = from && ms > 0 ? 20 / ms : 0, level = s && ![from.rx, from.ry, to.rx, to.ry].some(v => Math.abs(v) > 0.01);
+  const v = s ? [to.x - from.x, to.y - from.y, to.z - from.z].map(d => d * s) : [0, 0, 0], w = [0, 0, level ? (to.rz - from.rz) * Math.PI / 180 * s : 0];
+  a.op(0x0A98, obj, tmp).op(0x000A, tmp, int(0x44));
+  [...v, ...w].forEach((n, k) => { if (k) a.op(0x000A, tmp, int(4)); a.op(0x0A8C, tmp, int(4), flt(n), int(0)); });
 }
 // Takes them away (the ones that still exist)
 export function dropKids(a, kids, first, tag) {
+  const kept = typeof first === 'string';
   kids.forEach((k, j) => {
-    a.op(0x00D6, int(0)).op(0x03CA, lv(first + j)).op(0x004D, ref(`${tag}_${j}`));
-    a.op(0x0108, lv(first + j));
+    const h = lv(kept ? T0 : first + j);
+    if (kept) kidAt(a, first, j).op(0x0A8D, lv(T1), int(4), int(0), h);
+    a.op(0x00D6, int(0)).op(0x03CA, h).op(0x004D, ref(`${tag}_${j}`));
+    a.op(0x0108, h);
     a.label(`${tag}_${j}`);
   });
 }
 
 // items: each one has x, y, z and `vars` (variables kept). spawn(a, e, i, base) creates it; manage(a, e, i, base) runs while it exists.
 // spawn may jump to the label 'n' + i to make it at a later turn. subs(a) writes the subroutines of the script (after the loop).
-// drop(a, e, i, base) takes it away for good (only in the copies of the test, see withStop; without it, save does it)
-export function nearScript(items, { radius, wait, spawn, manage, init, pre, save, subs, drop }) {
+// drop(a, e, i, base) takes it away for good (only in the copies of the test, see withStop; without it, save does it).
+// away(a, e, i) runs while it is not made and the player is far: a request of an action to it (a gate, GATE_REQ) is dropped there, or it would
+// run when the player comes back (and keep the box from the other requests). The routes of cleoRoutes.js (rid) drop theirs (ROUTE_REQ) here
+export function nearScript(items, { radius, wait, spawn, manage, init, pre, save, subs, drop, away }) {
   const a = new Asm();
   scriptStart(a);
   waitPlayer(a);
@@ -468,11 +509,22 @@ export function nearScript(items, { radius, wait, spawn, manage, init, pre, save
   pre?.(a);
   items.forEach((e, i) => {
     const base = e.base;
+    const far = away ? () => away(a, e, i) : Number.isInteger(e.rid) ? () => {
+      const key = routeRequest(e.rid, 0, 0);
+      a.op(0x0AB4, int(ROUTE_REQ), lv(T0));
+      a.op(0x00D6, int(1)).op(0x0029, lv(T0), int(key)).op(0x001B, int(key + 128), lv(T0)).op(0x004D, ref('n' + i));
+      a.op(0x0AB3, int(ROUTE_REQ), int(0));
+    } : null;
     a.op(0x00D6, int(0)).op(0x0039, lv(base), int(0)).op(0x004D, ref('m' + i));                // not created yet?
-    a.op(0x00D6, int(0)).op(0x00FE, lv(PLAYER), flt(e.x), flt(e.y), flt(e.z), flt(radius), flt(radius), flt(radius), int(0)).op(0x004D, ref('n' + i)); // near?
+    a.op(0x00D6, int(0)).op(0x00FE, lv(PLAYER), flt(e.x), flt(e.y), flt(e.z), flt(radius), flt(radius), flt(radius), int(0)).op(0x004D, ref(far ? 'zf' + i : 'n' + i)); // near?
     spawn(a, e, i, base);
     a.op(0x0006, lv(base), int(1));
     a.jump('n' + i);
+    if (far) {
+      a.label('zf' + i);
+      far();
+      a.jump('n' + i);
+    }
     a.label('m' + i);
     if (manage) manage(a, e, i, base);
     a.label('n' + i);
@@ -499,11 +551,44 @@ const NOT_GIVEN = new Set([449, 537, 538, 569, 570, 590, 435, 450, 584, 591, 606
 export const giveVehicleOk = (model, carOk = true) => Number.isInteger(model) && model >= 400 && model <= 611 && !NOT_GIVEN.has(model) && carOk !== false;
 // act: the action (see makeAction in project.js); x, y, z: where the item is. `id` makes the labels of this copy unique.
 // T6 is left at 1 when the action happened and at 0 when it did not (the player could not pay).
-function emitAction(a, act, x, y, z, id, dist = 3) {
+// A request to the script of a gate or of an object that moves by stages, through one shared variable (the box) that the script clears when it
+// takes it. The box may still hold a request of another action of this same moment (two actions in a row): wait for the script to take that one
+// first, at most half a second (a script that is not running, its object far away, never takes it)
+export const ASK_WAITS = new Set(['gate', 'route']);
+function askScript(a, box, value, u) {
+  a.op(0x0006, lv(T1), int(0));
+  a.label(u('ask'));
+  a.op(0x0AB4, int(box), lv(T0));
+  a.op(0x00D6, int(1)).op(0x8039, lv(T0), int(0)).op(0x001B, int(10), lv(T1)).op(0x004D, ref(u('put')));
+  a.op(0x0001, int(50)).op(0x000A, lv(T1), int(1)).jump(u('ask'));
+  a.label(u('put'));
+  a.op(0x0AB3, int(box), int(value));
+}
+
+// May the game be saved now? Goes on when it may, or to the label 'nosave'. The game itself never saves in these moments, and the saved game would not open:
+// - a mission of the game is on ($ONMISSION, which the races and the sequences of the mod also use: these leave it before a save): its script is
+//   not in the file, and the game stops there when it is loaded;
+// - the player is up in the air in an aircraft: he has to get out of it to be saved (see 'save')
+function canSave(a, u) {
+  a.op(0x00D6, int(0)).op(0x0038, gv(ON_MISSION), int(0)).op(0x004D, ref(u('sm')));
+  a.jump(u('sn'));
+  a.label(u('sm'));
+  a.op(0x01BD, lv(T0)).op(0x0AB4, int(BUSY_VAR), lv(T1)).op(0x0062, lv(T0), lv(T1));
+  a.op(0x00D6, int(1)).op(0x0029, lv(T0), int(0)).op(0x001B, int(BUSY), lv(T0)).op(0x004D, ref(u('nosave')));
+  a.label(u('sn'));
+  a.op(0x00D6, int(0)).op(0x04C8, lv(PLAYER)).op(0x004D, ref(u('sk')));
+  a.op(0x03C0, lv(PLAYER), lv(T3)).op(0x00D6, int(0)).op(0x01F3, lv(T3)).op(0x004D, ref(u('sk')));
+  a.op(0x00AA, lv(T3), lv(T0), lv(T1), lv(T2)).op(0x02CE, lv(T0), lv(T1), lv(T2), lv(T3)).op(0x0063, lv(T2), lv(T3));
+  a.op(0x00D6, int(0)).op(0x0023, flt(5), lv(T2)).op(0x004D, ref(u('nosave')));
+  a.label(u('sk'));
+}
+
+export function emitAction(a, act, x, y, z, id, dist = 3) {
   // A vehicle the game cannot make (not a car of the game: it fell at once) is not given, nor charged for: only the message stays
   if (act.type === 'vehicle' && !giveVehicleOk(act.model, act.carOk)) act = { ...act, type: 'none', price: 0 };
   const u = (n) => n + id;
   const price = act.price | 0;
+  if (act.type === 'save') canSave(a, u);
   if (price > 0) {
     a.op(0x010B, int(0), lv(T0));                                                              // the player's money
     a.op(0x00D6, int(0)).op(0x0019, lv(T0), int(price - 1)).op(0x004D, ref(u('poor')));
@@ -511,6 +596,18 @@ function emitAction(a, act, x, y, z, id, dist = 3) {
   }
   switch (act.type) {
     case 'health':
+      if (act.heal > 0) {
+        // some health, up to the player's max health now (below)
+        a.op(0x0A8D, int(0xB7CEE7), int(1), int(0), lv(T0));
+        a.op(0x00D6, int(0)).op(0x0019, lv(T0), int(99)).op(0x004D, ref(u('hm')));
+        a.jump(u('hn'));
+        a.label(u('hm')).op(0x0006, lv(T0), int(100));
+        a.label(u('hn')).op(0x0226, lv(PLAYER), lv(T1)).op(0x000A, lv(T1), int(act.heal | 0));
+        a.op(0x00D6, int(0)).op(0x001D, lv(T1), lv(T0)).op(0x004D, ref(u('ho')));
+        a.op(0x0085, lv(T1), lv(T0));
+        a.label(u('ho')).op(0x0223, lv(PLAYER), lv(T1));
+        break;
+      }
       // up to the player's max health now (100 at the start, up to 176 with the Max Health stat): the byte the game keeps for it in
       // CPlayerInfo (0xB7CD98 + 0x14F), the one its health cheat uses
       a.op(0x0A8D, int(0xB7CEE7), int(1), int(0), lv(T0));
@@ -540,9 +637,85 @@ function emitAction(a, act, x, y, z, id, dist = 3) {
     case 'skills':
       for (let id = 69; id <= 79; id++) a.op(0x0629, int(id), int(999));                      // the skill of every weapon (stats 69 to 79) at the maximum level
       break;
-    case 'wanted':
-      if (act.stars > 0) a.op(0x010D, int(0), int(act.stars)); else a.op(0x0110, int(0));
+    case 'wanted': {
+      const op = act.wantedOp || 'set';
+      if (op === 'max') {                                                                        // no more stars than this
+        a.op(0x01C0, int(0), lv(T0)).op(0x00D6, int(0)).op(0x0019, lv(T0), int(act.stars | 0)).op(0x004D, ref(u('end')));
+        if (act.stars > 0) a.op(0x010D, int(0), int(act.stars)); else a.op(0x0110, int(0));
+        break;
+      }
+      if (op === 'set') { if (act.stars > 0) a.op(0x010D, int(0), int(act.stars)); else a.op(0x0110, int(0)); break; }
+      // more or fewer stars than now, from 0 to 6
+      a.op(0x01C0, int(0), lv(T0)).op(op === 'add' ? 0x000A : 0x000E, lv(T0), int(act.stars | 0));
+      a.op(0x00D6, int(0)).op(0x0019, lv(T0), int(6)).op(0x004D, ref(u('w1'))).op(0x0006, lv(T0), int(6));
+      a.label(u('w1')).op(0x00D6, int(0)).op(0x001B, int(1), lv(T0)).op(0x004D, ref(u('w2')));
+      a.op(0x0110, int(0));
+      a.jump(u('end'));
+      a.label(u('w2')).op(0x010D, int(0), lv(T0));
       break;
+    }
+    case 'disarm': a.op(0x01B9, lv(PLAYER), int(0)); break;                                     // the fists in the hand (the weapons stay)
+    case 'flip':
+      // the vehicle upright again, facing the way it was going
+      a.op(0x00D6, int(0)).op(0x00DF, lv(PLAYER)).op(0x004D, ref(u('end')));
+      a.op(0x03C0, lv(PLAYER), lv(T1)).op(0x0174, lv(T1), lv(T0)).op(0x0175, lv(T1), lv(T0));
+      break;
+    case 'sound':
+      a.op(0x00A0, lv(PLAYER), lv(T0), lv(T1), lv(T2)).op(0x018C, lv(T0), lv(T1), lv(T2), int(act.sound | 0));
+      break;
+    case 'gate':
+      // a gate of the mod (gateId: its place among the gates, see singleplayer.js): its script moves it
+      if (Number.isInteger(act.gateId) && act.gateId >= 0) askScript(a, GATE_REQ, gateRequest(act.gateId, { open: 1, close: 2, toggle: 3 }[act.gateOp] || 3), u);
+      break;
+    case 'route':
+      // an object of the mod that moves by stages (routeId: its place among them, see singleplayer.js): its script moves it
+      if (Number.isInteger(act.routeId) && act.routeId >= 0) askScript(a, ROUTE_REQ, routeRequest(act.routeId, { start: 0, stop: 1, next: 2, goto: 3 }[act.routeOp] ?? 0, act.stop | 0), u);
+      break;
+    // only in the areas (cleoAreas.js): speedVar keeps the area's top speed, mid is the middle of the area
+    case 'speed': if (act.speedVar >= 0) a.op(0x0006, lv(act.speedVar), int(act.speed | 0)); break;
+    case 'push': {
+      // away from the middle of the area, with the speed the script of Multiplayer gives (areaPawn.js), written in the game's memory: 15 m/s
+      // and 7.5 up on foot, 20 and 5 up in a vehicle
+      const m = act.mid || { x, y };
+      a.op(0x00A0, lv(PLAYER), lv(T0), lv(T1), lv(T2)).op(0x0509, lv(T0), lv(T1), flt(m.x), flt(m.y), lv(T6));
+      a.op(0x00D6, int(0)).op(0x0021, lv(T6), flt(0.1)).op(0x004D, ref(u('pm')));
+      a.op(0x000F, lv(T0), flt(m.x)).op(0x0073, lv(T0), lv(T6)).op(0x000F, lv(T1), flt(m.y)).op(0x0073, lv(T1), lv(T6));
+      a.jump(u('pd'));
+      a.label(u('pm')).op(0x0007, lv(T0), flt(1)).op(0x0007, lv(T1), flt(0));
+      a.label(u('pd')).op(0x00D6, int(0)).op(0x00DF, lv(PLAYER)).op(0x004D, ref(u('pf')));
+      a.op(0x03C0, lv(PLAYER), lv(T3)).op(0x0A97, lv(T3), lv(T3));
+      a.op(0x0013, lv(T0), flt(0.4)).op(0x0013, lv(T1), flt(0.4)).op(0x0007, lv(T2), flt(0.1));
+      a.jump(u('pw'));
+      // on foot the game puts the speed of the animation over this one: the two flags of standing go off first, as the client of SA-MP does
+      a.label(u('pf')).op(0x0A96, lv(PLAYER), lv(T3)).op(0x000A, lv(T3), int(0x46C));
+      a.op(0x0A8D, lv(T3), int(1), int(0), lv(T6)).op(0x0016, lv(T6), int(4)).op(0x0012, lv(T6), int(4)).op(0x0A8C, lv(T3), int(1), lv(T6), int(0));
+      a.op(0x000E, lv(T3), int(0x46C));
+      a.op(0x0013, lv(T0), flt(0.3)).op(0x0013, lv(T1), flt(0.3)).op(0x0007, lv(T2), flt(0.15));
+      a.label(u('pw')).op(0x000A, lv(T3), int(0x44)).op(0x0A8C, lv(T3), int(4), lv(T0), int(0));
+      a.op(0x000A, lv(T3), int(4)).op(0x0A8C, lv(T3), int(4), lv(T1), int(0)).op(0x000A, lv(T3), int(4)).op(0x0A8C, lv(T3), int(4), lv(T2), int(0));
+      break;
+    }
+    case 'proof': { const v = act.on ? 1 : 0; a.op(0x02AB, lv(PLAYER), int(v), int(v), int(v), int(v), int(v)); break; }
+    case 'density': a.op(0x03DE, flt(+act.peds || 0)).op(0x01EB, flt(+act.cars || 0)); break;
+    case 'camera': {
+      // shot: { pos, look, to, toLook, time } (singleplayer.js): still, or moving from one place to another; the game camera comes back after
+      // act.time (an area that keeps it until the player leaves gives it back itself: holdCamera)
+      const c = act.shot;
+      if (!c) break;
+      a.op(0x0925);                                                                          // (what a movement before it left)
+      if (c.to && c.time > 0) {
+        // (at the end of the movement the camera stays where it is: without these two the game takes it back at once)
+        a.op(0x092F, int(1)).op(0x0930, int(1));
+        a.op(0x0936, flt(c.pos[0]), flt(c.pos[1]), flt(c.pos[2]), flt(c.to[0]), flt(c.to[1]), flt(c.to[2]), int(c.time), int(1));
+        a.op(0x0920, flt(c.look[0]), flt(c.look[1]), flt(c.look[2]), flt(c.toLook[0]), flt(c.toLook[1]), flt(c.toLook[2]), int(c.time), int(1));
+      } else {
+        a.op(0x015F, flt(c.pos[0]), flt(c.pos[1]), flt(c.pos[2]), flt(0), flt(0), flt(0));
+        a.op(0x0160, flt(c.look[0]), flt(c.look[1]), flt(c.look[2]), int(2));
+      }
+      if (!act.holdCamera) a.op(0x0001, int(Math.max(500, (act.time | 0) + (c.time | 0))));
+      if (!act.holdCamera) cameraBack(a);
+      break;
+    }
     case 'teleport':
       a.op(0x04E4, flt(act.x), flt(act.y));
       a.op(0x03CB, flt(act.x), flt(act.y), flt(act.z));
@@ -579,7 +752,17 @@ function emitAction(a, act, x, y, z, id, dist = 3) {
       a.op(0x03CB, lv(T0), lv(T1), lv(T2));
       a.op(0x00D6, int(0)).op(0x00DF, lv(PLAYER)).op(0x004D, ref(u('sf')));
       a.op(0x03C0, lv(PLAYER), lv(T3));
-      a.op(0x00AB, lv(T3), lv(T0), lv(T1), lv(T2));
+      a.op(0x00D6, int(0)).op(0x89AE, lv(PLAYER)).op(0x004D, ref(u('st')));                      // (a train stays on its rail)
+      a.op(0x00AB, lv(T3), lv(T0), lv(T1), lv(T2)).op(0x04BA, lv(T3), flt(0));
+      a.label(u('st'));
+      // The game writes the player in the save only when he is on foot: a game saved inside a vehicle has no player and closes the game when it is
+      // loaded. So he gets out first, by himself; when he cannot (locked in) he is put beside it
+      a.op(0x0633, lv(PLAYER)).op(0x0006, lv(T2), int(0));
+      a.label(u('sw')).op(0x0001, int(100)).op(0x000A, lv(T2), int(1));
+      a.op(0x00D6, int(0)).op(0x00DF, lv(PLAYER)).op(0x004D, ref(u('sg')));
+      a.op(0x00D6, int(0)).op(0x0019, lv(T2), int(35)).op(0x004D, ref(u('sw')));
+      a.op(0x0407, lv(T3), flt(-2.5), flt(0), flt(0), lv(T0), lv(T1), lv(T2));
+      a.op(0x0362, lv(PLAYER), lv(T0), lv(T1), lv(T2));
       a.jump(u('sg'));
       a.label(u('sf'));
       a.op(0x00A1, lv(PLAYER), lv(T0), lv(T1), lv(T2));
@@ -602,7 +785,11 @@ function emitAction(a, act, x, y, z, id, dist = 3) {
       a.op(0x01B7);
       break;
     case 'time': a.op(0x00C0, int(act.hour), int(act.minute)); break;
-    case 'explosion': a.op(0x020C, flt(x), flt(y), flt(z), int(act.explosion)); break;
+    case 'explosion':
+      // atPlayer (the steps of a sequence, like Multiplayer): where the player is now, not at a place of the map
+      if (act.atPlayer) a.op(0x00A0, lv(PLAYER), lv(T0), lv(T1), lv(T2)).op(0x020C, lv(T0), lv(T1), lv(T2), int(act.explosion));
+      else a.op(0x020C, flt(x), flt(y), flt(z), int(act.explosion));
+      break;
     default: {
       const st = STAT_ACTIONS[act.type];
       if (st) {
@@ -612,7 +799,12 @@ function emitAction(a, act, x, y, z, id, dist = 3) {
           if (st.kind === 'f') a.op(0x062A, int(id), flt(v)); else a.op(0x0629, int(id), int(v));
         }
         if (st.flag) a.op(0x0A8C, int(st.flag), int(1), int(v >= 1000 ? 1 : 0), int(0));          // the flag of the cheat of the game (only at the most)
-        if (st.build) a.op(0x070D, int(0));                                                        // the body is built again with the new fat or muscle (the number of the player, not the character)
+        // the body is built again with the new fat or muscle (the number of the player, not the character): only the one of CJ and on foot
+        // (over another skin his bones come out broken)
+        if (st.build) {
+          a.op(0x0665, lv(PLAYER), lv(T0)).op(0x00D6, int(1)).op(0x0039, lv(T0), int(0)).op(0x80DF, lv(PLAYER)).op(0x004D, ref(u('end')));
+          a.op(0x070D, int(0));
+        }
       }
       break;                                                                                     // none, message: only the text
     }
@@ -621,10 +813,26 @@ function emitAction(a, act, x, y, z, id, dist = 3) {
   if (act.text) {
     // ~r~ ~g~ ~b~ ~y~ ~p~ ~w~ ~l~ ~s~ in the text change its color, as in SA-MP
     const msg = cutText(gameCodes(ascii(act.text)));
-    if (act.msgStyle === 'box') a.op(0x0ACA, str(msg));
+    if (msg.includes('{speed}')) {
+      // the speed of the player's vehicle, in km/h (0 on foot), in the text (CLEO's formatted texts)
+      const fmt = msg.replace(/%/g, '%%').replace('{speed}', '%d').replace(/\{speed\}/g, '');
+      a.op(0x0006, lv(T0), int(0));
+      a.op(0x00D6, int(0)).op(0x00DF, lv(PLAYER)).op(0x004D, ref(u('sp')));
+      a.op(0x03C0, lv(PLAYER), lv(T1)).op(0x02E3, lv(T1), lv(T2)).op(0x0013, lv(T2), flt(3.6)).op(0x0092, lv(T0), lv(T2));
+      a.label(u('sp'));
+      if (act.msgStyle === 'box') a.op(0x0ACE, str(fmt), lv(T0), { end: true });
+      else a.op(0x0AD1, str(fmt), int(4000), lv(T0), { end: true });
+    } else if (act.msgStyle === 'box') a.op(0x0ACA, str(msg));
     else a.op(0x0ACD, str(msg), int(4000));
   }
   a.op(0x0006, lv(T6), int(1));
+  if (act.type === 'save') {
+    a.jump(u('saved'));
+    a.label(u('nosave'));
+    a.op(0x0ACD, str(cutText(gameCodes(ascii(act.noSaveText || 'Não é possível salvar agora')))), int(3000));       // noSaveText: in the language of the editor
+    a.op(0x0006, lv(T6), int(0));
+    a.label(u('saved'));
+  }
   if (price > 0) {
     a.jump(u('paid'));
     a.label(u('poor'));
@@ -1181,10 +1389,10 @@ export function actorsScript(items) {
   return nearScript(list, {
     radius: 120, wait: 125,
     drop: (a, e, i, base) => {
-      a.op(0x00D6, int(0)).op(0x8039, lv(base), int(0)).op(0x004D, ref('sk' + i));
-      a.op(0x00D6, int(0)).op(0x056D, lv(base + 1)).op(0x004D, ref('sk' + i));
+      a.op(0x00D6, int(0)).op(0x8039, lv(base), int(0)).op(0x004D, ref('dn' + i));
+      a.op(0x00D6, int(0)).op(0x056D, lv(base + 1)).op(0x004D, ref('dn' + i));
       a.op(0x009B, lv(base + 1));
-      a.label('sk' + i);
+      a.label('dn' + i);
     },
     subs: list.some(e => storySkin(e.skin)) ? (a) => storySlotSub(a, STORY_VARS) : null,
     // CJ NPCs come out see-through when they are made while a new game is still starting (the clothes of the player are not built yet): the script
@@ -2308,6 +2516,31 @@ export function actorsScript(items) {
           goBack(a, e, i, base, true);
         }
       } else if (e.role === 'enemy') {
+        // The player died (or was arrested): it stops, and lets him be when he appears again near it, until he is away from it (state 3; 5 while it
+        // walks back to its place). Without this it was told to attack him again wherever he appeared
+        a.op(0x00D6, int(0)).op(0x0256, int(0)).op(0x004D, ref(L('ed')));
+        a.jump(L('ea'));
+        a.label(L('ed'));
+        a.op(0x00D6, int(0)).op(0x0039, lv(st), int(2)).op(0x004D, ref(done));
+        a.op(0x0687, lv(h));
+        a.op(0x054E, lv(h));
+        a.op(0x0006, lv(st), int(3)).op(0x0006, lv(cnt), int(0));
+        a.jump(done);
+        a.label(L('ea'));
+        a.op(0x00D6, int(21)).op(0x0039, lv(st), int(3)).op(0x0039, lv(st), int(5)).op(0x004D, ref(L('eb')));      // (21: one or the other)
+        a.op(0x00D6, int(0)).op(0x051A, lv(h), lv(PLAYER)).op(0x004D, ref(L('exh')));                             // (he attacked it: it fights again)
+        a.jump(L('ec'));
+        a.label(L('exh'));
+        a.op(0x00A0, lv(h), lv(T4), lv(T5), lv(T6));
+        a.op(0x00D6, int(0)).op(0x00FE, lv(PLAYER), lv(T4), lv(T5), lv(T6), flt(42), flt(42), flt(42), int(0)).op(0x004D, ref(L('eg')));
+        if (e.follow) a.op(0x0006, lv(cnt), int(0)).jump(done); else goBack(a, e, i, base, false, { pre: 'zz', rest: 3, walk: 5, calm: 40 });
+        // away for some seconds (more than 90 looks, with up to 40 of the way back): the game leaves him at a hospital for a moment before he is taken to the spawn point
+        a.label(L('eg'));
+        a.op(0x000A, lv(cnt), int(1));
+        a.op(0x00D6, int(0)).op(0x0019, lv(cnt), int(90)).op(0x004D, ref(done));
+        a.label(L('ec'));
+        a.op(0x0006, lv(st), int(1)).op(0x0006, lv(cnt), int(0));
+        a.label(L('eb'));
         if (e.follow) {
           // beyond 100 m or in another area (an interior): it stops and stays where it is, no teleport
           a.op(0x09E8, lv(PLAYER), lv(T0));
@@ -2322,15 +2555,30 @@ export function actorsScript(items) {
           a.jump(done);
           a.label(L('ek'));
         }
-        a.op(0x00D6, int(0)).op(0x0039, lv(st), int(1)).op(0x004D, ref(L('es')));
+        a.op(0x00D6, int(0)).op(0x8039, lv(st), int(2)).op(0x004D, ref(L('es')));
         if (!e.follow) {
-          a.op(0x00A0, lv(h), lv(T4), lv(T5), lv(T6));                                            // waits where it is until the player comes close
-          a.op(0x00D6, int(0)).op(0x00FE, lv(PLAYER), lv(T4), lv(T5), lv(T6), flt(35), flt(35), flt(35), int(0)).op(0x004D, ref(done));
+          a.op(0x00A0, lv(h), lv(T4), lv(T5), lv(T6));                                            // waits at its place (it goes back there) until the player comes close
+          a.op(0x00D6, int(0)).op(0x00FE, lv(PLAYER), lv(T4), lv(T5), lv(T6), flt(35), flt(35), flt(35), int(0)).op(0x004D, ref(L('ew')));
         }
         a.op(0x05E2, lv(h), lv(PLAYER));
         a.op(0x0006, lv(st), int(2)).op(0x0006, lv(cnt), int(0));
         a.jump(done);
+        if (!e.follow) {
+          a.label(L('ew'));
+          goBack(a, e, i, base, false, { calm: 40 });
+        }
         a.label(L('es'));
+        if (!e.follow) {
+          // the player got away from it: it lets him go, and walks back to its place
+          a.op(0x00A0, lv(h), lv(T4), lv(T5), lv(T6));
+          a.op(0x00D6, int(0)).op(0x00FE, lv(PLAYER), lv(T4), lv(T5), lv(T6), flt(60), flt(60), flt(60), int(0)).op(0x004D, ref(L('el')));
+          a.jump(L('en'));
+          a.label(L('el'));
+          a.op(0x0687, lv(h));
+          a.op(0x0006, lv(st), int(1)).op(0x0006, lv(cnt), int(36));
+          a.jump(done);
+          a.label(L('en'));
+        }
         // attacking: it is told again every few seconds (the player may have got in a car)
         a.op(0x000A, lv(cnt), int(1));
         a.op(0x00D6, int(0)).op(0x0019, lv(cnt), int(24)).op(0x004D, ref(done));
@@ -2384,87 +2632,80 @@ function holdPlace(a, e, i, base) {
   if (e.anim) playAnim(a, e, h, 'x' + i);
 }
 
+const NEAR_GROUND = 120;                                                                        // m: the ground is loaded around the player that far
 // Back to the place and the angle where it was put (walking): after a scare, a fight, anything. Not while the player is aiming at it.
-// Once there it plays its animation again
-function goBack(a, e, i, base, guard) {
-  const st = base, h = base + 1, cnt = base + 2, tgt = base + 3, done = 'n' + i;
+// Once there it plays its animation again. rest, walk: the states of being there and of walking there; pre: before its labels (when a script has it twice);
+// calm: so many looks (four a second) after its last shot, for who fights by itself. With the player far away it does not walk: the ground there is not
+// loaded and it would fall through it. Who ended far from its place (it was thrown, or fell) is put there at once
+function goBack(a, e, i, base, guard, { pre = '', rest = 1, walk = 4, calm = 0 } = {}) {
+  const st = base, h = base + 1, cnt = base + 2, tgt = base + 3, done = 'n' + i, L = (n) => pre + n + i;
   if (guard) a.op(0x00D6, int(0)).op(0x0039, lv(tgt), int(0)).op(0x004D, ref(done));          // still fighting
-  a.op(0x000A, lv(cnt), int(1));
-  a.op(0x00D6, int(0)).op(0x0019, lv(cnt), int(14)).op(0x004D, ref(done));
-  a.op(0x0006, lv(cnt), int(0));
-  a.op(0x00D6, int(0)).op(0x0457, int(0), lv(h)).op(0x004D, ref('b1' + i));                    // the player is aiming at it: it may react
-  a.jump(done);
-  a.label('b1' + i);
-  a.op(0x00D6, int(0)).op(0x00FE, lv(h), flt(e.x), flt(e.y), flt(e.z), flt(1.2), flt(1.2), flt(3), int(0)).op(0x004D, ref('b2' + i));
-  // there: the angle once (when it has just arrived), and the animation again if it is not playing
-  a.op(0x00D6, int(0)).op(0x0039, lv(st), int(4)).op(0x004D, ref('b3' + i));
-  a.op(0x05D4, lv(h), flt(e.rz));
-  a.op(0x0006, lv(st), int(1));
-  if (e.anim) playAnim(a, e, h, 'r' + i);
-  a.jump(done);
-  a.label('b3' + i);
-  if (e.anim) {
-    a.op(0x00D6, int(0)).op(0x0611, lv(h), strn(e.anim.name)).op(0x004D, ref('b4' + i));
+  if (calm) {
+    a.op(0x00D6, int(0)).op(0x02E0, lv(h)).op(0x004D, ref(L('b0')));
+    a.op(0x0006, lv(cnt), int(0));
     a.jump(done);
-    a.label('b4' + i);
-    playAnim(a, e, h, 'p' + i);
+    a.label(L('b0'));
   }
+  a.op(0x00D6, int(0)).op(0x00FE, lv(PLAYER), flt(e.x), flt(e.y), flt(e.z), flt(NEAR_GROUND), flt(NEAR_GROUND), flt(NEAR_GROUND), int(0)).op(0x004D, ref(L('b5')));
+  a.op(0x000A, lv(cnt), int(1));
+  a.op(0x00D6, int(0)).op(0x0019, lv(cnt), int(calm || 14)).op(0x004D, ref(done));
+  a.op(0x0006, lv(cnt), int(0));
+  a.op(0x00D6, int(0)).op(0x0457, int(0), lv(h)).op(0x004D, ref(L('b1')));                    // the player is aiming at it: it may react
   a.jump(done);
-  a.label('b2' + i);
+  a.label(L('b1'));
+  a.op(0x00D6, int(0)).op(0x00FE, lv(h), flt(e.x), flt(e.y), flt(e.z), flt(1.2), flt(1.2), flt(3), int(0)).op(0x004D, ref(L('b2')));
+  // there: the angle once (when it has just arrived), and the animation again if it is not playing
+  a.op(0x00D6, int(0)).op(0x0039, lv(st), int(walk)).op(0x004D, ref(L('b3')));
+  a.op(0x05D4, lv(h), flt(e.rz));
+  a.op(0x0006, lv(st), int(rest));
+  if (e.anim) playAnim(a, e, h, L('r'));
+  a.jump(done);
+  a.label(L('b3'));
+  if (e.anim) {
+    a.op(0x00D6, int(0)).op(0x0611, lv(h), strn(e.anim.name)).op(0x004D, ref(L('b4')));
+    a.jump(done);
+    a.label(L('b4'));
+  }
+  // (it fought without leaving its place: back to its angle first)
+  const turn = ((e.rz % 360) + 360) % 360, lo = (turn + 340) % 360, hi = (turn + 20) % 360;
+  a.op(0x0172, lv(h), lv(T4));
+  a.op(0x00D6, int(lo < hi ? 1 : 21)).op(0x0021, lv(T4), flt(lo)).op(0x8021, lv(T4), flt(hi)).op(0x004D, ref(L('b6')));
+  if (e.anim) playAnim(a, e, h, L('p'));
+  a.jump(done);
+  a.label(L('b6'));
+  a.op(0x05D4, lv(h), flt(e.rz));
+  a.op(0x0006, lv(st), int(walk));
+  a.jump(done);
+  a.label(L('b5'));
+  a.op(0x00D6, int(0)).op(0x0039, lv(st), int(walk)).op(0x004D, ref(done));
+  a.op(0x0687, lv(h));
+  a.op(0x0006, lv(st), int(rest)).op(0x0006, lv(cnt), int(0));
+  a.jump(done);
+  a.label(L('b2'));
+  // (already on its way: it goes on, or it would stop at each look)
+  a.op(0x00D6, int(0)).op(0x0039, lv(st), int(walk)).op(0x004D, ref(L('b8')));
+  a.op(0x062E, lv(h), int(0x05D3), lv(T4));
+  a.op(0x00D6, int(0)).op(0x0039, lv(T4), int(7)).op(0x004D, ref(done));                      // (7: that task is over)
+  a.label(L('b8'));
+  a.op(0x00D6, int(0)).op(0x00FE, lv(h), flt(e.x), flt(e.y), flt(e.z), flt(NEAR_GROUND), flt(NEAR_GROUND), flt(40), int(0)).op(0x004D, ref(L('b7')));
   a.op(0x0687, lv(h));                                                                          // the reaction (hands up, flight) stops: it walks back
-  a.op(0x05D3, lv(h), flt(e.x), flt(e.y), flt(e.z), int(1), int(8000));
-  a.op(0x0006, lv(st), int(4));
-}
-
-// movers: objects that go back and forth between their place and a target: { model, x, y, z, rx, ry, rz, tx, ty, tz, speed (m/s) }
-// The game moves a sliding object a little at every call and takes the speed per game step (50 a second): so the script
-// calls it at every frame, and the speed is the one in meters per second divided by 50.
-// items: { model, x, y, z, rx, ry, rz, tx, ty, tz, speed, kids } (kids: what is attached to it, see attachKids)
-export function moversScript(items) {
-  const list = items.map(e => ({ ...e, kids: e.kids || [], vars: 3 + (e.kids?.length || 0) }));
-  return nearScript(list, {
-    radius: 150, wait: 0,
-    save: (a, e, i, base) => {
-      a.op(0x00D6, int(0)).op(0x0039, lv(base), int(1)).op(0x004D, ref('sk' + i));
-      a.op(0x00D6, int(0)).op(0x03CA, lv(base + 2)).op(0x004D, ref('sj' + i));
-      a.op(0x0108, lv(base + 2));
-      a.label('sj' + i);
-      dropKids(a, e.kids, base + 3, 'kc' + i);
-      a.op(0x0006, lv(base), int(0)).op(0x0006, lv(base + 1), int(0));                         // it is made again when the save is done
-      a.label('sk' + i);
-    },
-    spawn: (a, e, i, base) => {
-      loadModel(a, e.model, 'o' + i);
-      a.op(0x0107, int(e.model), flt(e.x), flt(e.y), flt(e.z), lv(base + 2));
-      a.op(0x0453, lv(base + 2), flt(e.rx), flt(e.ry), flt(e.rz));
-      a.op(0x0249, int(e.model));
-      attachKids(a, e.kids, base + 2, false, base + 3, 'ka' + i);
-      // It stays an object of a mission (the game keeps it where it is and moving while the player is far). What a saved game would keep of it is
-      // taken away by the script just before a save (see saveGuard)
-    },
-    manage: (a, e, i, base) => {
-      a.op(0x00D6, int(0)).op(0x03CA, lv(base + 2)).op(0x004D, ref('mz' + i));
-      a.jump('mo' + i);
-      a.label('mz' + i);
-      dropKids(a, e.kids, base + 3, 'kd' + i);
-      a.op(0x0006, lv(base), int(0));                                                             // gone: it is made again when the player is near
-      a.jump('n' + i);
-      a.label('mo' + i);
-      const s = flt(Math.max(0.001, e.speed / 50));
-      a.op(0x00D6, int(0)).op(0x0039, lv(base + 1), int(0)).op(0x004D, ref('b' + i));            // going to the target?
-      a.op(0x00D6, int(0)).op(0x034E, lv(base + 2), flt(e.tx), flt(e.ty), flt(e.tz), s, s, s, int(0)).op(0x004D, ref('n' + i));
-      a.op(0x0006, lv(base + 1), int(1)).jump('n' + i);
-      a.label('b' + i);
-      a.op(0x00D6, int(0)).op(0x034E, lv(base + 2), flt(e.x), flt(e.y), flt(e.z), s, s, s, int(0)).op(0x004D, ref('n' + i));
-      a.op(0x0006, lv(base + 1), int(0));
-    },
-  });
+  a.op(0x05D3, lv(h), flt(e.x), flt(e.y), flt(e.z), int(4), int(30000));                        // (4: walking; when that time is over the game puts it there at once)
+  a.op(0x0006, lv(st), int(walk));
+  a.jump(done);
+  a.label(L('b7'));
+  a.op(0x0687, lv(h));
+  a.op(0x00A1, lv(h), flt(e.x), flt(e.y), flt(e.z));
+  a.op(0x0173, lv(h), flt(e.rz));
+  a.op(0x0006, lv(st), int(walk));
+  a.jump(done);
 }
 
 // The rest of the world: radar icons, where the player appears, fixed weather and time.
 // world: { spawn: { x, y, z, rot } | null, weather: -1.., hour: -1.., minute }
 // The camera goes behind the player, looking where he looks, at once (no sweep from where it was): after each time he is taken to the spawn point
 const behind = (a) => a.op(0x0373).op(0x02EB);
+// The camera of an action goes back to the game (0925: what the scripts set in it, like the end of a movement that is held)
+export const cameraBack = (a) => behind(a.op(0x0925));
 const CUTSCENE_RUNNING = 0xB5F851; // CCutsceneMgr::ms_running (a byte): 1 while a cutscene plays
 // In a new game the other cities are closed, and the game sends the police (4 stars) after a player who is out of Los Santos: he would be killed
 // at once on a map made there. The number of the open cities (stat 181) opens them all, and the stars go away. It is looked at all the time: the
@@ -2485,6 +2726,10 @@ export function worldScript(world) {
   // 30 seconds is in a new game (the intro is on). Read before anything else: waiting for the player could take long in a new game
   a.op(0x01BD, lv(13));
   waitPlayer(a, LIVE_WORLD);
+  // The fixed weather and the place of the next restart are written in the saved games, and would stay there without the mod: CLEO+ runs 'sv' just
+  // before a save, which gives both back to the game (the loop sets them again right after)
+  const inSave = world.weather >= 0 || !!world.spawn;
+  if (inSave) a.op(0x0ED1, int(1), ref('sv'), lv(SLOT));
   if (world.spawn) {
     // Whatever the saved game: the player starts here (once the game has finished putting him where the save was)
     const s = world.spawn;
@@ -2557,25 +2802,32 @@ export function worldScript(world) {
     if (world.weather >= 0) a.op(0x01B5, int(world.weather));
     if (world.hour >= 0) a.op(0x00C0, int(world.hour), int(world.minute | 0));
     a.jump('loop');
+    if (inSave) {
+      a.label('sv');
+      if (world.weather >= 0) a.op(0x01B7);
+      if (world.spawn) a.op(0x01F6);
+      a.op(0x0ED0);
+    }
   } else {
     a.op(0x004E);
   }
   return a.build();
 }
 
+const HELD = 100;                                                                   // m: a vehicle is let go when the player is this near
 // The project's vehicles: each one is made by the script when the player comes near, and it is unique: it stays where the player leaves it
 // (no other one appears at the place) and, when it is destroyed, it comes back at its place after `respawn` seconds.
 // The objects attached to a car (kids, see attachKids) go with it: they are taken away just before a save and made again on it afterwards (its
 // state is 2 until then), and they go away when the car is made again.
 // items: { model, x, y, z, rz, color1, color2, comps: [], paintjob, indestructible, npcLock, respawn, kids }
 export function vehiclesScript(items) {
-  const list = items.map(e => ({ ...e, kids: e.kids || [], vars: 3 + (e.kids?.length || 0) }));
+  const list = items.map(e => ({ ...e, kids: e.kids || [], vars: 4 + (e.kids?.length || 0) }));
   return nearScript(list, {
     radius: 200, wait: 500,
     // the vehicle the player is in stays (the game takes care of it from then on)
     drop: (a, e, i, base) => {
       a.op(0x00D6, int(0)).op(0x8039, lv(base), int(0)).op(0x004D, ref('dk' + i));
-      if (e.kids.length) dropKids(a, e.kids, base + 3, 'ke' + i);
+      if (e.kids.length) dropKids(a, e.kids, base + 4, 'ke' + i);
       a.op(0x00D6, int(0)).op(0x056E, lv(base + 1)).op(0x004D, ref('dk' + i));
       a.op(0x00D6, int(0)).op(0x00DB, lv(PLAYER), lv(base + 1)).op(0x004D, ref('dd' + i));
       a.op(0x01C3, lv(base + 1)).jump('dk' + i);
@@ -2584,7 +2836,7 @@ export function vehiclesScript(items) {
     },
     save: list.some(e => e.kids.length) ? (a, e, i, base) => {
       if (!e.kids.length) return;
-      dropKids(a, e.kids, base + 3, 'kc' + i);
+      dropKids(a, e.kids, base + 4, 'kc' + i);
       a.op(0x00D6, int(0)).op(0x0039, lv(base), int(1)).op(0x004D, ref('sk' + i));
       a.op(0x0006, lv(base), int(2));
       a.label('sk' + i);
@@ -2597,6 +2849,7 @@ export function vehiclesScript(items) {
         // The game takes the rail of the point nearest to where 06D8 makes it: when that is another rail, it is made on a point of its
         // own rail (train.at) and 07C7 moves it along that rail to its place (train.put)
         const models = [...new Set([e.model, ...e.train.cars])];
+        loadKids(a, e.kids, 'ka' + i);
         models.forEach((m, k) => loadModel(a, m, `v${i}t${k}`));
         const at = e.train.at || e;
         a.op(0x06D8, int(e.train.type), flt(at.x), flt(at.y), flt(at.z), int(e.train.dir), lv(h));
@@ -2605,9 +2858,10 @@ export function vehiclesScript(items) {
         if (e.indestructible) a.op(0x02AC, lv(h), int(1), int(1), int(1), int(1), int(1)).op(0x0224, lv(h), int(1000));
         if (e.npcLock) a.op(0x020A, lv(h), int(2));
         for (const m of models) a.op(0x0249, int(m));
-        attachKids(a, e.kids, h, true, base + 3, 'ka' + i);
+        attachKids(a, e.kids, h, true, base + 4, 'ka' + i);
         return;
       }
+      loadKids(a, e.kids, 'ka' + i);
       loadModel(a, e.model, 'v' + i);
       a.op(0x00A5, int(e.model), flt(e.x), flt(e.y), flt(e.z), lv(h));
       a.op(0x0175, lv(h), flt(e.rz));
@@ -2631,15 +2885,19 @@ export function vehiclesScript(items) {
       }
       if (e.npcLock) a.op(0x020A, lv(h), int(2));                                   // locked until the player comes
       a.op(0x0587, lv(h), int(1));                                                  // the ground stays loaded under it, wherever it is left
+      // held in its place until the player is near (manage): one just made, still coming to rest, fell through the ground when the player was
+      // taken far away at that moment (an entrance, an area that teleports), and the game put it on a road of the neighborhood
+      a.op(0x0519, lv(h), int(1)).op(0x0006, lv(base + 3), int(0));
       a.op(0x0249, int(e.model));                                                   // the model is not kept in memory
-      attachKids(a, e.kids, h, true, base + 3, 'ka' + i);
+      attachKids(a, e.kids, h, true, base + 4, 'ka' + i);
     },
     manage: (a, e, i, base) => {
       const st = base, h = base + 1, cnt = base + 2, done = 'n' + i;
       if (e.kids.length) {                                                          // a save took its objects away: they go back on it
         a.op(0x00D6, int(0)).op(0x0039, lv(st), int(2)).op(0x004D, ref('kr' + i));
         a.op(0x00D6, int(0)).op(0x056E, lv(h)).op(0x004D, ref('kr' + i));
-        attachKids(a, e.kids, h, true, base + 3, 'kb' + i);
+        loadKids(a, e.kids, 'kb' + i);
+        attachKids(a, e.kids, h, true, base + 4, 'kb' + i);
         a.op(0x0006, lv(st), int(1));
         a.label('kr' + i);
       }
@@ -2651,10 +2909,15 @@ export function vehiclesScript(items) {
       a.op(0x00D6, int(0)).op(0x056E, lv(h)).op(0x004D, ref('rs' + i));
       a.op(0x01C3, lv(h));                                                         // the wreck is left to the game to clear
       a.label('rs' + i);
-      dropKids(a, e.kids, base + 3, 'kd' + i);
+      dropKids(a, e.kids, base + 4, 'kd' + i);
       a.op(0x0006, lv(st), int(0)).op(0x0006, lv(cnt), int(0));                    // made again (when the player is near its place)
       a.jump(done);
       a.label('ok' + i);
+      if (!e.train) {
+        a.op(0x00D6, int(1)).op(0x0039, lv(base + 3), int(0)).op(0x0202, lv(PLAYER), lv(h), flt(HELD), flt(HELD), int(0)).op(0x004D, ref('hl' + i));
+        a.op(0x0519, lv(h), int(0)).op(0x0006, lv(base + 3), int(1));
+        a.label('hl' + i);
+      }
       if (e.indestructible) a.op(0x0224, lv(h), int(1000));                        // health back to full
       if (e.npcLock) {
         a.op(0x00D6, int(0)).op(0x0202, lv(PLAYER), lv(h), flt(8), flt(8), int(0)).op(0x004D, ref('l' + i)); // if the player is near it

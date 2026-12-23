@@ -3,8 +3,8 @@
 [← Documentation Hub](../README.md)
 
 The editor checks the project while you work and lists what may go wrong in the game, with a fix where it is safe. The
-limits follow the chosen server (SA-MP 0.3.7 or open.mp), the Streamer plugin and the client in Multiplayer, and the
-Modloader/CLEO mod in Singleplayer.
+limits follow the server chosen in the Export window (SA-MP 0.3.7 or open.mp; for the test, the test server), the
+Streamer plugin and the client in Multiplayer, and the Modloader/CLEO mod in Singleplayer.
 
 - [Diagnosis panel](#diagnosis-panel)
 - [What is checked](#what-is-checked)
@@ -43,7 +43,7 @@ when there are only warnings.
 - An item marked as OK stays off the list until *Show again*. A problem without items (a limit, an entrance) marked as OK
   comes back when it changes (its place, or the numbers of its message).
 - What is turned off or marked as OK is not counted on the Diagnosis button nor in the summary of the export and test
-  windows (nor in the notice of *Test in game* in Singleplayer).
+  windows.
 - *Errors / Warnings / Hints* only hide a level from the list for a moment; *Turn off a level* takes it out of the count
   too.
 - *Items below the ground* looks at the whole map, not only near the camera: it uses the collision of the game (the
@@ -52,7 +52,7 @@ when there are only warnings.
   collisions of a place are being read, the line at the bottom says so. An item is below the ground when there is a
   surface right above it and none under its feet, or, however deep it is, a surface above it and nothing at all under it.
 - The line at the bottom says what the list was checked for (server, `CreateObject` or `CreateDynamicObject` and the
-  client chosen for the test). With the export window open, it follows the Streamer option of that window.
+  client chosen for the test). With the export window open, it follows the Server and Streamer options of that window.
 
 ## What is checked
 
@@ -85,6 +85,9 @@ Each check confirms a limit or a behavior of the game, of the server or of the m
 | Texts with letters ANSI does not have, when the export is saved in ANSI and in the test (the test server reads ANSI) | Warning | `MP` | |
 | The last race checkpoint has no next point and is not a finish | Hint | `MP` | Make it a finish |
 | Gates with the open position equal to the closed one | Warning | `MP` `SP` | |
+| [Objects that move in stages](moving-objects-and-gates.md#movement) with one stop only, a stop equal to the one before it, a way at speed zero, or a way so fast (over 15 m/s or 360°/s) that it pushes the players | Warning | `MP` `SP` | Delete the repeated stops |
+| A way that turns more than 90° on more than one axis (the game turns each axis in a straight line) | Hint | `MP` | |
+| A movement that only starts from an action that nothing calls, actions that move an object that does not move in stages or send it to a stop it does not have, two objects of one group that both take the group along, and `SP` an object that takes more than 100 others along | Warning / Hint | `MP` `SP` | |
 | open.mp NPCs in recording mode without a recording, with a recording that is not in the project, or with a path of fewer than two points | Error / Warning | `MP` | |
 | Two projects that export the same functions (`Map_<name>_Load`), so they do not compile in the same gamemode | Hint | `MP` | |
 | Objects with faces on the same plane as another object (they flicker) | Warning | `MP` `SP` | Separate the faces (1 cm), as in [Faces on the same plane](editing.md#faces-on-the-same-plane) |
@@ -111,9 +114,29 @@ Each check confirms a limit or a behavior of the game, of the server or of the m
 | More water than even the script of the mod can put in the game (16000 corners, 4000 rectangles, 4000 triangles or 12000 pieces by region) | Error | `SP` | |
 | Water of the game changed or deleted in the project that this game folder does not have in its `water.dat` | Warning | `SP` | |
 | Deep water above another water, and water at the border of the map with another level | Hint | `SP` | |
+| Squares of the [radar](../singleplayer/radar-and-map.md) changed by the project while the update of the radar is off | Hint | `SP` | Turn on the update of the radar |
+| Photos of squares of the radar older than the last change of the project in them | Warning | `SP` | |
+| Squares of the radar made from a photo or a picture that the project no longer has | Error | `SP` | Take those squares back to the style of the game |
+| Hours of the project's [sky and weather](../singleplayer/sky-and-weather.md) where the fog starts at the end of the view or after it (the map ends in a sharp cut) | Warning | `SP` | Start the fog before the draw distance |
+| A `data\timecyc_24h.dat` in the game folder: with the 24 hours plugin the game reads it instead of `timecyc.dat`, and the changes of Sky and weather do not show | Warning | `SP` | |
+| More [game zones](../singleplayer/game-zones.md) of a list than the game has room for (name zones, zone names, effect, tunnel, mirror, light or sound zones) | Error | `SP` | |
+| New name zones without a name, effect zones without any effect, zones of the game changed in the project that the files of this game do not have (another version of them), and hours of the movement by kind of zone whose shares do not add up to 100% | Warning | `SP` | |
+| Two name zones of the same size that cross (the one the game reads first wins), and population changed in zones the missions of the game also change | Hint | `SP` | |
 | Entrances with a side still to be set (they are left out of the export, of the test server and of the mod) | Warning | `MP` `SP` | |
 | Entrances where the player lands inside the marker of another one, in the same interior and world (they may be taken again) | Warning | `MP` | |
 | Entrances with a 3D text with letters the game does not show (the text comes out empty) | Warning | `MP` | |
+| [Areas](areas.md) attached to an item that was deleted (in the game they stay still) | Warning | `MP` | Detach the areas |
+| Items shown only inside areas that were deleted (in the game they show everywhere) | Warning | `MP` | Remove the deleted areas |
+| Actions of areas, pickups and checkpoints without what they change (a gate, items or world bounds deleted or not chosen) | Warning | `MP` `SP` | |
+| Teleports of areas, pickups and checkpoints into a wall or under the ground | Warning | `MP` `SP` | |
+| Equal areas in the same place whose actions fight at the same moment (the last one wins in the game) | Warning | `MP` `SP` | |
+| World bounds applied at spawn that leave out the spawn point of the test or the middle of the map, a test that starts in an interior, and areas in interiors that apply bounds (the game does not use them there) | Warning / Hint | `MP` | |
+| Polygon areas whose sides cross | Warning | `MP` `SP` | |
+| [Sequences](sequences.md) without steps, steps without their area, pickup or vehicle (deleted or not chosen), sequences with the same command or with one that the scripts of the map or the test server already use, and start markers in the middle of the map | Error / Warning | `MP` `SP` | |
+| [Rooms](rooms.md) without area, with walls that cross, or on top of each other | Error | `MP` `SP` | |
+| Openings off their wall, wider or taller than it, or on top of each other; stairs on the top floor, with no room above or out of the rooms; with the SA-MP pieces, gaps in a floor or ceiling the pieces do not cover | Warning | `MP` `SP` | |
+| With the SA-MP pieces, sharp corners where the pieces pass the corner and walls shorter than the smallest piece (1.61 m) | Hint | `MP` `SP` | |
+| Buildings of the room builder with more pieces than the Streamer plugin shows at once | Warning | `MP` | |
 | TextDraws entirely out of the 640 × 448 screen | Warning | `MP` | |
 | Places with more objects in reach than the Streamer plugin shows at a time (see [Streaming density](#streaming-density)) | Warning | `MP` | |
 | Objects with the stream distance shorter or longer than the draw distance (Streamer plugin) | Hint | `MP` | Stream equal to the draw distance |
@@ -135,7 +158,8 @@ The export and test windows show a summary of the diagnosis at the top, without 
 | Map diagnosis: … | How many errors, warnings and hints the project has, checked for the options of that window |
 | See the list | Closes the window and opens the Diagnosis panel |
 
-**Notes:** in Singleplayer, *Test in game* shows the summary in a short message at the bottom of the screen.
+**Notes:** the *Test the map* window shows it in both modes (since 4.7.0; before, *Test in game* in Singleplayer showed
+it in a short message at the bottom of the screen).
 
 ## Streaming density
 

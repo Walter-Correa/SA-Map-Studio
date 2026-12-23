@@ -3,7 +3,7 @@
 // Entering one puts the player at the other's "exit point", which is a little in front of that marker.
 import * as THREE from 'three';
 import { app, $, esc, toast, showConfirm } from './common.js';
-import { makeDoor, makeDoorMp, newDoorName, doorSideSet, doorHeight, doorCpSize } from '../editor/project.js';
+import { makeDoor, makeDoorMp, newDoorName, doorSideSet, doorHeight, doorCpSize, opSeq } from '../editor/project.js';
 import { INTERIOR_PLACES } from '../editor/places.js';
 import { showDoorMarkers } from '../world/doors.js';
 import { frontView, clearView, stickToSurface, INSIDE_VIEW } from '../world/spawn.js';
@@ -11,6 +11,7 @@ import { modelBoxes } from '../world/modelSizes.js';
 import { iplQuaternion } from '../world/models.js';
 import { matches } from './keymap.js';
 import { addMapBar } from './mapBars.js';
+import { openScope, closeScope } from '../editor/undoScope.js';
 
 let current = null; // uid of the door being edited in the dialog
 let adjust = null;  // { uid, side, bar }: the marker that has the gizmo; bar: just created, the bar with Done takes back to the window
@@ -30,7 +31,13 @@ export function refreshDoorMarkers() {
   // both modes; in Multiplayer with the pickup or the checkpoint of each side
   showDoorMarkers(app.vp.scene, doors(), { mp: app.project.mode !== 'sp', vp: app.vp, models: app.editor?.models });
   // The markers are new objects: the gizmo goes to the new one, or lets go when its door is gone (deleted in any way, undone...)
-  if (adjust) setTimeout(() => { if (adjust) { if (find(adjust.uid)) attachGizmo(); else endAdjust(false); } }, 0);
+  if (adjust) setTimeout(followDoor, 0);
+}
+// (a door just created and undone: back to the window, or the next Ctrl+Z would take something older of the project)
+function followDoor() {
+  if (!adjust) return;
+  if (find(adjust.uid)) attachGizmo();
+  else endAdjust(adjust.project === app.project);
 }
 
 // gesture: a marker moved or turned on the map ('Mover' / 'Girar'), one undo step of its own
@@ -292,7 +299,8 @@ function startAdjust(uid, side, { bar = false, focus = false } = {}) {
   if (!doorSideSet(d, side)) side = side === 'out' ? 'in' : 'out'; // (a side still to be set has no marker)
   if (!doorSideSet(d, side)) { current = uid; openDoors(); return; }
   app.emit('map-tool', 'door');                                    // (the brush, the water and the traffic give way)
-  adjust = { uid, side, bar: bar || (!!adjust?.bar && adjust.uid === uid) };
+  adjust = { uid, side, bar: bar || (!!adjust?.bar && adjust.uid === uid), project: app.project };
+  if (adjust.bar) openScope('doors', { from: openedAt });
   current = uid;
   gizmoMode = app.editor.mode === 'rotate' ? 'rotate' : 'translate'; // starts in the mode chosen in the top bar
   app.editor.mode = gizmoMode;
@@ -311,6 +319,7 @@ function endAdjust(reopen = true) {
   if (!adjust) return;
   const back = reopen && adjust.bar;
   adjust = null;
+  closeScope('doors');
   app.editor.externalGizmo = null;
   app.editor.tc.detach();
   $('#doorBar').hidden = true;
@@ -458,7 +467,7 @@ function setupGizmo() {
   // new marker, or lets go when the door is gone
   const hookUndo = () => app.project.on((c) => {
     if (c.type !== 'extras' || !adjust) return;
-    setTimeout(() => { if (adjust) { if (find(adjust.uid)) attachGizmo(); else endAdjust(false); } }, 0);
+    setTimeout(followDoor, 0);
   });
   hookUndo();
   app.on('project', hookUndo);
@@ -502,6 +511,7 @@ function startPick(uid, side) {
     return true;
   };
   picking = { uid, side, hook, prev: ed.clickHook };
+  openScope('doors', { from: openedAt });
   ed.clickHook = hook;
   pickBar.querySelector('b').textContent = pickLabel(d, side);
   pickBar.hidden = false;
@@ -512,6 +522,7 @@ function stopPick(reopen) {
   const ed = app.editor;
   if (ed.clickHook === picking.hook) ed.clickHook = picking.prev;
   picking = null;
+  closeScope('doors');
   pickBar.hidden = true;
   if (reopen) openDoors();
 }
@@ -535,10 +546,18 @@ function setSide(d, side, at) {
   if (here) d.interior = Math.max(app.project.mode === 'sp' ? 1 : 0, here.interior | 0);
 }
 
+let openedAt = 0;             // the number of the last step when the window opened: what is undone while a marker is put on the map
 function openDoors() {
+  if (!$('#dlgDoors').open) openedAt = opSeq();
   if (!findAny(current)) current = doors()[0]?.uid || null;
   render();
   if (!$('#dlgDoors').open) $('#dlgDoors').showModal();
+}
+// The window on one entrance (Find and replace opens the one a row of its list names)
+export function openDoor(uid) {
+  stopPick(false);
+  current = uid;
+  openDoors();
 }
 
 export function initDoorDialog() {

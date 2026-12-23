@@ -17,6 +17,7 @@ function loadBuffer(id) {
       .then(r => (r.ok && !r.headers.get('X-Sound-Silent') ? r.arrayBuffer() : null))
       .then(data => (data ? ctx.decodeAudioData(data) : null))
       .catch(() => null));
+    if (buffers.size > 12) buffers.delete(buffers.keys().next().value);       // (a decoded sound is some MB)
   }
   return buffers.get(id);
 }
@@ -40,8 +41,8 @@ function loopPoints(buf) {
   return [zero(start * step) / sr, zero(end * step) / sr];
 }
 
-function playSound(id, loop) {
-  try { ctx = ctx || new (window.AudioContext || window.webkitAudioContext)(); } catch { return; }
+export function playSound(id, loop) {
+  try { ctx = ctx || new (window.AudioContext || window.webkitAudioContext)(); } catch { return null; }
   if (ctx.state === 'suspended') ctx.resume().catch(() => {});
   const entry = { src: null, stopped: false };
   sounds.push(entry);
@@ -56,12 +57,20 @@ function playSound(id, loop) {
       if (pts) [src.loopStart, src.loopEnd] = pts;
     }
     src.connect(gain).connect(ctx.destination);
+    src.onended = () => { sounds = sounds.filter(e => e !== entry); src.onended = null; src.disconnect(); gain.disconnect(); };
     src.start();
     entry.src = src;
   });
+  return entry;
 }
 
-function stopSounds() {
+export function stopSound(entry) {
+  if (!entry) return;
+  entry.stopped = true;
+  try { entry.src?.stop(); } catch {}
+  sounds = sounds.filter(e => e !== entry);
+}
+export function stopSounds() {
   for (const e of sounds) { e.stopped = true; try { e.src?.stop(); } catch {} }
   sounds = [];
 }

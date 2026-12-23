@@ -1,17 +1,25 @@
 // SPDX-License-Identifier: MPL-2.0
 // SA Map Studio: program startup and the part of the interface that ties everything together
 // (toolbar, view, teleport, tabs, project list, shortcuts).
+import './ui/editorLock.js';              // (first: its listeners come before the ones of the rest of the editor)
 import * as THREE from 'three';
 import { GameData, GameFS } from './world/gamedata.js';
 import { ModelCache } from './world/models.js';
 import { WorldStreamer } from './world/streamer.js';
 import { ProceduralVegetation } from './world/vegetation.js';
-import { Viewport, isTyping, MODAL } from './editor/viewport.js';
+import { clockNow } from './world/clock.js';
+import { Viewport, isTyping, modalOpen } from './editor/viewport.js';
 import { GameWater } from './world/water.js';
 import { setupWaterTool, watchWater } from './ui/waterTool.js';
+import { setupAreaTool } from './ui/areaTool.js';
+import { setupSeqView } from './ui/seqView.js';
+import { setupRouteView } from './ui/routeView.js';
+import { setupRoutePanel } from './ui/routePanel.js';
+import { setupGameZoneTool } from './ui/gameZoneTool.js';
 import { loadGameLight } from './world/gameLight.js';
+import { setupSky } from './ui/skyState.js';
 import { Editor } from './editor/editor.js';
-import { Project } from './editor/project.js';
+import { Project, opSeq } from './editor/project.js';
 import { Thumbnails } from './editor/thumbs.js';
 import { prepareGameAssets } from './editor/gameAssets.js';
 import { TextureLibrary } from './editor/textures.js';
@@ -38,12 +46,20 @@ import { initGangZoneDialog, openGangZoneDialog } from './ui/gangzoneDialog.js';
 import { initAutoCreate } from './ui/autoCreate.js';
 import { setupEditTools, showAxis } from './ui/editTools.js';
 import { setupMapList, renderMapList, hideSelection, isolateSelection, showAll } from './ui/mapList.js';
+import { openFindReplace } from './ui/findReplace.js';
+import { setupRefImages } from './ui/refImages.js';
+import { setupMedia, quickPhoto } from './ui/media.js';
 import { setupKeymap, openShortcuts, matches as keyIs, withKey } from './ui/keymap.js';
 import { setupBrush } from './ui/brush.js';
 import { setupTraffic, trafficFileStep, trafficFileSteps } from './ui/trafficPanel.js';
 import { setupTimePickers } from './ui/timePick.js';
+import { setupTestCommon, walkHere } from './ui/testCommon.js';
+import { setupWalk, viewBeforeTest } from './ui/walkTest.js';
 import './editor/trafficChecks.js';
 import './editor/waterChecks.js';
+import './editor/areaChecks.js';
+import './editor/seqChecks.js';
+import { undoScope, onScope, undoInWindow } from './editor/undoScope.js';
 import { setupVersions } from './ui/versions.js';
 import { setupClipboard, copySelection, askPaste, pasteAtMouse } from './ui/clipboard.js';
 import { setupWeathers, showWeathers } from './ui/weather.js';
@@ -51,6 +67,11 @@ import { setupBuilder } from './ui/builder.js';
 import { setupMapBars } from './ui/mapBars.js';
 import { loadWithMods, setupGameMods } from './ui/gameMods.js';
 import './editor/modChecks.js';
+import './editor/skyChecks.js';
+import './editor/zoneChecks.js';
+import './editor/roomChecks.js';
+import './editor/routeChecks.js';
+import './editor/radarChecks.js';
 import { openTopbarLayout } from './ui/topbarLayout.js';
 import { setupTopbar, setupPopover, closePopovers } from './ui/topbar.js';
 import { setupPanelFit } from './ui/panelFit.js';
@@ -59,6 +80,9 @@ import { startAttachLines } from './editor/attachLines.js';
 import { objectAnims, tickObjectAnims } from './world/objectAnim.js';
 import { pedAnims, tickPedAnims, pedPreviewing, restartPed } from './world/pedAnim.js';
 import { startObjectLights } from './world/objectLights.js';
+import { startCastShadows } from './world/castShadows.js';
+import { startLampPools } from './world/lampPools.js';
+import { sharedGround } from './world/groundCol.js';
 import { startObjectEffects } from './world/objectEffects.js';
 import { initTextDrawEditor, openTextDrawEditor } from './ui/textdrawEditor.js';
 import { initMapIconDialog, openMapIconDialog } from './ui/mapiconDialog.js';
@@ -72,6 +96,8 @@ import { setupDiagnosis, openDiagnosisPanel } from './ui/diagnosis.js';
 import { setupCollisionView } from './editor/collisionView.js';
 import { setupModelExport } from './ui/modelExport.js';
 import { startLibrary } from './ui/customModels.js';
+import { MapWeather } from './ui/mapWeather.js';
+import { setupMemory } from './ui/memory.js';
 import { t, translateText, initI18n, setLanguage, getLanguage, getLanguages, onLanguageChange, uiLocale } from './ui/i18n.js';
 
 // Theme (dark by default): applied before the interface appears
@@ -241,20 +267,24 @@ async function start(cfg) {
   thumbs.isIdle = () => !(vp.fly.looking || vp.fly.panning || vp.fly.keys.size > 0);
   Object.assign(app, { gd, vp, models, streamer, vegetation, thumbs, cfg });
   vp.onFrame(() => vegetation.update(vp.camera));
-  loadGameLight(vp, gd).then(l => vp.setGameLight(l));        // the sky and the light of the game (without its file, a plain light)
+  loadGameLight(vp, gd).then(l => { vp.setGameLight(l); l?.nightSky(models); });        // the sky and the light of the game (without its file, a plain light)
   try {
     water = new GameWater(await gd.fs.text('data/water.dat'));
     vp.scene.add(water);
+    water.userData.inGame = true;            // (the game draws it too: a photo without the marks of the editor keeps it, ui/media.js)
     vp.water = water;                        // a surface for the items too (editor.surfacePoint, dropToGround...)
     water.load(models, gd);
     vp.onFrame((dt) => water.update(dt, vp.camera));
   } catch { /* no water */ }
-  app.project = new Project('Meu mapa');
+  app.project = new Project(t('Meu mapa'));   // (in the language of the interface)
   const editor = new Editor({ viewport: vp, streamer, models, gamedata: gd, project: app.project, vegetation });
   app.editor = editor;
   watchWater();
+  setupSky();                                 // the sky and weather of the project on the map (Singleplayer)
   // TXDs of texture swaps and project models do not leave memory
   models.pinnedTxds = () => app.project.objects.flatMap(o => (o.materials || []).filter(m => !isText(m)).map(m => String(m.txd || '').toLowerCase())).filter(t => t && t !== 'none');
+  models.scenes = () => [vp.scene];
+  editor.models.onAgain = () => { streamer.invalidate(); vp.requestRender(); };
   streamer.keepModels = () => [...app.project.objects, ...app.project.vehicles, ...(app.project.actors || [])].map(o => o.model || o.skin).concat(editor.placing ? [editor.placing.model] : []).concat(vegetation.keepModelIds());
   app.texlib = new TextureLibrary(gd);
   app.texlib.isBusy = () => streamer.stats.pending > 0 || streamer.loading > 0 || thumbs.queue.length > 0;
@@ -277,6 +307,8 @@ async function start(cfg) {
   setupMode();
   setupImport();
   setupTest();
+  setupTestCommon();
+  setupWalk();
   setupDiagnosis();
   setupCollisionView();
   setupModelExport();
@@ -385,6 +417,11 @@ function setupToolbar(cfg) {
   setupBrush();
   setupTimePickers();
   setupWaterTool();
+  setupAreaTool();
+  setupSeqView();
+  setupRouteView();                           // the route of the selected object on the map, its stops moved with the manipulator
+  setupRoutePanel();
+  setupGameZoneTool();
   setupTraffic();
   setupClipboard(); setupWeathers();
   setupVersions();
@@ -403,13 +440,16 @@ function setupToolbar(cfg) {
   const updateCrosshair = () => {
     const el = $('#crosshair');
     if (!el) return;
-    const show = crosshairOn && !document.querySelector(MODAL) && !$('#app').hidden;
+    const show = crosshairOn && !modalOpen() && !$('#app').hidden;
     if (el.hidden === show) el.hidden = !show;
   };
   vp.onFrame(updateCrosshair);
-  vp.onFrame(() => tickParticles(performance.now() / 1000, vp.renderer.domElement.height));          // the clouds of the effect markers
+  setupMemory(app);
+  const mapWeather = app.mapWeather = new MapWeather();
+  vp.onFrame((dt) => mapWeather.tick(dt));                                                          // the rain, the lightning and the sand of the weather
+  vp.onFrame(() => tickParticles(clockNow() / 1000, vp.renderer.domElement.height));          // the clouds of the effect markers
   const attachLines = startAttachLines(ed, vp);
-  vp.onFrame(() => tickObjectAnims(performance.now() / 1000, ed.models));                                 // what the game moves by itself
+  vp.onFrame(() => tickObjectAnims(clockNow() / 1000, ed.models));                                 // what the game moves by itself
   vp.onFrame((dt) => tickPedAnims(dt, vp.camera));                                                         // the actors and NPCs (their animations)
   vp.liveModal = pedPreviewing;                                  // (the animation picker plays the animation on the actor behind it at the full rate)
   let pickedBefore = new Set();
@@ -419,15 +459,40 @@ function setupToolbar(cfg) {
     pickedBefore = now;
   });
   const objectLights = startObjectLights(vp, ed.models, streamer, ed);
+  app.objectLights = objectLights;           // (a photo bigger than the screen gives the lights its height: ui/media.js)
+  // The shadows of the sun and the light of the lamps on the ground, as the game has them
+  const ground = () => sharedGround(app.gd, streamer), castShadows = app.castShadows = startCastShadows(vp, { streamer, ed, gd: app.gd, ground }), lampPools = app.lampPools = startLampPools(vp, ed.models, { streamer, ed, ground, lights: objectLights, changes: opSeq });
   const objectEffects = startObjectEffects(vp, ed.models, streamer, ed);
   vp.isBusy = () => ed.dragging || ed.directDragging || !!ed.placing;                                    // an item in the mouse moves at the full frame rate
   const view = store.get(
 'view', { dist: 500, speed: 25, lod: true, water: true, vegetation: true, sign: true, showSelectionBox: false, removeLod: true, autoCollapseSidebars: false, weather: 10, time: '10:00' });
   if (view.dist === 600 && !store.get('viewDist500', false)) { view.dist = 500; store.set('viewDist500', true); }
-  const applyView = () => {
+  // The weather and the time of the map: the ones of the View menu, or the ones the Sky and weather tab of the World window shows while it
+  // is open (app.skyPreview = { weather, time, bright }: ui/skyPanel.js), or the ones of a photo or video while it is made (app.mediaEnv =
+  // { weather, hour, minute }: ui/media.js)
+  const applyEnv = () => {
+    const sky = app.skyPreview, own = app.mediaEnv, timeParts = ($('#viewTime')?.value || '10:00').split(':').map(Number);
+    let hour = isNaN(timeParts[0]) ? 10 : Math.max(0, Math.min(23, timeParts[0]));
+    let minute = isNaN(timeParts[1]) ? 0 : Math.max(0, Math.min(59, timeParts[1]));
+    const weather = own ? own.weather : sky ? sky.weather : weatherOf($('#viewWeather')?.value);
+    if (own) { hour = own.hour; minute = own.minute; }
+    else if (app.clock) { hour = app.clock.hour; minute = app.clock.minute; }          // (the clock of Test in editor: ui/walkSky.js)
+    else if (sky) { hour = Math.floor(sky.time) % 24; minute = (sky.time - Math.floor(sky.time)) * 60; }
+    vp.setEnvironment(weather, hour, minute);
+    water?.setEnvironment(weather, hour, minute);
+    vp.brightNight = app.asInGame ? false : sky ? sky.bright : ($('#brightNight')?.checked ?? true);
+    vp.exactSky = !!sky || !!app.asInGame;                                    // (in the tab, the distances of the game itself)
+    objectLights.hour = hour + minute / 60;
+    streamer.setHour(hour);                                  // (the models of the game with hours)
+  };
+  app.applyEnv = applyEnv;
+  app.teleport = teleport;   // (the map of Go to opened by the Radar and map tab, ui/radarPanel.js)
+  const applyView = app.applyView = () => {
     const v = {
       dist: +$('#viewDist').value,
       speed: Math.min(300, vp.fly.speed) === +$('#camSpeed').value ? vp.fly.speed : +$('#camSpeed').value,   // (the wheel goes past the end of the slider)
+      cinema: $('#camCinema').checked,
+      soft: +$('#camSoft').value,
       lod: $('#showLod').checked,
       water: $('#showWater').checked,
       waterMotion: $('#waterMotion')?.checked ?? true,
@@ -441,20 +506,27 @@ function setupToolbar(cfg) {
       attachLines: $('#showAttachLines')?.checked ?? true,
       objectAnims: $('#showObjectAnims')?.checked ?? true,
       pedAnims: $('#showPedAnims')?.checked ?? true,
+      groundLight: $('#showGroundLight')?.checked ?? true,
       removeLod: $('#removeLod').checked,
       autoCollapseSidebars: $('#autoCollapseSidebars')?.checked ?? false,
       weather: weatherOf($('#viewWeather')?.value),
       time: $('#viewTime')?.value || '10:00',
       brightNight: $('#brightNight')?.checked ?? true,
+      liveWeather: $('#showWeather')?.checked ?? true,
+      weatherSound: $('#weatherSound')?.checked ?? false,
     };
     $('#viewDistOut').textContent = v.dist + ' m';
     $('#camSpeedOut').textContent = v.speed;
-    if (v.dist < streamer.settings.maxDistance || (!v.lod && streamer.settings.showLod)) streamer.trimNext = true;
+    $('#camSoftOut').textContent = v.soft + '%';
+    $('#camSoftRow').hidden = !v.cinema;
+    const lod = v.lod || !!app.asInGame;                     // (Test in editor: far away the game always has its simple models)
+    if (v.dist < streamer.settings.maxDistance || (!lod && streamer.settings.showLod)) streamer.trimNext = true;
     streamer.settings.maxDistance = v.dist;
-    streamer.settings.showLod = v.lod;
+    streamer.settings.showLod = lod;
     streamer.invalidate();
-    vp.setFogDistance(v.lod ? Math.max(v.dist * 2.5, 2500) : v.dist);
+    vp.setFogDistance(lod ? Math.max(v.dist * 2.5, 2500) : v.dist);
     vp.fly.speed = v.speed;
+    vp.fly.setSmooth(v.cinema, v.soft / 100);
     if (water) { water.visible = v.water; water.motion = v.waterMotion; water.reach = v.dist; }
     $('#sign').hidden = !v.sign;
     if (app.vegetation) {
@@ -470,6 +542,8 @@ function setupToolbar(cfg) {
     attachLines.on = v.attachLines;
     objectAnims.on = objectLights.on = objectEffects.on = v.objectAnims;
     pedAnims.on = v.pedAnims;
+    castShadows.on = lampPools.on = v.groundLight;
+    mapWeather.on = v.liveWeather; mapWeather.loud = v.weatherSound;
     crosshairOn = v.crosshair;
     updateCrosshair();
 
@@ -478,25 +552,22 @@ function setupToolbar(cfg) {
       ed.refreshSelectionBoxes();
     }
 
-    const timeParts = v.time.split(':').map(Number);
-    const hour = isNaN(timeParts[0]) ? 10 : Math.max(0, Math.min(23, timeParts[0]));
-    const minute = isNaN(timeParts[1]) ? 0 : Math.max(0, Math.min(59, timeParts[1]));
-    vp.setEnvironment(v.weather, hour, minute);
-    water?.setEnvironment(v.weather, hour, minute);
-    vp.brightNight = v.brightNight;
-    objectLights.hour = hour + minute / 60;
-    streamer.setHour(hour);                                  // (the models of the game with hours)
+    applyEnv();
+
+    const mine = viewBeforeTest();
+    if (mine) { v.weather = weatherOf(mine.weather); v.time = mine.time || v.time; }
 
     // Syncs with the map test options
     const testSaved = store.get('test', {});
     testSaved.weather = v.weather;
     testSaved.time = v.time;
     store.set('test', testSaved);
-    if ($('#testWeather') && document.activeElement !== $('#testWeather')) { $('#testWeather').value = v.weather; showWeathers(); }
-    if ($('#testTime') && document.activeElement !== $('#testTime')) $('#testTime').value = v.time;
+    for (const id of ['#testWeather', '#spTestWeather']) if ($(id) && document.activeElement !== $(id)) { $(id).value = v.weather; showWeathers(); }
+    for (const id of ['#testTime', '#spTestTime']) if ($(id) && document.activeElement !== $(id)) $(id).value = v.time;
 
     store.set('view', v);
   };
+  $('#camCinema').checked = view.cinema !== false; $('#camSoft').value = view.soft || 100;
   $('#viewDist').value = view.dist; $('#camSpeed').value = view.speed; $('#showLod').checked = view.lod;
   $('#showWater').checked = view.water; if ($('#showVegetation')) $('#showVegetation').checked = !store.get('vegetationChosen', false) || view.vegetation !== false; if ($('#showRegionSign')) $('#showRegionSign').checked = view.sign !== false; $('#removeLod').checked = view.removeLod;
   if ($('#waterMotion')) $('#waterMotion').checked = view.waterMotion !== false;
@@ -507,28 +578,32 @@ function setupToolbar(cfg) {
   if ($('#showFxNames')) $('#showFxNames').checked = view.fxNames !== false;
   if ($('#showAttachLines')) $('#showAttachLines').checked = view.attachLines !== false;
   if ($('#showObjectAnims')) $('#showObjectAnims').checked = view.objectAnims !== false;
+  if ($('#showGroundLight')) $('#showGroundLight').checked = view.groundLight !== false;
   if ($('#showPedAnims')) $('#showPedAnims').checked = view.pedAnims !== false;
   if ($('#autoCollapseSidebars')) $('#autoCollapseSidebars').checked = view.autoCollapseSidebars ?? false;
   if ($('#viewWeather')) $('#viewWeather').value = view.weather !== undefined ? view.weather : 10;
   if ($('#viewTime')) $('#viewTime').value = view.time || '10:00';
   if ($('#brightNight')) $('#brightNight').checked = view.brightNight !== false;
-  ['#viewDist', '#camSpeed', '#showLod', '#showWater', '#waterMotion', '#showVegetation', '#showRegionSign', '#showSelectionBox', '#gizmoToCamera', '#showCrosshair', '#showClickMark', '#showFxNames', '#showAttachLines', '#showObjectAnims', '#showPedAnims', '#removeLod', '#autoCollapseSidebars', '#viewWeather', '#viewTime', '#brightNight'].forEach(s => {
+  if ($('#showWeather')) $('#showWeather').checked = view.liveWeather !== false;
+  if ($('#weatherSound')) $('#weatherSound').checked = view.weatherSound === true;
+  ['#viewDist', '#camSpeed', '#camCinema', '#camSoft', '#showLod', '#showWater', '#waterMotion', '#showVegetation', '#showRegionSign', '#showSelectionBox', '#gizmoToCamera', '#showCrosshair', '#showClickMark', '#showFxNames', '#showAttachLines', '#showObjectAnims', '#showPedAnims', '#showGroundLight', '#removeLod', '#autoCollapseSidebars', '#viewWeather', '#viewTime', '#brightNight', '#showWeather', '#weatherSound'].forEach(s => {
     const el = $(s);
     if (el) el.addEventListener('input', applyView);
     if (el) el.addEventListener('change', applyView);
   });
   // applyView saves every view option at start, so a stored false alone does not mean the user turned the vegetation off
   $('#showVegetation')?.addEventListener('change', () => store.set('vegetationChosen', true));
-  $('#testWeather')?.addEventListener('input', () => {
-    if ($('#viewWeather') && $('#viewWeather').value !== $('#testWeather').value) {
-      $('#viewWeather').value = $('#testWeather').value;
+  // (the time and the weather of the two Test windows are the ones of the View menu)
+  for (const id of ['#testWeather', '#spTestWeather']) $(id)?.addEventListener('input', () => {
+    if ($('#viewWeather') && $('#viewWeather').value !== $(id).value) {
+      $('#viewWeather').value = $(id).value;
       applyView();
       showWeathers();
     }
   });
-  $('#testTime')?.addEventListener('input', () => {
-    if ($('#viewTime') && $('#viewTime').value !== $('#testTime').value) {
-      $('#viewTime').value = $('#testTime').value;
+  for (const id of ['#testTime', '#spTestTime']) $(id)?.addEventListener('input', () => {
+    if ($('#viewTime') && $('#viewTime').value !== $(id).value) {
+      $('#viewTime').value = $(id).value;
       applyView();
     }
   });
@@ -589,7 +664,7 @@ function setupToolbar(cfg) {
   $('#btnToggleRightSidebar')?.addEventListener('click', () => setRightCollapsed(!rightCollapsed));
 
   window.addEventListener('keydown', (e) => {
-    if (keyIs('sidebars', e) && !isTyping(e) && !document.querySelector(MODAL)) {
+    if (keyIs('sidebars', e) && !isTyping(e) && !modalOpen()) {
       e.preventDefault();
       const shouldCollapse = !(leftCollapsed && rightCollapsed);
       setLeftCollapsed(shouldCollapse);
@@ -938,34 +1013,16 @@ function getEditableProjects() {
   return list;
 }
 
-function getTopUndo() {
-  const projects = getEditableProjects();
-  let bestProj = null, bestOp = null;
-  for (const p of projects) {
-    const op = p.undoStack[p.undoStack.length - 1];
-    if (op) {
-      if (!bestOp || (op._seq || 0) > (bestOp._seq || 0)) {
-        bestOp = op;
-        bestProj = p;
-      }
-    }
+// The last step that can be undone or redone, among the open projects. from: only the ones after it (a tool is open: editor/undoScope.js)
+function topStep(redo, from = 0) {
+  let project = null, op = null, best = from;
+  for (const p of getEditableProjects()) {
+    const o = (redo ? p.redoStack : p.undoStack).at(-1), n = o ? (redo && o._redoSeq) || o._seq || 0 : -1;
+    if (o && (n > best || (!op && !from))) { best = n; op = o; project = p; }
   }
-  return { project: bestProj, op: bestOp };
-}
-
-function getTopRedo() {
-  const projects = getEditableProjects();
-  let bestProj = null, bestOp = null;
-  for (const p of projects) {
-    const op = p.redoStack[p.redoStack.length - 1];
-    if (op) {
-      if (!bestOp || (op._redoSeq || op._seq || 0) > (bestOp._redoSeq || bestOp._seq || 0)) {
-        bestOp = op;
-        bestProj = p;
-      }
-    }
-  }
-  return { project: bestProj, op: bestOp };
+  // (the steps the tool keeps itself, when its last one is newer)
+  const local = undoScope()?.local, mine = local ? (redo ? local.redo() : local.undo()) : 0;
+  return mine > (op ? best : 0) ? { project: null, op: null, local } : { project, op, local: null };
 }
 
 function updateUndoButtons() {
@@ -976,42 +1033,33 @@ function updateUndoButtons() {
     $('#btnRedo').title = withKey(t('Refazer: {0}{1} (Ctrl+Y)', f.name, ''), 'redo');
     return;
   }
-  const { project: uProj, op: u } = getTopUndo();
-  const { project: rProj, op: r } = getTopRedo();
-  $('#btnUndo').disabled = !u;
-  $('#btnRedo').disabled = !r;
+  const from = undoScope()?.from || 0;
+  const { project: uProj, op: u, local: uTool } = topStep(false, from);
+  const { project: rProj, op: r, local: rTool } = topStep(true, from);
+  $('#btnUndo').disabled = !u && !uTool;
+  $('#btnRedo').disabled = !r && !rTool;
   const uSuffix = (uProj && uProj !== app.project) ? ` [${uProj.name}]` : '';
   const rSuffix = (rProj && rProj !== app.project) ? ` [${rProj.name}]` : '';
   // The step's name is translated on its own: the page translation cannot tell where {0} ends and {1} starts
-  $('#btnUndo').title = u ? withKey(t('Desfazer: {0}{1} (Ctrl+Z)', translateText(u.label), uSuffix), 'undo') : 'Nada para desfazer';
-  $('#btnRedo').title = r ? withKey(t('Refazer: {0}{1} (Ctrl+Y)', translateText(r.label), rSuffix), 'redo') : 'Nada para refazer';
+  $('#btnUndo').title = u ? withKey(t('Desfazer: {0}{1} (Ctrl+Z)', translateText(u.label), uSuffix), 'undo') : uTool ? withKey('Desfazer (Ctrl+Z)', 'undo')
+    : from && topStep(false).op ? t('Nada para desfazer nesta ferramenta. Com ela fechada, o Desfazer volta a agir no projeto todo.') : t('Nada para desfazer');
+  $('#btnRedo').title = r ? withKey(t('Refazer: {0}{1} (Ctrl+Y)', translateText(r.label), rSuffix), 'redo') : rTool ? withKey('Refazer (Ctrl+Y)', 'redo') : t('Nada para refazer');
 }
 
-function doUndo() {
-  if (trafficFileStep(false)) return;                 // (the open file of the traffic tool has its own steps)
-  const { project: uProj } = getTopUndo();
-  if (uProj) {
-    const l = uProj.undo();
-    if (l) {
-      const suffix = uProj !== app.project ? ` [${uProj.name}]` : '';
-      toast(t('Desfeito: {0}{1}', translateText(l), suffix));
-      updateUndoButtons();
-    }
+function stepBack(redo) {
+  if (trafficFileStep(redo)) return;                 // (the open file of the traffic tool has its own steps)
+  const from = undoScope()?.from || 0, { project, local } = topStep(redo, from);
+  if (local) { local.step(redo); updateUndoButtons(); return; }
+  if (!project) {
+    if (!redo && from && topStep(false).op) toast(t('Nada para desfazer nesta ferramenta. Com ela fechada, o Desfazer volta a agir no projeto todo.'));
+    return;
   }
+  const label = redo ? project.redo() : project.undo();
+  if (!label) return;
+  toast(t(redo ? 'Refeito: {0}{1}' : 'Desfeito: {0}{1}', translateText(label), project !== app.project ? ` [${project.name}]` : ''));
+  updateUndoButtons();
 }
-
-function doRedo() {
-  if (trafficFileStep(true)) return;
-  const { project: rProj } = getTopRedo();
-  if (rProj) {
-    const l = rProj.redo();
-    if (l) {
-      const suffix = rProj !== app.project ? ` [${rProj.name}]` : '';
-      toast(t('Refeito: {0}{1}', translateText(l), suffix));
-      updateUndoButtons();
-    }
-  }
-}
+const doUndo = () => stepBack(false), doRedo = () => stepBack(true);
 
 // Language button: list with each language's name in its own language; switches instantly and is saved
 function setupLanguageMenu() {
@@ -1121,6 +1169,7 @@ async function clearWholeProject() {
     ['checkpoints', c => plural(c, 'checkpoint', 'checkpoints')], ['races', c => plural(c, 'corrida', 'corridas')], ['mapIcons', c => plural(c, 'mapicon', 'mapicons')],
     ['spawns', c => plural(c, 'local de spawn', 'locais de spawn')], ['gangZones', c => plural(c, 'gangzone', 'gangzones')], ['textDraws', c => plural(c, 'textdraw', 'textdraws')],
     ['doors', c => plural(c, 'entrada e saída', 'entradas e saídas')], ['cameras', c => plural(c, 'câmera', 'câmeras')],
+    ['areas', c => plural(c, 'área', 'áreas')], ['bounds', c => plural(c, 'limite do mundo', 'limites do mundo')], ['sequences', c => plural(c, 'sequência', 'sequências')],
     ['removed', c => plural(c, 'objeto removido', 'objetos removidos')],
     ['vegRemoved', c => plural(c, 'trecho de vegetação removido', 'trechos de vegetação removidos')], ['waters', c => plural(c, 'mudança na água', 'mudanças na água')], ['traffic', c => plural(c, 'mudança no trânsito', 'mudanças no trânsito')],
   ];
@@ -1164,6 +1213,9 @@ function setupOutline() {
   app.editor.on('clear-project', clearWholeProject);
 
   setupMapList();
+  setupRefImages();
+  setupMedia();
+  $('#btnFindReplace')?.addEventListener('click', () => openFindReplace());
   app.on('teleport', teleport);
 }
 
@@ -1171,14 +1223,20 @@ function setupOutline() {
 // Every key asks the table of shortcuts (ui/keymap.js): the user can change them in the Shortcuts window
 function setupKeys() {
   setupKeymap();
+  // (before the panels over the map, which keep the keys pressed in them to themselves)
+  window.addEventListener('keydown', (e) => {
+    if (!e.key || isTyping(e) || !(keyIs('undo', e) || keyIs('redo', e)) || (modalOpen() && !undoInWindow())) return;
+    e.preventDefault(); e.stopPropagation();
+    stepBack(keyIs('redo', e));
+  }, true);
+  onScope(updateUndoButtons);
   window.addEventListener('keydown', (e) => {
     if (!e.key) return; // autofill and some inputs send key events without a key
     if (keyIs('save', e)) { e.preventDefault(); saveNow({ ask: true }).then((r) => { if (r[0] !== false) toast('Projeto salvo'); }); return; }
-    if (keyIs('goto', e)) { e.preventDefault(); if (!document.querySelector(MODAL)) openGoto(); return; }   // (not behind a window)
+    if (keyIs('goto', e)) { e.preventDefault(); if (!modalOpen()) openGoto(); return; }   // (not behind a window)
+    if (keyIs('list.findReplace', e)) { e.preventDefault(); if (!modalOpen()) openFindReplace(); return; }
     if (e.key === 'Escape') closePopovers();
-    if (isTyping(e) || document.querySelector(MODAL)) return;
-    if (keyIs('undo', e)) { e.preventDefault(); doUndo(); return; }
-    if (keyIs('redo', e)) { e.preventDefault(); doRedo(); return; }
+    if (isTyping(e) || modalOpen()) return;
     if (keyIs('help', e)) { e.preventDefault(); openShortcuts(); return; }
     if (keyIs('list.hide', e)) { e.preventDefault(); hideSelection(); return; }
     if (keyIs('list.isolate', e)) { e.preventDefault(); isolateSelection(); return; }
@@ -1186,6 +1244,8 @@ function setupKeys() {
     if (keyIs('sel.copy', e) && !String(getSelection())) { if (copySelection()) e.preventDefault(); return; }
     if (keyIs('sel.paste', e)) { e.preventDefault(); askPaste(); return; }
     if (keyIs('sel.pasteAt', e)) { e.preventDefault(); pasteAtMouse(); return; }
+    if (keyIs('test.walk', e) && !e.repeat) { e.preventDefault(); walkHere(); return; }
+    if (keyIs('media.photo', e) && !e.repeat) { e.preventDefault(); quickPhoto(); return; }
     if (app.editor.handleKey(e, keyIs)) e.preventDefault();
   });
 }

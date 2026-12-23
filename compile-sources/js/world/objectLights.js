@@ -3,6 +3,7 @@
 // that the model says (by the hour of the View menu), blinks at its own pace and goes out with the distance, as in the game. One draw call for all of them.
 import * as THREE from 'three';
 import { objectAnims } from './objectAnim.js';
+import { clockNow } from './clock.js';
 
 const MAX = 4096;
 const FAR_ONLY = 0x10, HIDDEN = 0x08, AT_DAY = 0x20, AT_NIGHT = 0x40;
@@ -62,6 +63,7 @@ export function startObjectLights(vp, models, streamer, ed) {
   points.renderOrder = 900;                               // after the map and its glass, before the marks of the editor
   points.userData.noPick = true;
   points.visible = false;
+  points.userData.inGame = true;   // (the game draws it too: a photo without the marks of the editor keeps it, ui/media.js)
   vp.scene.add(points);
   // The picture of the glow: the one of the game
   models.pool.run('txd', { img: 'models/particle.txd', offset: 0, size: 0 }).then(list => {
@@ -69,9 +71,19 @@ export function startObjectLights(vp, models, streamer, ed) {
     if (t) mat.uniforms.glow.value = models.makeTexture(t).texture;
   }).catch(() => {});
 
-  const state = { on: true, hour: 10 };
+  // more: lights of this frame that no object of the map has, { x, y, z, r, g, b (0 to 1, with how strong it is), size } (the vehicles of the test in the editor)
+  const state = { on: true, hour: 10, viewH: 0, more: [] };
   let near = [], nextLook = 0;
   const cam = new THREE.Vector3(), p = new THREE.Vector3();
+
+  // By night from 21:00 to 6:00, with an hour of change on each side
+  const nightNow = () => { const h = state.hour; return h >= 21 || h < 6 ? 1 : h < 7 ? 7 - h : h >= 20 ? h - 20 : 0; };
+  // For the light on the ground (world/lampPools.js): the lights around, and how much of one is on now (0 to 1)
+  state.near = () => near;
+  state.lit = (l, seed, e) => {
+    const night = nightNow(), day = l.flags & AT_DAY, dark = l.flags & AT_NIGHT, k = day && dark ? 1 : day ? 1 - night : dark ? night : 0;
+    return k > 0 ? k * blink(l.flash, Math.floor(objectAnims.time * 1000), l.i, seed, e, l.color) : 0;
+  };
 
   // The objects with lights around the camera, a few times a second
   const look = () => {
@@ -81,7 +93,7 @@ export function startObjectLights(vp, models, streamer, ed) {
       if (!list) return;
       p.setFromMatrixPosition(obj.matrixWorld);
       const d = p.distanceTo(cam);
-      for (const l of list) if (d < l.far + 60 && l.size > 0 && !(l.flags & HIDDEN)) near.push({ obj, l, seed });
+      for (const l of list) if ((d < l.far + 60 && l.size > 0 && !(l.flags & HIDDEN)) || (l.pool && d < 120)) near.push({ obj, l, seed });
     };
     for (const [idx, o] of streamer.shown) add(o, o.userData.instance.id, (idx * 40503) & 0xffff);
     for (const n of ed.nodes.values()) {
@@ -97,14 +109,14 @@ export function startObjectLights(vp, models, streamer, ed) {
     points.visible = show;
     if (!show) return;
     vp.camera.getWorldPosition(cam);
-    const now = performance.now();
+    const now = clockNow();
     if (now >= nextLook) { nextLook = now + 250; look(); }
-    // By night from 21:00 to 6:00, with an hour of change on each side
-    const h = state.hour, night = h >= 21 || h < 6 ? 1 : h < 7 ? 7 - h : h >= 20 ? h - 20 : 0;
+    const night = nightNow();
     const t = Math.floor(objectAnims.time * 1000), bright = 0.45 + 0.35 * night;
     let n = 0;
     for (const { obj, l, seed } of near) {
       if (n >= MAX) break;
+      if (!(l.size > 0) || l.flags & HIDDEN) continue;    // (it only lights the ground)
       const day = l.flags & AT_DAY, dark = l.flags & AT_NIGHT;
       let k = day && dark ? 1 : day ? 1 - night : dark ? night : 0, big = l.size, power = bright;
       if (!obj.parent) continue;
@@ -128,11 +140,13 @@ export function startObjectLights(vp, models, streamer, ed) {
       size.setX(n, big);
       n++;
     }
+    for (const c of state.more) { if (n >= MAX) break; at.setXYZ(n, c.x, c.y, c.z); tint.setXYZ(n, c.r, c.g, c.b); size.setX(n, c.size); n++; }
     geo.setDrawRange(0, n);
     if (!n) { points.visible = false; return; }
     for (const a of [at, tint, size]) { a.clearUpdateRanges(); a.addUpdateRange(0, n * a.itemSize); a.needsUpdate = true; }
     // A glow is 2.8 times its size, in metres
-    mat.uniforms.scale.value = 2.8 * vp.renderer.domElement.height / 2 * vp.camera.projectionMatrix.elements[5];
+    // (state.viewH: the height of a photo bigger than the screen, ui/media.js)
+    mat.uniforms.scale.value = 2.8 * (state.viewH || vp.renderer.domElement.height) / 2 * vp.camera.projectionMatrix.elements[5];
   });
   return state;
 }

@@ -22,7 +22,7 @@ export function objectDistances(o, gd, streamer) {
 // The objects that count: with the streamer, the ones it creates (an object a open.mp NPC stands on stays on the server)
 function countedObjects(project, streamer) {
   if (!streamer) return project.objects;
-  const server = project.server !== 'samp' ? new Set((project.actors || []).map(a => a.npc?.surf?.type === 'object' ? a.npc.surf.uid : null).filter(Boolean)) : new Set();
+  const server = new Set((project.actors || []).map(a => a.npc?.surf?.type === 'object' ? a.npc.surf.uid : null).filter(Boolean));
   return project.objects.filter(o => !server.has(o.uid));
 }
 
@@ -60,7 +60,7 @@ export function densityGrid(project, { streamer, gd }) {
   }
   let max = 0, worst = -1;
   for (let k = 0; k < counts.length; k++) if (counts[k] > max) { max = counts[k]; worst = k; }
-  const limit = streamer ? STREAMER.objectsVisible : mpLimits(project.server === 'samp' ? 'samp' : 'omp').objects;
+  const limit = streamer ? STREAMER.objectsVisible : mpLimits('omp').objects;      // (while editing: the open.mp limits)
   const at = (k) => ({ x: minX + ((k % nx) + 0.5) * cell, y: minY + (Math.floor(k / nx) + 0.5) * cell, z: counts[k] ? zsum[k] / counts[k] : 0 });
   return { cell, nx, ny, minX, minY, counts, zsum, max, limit, worst: worst >= 0 ? { ...at(worst), count: max } : null, at,
     countAt: (x, y) => { const i = Math.floor((x - minX) / cell), j = Math.floor((y - minY) / cell); return i < 0 || j < 0 || i >= nx || j >= ny ? 0 : counts[j * nx + i]; } };
@@ -93,7 +93,7 @@ export class StreamingOverlay {
   }
 
   clear() {
-    for (const c of [...this.group.children]) { this.group.remove(c); c.geometry?.dispose(); c.material?.dispose(); }
+    for (const c of [...this.group.children]) { this.group.remove(c); c.geometry?.dispose(); c.material?.dispose(); if (c.isInstancedMesh) c.dispose(); }
   }
 
   show(on) {

@@ -8,7 +8,7 @@
 // In both, a name goes only when the window has no room for it: first the bar takes its compact size, then the names hide one by one.
 // Every tool keeps its one button (btnGoto, btnRaces...) with its own click: the lists only press it, and its panel opens under the category.
 // A new tool needs its button in index.html, its line in TOOLS and its place in ORDER.
-import { $, $$, store, esc } from './common.js';
+import { $, $$, store, esc, watchSize } from './common.js';
 import { t, onLanguageChange, getLanguage, getLanguages } from './i18n.js';
 import { capProjectName } from './projects.js';
 import { keysOf, showKey } from './keymap.js';
@@ -17,7 +17,7 @@ const isLight = () => document.documentElement.dataset.theme === 'light';
 // The tools of the categories, in their order. group: the heading they are under; only: the mode the tool exists in (the CSS hides its button in the
 // other one); key: its shortcut (ui/keymap.js)
 const TOOLS = {
-  btnBuilder: { menu: 'create', group: () => t('Construção'), name: () => t('Montar'), desc: () => t('Peças ao longo de um caminho e cópias em série') },
+  btnBuilder: { menu: 'create', group: () => t('Construção'), name: () => t('Montar'), desc: () => t('Peças ao longo de um caminho, cópias em série e cômodos') },
   btnBrush: { menu: 'create', group: () => t('Construção'), name: () => t('Pincel'), desc: () => t('Pinta árvores, pedras e outros objetos na superfície') },
   btnAutoCreate: { menu: 'create', group: () => t('Construção'), name: () => t('Auto Criar'), desc: () => t('Interiores, casas, labirintos e mapas montados sozinhos') },
   btnTraffic: { menu: 'create', group: () => t('Construção'), only: 'sp', name: () => t('Trânsito'), desc: () => t('Ruas e calçadas por onde andam os carros e as pessoas do jogo') },
@@ -27,6 +27,7 @@ const TOOLS = {
   btnCheckpoints: { menu: 'create', group: () => t('Jogo'), name: () => t('Checkpoints'), desc: () => t('Pontos que o jogador precisa alcançar') },
   btnMapIcons: { menu: 'create', group: () => t('Jogo'), name: () => t('MapIcons'), desc: () => t('Ícones no radar e no mapa do jogo') },
   btnGangZones: { menu: 'create', group: () => t('Jogo'), only: 'mp', name: () => t('GangZones'), desc: () => t('Áreas coloridas no mapa do radar') },
+  btnAreas: { menu: 'create', group: () => t('Jogo'), name: () => t('Áreas'), desc: () => t('Lugares do mapa que disparam ações quando o jogador entra, sai ou fica dentro') },
   btnTextDraws: { menu: 'create', group: () => t('Textos'), only: 'mp', name: () => t('TextDraws'), desc: () => t('Editor visual da tela do jogador') },
   btn3DText: { menu: 'create', group: () => t('Textos'), only: 'mp', name: () => t('3DTexts'), desc: () => t('Textos flutuando no mapa') },
   btnGoto: { menu: 'map', group: () => t('Câmera e vista'), key: 'goto', name: () => t('Ir para'), desc: () => t('Locais, interiores, pontos de referência e coordenadas') },
@@ -38,7 +39,7 @@ const TOOLS = {
   btnModels: { menu: 'resources', group: () => t('Catálogos'), name: () => t('Modelos'), desc: () => t('Seus próprios modelos para usar como objetos') },
   btnSounds: { menu: 'resources', group: () => t('Catálogos'), only: 'mp', name: () => t('Sons'), desc: () => t('Catálogo de sons do jogo, com prévia') },
   btnColors: { menu: 'resources', group: () => t('Catálogos'), only: 'mp', name: () => t('Cores'), desc: () => t('Seletor e conversor de cores') },
-  btnWorld: { menu: 'resources', group: () => t('Jogo'), only: 'sp', name: () => t('Mundo'), desc: () => t('Ponto inicial do jogador, clima e hora') },
+  btnWorld: { menu: 'resources', group: () => t('Jogo'), only: 'sp', name: () => t('Mundo'), desc: () => t('Ponto inicial do jogador, clima e hora fixos, as cores do céu de cada clima e hora, e o radar e o mapa do menu') },
   btnData: { menu: 'resources', group: () => t('Jogo'), only: 'sp', name: () => t('Dados'), desc: () => t('Handling, distância de visão e texturas trocadas') },
   btnLanguage: { menu: 'settings', name: () => t('Idioma'), desc: () => getLanguages().find(l => l.code === getLanguage())?.name || '', plain: true },
   btnTheme: { menu: 'settings', name: () => t('Tema'), desc: () => (isLight() ? t('Mudar para o tema escuro') : t('Mudar para o tema claro')) },
@@ -58,7 +59,7 @@ const EDIT = ['barGizmo', 'btnAxis', 'btnSnap', 'btnUndo', 'btnRedo'], FILE = ['
 // The buttons of the two rows as they come, in the order the bar always had
 const ORDER = [
   ...EDIT, 'btnGoto', 'btnView', 'btnDiagnosis', 'btnVersions', 'btnMods', 'btnMeasure', 'btnBuilder', 'btnBrush', 'btnWater', 'btnTraffic', 'btnAutoCreate',
-  'btnDoors', 'btnRaces', 'btnCheckpoints', 'btnMapIcons', 'btnGangZones', 'btnTextDraws', 'btn3DText', 'btnSounds', 'btnColors', 'btnWorld', 'btnData', 'btnModels',
+  'btnDoors', 'btnRaces', 'btnCheckpoints', 'btnMapIcons', 'btnGangZones', 'btnAreas', 'btnTextDraws', 'btn3DText', 'btnSounds', 'btnColors', 'btnWorld', 'btnData', 'btnModels',
   ...FILE, 'btnLanguage', 'btnTheme', 'btnHelp', 'btnAbout', 'btnLogs',
 ];
 const TOOL_IDS = Object.keys(TOOLS).filter(id => TOOLS[id].menu !== 'settings');
@@ -129,7 +130,7 @@ function place() {
   pop.style.left = `${Math.round(Math.max(EDGE, Math.min(r.left, innerWidth - pop.offsetWidth - EDGE)))}px`;
 }
 let wide = 0;
-const grows = new ResizeObserver(() => { if (open && open.pop.offsetWidth !== wide) { wide = open.pop.offsetWidth; place(); } });   // (Go to has wider tabs)
+const grows = watchSize(() => { if (open && open.pop.offsetWidth !== wide) { wide = open.pop.offsetWidth; place(); } });   // (Go to has wider tabs)
 function show(btn, pop) {
   pop.hidden = false;
   open = { btn, pop };
@@ -139,9 +140,8 @@ function show(btn, pop) {
   place();
 }
 export function closePopovers() {
-  if (open) open.pop.hidden = true;
+  if (open) { open.pop.hidden = true; open.btn.setAttribute('aria-expanded', 'false'); }
   open = null;
-  $$('[aria-expanded="true"]').forEach(b => { if (!b.closest('.cam-panel')) b.setAttribute('aria-expanded', 'false'); });
 }
 export function setupPopover(btnSel, popSel, onOpen) {
   const btn = $(btnSel), pop = $(popSel);
@@ -418,7 +418,7 @@ export function setupTopbar() {
   const box = $('.topbar .project-box');
   if (box) {
     let w = 0;
-    new ResizeObserver(() => { if (box.offsetWidth !== w) { w = box.offsetWidth; schedule(); } }).observe(box);
+    watchSize(() => { if (box.offsetWidth !== w) { w = box.offsetWidth; schedule(); } }, box);
   }
   onLanguageChange(() => { if (open?.pop.classList.contains('tb-panel')) closePopovers(); schedule(); });
   schedule();

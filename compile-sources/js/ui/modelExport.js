@@ -17,14 +17,15 @@ const niceName = (def) => (isOwn(def) ? String(def.name) : def.model);
 
 // ---------------------------------------------------------------------------------------------- what is selected
 
-// [{ def, node (as it is on the map) or null, inst }]
+// [{ def, node (as it is on the map) or null, inst, lod (the def of its far version, an own model: a piece of a sculpted terrain) }]
 function selectedItems() {
   const ed = app.editor;
   if (ed.worldSelection.length) return ed.worldSelection.map(inst => ({ def: inst.def, inst, node: app.streamer.shown.get(inst.index) || null }));
   return ed.selection.map((uid) => {
     const item = ed.project.find(uid), kind = ed.project.kindOf(uid);
     const def = item && KINDS.includes(kind) && app.gd.models.get(kind === 'actors' ? item.skin : item.model);
-    return def && app.gd.entries.has(String(def.model).toLowerCase() + '.dff') ? { def, node: ed.nodes.get(uid) || null, kind } : null;
+    const lod = item?.lod && item.lod.of === item.model ? app.gd.models.get(item.lod.model) : null;
+    return def && app.gd.entries.has(String(def.model).toLowerCase() + '.dff') ? { def, node: ed.nodes.get(uid) || null, kind, lod: lod && isOwn(lod) ? lod : null } : null;
   }).filter(Boolean);
 }
 export const extractButton = () => {
@@ -172,7 +173,8 @@ async function freshNode(def) {
 }
 
 async function run(items, opts, say) {
-  const defs = [...new Map(items.map(i => [i.def.id, i.def])).values()], many = items.length > 1;
+  // (the files of the far versions of the pieces go too)
+  const defs = [...new Map([...items.map(i => [i.def.id, i.def]), ...items.filter(i => i.lod).map(i => [i.lod.id, i.lod])]).values()], many = items.length > 1;
   const folder = asFile(many ? t('{0} e mais {1}', niceName(items[0].def), items.length - 1) : niceName(items[0].def));
   let path = '', sent = 0;
   if (opts.files || opts.png) for (const [i, def] of defs.entries()) {

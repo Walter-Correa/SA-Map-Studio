@@ -224,7 +224,7 @@ export class ModLayer {
         const texts = [];
         for (const f of files) { const text = await textOf(f); if (text != null) texts.push(plainLines(text)); }
         if (texts.length) fs.over.set(path, { text: [...joinLists(plainLines((await fs.rawText(path)) || ''), texts).values()].join('\r\n'), mod: last.mod });
-      } else fs.over.set(path, { path: last.path, mod: last.mod });
+      } else fs.over.set(path, { path: last.path, mod: last.mod, sign: last.sign });
     }
     for (const [name, a] of this.archives) if (!this.used.has(name) && !/^(gta3|gta_int|player|cutscene|cuts|anim|carrec|script)\.img$/.test(name)) this.note(a.mod, a.path.split('/').slice(2).join('/'), 'unlisted');
     return this;

@@ -14,7 +14,7 @@
 // as it can (overtaking), 02D3 a boat, 04A2 a helicopter, 04D2 a plane; 072F puts a stuck or overturned car back on the road (where the player
 // does not see it). The level of the race (see LEVELS) gives them their speed, their grip (0423) and the game's help with the handling (0A21), and how
 // well they see the corners coming: the script lowers their speed (00AD) before a point where the way turns, in time to brake for it.
-import { Asm, int, flt, lv, ref, str, loadModel, scriptStart } from './cleo.js';
+import { Asm, int, flt, lv, gv, ref, str, loadModel, scriptStart, ON_MISSION, BUSY_VAR, BUSY } from './cleo.js';
 import { weaponModel } from '../world/spWeapons.js';
 import { vehicleSize, RACE_DEFAULT_VEHICLE } from '../world/vehicleNames.js';
 import { raceStats, routeMark, statsBytes, RES_DONE, RES_TIME, RES_STALL, RES_DIED, RES_ARREST, RES_CANCEL } from './cleoRaceStats.js';
@@ -33,9 +33,6 @@ const X = 12, Y = 13, Z = 14, R = 15, NX = 16, NY = 17, NZ = 18, TY = 19, MM = 2
 const END = { end: true }; // the end of the values of a CLEO opcode that takes any number of them
 const SND_BEAT = 1056, SND_GO = 1057, SND_DONE = 1058, SND_POINT = 1138;
 const START_R = 3;   // radius of the start marker
-// CLEO variable shared by the scripts of every race: the game time (ms) when a race last ran. No other race starts within BUSY ms of it, so the
-// player can go through the start marker of another race while racing
-const BUSY_VAR = 823, BUSY = 1500;
 const START_ICON = 53; // the icon of the start on the radar and the map: the checkered flag of the game's races
 const NEAR = 150;    // the start marker shows when the player is this close
 // The memory of the script: rivals that finished, the kind of their vehicle (0 car or bike, 1 boat, 2 helicopter, 3 plane), the player's
@@ -379,10 +376,12 @@ export function raceCleoScript(e) {
   // the start marker is there: it goes when the player is far; the race begins when the player goes into it
   near(flt(NEAR), flt(s.x), flt(s.y), flt(s.z)); no('far');
   near(flt(START_R), flt(s.x), flt(s.y), flt(s.z + 1)); no('loop');
+  ifc(0x0038, gv(ON_MISSION), int(0)); no('loop');                                             // a mission of the game or a sequence is on: not now
   a.op(0x01BD, lv(T0)).op(0x0AB4, int(BUSY_VAR), lv(T1)).op(0x0062, lv(T0), lv(T1));          // another race is on: not now
   ifc(0x0029, lv(T0), int(0)); no('mine');                                                      // (a time from another saved game is later than now)
   ifc(0x0019, lv(T0), int(BUSY)); no('loop');
   a.label('mine');
+  a.op(0x0004, gv(ON_MISSION), int(1));                                                         // $ONMISSION: no mission nor sequence begins meanwhile
   a.op(0x06D6, lv(CP)).op(0x01B4, int(0), int(0));                                           // still from here to the go
   if (e.model) {
     wr(MEM, H_OWN, int(0), T1);
@@ -850,7 +849,7 @@ export function raceCleoScript(e) {
   a.op(0x0006, lv(CAR), int(0));
   a.label('fd');
   if (rivals.length) a.op(0x0050, ref('nfree'));
-  a.op(0x0006, lv(ST), int(0));
+  a.op(0x0006, lv(ST), int(0)).op(0x0004, gv(ON_MISSION), int(0));
   a.op(0x0051);
 
   if (wanted) {

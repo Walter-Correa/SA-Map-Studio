@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
-// Inspector part of the open.mp NPCs: an actor of a Multiplayer project for open.mp can become a NPC controlled by the server
-// (see editor/ompNpc.js). SA-MP projects show the option locked: the NPC component only exists in open.mp.
-import { app, $, $$, esc, fmt, toast, modelLabel } from './common.js';
+// Inspector part of the open.mp NPCs: an actor of a Multiplayer project can become a NPC controlled by the server (see editor/ompNpc.js).
+// The NPC component only exists in open.mp: the code exported for SA-MP (Export window) makes them plain actors.
+import { app, $, $$, esc, fmt, toast, modelLabel, plural } from './common.js';
 import { tGame } from './i18n.js';
 import { addMapBar } from './mapBars.js';
 import {
@@ -38,11 +38,6 @@ const recOpts = (cur) => `<option value="">Nenhuma</option>` + Object.keys(app.p
 export function ompNpcSection(a) {
   const p = app.project;
   if (!p || p.mode === 'sp') return '';
-  if (p.server === 'samp') {
-    return `<div class="insp-section"><div class="insp-label">NPC controlável (open.mp)</div>
-      <label class="check"><input type="checkbox" disabled> Transformar em NPC controlável</label>
-      <div class="insp-note">Exige open.mp. Este projeto é para SA-MP: mude o servidor do projeto para open.mp no painel do projeto (clique no mapa sem nada selecionado).</div></div>`;
-  }
   const n = a.npc;
   const head = `<div class="insp-label">NPC controlável (open.mp)</div>
     <label class="check"><input type="checkbox" id="chkOmpNpc" ${n ? 'checked' : ''}> Transformar em NPC controlável</label>`;
@@ -509,7 +504,7 @@ async function onAction(a, act, rerender) {
     const last = list.sort((x, y) => y.time - x.time)[0].name;
     app.project.touch('recordings');
     edit(uid, 'Gravação do NPC', (x) => { x.rec = last; }, rerender);
-    toast(`${list.length} gravação(ões) do servidor de teste no projeto`);
+    toast(plural(list.length, 'gravação do servidor de teste no projeto', 'gravações do servidor de teste no projeto'));
   } else if (act === 'recFile') {
     const inp = document.createElement('input');
     inp.type = 'file'; inp.accept = '.rec';

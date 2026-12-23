@@ -7,6 +7,7 @@ Models of your own used as objects: game files, 3D models from other programs an
 - [Custom models window](#custom-models-window)
 - [Lists of the models](#lists-of-the-models)
 - [Options of a custom model](#options-of-a-custom-model)
+- [Light and shadow](#light-and-shadow)
 - [In Multiplayer: AddSimpleModel](#in-multiplayer-addsimplemodel)
 - [In Singleplayer: models of the mod](#in-singleplayer-models-of-the-mod)
 - [Catalog and project copies](#catalog-and-project-copies)
@@ -64,8 +65,12 @@ The window lists the **Models of this project** and the **Catalog**. A click on 
 | Place on the map | Places the model as an object | |
 | Update from the catalog | The objects of this project start using the version that is in the catalog | |
 | Save in the catalog | Puts this version in the catalog, to use it in other projects (**Replace in the catalog** or **Save as another** when it is already there) | |
+| Update the light | On a model marked **Old light** (made before 4.7.0): the game starts lighting it as the SA-MP pieces next to it, with the same id, name and files (since 4.7.0) | |
+| Update the light of all | Above the lists while a model has the old light: updates all of them, after a confirmation that says how many they are (since 4.7.0) | |
+| Folder of the copies | Opens `sa-map-studio\data\models-old-light`, with the files each model had before its light was updated (since 4.7.0) | |
 | Remove | Catalog only: removes the model (its folder goes to the Windows Recycle Bin; projects and prefabs keep their own copy) | |
-| Model name | Renames the model | |
+| Model name | Renames the model. A name another model of the project or of the catalog already has is refused (since 4.7.0). The model of a [terrain](terrain.md) or of a [building](rooms.md) has the name of it | |
+| Edit the terrain / Edit the plan | On a model made in **Build**: opens the terrain or the building there (since 4.7.0) | |
 | Change the base model | `MP` Another base model, typed, with the arrows or picked | |
 | Create a model with the shape and the indexes of the base model | `MP` Opens the Game files tab with the base object chosen, so each index can get a picture of its own | |
 | Model indexes | The picture of each index of the model (each index is the `materialindex` of SetObjectMaterial) | |
@@ -74,6 +79,14 @@ The window lists the **Models of this project** and the **Catalog**. A click on 
 **Notes:** a model whose folder is gone stays in the list as **Removed model**; its objects stay in the project and show
 again if the folder comes back. The pictures of the models also become textures: they show up in the Textures tab under
 **My pictures** (see [Textures tab](textures-and-materials.md#textures-tab)).
+
+**Old light:** before 4.7.0 the editor baked a white light into the pictures and 3D models it made, and in the game they
+look almost white by day and lit up at night. The mark shows only on a DFF that is, byte for byte, what the editor wrote
+then: a DFF brought from another program never gets it. Nothing changes until it is asked for, and each place updates
+its own copy: the catalog, or the open project (the projects that are not open keep theirs). The files from before stay
+in `sa-map-studio\data\models-old-light`, one folder per place and model (copying them back into the model's folder
+brings the old light back), and `Ctrl+Z` undoes each update while SA Map Studio is open. In Singleplayer the pictures
+already went to the game with the new light; the 3D models did not.
 
 ## Options of a custom model
 
@@ -100,6 +113,44 @@ and goes with the copies of the model.
 - *Glass that breaks* is only for a flat, upright rectangle, such as a sign made from a picture: the game breaks only
   panes like that. The mod then brings an `object.dat` with the lines of the game and one more for each pane.
 
+## Light and shadow
+
+Paints into the vertices of the model the light of the sky and the shadows between its own faces (darker corners, the
+band under an eave, the sides away from the sun), as the buildings of the game have them, and the colors the game uses
+at night.
+
+**Path:** Click a model in Top menu > Models > Light and shadow\
+**Modes:** `MP` `SP`\
+**Since:** 4.7.0
+
+| Option | What it does | Default |
+|---|---|---|
+| Shade the model | Works out the light and saves the model with it. The DFF from before is kept; unchecking brings it back | Off |
+| Shadow strength (%) | How much darker the corners and the shadows get | 80 |
+| Daylight | **Sun and sky**, or **Only the sky light, no fixed sun** (no shadow of the sun: for a model turned in several directions) | Sun and sky |
+| Sun direction (degrees, 0 = north with the object not rotated) | Where the sun comes from, on the compass of the model: an object turned on the map turns its shadows with it | 120 |
+| Sun height (degrees) | 5 is a low sun with long shadows, 90 is the sun straight above | 35 |
+| Windows and lights lit at night | `SP` When the model has lights of its own (the 2D effects of a DFF of the game), they light the faces around them at night, and its windows (textures named glass or window) light up | On |
+| Split the large faces | Shown when the model has large faces with few vertices, which get the light only at their corners. Cuts them into pieces of 1 m and says how big the file gets | On when shown |
+| Compare on the map | Closes the window and shows the object of the model nearest to the camera with the light worked out (**After**) or as it was (**Before**). **Shade like this** saves it | |
+| Shade / Shade again | Works out the light and saves the model; a progress bar and **Cancel** show while it works | |
+
+**Notes:**
+
+- The light is worked out apart from the window, so a large model does not freeze the editor. A model of 600 vertices takes
+  a tenth of a second; a construction of three stories with its faces split (27 thousand vertices, 1.6 MB) about two seconds.
+- In the game the model keeps the light of the game too, like its buildings: at night a white texture looks blue-gray, as
+  the white buildings of the game do. In Multiplayer the SA-MP client uses the colors of the vertices, with an open.mp or
+  a SA-MP server, by day and at night.
+- The shaded model goes everywhere the model goes: the export, the mod of Singleplayer,
+  **Export model** (with the light) and the copies of the project. The project keeps the options and the DFF from before.
+- A DFF that already has colors in its vertices (from the game or another program) keeps them while it is not shaded.
+  Models that are not shaded stay byte for byte as before.
+- `Ctrl+Z` in the window undoes the shading or its removal. Shading a model again starts from the DFF from before.
+- The [room builder](rooms.md) shades its model too.
+- The pieces of a [terrain](terrain.md) have no **Light and shadow** here: their light comes from the terrain, which makes
+  them again at every change (**Shade the model** in **Edit the terrain**).
+
 ## In Multiplayer: AddSimpleModel
 
 Own models for SA-MP 0.3.DL and open.mp: the game files (`.dff` and `.txd`), 3D models from other programs (`.obj` with
@@ -111,8 +162,10 @@ Own models for SA-MP 0.3.DL and open.mp: the game files (`.dff` and `.txd`), 3D 
 
 - Each model gets a negative id, from -1000 down.
 - The editor writes the DFF and the TXD itself (DXT textures with mipmaps, or not compressed), with the collision inside
-  the DFF (by the shape of the model, one box or none) and colors in the vertices so the pictures keep their brightness
-  in the game.
+  the DFF (by the shape of the model, one box or none). The game lights the model as the SA-MP pieces next to it, by the
+  sun, the hour and the weather. A material that has only a color, or a transparency, takes it into its texture (a small
+  picture of that color). Models made before 4.7.0 keep the light they were made with until it is updated in the list
+  (see [Lists of the models](#lists-of-the-models)).
 - The base model is 19477 unless another object is typed or picked from the planes made for writing (actors, vehicles,
   pickups and effects are refused) and can be changed later in the list, as can the name.
 - Installed game models are picked by name or ID with previews.
@@ -129,7 +182,9 @@ to call in `OnGameModeInit` before the map is created), and the files copied, ea
 The test server loads them with the artwork on; the window says that the SA-MP 0.3.DL client is needed to see them in
 the server.
 
-**Notes:** importing the Pawn code of a project (see [Import](import.md)) finds its models again.
+**Notes:**
+- Importing the Pawn code of a project (see [Import](import.md)) finds its models again; the ids of the project's own
+  models are not counted as unknown models.
 
 ## In Singleplayer: models of the mod
 

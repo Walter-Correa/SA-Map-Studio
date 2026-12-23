@@ -8,7 +8,7 @@ import { getLocalBox, quatOfItem } from './editor.js';
 
 const round = (v, d = 4) => Math.round(v * 10 ** d) / 10 ** d;
 const AXES = ['x', 'y', 'z'];
-const MOVABLE = new Set(['objects', 'vehicles', 'actors', 'labels', 'pickups', 'checkpoints', 'mapIcons', 'spawns']);
+const MOVABLE = new Set(['objects', 'vehicles', 'actors', 'labels', 'pickups', 'checkpoints', 'mapIcons', 'spawns', 'areas', 'bounds']);
 const EPS = 0.002;
 
 // The eight corners of the box of a node, in the world

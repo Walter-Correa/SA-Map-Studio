@@ -214,8 +214,10 @@ export function newNpc(actor, used) {
   return normalizeNpc({ name: uniqueNpcName(actor.comment || 'NPC', used), points: [] });
 }
 
-export const isOmpNpc = (a, project) => !!a?.npc && project?.mode !== 'sp' && project?.server !== 'samp';
-export const projectNpcs = (project) => (project?.mode === 'sp' || project?.server === 'samp' ? [] : (project?.actors || []).filter(a => a.npc));
+// The editor shows the open.mp NPCs of every Multiplayer project (server 'omp', the default). The code for a SA-MP server (the server
+// chosen in the Export window, or the kind of the test server) passes 'samp': there they are plain actors (CreateActor)
+export const isOmpNpc = (a, project, server = 'omp') => !!a?.npc && project?.mode !== 'sp' && server !== 'samp';
+export const projectNpcs = (project, server = 'omp') => (project?.mode === 'sp' || server === 'samp' ? [] : (project?.actors || []).filter(a => a.npc));
 
 // Speed in m/s for the preview (0 = the type's own)
 export function npcSpeed(n, inVehicle) {
@@ -313,7 +315,7 @@ const DOORS = new Map(DOOR_KINDS.flatMap(([kind, fx, fy, rx, ry, ids]) => ids.sp
 // npcs: the actors with npc settings, in export order; vehIdx / objIdx: uid -> index in Npc_<id>_Veh / Npc_<id>_Obj;
 // fmt: number formatting; center: subtracted from the positions; tr: translation of the comments
 export function npcPawn(npcs, { id, fmt, center = { x: 0, y: 0, z: 0 }, vehIdx = new Map(), vehModel = new Map(), objIdx = new Map(), tr = pawnTr, project = null }) {
-  if (!npcs.length) return { decl: '', code: '', load: '', init: [], exit: [], hooks: {} };
+  if (!npcs.length) return { decl: '', code: '', load: '', init: [], exit: [], hooks: {}, setup: [] };
   const P = npcIdent(id), N = npcs.length;
   // Player names must differ (copies of a NPC keep its name): the repeated ones get a number
   const used = new Set();
@@ -492,8 +494,9 @@ export function npcPawn(npcs, { id, fmt, center = { x: 0, y: 0, z: 0 }, vehIdx =
   L.push(`// leg, direction, path finished, target, timer, busy (1 fighting, 2 fleeing, 3 going back, 4 going to the street, 5 waiting to be seen, 6 back to its vehicle,`);
   L.push(`// 7 on the alert after fleeing, 8 waiting before going back, 9 back to where its recording stopped, 10 back to its path or its area),`);
   L.push(`// street point (or area of the map), previous street point (or point of the area), chase step (0 none, 1 walking and aiming, 2 running, 3 hand to hand, 4 getting out of its vehicle), strike kind, strike count,`);
-  L.push(`// stunned by a blow (steps of 200 ms without shooting), steps until a blow can stun it again, turned to a player (1) or the way it was placed (0)`);
-  L.push(`stock ${P}_St[${N}][14];`);
+  L.push(`// stunned by a blow (steps of 200 ms without shooting), steps until a blow can stun it again, turned to a player (1) or the way it was placed (0),`);
+  L.push(`// the player it fought when he died (not attacked again until he goes away and comes back, or attacks it)`);
+  L.push(`stock ${P}_St[${N}][16];`);
   L.push(`stock bool:${P}_Node[NPC_MAX_NODES], ${P}_Timer, ${P}_BubbleTimer;`);
   L.push(`forward Float:${P}_CarZ(model); // used before it is written`);
   if (anyPlayback) L.push(`stock Float:${P}_PbAt[${N}][3]; // where each recording was stopped by a fight or a flee`);
@@ -532,7 +535,7 @@ export function npcPawn(npcs, { id, fmt, center = { x: 0, y: 0, z: 0 }, vehIdx =
     C.push('    }');
   }
   C.push(`    for (new k = 0; k < ${N}; k++)`, '    {');
-  C.push(`        ${P}_St[k][3] = INVALID_PLAYER_ID; ${P}_HomeP[k][3] = -1.0;`);
+  C.push(`        ${P}_St[k][3] = INVALID_PLAYER_ID; ${P}_St[k][14] = INVALID_PLAYER_ID; ${P}_HomeP[k][3] = -1.0;`);
   if (anyGraph) C.push(`        if (${P}_Ai[k][22] > 0) ${P}_WPath[k] = NPC_CreatePath();`);
   C.push(`        ${P}_Id[k] = ${P}_Create(k);`);
   C.push(`        if (${P}_Id[k] != INVALID_NPC_ID) NPC_Spawn(${P}_Id[k]);`);
@@ -742,7 +745,7 @@ export function npcPawn(npcs, { id, fmt, center = { x: 0, y: 0, z: 0 }, vehIdx =
   C.push('    if (NPC_IsAiming(npcid)) NPC_StopAim(npcid);');
   C.push(`    if (${P}_Ai[k][0] != 0 && ${P}_Ai[k][0] != 3) NPC_ClearAnimations(npcid); // it is going to move`);
   C.push(`    ${P}_St[k][0] = 0; ${P}_St[k][1] = 1; ${P}_St[k][2] = 0; ${P}_St[k][3] = INVALID_PLAYER_ID; ${P}_St[k][4] = 0; ${P}_St[k][5] = 0;`);
-  C.push(`    ${P}_St[k][6] = -1; ${P}_St[k][7] = -1; ${P}_St[k][8] = 0; ${P}_St[k][9] = 0; ${P}_St[k][10] = 0; ${P}_St[k][11] = 0; ${P}_St[k][12] = 0; ${P}_St[k][13] = 0;`);
+  C.push(`    ${P}_St[k][6] = -1; ${P}_St[k][7] = -1; ${P}_St[k][8] = 0; ${P}_St[k][9] = 0; ${P}_St[k][10] = 0; ${P}_St[k][11] = 0; ${P}_St[k][12] = 0; ${P}_St[k][13] = 0; ${P}_St[k][14] = INVALID_PLAYER_ID;`);
   if (anyBack) C.push(`    NPC_GetPos(npcid, ${P}_At[k][0], ${P}_At[k][1], ${P}_At[k][2]);`);
   if (anyPath || anyWander || anyPlayback || anyGraph) C.push(`    switch (${P}_Ai[k][0])`, '    {');
   if (anyPath) C.push(`        case 1: ${P}_RunLeg(k);`);
@@ -1449,13 +1452,13 @@ export function npcPawn(npcs, { id, fmt, center = { x: 0, y: 0, z: 0 }, vehIdx =
     C.push('    return 1;', '}', '');
   }
   if (anyThink) {
-    C.push('// The nearest player it sees (only the players of this step of the Think, not every slot of the server)');
-    C.push(`stock ${P}_Closest(npcid, Float:range)`, '{');
+    C.push('// The nearest player it sees (only the players of this step of the Think, not every slot of the server), but the one to skip');
+    C.push(`stock ${P}_Closest(npcid, Float:range, skip = INVALID_PLAYER_ID)`, '{');
     C.push('    new Float:x, Float:y, Float:z, best = INVALID_PLAYER_ID, Float:bd = range * range;');
     C.push('    NPC_GetPos(npcid, x, y, z);');
     C.push(`    for (new i = 0; i < ${P}_PlN; i++)`, '    {');
     C.push(`        new p = ${P}_Pl[i];`);
-    C.push('        if (!IsPlayerConnected(p) || !NPC_IsStreamedIn(npcid, p)) continue;');
+    C.push('        if (p == skip || !IsPlayerConnected(p) || !NPC_IsStreamedIn(npcid, p)) continue;');
     C.push('        if (GetPlayerState(p) == PLAYER_STATE_WASTED || GetPlayerState(p) == PLAYER_STATE_SPECTATING) continue;');
     C.push('        if (GetPlayerVirtualWorld(p) != NPC_GetVirtualWorld(npcid) || GetPlayerInterior(p) != NPC_GetInterior(npcid)) continue;');
     C.push('        new Float:px, Float:py, Float:pz;');
@@ -1577,6 +1580,7 @@ export function npcPawn(npcs, { id, fmt, center = { x: 0, y: 0, z: 0 }, vehIdx =
     C.push(`    if (${P}_St[k][5] != 1 && ${P}_St[k][5] != 2) ${P}_Pause(k);`);
     C.push('    if (NPC_IsMeleeAttacking(npcid)) NPC_StopMeleeAttack(npcid);');
     C.push(clearAnim);
+    C.push(`    if (${P}_St[k][14] == playerid) ${P}_St[k][14] = INVALID_PLAYER_ID;`);
     C.push(`    ${P}_St[k][5] = 1; ${P}_St[k][3] = playerid; ${P}_St[k][8] = 0; ${P}_St[k][9] = 0; ${P}_St[k][10] = 0;`);
     C.push(`    return ${P}_Chase(k);`, '}', '');
     C.push(`stock ${P}_Flee(k, playerid)`, '{');
@@ -1893,6 +1897,12 @@ export function npcPawn(npcs, { id, fmt, center = { x: 0, y: 0, z: 0 }, vehIdx =
     C.push('            continue;');
     C.push('        }');
     C.push(`        if (${P}_St[k][5] == 8) { if (--${P}_St[k][10] <= 0) ${P}_Resume(k); continue; }`);
+    C.push('        // The player it fought when he died: it lets him be until he goes out of its range (and comes back), or attacks it');
+    // (for 5 seconds in a row: a gamemode may move him right after he appears)
+    C.push(`        if (${P}_St[k][14] != INVALID_PLAYER_ID)`, '        {',
+      `            new PLAYER_STATE:s = GetPlayerState(${P}_St[k][14]);`,
+      `            if ((s != PLAYER_STATE_ONFOOT && s != PLAYER_STATE_DRIVER && s != PLAYER_STATE_PASSENGER) || ${P}_Near(npcid, ${P}_St[k][14], ${P}_AiF[k][1] * 1.2)) ${P}_St[k][15] = 0;`,
+      `            else if (++${P}_St[k][15] >= 25) ${P}_St[k][14] = INVALID_PLAYER_ID;`, '        }');
     C.push(`        if (!${P}_Seen(npcid)) continue;`);
     C.push(`        new busy = ${P}_St[k][5], t = ${P}_St[k][3];`);
     C.push('        if (busy == 1)', '        {');
@@ -1915,14 +1925,14 @@ export function npcPawn(npcs, { id, fmt, center = { x: 0, y: 0, z: 0 }, vehIdx =
     C.push(`        if (busy == 3 && ${P}_Ai[k][0] == 3)`, '        {');
     C.push('            // A guard going back to its place still attacks whoever comes into its range (after it reached its limit, from half way)');
     C.push(`            if (${P}_Far(k, 0.5)) continue;`);
-    C.push(`            new p = ${P}_Closest(npcid, ${P}_AiF[k][1]);`);
+    C.push(`            new p = ${P}_Closest(npcid, ${P}_AiF[k][1], ${P}_St[k][14]);`);
     C.push(`            if (p != INVALID_PLAYER_ID) ${P}_Fight(k, p);`);
     C.push('            continue;');
     C.push('        }');
     C.push('        if (busy) continue;');
     C.push(`        switch (${P}_Ai[k][0])`, '        {');
     C.push('            case 3:', '            {');
-    C.push(`                new p = ${P}_Closest(npcid, ${P}_AiF[k][1]);`);
+    C.push(`                new p = ${P}_Closest(npcid, ${P}_AiF[k][1], ${P}_St[k][14]);`);
     C.push(`                if (p != INVALID_PLAYER_ID) ${P}_Fight(k, p);`);
     C.push('            }');
     if (anyFollow) {
@@ -1980,12 +1990,23 @@ export function npcPawn(npcs, { id, fmt, center = { x: 0, y: 0, z: 0 }, vehIdx =
     hook('OnPlayerGiveDamage', 'playerid, damagedid, Float:amount, WEAPON:weaponid, bodypart', [
       `new k = ${P}_Index(damagedid);`,
       `if (k >= 0 && NPC_IsInvulnerable(damagedid)) { ${P}_Stun(k, weaponid); ${P}_Hurt(k, playerid); }`], 'playerid, damagedid, amount, weaponid, bodypart');
+    // Told at once: a player who appears again right away would never be seen dead by the Think, and it would go on shooting at him
+    hook('OnPlayerDeath', 'playerid', [
+      '// The player it fought or fled from died: it goes back to what it was doing and does not attack him when he appears again next to it',
+      `for (new k = 0; k < ${N}; k++)`, '{',
+      `    new npcid = ${P}_Id[k];`,
+      '    if (npcid == INVALID_NPC_ID || npcid == playerid || !NPC_IsValid(npcid) || NPC_IsDead(npcid)) continue;',
+      `    if (${P}_St[k][3] != playerid || (${P}_St[k][5] != 1 && ${P}_St[k][5] != 2 && ${P}_St[k][5] != 7)) continue;`,
+      `    if (${P}_St[k][5] == 1) { ${P}_St[k][14] = playerid; ${P}_St[k][15] = 0; }`,
+      `    ${P}_Resume(k);`,
+      '}'], 'playerid');
     // Without it the NPC would keep fighting (or following) a player who left until someone else came near (its id may even go to
     // the next player who connects)
     hook('OnPlayerDisconnect', 'playerid, reason', [
       '// The player it fought, fled from or followed left: it goes back to what it was doing',
       `for (new k = 0; k < ${N}; k++)`, '{',
       `    new npcid = ${P}_Id[k];`,
+      `    if (${P}_St[k][14] == playerid) ${P}_St[k][14] = INVALID_PLAYER_ID;`,
       '    if (npcid == INVALID_NPC_ID || npcid == playerid || !NPC_IsValid(npcid) || NPC_IsDead(npcid)) continue;',
       `    if (${P}_St[k][3] == playerid && (${P}_St[k][5] == 1 || ${P}_St[k][5] == 2 || ${P}_St[k][5] == 7)) ${P}_Resume(k);`,
       '    else if (NPC_GetPlayerMovingTo(npcid) == playerid) NPC_StopMove(npcid);',
@@ -2072,7 +2093,7 @@ export function npcPawn(npcs, { id, fmt, center = { x: 0, y: 0, z: 0 }, vehIdx =
   }
   return {
     decl: userComments(decl), code: userComments(C.join('\n')).replace(/\n{3,}/g, '\n\n'), load: `${P}_Load();`,
-    init: [`${P}_Load();`], exit: [`${P}_Unload();`], hooks: out,
+    init: [`${P}_Load();`], exit: [`${P}_Unload();`], hooks: out, setup,
   };
 }
 

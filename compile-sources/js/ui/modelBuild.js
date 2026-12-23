@@ -2,7 +2,8 @@
 // Turns what the user brings into game files: a 3D model from another program (formats/meshImport.js), a picture or a
 // model of the installed game becomes a DFF (with its collision inside), a TXD and a COL, made in the browser by
 // formats/rwbuild.js.
-import { buildDff, buildTxd, buildCol3, collisionFor, computeNormals, txdJoin, txdNatives, dffHasCollision, dffWithCollision, dffWithoutCollision, dffMaterials } from '../formats/rwbuild.js';
+import { buildDff, buildTxd, buildCol3, collisionFor, colorPicture, computeNormals, txdJoin, txdNatives, txdOf, textureNative, oldLightDff, dffHasCollision, dffWithCollision, dffWithoutCollision, dffMaterials } from '../formats/rwbuild.js';
+import { parseTxd, decodeToRGBA } from '../formats/txd.js';
 import { cloneColBlock } from '../formats/rwwrite.js';
 import { modelCol } from '../world/collision.js';
 import { readModel } from '../formats/meshImport.js';
@@ -16,6 +17,49 @@ export const texName = (s, taken = new Set()) => {
   taken.add(n);
   return n;
 };
+
+// A texture (its TEXNATIVE chunk, as txdNatives gives it) with the color c ([r, g, b, a]) multiplied into its pixels, under another name; a
+// texture of that color alone when nat is null. { name, bytes, alpha (it has see-through parts) }, or null when the texture is not read.
+export function paintedTexture(nat, name, c) {
+  if (!nat) return { name, bytes: textureNative(colorPicture(name, c), { format: '8888', mipmaps: false }), alpha: c[3] < 250 };
+  const tex = parseTxd(txdOf([nat.bytes]).slice().buffer)[0];
+  if (!tex) return null;
+  const { width, height } = tex.mips[0], rgba = new Uint8Array(decodeToRGBA(tex));
+  for (let i = 0; i < rgba.length; i += 4) for (let k = 0; k < 4; k++) rgba[i + k] = Math.round(rgba[i + k] * c[k] / 255);
+  let alpha = false;
+  for (let i = 3; i < rgba.length && !alpha; i += 4) alpha = rgba[i] < 250;
+  return { name, bytes: textureNative({ name, width, height, rgba }, { format: alpha ? '8888' : 'dxt' }), alpha };
+}
+
+// A model made before 4.7.0 with the light of that time (formats/rwbuild.js oldLightDff) made again as the editor makes one now: the game
+// lights it as the panels of SA-MP, and the color and the transparency of each material go into a texture of its own (the textures there
+// stay as they are). { dff, txd (null: it stays the same), added (the new textures), alpha (one of them has see-through parts) }, or null
+// when the DFF is not one of those.
+export function relitFiles(dff, txd) {
+  const d = oldLightDff(dff);
+  if (!d) return null;
+  const natives = txd ? txdNatives(txd) : [];
+  const taken = new Set(natives.map(n => n.name)), made = new Map(), added = [];
+  const hex = (c) => c.map(v => v.toString(16).padStart(2, '0')).join('');
+  let alpha = false;
+  const materials = d.materials.map(({ texture, color }) => {
+    if (texture && color.every(v => v === 255)) return { texture };
+    const key = texture.toLowerCase() + '|' + hex(color);
+    if (!made.has(key)) {
+      const nat = texture ? natives.find(n => n.name === texture.toLowerCase()) : null;
+      const name = texName(texture ? `${texture.slice(0, 15)}_${hex(color)}` : 'color_' + hex(color[3] < 255 ? color : color.slice(0, 3)), taken);
+      const p = texture && !nat ? null : paintedTexture(nat, name, color);      // (a texture the TXD does not have: it stays as it was)
+      if (p) { added.push(p); alpha ||= p.alpha; }
+      made.set(key, p ? p.name : texture);
+    }
+    return { texture: made.get(key) };
+  });
+  return {
+    dff: buildDff(d.name, d.mesh, materials, d.col),
+    txd: added.length ? txdOf([...natives.map(n => n.bytes), ...added.map(p => p.bytes)]) : null,
+    added: added.map(p => p.name), alpha,
+  };
+}
 
 // The biggest texture side the editor makes (bigger ones make files of many megabytes for the players to download)
 export const MAX_TEX = 2048;
@@ -87,28 +131,38 @@ export async function modelFiles(file, files, opts) {
   if (!m.tris.length) throw new Error('empty');
   const nv = m.positions.length / 3;
   if (nv > 65000) throw new Error('verts');
-  // the pictures of the materials, one texture each
+  // the pictures of the materials, one texture each. The game lights the model as the panels of SA-MP, where the color of a material does
+  // not count (formats/rwbuild.js buildDff): the transparency of a material goes in its picture, and a color without a picture becomes a
+  // picture of that color
   const taken = new Set();
   const pics = [];
   const mats = [];
   const byImage = new Map();
+  const hex = (c) => c.map(v => (v & 255).toString(16).padStart(2, '0')).join('');
   for (const mt of m.materials) {
+    const alpha = mt.color[3] ?? 255;
     let tex = '';
     if (mt.image) {
-      const key = mt.imageName || mt.name;
+      const key = (mt.imageName || mt.name) + '|' + alpha;
       if (byImage.has(key)) tex = byImage.get(key);
       else {
         try {
           const p = await pictureRgba(mt.image, opts.maxTex || 512);
+          if (alpha < 255) for (let i = 3; i < p.rgba.length; i += 4) p.rgba[i] = Math.round(p.rgba[i] * alpha / 255);
           tex = texName(mt.imageName || mt.name, taken);
           pics.push({ name: tex, width: p.width, height: p.height, rgba: p.rgba });
           byImage.set(key, tex);
         } catch { m.warnings.push('image:' + (mt.imageName || mt.name)); }
       }
     }
-    mats.push({ texture: tex, color: tex ? [255, 255, 255, mt.color[3]] : mt.color });
+    if (!tex) {
+      const c = [...mt.color.slice(0, 3), alpha], key = 'color|' + hex(c);
+      if (byImage.has(key)) tex = byImage.get(key);
+      else { tex = texName('color_' + hex(alpha < 255 ? c : c.slice(0, 3)), taken); pics.push(colorPicture(tex, c)); byImage.set(key, tex); }
+    }
+    mats.push({ texture: tex });
   }
-  if (!mats.length) mats.push({ texture: '', color: [200, 200, 200, 255] });
+  if (!mats.length) { const tex = texName('color_c8c8c8', taken); pics.push(colorPicture(tex, [200, 200, 200, 255])); mats.push({ texture: tex }); }
   // the model sits on its base: the lowest point at z = 0, centered on x and y
   let minX = Infinity, minY = Infinity, minZ = Infinity, maxX = -Infinity, maxY = -Infinity;
   for (let i = 0; i < nv; i++) {
@@ -146,7 +200,7 @@ export function signDff(name, w, h, texture, { bothWays = false, collision } = {
   const normals = computeNormals(positions, front);
   const tris = bothWays ? [...front, [0, 2, 1, 0], [0, 3, 2, 0]] : front;
   const col = collision === 'none' ? null : buildCol3(name, { boxes: [{ min: [-x, -0.03, 0], max: [x, 0.03, h] }] });
-  return { dff: buildDff(name, { positions, uvs, tris, normals }, [{ texture, color: [255, 255, 255, 255] }], col), col };
+  return { dff: buildDff(name, { positions, uvs, tris, normals }, [{ texture }], col), col };
 }
 
 // The size and the picture of a sign, or null when the DFF is not one face of four corners (changed by hand)

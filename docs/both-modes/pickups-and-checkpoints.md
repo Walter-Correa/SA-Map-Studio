@@ -91,13 +91,13 @@ What happens when the player enters a checkpoint or picks up a pickup, optionall
 | Give a weapon | Weapon, Ammo (1 to 99999) | Weapon 22, 200 |
 | Maximum ammo for equipped weapons | | |
 | Maximum skills for all weapons | | |
-| Change the wanted level | Stars (0 clears), 0 to 6 | 0 |
+| Change the wanted level | How: **Set this level** (0 clears), **Add stars**, **Remove stars** or **No more than this level** (4.7.0); Stars, 0 to 6 | Set this level, 0 |
 | Teleport the player | X, Y, Z, Direction (°); **Use the camera** fills them with the camera | 0 |
 | Give a vehicle | Vehicle model (400 to 611) | 411 |
 | Repair the player's vehicle | | |
 | Install nitro on the vehicle | | |
 | Give a jetpack | | |
-| Save the game | | |
+| Save the game | Opens the save menu of the game. Who is in a vehicle gets out of it first (4.7.0). During a mission of the game, or up in the air in an aircraft, it does not open and nothing is charged: *You can't save now* shows (4.7.0) | |
 | Change the player's skin | Skin (0 to 311); a skin that does not exist in singleplayer shows a warning | 0 |
 | Change the weather | Weather (0 to 45) | 0 |
 | Change the time | Hour, Minute | 12:00 |
@@ -105,6 +105,12 @@ What happens when the player enters a checkpoint or picks up a pickup, optionall
 | Change fat, Change muscle, Change stamina, Change lung capacity, Change respect, Change sex appeal | Value (0 to 1000) | 1000 |
 | Change max health | Value (569 to 1000) | 1000 |
 | Remove hunger | | |
+| Put the weapon away | The player keeps the weapons, with none in the hand (4.7.0) | |
+| Flip the vehicle upright | The player's vehicle back on its wheels, facing the way it was (4.7.0) | |
+| Play a game sound | Sound (ID) (4.7.0) | |
+| Open or close a gate | A gate of the project and what it does: Open, Close or Open or close (toggle) (4.7.0) | |
+| Move object in stages | An object that [moves in stages](moving-objects-and-gates.md#movement) and what it does: **Start or come back**, **Stop at the next stop**, **Go to the next stop** or **Go to the chosen stop** (4.7.0) | |
+| Camera | A camera shot or path of the project, or a fixed camera (X, Y, Z and where it looks); Time (ms), then the camera goes back behind the player (4.7.0) | |
 
 **Notes:** pickups and checkpoints with actions need CLEO, and the CLEO+ plugin (see
 [The Modloader mod](../singleplayer/modloader-mod.md#scripts)).

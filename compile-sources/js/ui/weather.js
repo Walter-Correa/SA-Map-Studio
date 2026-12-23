@@ -13,6 +13,14 @@ const PLACES = [
   ['Especiais', ["Debaixo d'água", 'Cores extras 1', 'Cores extras 2']],
 ];
 const COUNT = PLACES.reduce((n, [, names]) => n + names.length, 0);
+// The place and the name of a weather of the game (0 to 22), in the language of the editor: [place, name]
+export function weatherParts(id) {
+  let n = id;
+  for (const [place, names] of PLACES) { if (n < names.length) return [t(place), t(names[n])]; n -= names.length; }
+  return ['', String(id)];
+}
+// The places with the numbers of their weathers: [[place, [ids]]]
+export const weatherPlaces = () => { let id = 0; return PLACES.map(([place, names]) => [t(place), names.map(() => id++)]); };
 
 function options(value) {
   let id = 0;
@@ -23,14 +31,15 @@ function options(value) {
 
 // Puts the list of the weathers after a number field, or brings it up to date when it is there
 function pick(input) {
-  let list = input.nextElementSibling;
+  const own = input.closest('.num-step') || input;           // (a field with arrows keeps them beside it, not over the list)
+  let list = own.nextElementSibling;
   if (!list?.matches('select.weather-list')) {
     list = document.createElement('select');
     list.className = 'weather-list';
     list.setAttribute('aria-label', t('Climas do jogo'));
     const box = document.createElement('span');
     box.className = 'weather-pick';
-    input.replaceWith(box); box.append(input, list);
+    own.replaceWith(box); box.append(own, list);
     input.addEventListener('input', () => pick(input));
     input.addEventListener('change', () => pick(input));
     list.addEventListener('change', (e) => {

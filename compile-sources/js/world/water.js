@@ -11,6 +11,7 @@
 // the water of the interiors (the pool of Madd Dogg's mansion): it is not the level of the open world under it.
 import * as THREE from 'three';
 import { parseWater, resolveWater } from '../editor/waterModel.js';
+import { readTimecyc } from './timecyc.js';
 
 const NEAR = 48;            // m around the camera where the water has waves (the rest of it is flat, as in the game)
 const FADE = 16;            // m at the end of those where the waves go down to nothing
@@ -42,20 +43,12 @@ function polyOf({ v }) {
 }
 
 // The water colors of timecyc.dat: for each weather, the 8 rows of the day with red, green, blue and alpha
+// (read as the game reads it: formats/timecyc.js)
 export function readTimecycWater(text) {
-  const rows = [];
-  for (const raw of text.split(/\r?\n/)) {
-    const line = raw.trim();
-    if (!line || line.startsWith('//')) continue;
-    const n = line.split(/\s+/).map(Number);
-    if (n.length < 40 || n.slice(36, 40).some(v => !Number.isFinite(v))) continue;
-    rows.push(n.slice(36, 40));
-  }
-  if (rows.length < 8) return null;
-  const weathers = [];
-  for (let i = 0; i + 8 <= rows.length; i += 8) weathers.push(rows.slice(i, i + 8));
-  return weathers;
+  const table = readTimecyc(text);
+  return table && waterOf(table);
 }
+export const waterOf = (table) => table.map(w => w.map(c => c.water));
 
 // The water color at an hour (0 to 24) of a weather. The weathers above the game's last one (the SA-MP ones up to 45) are read where the
 // game reads them: in its tables they fall on the row of the next hour of the weather 23 places before
@@ -111,7 +104,7 @@ const FRAG = /* glsl */`
   varying vec2 vXY;
   ${THREE.ShaderChunk.fog_pars_fragment}
   void main() {
-    if (all(greaterThan(vXY, hole.xy)) && all(lessThan(vXY, hole.zw))) discard;   // there the water with waves is drawn
+    if (all(greaterThan(vXY, hole.xy + 1.5)) && all(lessThan(vXY, hole.zw - 1.5))) discard;   // there the water with waves is drawn (the two overlap a little: with no overlap a dashed line of sky showed between them)
     float t0 = texture2D(map, vXY / 25.0 + shift.xy).g;
     float t1 = texture2D(map, vXY / 12.5 + shift.zw).g;
     // the first layer and the second one over it, as two pictures drawn one after the other
@@ -182,6 +175,22 @@ function valuesAt(p, x, y, out) {
   out[2] = A.small * a + B.small * b + C.small * c;
   return out;
 }
+
+// The waves the shader above draws at a corner of the water with waves (the same sum, for what floats on it)
+const mulAt = (v) => { const s = Math.sin((Math.floor(Math.abs(v) / 2) % 8) * 12.9898 + 4.1) * 43758.5453; return 0.82 + 0.36 * (s - Math.floor(s)); };
+function waveAt(x, y, phase, eye, wavy, big, small) {
+  const far = Math.min(1, Math.max(0, (NEAR - Math.hypot(x - eye.x, y - eye.y)) / FADE));
+  if (!far) return 0;
+  const m = mulAt(x) * mulAt(y) * wavy * far, a = Math.abs(x), b = Math.abs(y), TAU = Math.PI * 2;
+  return (Math.sin(phase.x + (a + b) * TAU / 64) * big * 2 + Math.sin(phase.y + a * TAU / 26 + b * TAU / 52) * small + Math.sin(phase.z + b * TAU / 20) * small * 0.5) * m;
+}
+const inside = (p, x, y) => {
+  if (x < p.x0 || x > p.x1 || y < p.y0 || y > p.y1) return false;
+  if (p.c) return true;
+  const [A, B, C] = p.v, s = (P, Q) => (Q.x - P.x) * (y - P.y) - (Q.y - P.y) * (x - P.x), a = s(A, B), b = s(B, C), c = s(C, A);
+  return (a >= 0 && b >= 0 && c >= 0) || (a <= 0 && b <= 0 && c <= 0);
+};
+const AT = [0, 0, 0];
 
 function flatGeo(list) {
   const pos = [];
@@ -282,7 +291,7 @@ export class GameWater extends THREE.Mesh {
     try {
       const list = await models.pool.run('txd', { img: 'models/particle.txd', offset: 0, size: 0 });
       const t = list.find(x => x.name === 'waterclear256');
-      if (t) this.material.uniforms.map.value = models.makeTexture(t).texture;
+      if (t) { const old = this.material.uniforms.map.value; this.material.uniforms.map.value = models.makeTexture(t).texture; old?.dispose(); }
     } catch { /* the water stays without its picture */ }
     try { this.table = readTimecycWater(await gd.fs.text('data/timecyc.dat')); } catch { this.table = null; }
     this.setEnvironment(this.env.weather, this.env.hour, this.env.minute);
@@ -296,7 +305,8 @@ export class GameWater extends THREE.Mesh {
     const w = Math.max(0, Math.min(45, weather | 0));
     const base = w % 23;
     let rgba = [90, 170, 170, 240];
-    if (this.table) rgba = waterColorAt(this.table, w, time);
+    const table = this.override || this.table;              // (override: the water colors of the sky of the project, ui/skyState.js)
+    if (table) rgba = waterColorAt(table, w, time);
     u.color.value.setRGB(rgba[0] * GAIN, rgba[1] * GAIN, rgba[2] * GAIN);
     const cover = rgba[3] / 240;
     u.cover.value.set(Math.min(1, COVER[0] * cover), Math.min(1, COVER[1] * cover));
@@ -352,6 +362,21 @@ export class GameWater extends THREE.Mesh {
     return this.hit(new THREE.Raycaster(new THREE.Vector3(x, y, z), new THREE.Vector3(0, 0, -1), 0, 2000))?.point.z ?? null;
   }
 
+  // The same with the waves as they are drawn there at this moment, without a ray (a test in the editor asks for it many times per frame)
+  surfaceAt(x, y, z) {
+    if (!this.visible) return null;
+    let best = null, big = 0, small = 0;
+    for (const p of this.polys) {
+      if (!inside(p, x, y) || (p.room && !p.room.mesh.visible)) continue;
+      valuesAt(p, x, y, AT);
+      if (AT[0] <= z && (best === null || AT[0] > best)) { best = AT[0]; big = AT[1]; small = AT[2]; }
+    }
+    if (best === null) return z >= 0 && Math.max(Math.abs(x), Math.abs(y)) > EDGE ? 0 : null;
+    if (!this.near.visible || (!big && !small)) return best;
+    const { phase, eye, wavy } = this.material.uniforms, gx = Math.floor(x / CELL) * CELL, gy = Math.floor(y / CELL) * CELL, u = (x - gx) / CELL, w = (y - gy) / CELL;
+    const at = (a, b) => waveAt(a, b, phase.value, eye.value, wavy.value, big, small);
+    return best + (at(gx, gy) * (1 - u) + at(gx + CELL, gy) * u) * (1 - w) + (at(gx, gy + CELL) * (1 - u) + at(gx + CELL, gy + CELL) * u) * w;
+  }
   // The water with waves in the square around the camera; false when there is none (no water there, or the camera is high above it,
   // as in the interiors). The square is made again only when the camera goes more than MARGIN away from where it was made
   buildNear(eye) {

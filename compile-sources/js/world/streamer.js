@@ -6,6 +6,7 @@ import { iplQuaternion } from './models.js';
 import { modelSizes } from './modelSizes.js';
 
 const CELL = 200;
+const BEFORE_WATER = 1.5;   // render order: after the map, before the water and the grass (2)
 // An instance of an interior of the game (13 is not an interior: the game uses it for pieces of the open world)
 const isInteriorInst = (inst) => inst.interior > 0 && inst.interior !== 13;
 // A model of the game with hours (tobj section of the IDE: the beams of daylight and the shadows of the interiors, the lit windows
@@ -24,6 +25,7 @@ export class WorldStreamer {
     this.root.name = 'mundo';
     this.root.matrixAutoUpdate = false;
     scene.add(this.root);
+    this.root.userData.inGame = true;   // (the game draws it too: a photo without the marks of the editor keeps it, ui/media.js)
     this.grid = new Map();
     this.shown = new Map();     // instance index -> Object3D
     this.queue = new Set();     // model ids waiting to load
@@ -33,6 +35,8 @@ export class WorldStreamer {
     this._m = new THREE.Matrix4();
     this._sphere = new THREE.Sphere();
     this.hidden = new Set();    // hidden instances (the project's RemoveBuilding)
+    this.gone = null;           // the ones struck out of their place in "Test in editor" (ui/walkStreet.js)
+    this.hold = null;           // a camera that alone moves the loading for a while (ui/radarPhoto.js)
     this.hiddenIpls = new Set(); // map files turned off in the editor only (ui/gameMods.js)
     this.hour = 10;             // the hour of the map (setHour)
     this.settings = { drawScale: 1.0, maxDistance: 500, showLod: true, enabled: true };
@@ -81,7 +85,7 @@ export class WorldStreamer {
 
   instanceVisibleByFilter(inst) {
     // the open world and the interiors are always shown together (the interiors are high above the map)
-    return !this.hidden.has(inst.index) && !this.hiddenIpls.has(inst.ipl) && inHours(inst.def, this.hour);
+    return !this.hidden.has(inst.index) && !this.gone?.has(inst.index) && !this.hiddenIpls.has(inst.ipl) && inHours(inst.def, this.hour);
   }
 
   drawDistance(inst) {
@@ -96,10 +100,14 @@ export class WorldStreamer {
   // camera: the viewport camera (position and direction decide the loading order)
   update(camera, force = false) {
     if (!this.settings.enabled) return;
+    if (this.hold && camera !== this.hold) return;          // (a photo of the radar loads its own place: ui/radarPhoto.js)
     const camPos = camera.position;
     this.models.pumpUploads?.(3);
-    if (!force && !this.dirty && camPos.distanceToSquared(this.lastPos) < 25) return;
     const now = performance.now();
+    if (!force && !this.dirty && camPos.distanceToSquared(this.lastPos) < 25) {
+      if (this.trimAt && now > this.trimAt) this.trim(this.modelBudget || 300);        // (the camera stopped: what it left behind goes too)
+      return;
+    }
     if (!force && now - (this.lastUpdate || 0) < 120) return;
     this.lastUpdate = now;
     this.lastPos.copy(camPos);
@@ -109,6 +117,7 @@ export class WorldStreamer {
     const cx = Math.floor(camPos.x / CELL), cy = Math.floor(camPos.y / CELL);
     const r = Math.ceil(range / CELL);
     const needModel = new Map(); // id -> priority (lower = sooner)
+    const near = this.near = new Set();                    // the models around, drawn or about to be
     const lodCandidates = [];
     // What is in front of the camera loads first
     camera.updateMatrixWorld();
@@ -131,6 +140,7 @@ export class WorldStreamer {
           const dd = this.drawDistance(inst);
           if (dist > dd * (inst.isLod ? 1 : prefetch)) continue;
           if (inst.isLod) { if (this.settings.showLod) lodCandidates.push([inst, dist]); continue; }
+          near.add(inst.id);
           // Modelo detalhado
           const inRange = dist <= dd;
           if (this.models.ready.has(inst.id)) { if (inRange && this.models.ready.get(inst.id)) wanted.set(inst.index, inst); }
@@ -170,7 +180,9 @@ export class WorldStreamer {
       obj.matrixAutoUpdate = false;
       obj.updateMatrixWorld(true);
       obj.userData.instance = inst;
-      obj.traverse(o => { o.userData.instance = inst; });
+      // (what goes below the level of the sea is drawn before the water, as in the game: the sand of the beaches would hide the water over it)
+      const wet = inst.wet || (obj.userData.box?.min.z ?? 0) + inst.z < 0;
+      obj.traverse(o => { o.userData.instance = inst; if (wet && o.renderOrder > BEFORE_WATER) o.renderOrder = BEFORE_WATER; });
       this.root.add(obj);
       this.shown.set(idx, obj);
     }
@@ -184,12 +196,19 @@ export class WorldStreamer {
     // distance was reduced or the LODs were turned off, so the memory goes back down
     if (this.trimNext || now - (this.lastEvict || 0) > 5000) {
       this.lastEvict = now;
-      const keep = new Set(this.keepModels ? this.keepModels() : []);
-      for (const inst of wanted.values()) keep.add(inst.id);
-      for (const id of this.queue) keep.add(id);
-      this.models.evict(keep, this.trimNext ? 0 : (this.modelBudget || 300));
+      for (const inst of wanted.values()) near.add(inst.id);
+      this.trim(this.trimNext ? 0 : (this.modelBudget || 300));
       this.trimNext = false;
-    }
+    } else this.trimAt ||= this.lastEvict + 5000;            // (too soon after the last time: when the camera stops here, as after a poster, it is done then)
+  }
+
+  // The models left behind leave memory, when there are more than the budget. The ones used a moment ago wait for the next time
+  trim(budget) {
+    const keep = new Set(this.keepModels ? this.keepModels() : []);
+    for (const id of this.near || []) keep.add(id);
+    for (const id of this.queue) keep.add(id);
+    this.models.evict(keep, budget);
+    this.trimAt = this.models.waiting ? performance.now() + 5000 : 0;
   }
 
   pump() {

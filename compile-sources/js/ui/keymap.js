@@ -44,6 +44,7 @@ export const ACTIONS = [
   { id: 'list.hide', group: 'Lista do mapa', label: 'Esconder a seleção', keys: ['H'], ctx: 'map' },
   { id: 'list.isolate', group: 'Lista do mapa', label: 'Isolar a seleção', keys: ['Shift+H'], ctx: 'map' },
   { id: 'list.showAll', group: 'Lista do mapa', label: 'Mostrar tudo', keys: ['Alt+H'], ctx: 'map' },
+  { id: 'list.findReplace', group: 'Lista do mapa', label: 'Localizar e substituir', keys: ['Ctrl+H'], ctx: 'global' },
 
   { id: 'place.turn', group: 'Ao posicionar', label: 'Girar 15° antes de soltar (Shift: o outro lado)', keys: ['R'], ctx: 'placing', free: true },
   { id: 'place.turn90', group: 'Ao posicionar', label: 'Girar 90° antes de soltar (Shift: o outro lado)', keys: ['X'], ctx: 'placing', free: true },
@@ -51,6 +52,11 @@ export const ACTIONS = [
   { id: 'tool.measure', group: 'Ferramentas', label: 'Trena: ligar ou desligar', keys: ['M'], ctx: 'map' },
   { id: 'tool.measureUndo', group: 'Ferramentas', label: 'Trena: apagar o último ponto', keys: ['Backspace'], ctx: 'measure' },
   { id: 'tool.pivot', group: 'Ferramentas', label: 'Próximo ponto de giro', keys: ['P'], ctx: 'map' },
+  { id: 'media.photo', group: 'Ferramentas', label: 'Foto rápida do mapa (sem a interface)', keys: ['F8'], ctx: 'map' },
+
+  { id: 'test.walk', group: 'Testar no editor', label: 'Andar como jogador onde a câmera olha', keys: ['B'], ctx: 'map' },
+  { id: 'test.free', group: 'Testar no editor', label: 'Durante o teste: câmera livre (de novo: o jogador aparece onde ela está)', keys: ['F7'], ctx: 'map' },
+  { id: 'test.full', group: 'Testar no editor', label: 'Durante o teste: tela cheia', keys: ['F11'], ctx: 'map' },
 
   { id: 'undo', group: 'Projeto e interface', label: 'Desfazer', keys: ['Ctrl+Z'], ctx: 'map' },
   { id: 'redo', group: 'Projeto e interface', label: 'Refazer', keys: ['Ctrl+Y', 'Ctrl+Shift+Z'], ctx: 'map' },
@@ -75,6 +81,18 @@ const FIXED = [
   { group: 'Ferramentas', keys: 'Shift + arrastar', label: 'Pincel de objetos: apagar os da mistura' },
   { group: 'Ferramentas', keys: 'Esc', label: 'Terminar a trena, a escolha de um ponto ou o pincel de textura' },
   { group: 'Projeto e interface', keys: 'Esc', label: 'Fechar um menu aberto' },
+  { group: 'Testar no editor', keys: 'W A S D / Setas', label: 'Andar para onde a câmera olha' },
+  { group: 'Testar no editor', keys: 'Espaço', label: 'Correr mais rápido, segurando' },
+  { group: 'Testar no editor', keys: 'Alt', label: 'Andar devagar, segurando' },
+  { group: 'Testar no editor', keys: 'Shift', label: 'Pular e escalar' },
+  { group: 'Testar no editor', keys: 'F / Enter', label: 'Entrar no veículo e sair dele' },
+  { group: 'Testar no editor', keys: 'Mouse', label: 'Olhar em volta' },
+  { group: 'Testar no editor', keys: 'Botão esquerdo', label: 'Atirar' },
+  { group: 'Testar no editor', keys: 'Botão direito', label: 'Mirar' },
+  { group: 'Testar no editor', keys: 'Roda do mouse / Q E', label: 'Trocar de arma' },
+  { group: 'Testar no editor', keys: 'C', label: 'Agachar' },
+  { group: 'Testar no editor', keys: 'V', label: 'Trocar a câmera' },
+  { group: 'Testar no editor', keys: 'Esc', label: 'Soltar o mouse' },
 ];
 
 const BY_ID = new Map(ACTIONS.map(a => [a.id, a]));

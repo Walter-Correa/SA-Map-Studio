@@ -11,6 +11,7 @@ export const LIVE = {
   rev: 0x04, slots: 0x08, hides: 0x0C,              // rev: odd while the editor writes, another even number when it is done; how many of each table are in use
   go: 0x10, at: 0x14,                               // go: another number = take the player to at (x, y, z, angle, interior)
   hour: 0x30, minute: 0x34, weather: 0x38,          // -1: the game's own
+  skin: 0x3C, skinDone: 0x11C,                      // the player's skin (0: CJ, as the game has him) and the last one the script gave him
   run: 0x40, gens: 0x44,                            // the scripts of the mod the test took over: the number of the last file to start, and which copy of each category is in charge
   state: 0x80, tick: 0x84, done: 0x88, pos: 0x8C,   // written by the script: LIVE_STATE, frames, the last rev done, the player (x, y, z, angle, interior)
   made: 0xA0, failed: 0xA4, went: 0xA8,             // objects in the world, models that did not load, the last go done
@@ -71,6 +72,7 @@ export function liveScript({ name, mod = 0, world = false, taken = false, plus =
   // (a saved game loaded with the game open starts the script again: nothing of the last time is in the world)
   a.op(0x0A8E, lv(B), int(LIVE.slot + 36), lv(S)).op(0x0A8E, lv(B), int(LIVE.hide + 28), lv(E));
   wr(B, LIVE.made, 0);
+  wr(B, LIVE.skinDone, 0);
   rd(B, LIVE.went, GO);                                                                          // (nor is the player taken again to the last point)
   set(IDX, 0);
   a.label('i1');
@@ -165,8 +167,20 @@ export function liveScript({ name, mod = 0, world = false, taken = false, plus =
   a.op(0x00C0, lv(T), lv(T2));
   a.label('sl7');
   rd(B, LIVE.weather, T);
-  ifEq(T, -1, 'sl9');
+  ifEq(T, -1, 'sl8');
   a.op(0x01B5, lv(T));
+  // The skin of the Test window, once, on foot (only a ped of the game's peds.ide: the editor sends no other one)
+  a.label('sl8');
+  rd(B, LIVE.skin, T);
+  unless('sl9', 0x0019, lv(T), int(0));
+  rd(B, LIVE.skinDone, T2);
+  ifEq(T2, lv(T), 'sl9');
+  a.op(0x00D6, int(0)).op(0x80DF, lv(PLAYER)).op(0x004D, ref('sl9'));
+  a.op(0x0247, lv(T));
+  a.label('sk1').op(0x0001, int(0));
+  a.op(0x00D6, int(0)).op(0x0248, lv(T)).op(0x004D, ref('sk1'));
+  a.op(0x09C7, int(0), lv(T)).op(0x0249, lv(T));
+  wr(B, LIVE.skinDone, lv(T));
   a.label('sl9');
   wr(B, LIVE.state, lv(MODE));
   a.op(0x0051);
@@ -327,6 +341,13 @@ export function liveScript({ name, mod = 0, world = false, taken = false, plus =
     // Just before a save the objects leave the world (the save has nothing of them) and are made again after it. The game may be saved while this
     // script waits for a model: only variables that are free at the waits are used here
     a.label('sv');
+    // (CLEO keeps its shared variables with the saved game: with these two there, the scripts of the installed mod would end in it. The weather of the
+    // test stays in a save too: the loop sets it again)
+    a.op(0x0AB3, int(LIVE_WORLD), int(0)).op(0x0AB3, int(LIVE_TAKEN), int(0));
+    rd(B, LIVE.weather, F);
+    ifEq(F, -1, 'v0');
+    a.op(0x01B7);
+    a.label('v0');
     a.op(0x0A8E, lv(B), int(LIVE.slot), lv(E));
     set(K, 0);
     a.label('v1');

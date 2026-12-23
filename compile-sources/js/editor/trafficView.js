@@ -78,7 +78,8 @@ export class TrafficView {
     this.nodes = net.nodesNear(c.x, c.y, REACH).filter(n => this.shown[n.type]);
     for (const l of this.links) this.drawLink(pos, col, l, this.sel.links.has(l.key) ? RGB.sel : null);
     this.group.clear();
-    this.geo?.dispose(); this.dotGeo?.dispose();
+    this.geo?.dispose(); this.dotGeo?.dispose(); this.selGeo?.dispose();
+    this.selGeo = null;
     this.geo = buffer(pos, col, 4);
     const main = new THREE.Mesh(this.geo, this.over), behind = new THREE.Mesh(this.geo, this.faint);
     main.renderOrder = 991; behind.renderOrder = 990;
@@ -94,7 +95,7 @@ export class TrafficView {
     const dots = new THREE.Points(this.dotGeo, this.dots);
     dots.renderOrder = 992;
     this.group.add(dots);
-    if (sp.length) { const p = new THREE.Points(buffer(sp, sc, 3), this.dotsOver); p.renderOrder = 993; this.group.add(p); }
+    if (sp.length) { this.selGeo = buffer(sp, sc, 3); const p = new THREE.Points(this.selGeo, this.dotsOver); p.renderOrder = 993; this.group.add(p); }
     this.group.traverse(o => { o.frustumCulled = false; o.raycast = () => {}; o.userData.noPick = true; });
   }
 
@@ -183,7 +184,7 @@ export class TrafficView {
     this.flashing(true);
     this.drawDraft(null);
     this.scene.remove(this.group);
-    this.geo?.dispose(); this.dotGeo?.dispose();
+    this.geo?.dispose(); this.dotGeo?.dispose(); this.selGeo?.dispose();
     for (const m of [this.over, this.faint, this.dots, this.dotsOver]) m.dispose();
   }
 }

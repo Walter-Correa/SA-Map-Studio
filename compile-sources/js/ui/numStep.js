@@ -8,7 +8,10 @@ export const numStep = (input) => `<span class="num-step">${input}<span class="v
   <button type="button" class="vec-arrow-btn down" data-num-step="-1" title="${esc(t('Diminuir'))}" aria-label="${esc(t('Diminuir'))}" tabindex="-1">▼</button></span></span>`;
 
 // The clicks on the arrows inside root. Each one goes as a change of the field
+const bound = new WeakSet();
 export function bindNumSteps(root) {
+  if (!root || bound.has(root)) return;                  // (a panel that draws its fields again keeps its one listener: with two, a click stepped twice)
+  bound.add(root);
   root.addEventListener('click', (e) => {
     const b = e.target.closest('[data-num-step]'), inp = b?.closest('.num-step')?.querySelector('input');
     if (!inp || inp.disabled) return;

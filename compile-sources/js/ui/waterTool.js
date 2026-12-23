@@ -13,11 +13,12 @@ import { stopMeasure } from './editTools.js';
 import { closeBuilder } from './builder.js';
 import { closeBrush } from './brush.js';
 import { closeTraffic } from './trafficPanel.js';
-import { WaterMarks, middlesOf } from './waterMarks.js';
+import { WaterMarks, lineOf, middlesOf } from './waterMarks.js';
 import { makeWater } from '../editor/project.js';
 import { EDGE, GRID, even, cleanOutline, corner, lakeShape, outlineOk, rectOf, rectPts, resolveWater, waterBox } from '../editor/waterModel.js';
-import { waterUnits, withChanges, ringOf, cornerAt, isLake, moveSide, moveCorner, moveUnits, addCorner, dropCorner, cutOut, connected } from '../editor/waterEdit.js';
-import { readGround, basinOf, fillBasin, HIDDEN } from '../editor/waterFill.js';
+import { waterUnits, withChanges, ringOf, cornerAt, isLake, moveSide, moveCorner, moveShore, hasShore, shoreOf, moveUnits, addCorner, dropCorner, cutOut, connected } from '../editor/waterEdit.js';
+import { readGround, readDrawn, floodOf, aroundOf, basinOf, fillBasin, HIDDEN, RECTS } from '../editor/waterFill.js';
+import { openScope, closeScope, scopeChanged, DRAFT } from '../editor/undoScope.js';
 
 const NEAR_PX = 11;                               // how near the mouse has to be to a corner (px)
 const SNAP_PX = 14;                               // to stick to a corner of another water (px)
@@ -214,11 +215,27 @@ function unitsUnder(e) {
 function handleUnder(e) {
   const u = tool === 'select' && sel.length === 1 && unit(sel[0]);
   if (!u || u.locked) return -1;
+  if (hasShore(u.data)) return shoreUnder(e, u.data);
   const n = ringOf(u.data).length;
   let best = -1, d = NEAR_PX;
   for (let i = 0; i < n; i++) { const c = cornerAt(u.data, i), k = farPx(e, [c.x, c.y, c.z]); if (k < d) { d = k; best = i; } }
   // (an arrow of the manipulator may be over the middle of a side: what is seen on top is what moves)
   if (best < 0 && !app.editor.gizmoUnderPointer(e, true)) for (const m of middlesOf(u.data)) { const k = farPx(e, m.slice(0, 3)); if (k < d) { d = k; best = n + m[3]; } }
+  return best;
+}
+
+// The same on the shore of a filled basin: a side anywhere on its line, or a corner (counted after the sides)
+function shoreUnder(e, d) {
+  const { sides, corners } = shoreOf(d);
+  let best = -1, near = NEAR_PX;
+  corners.forEach((c, i) => { const k = farPx(e, [c.x, c.y, d.z]); if (k < near) { near = k; best = sides.length + i; } });
+  if (best >= 0 || app.editor.gizmoUnderPointer(e, true)) return best;
+  const p = onPlane(e, d.z);
+  if (!p) return -1;
+  sides.forEach((s, i) => {
+    const along = Math.max(s.lo, Math.min(s.hi, s.axis ? p.x : p.y)), k = farPx(e, s.axis ? [along, s.at, d.z] : [s.at, along, d.z]);
+    if (k < near) { near = k; best = i; }
+  });
   return best;
 }
 
@@ -265,6 +282,11 @@ function down(e) {
     return;
   }
   if (h < 0) return;
+  if (hasShore(unit(sel[0]).data)) {
+    const { data } = unit(sel[0]), { sides, corners } = shoreOf(data), c = corners[h - sides.length], [a, b] = c ? [] : lineOf(sides[h], data.z), start = c ? [c.x, c.y, data.z] : a.map((v, i) => (v + b[i]) / 2);
+    Object.assign(drag, { kind: 'handle', i: h, side: true, shore: true, start, from: onPlane(e, data.z) });
+    return;
+  }
   const d = unit(sel[0]).data, n = ringOf(d).length, i = h < n ? h : h - n, c = h < n ? cornerAt(d, i) : null;
   const start = c ? [c.x, c.y, c.z] : middlesOf(d).find(m => m[3] === i);
   Object.assign(drag, { kind: 'handle', i, side: h >= n, start, from: onPlane(e, start[2]) });
@@ -296,7 +318,8 @@ function pull(e) {
   const u = unit(sel[0]), snap = cornerNear(e, u.id), p = snap ? { x: snap[0], y: snap[1] } : onPlane(e, drag.start[2]);
   if (!p || !drag.from) return;
   const dx = p.x - (snap ? drag.start[0] : drag.from.x), dy = p.y - (snap ? drag.start[1] : drag.from.y);
-  if (drag.side && isLake(u.data) && !rectOf(u.data)) {                  // a new corner in the middle of a side of the outline, already being pulled
+  if (drag.shore) drag.changes = moveShore(units, u.id, drag.i, dx, dy);
+  else if (drag.side && isLake(u.data) && !rectOf(u.data)) {                  // a new corner in the middle of a side of the outline, already being pulled
     const d = addCorner(u.data, drag.i), c = d.pts[drag.i + 1];
     d.pts[drag.i + 1] = [even(c[0] + dx), even(c[1] + dy)];
     drag.changes = new Map([[u.id, d]]);
@@ -328,6 +351,8 @@ function up(e) {
 function pick(e) {
   const under = unitsUnder(e), more = e.shiftKey || e.ctrlKey || e.metaKey;
   at = -1;
+  // (an item of the project and no water there: it is selected, which closes this tool)
+  if (!under.length && !more && app.editor.itemUnder(e)) { closeWater(); app.editor.pick(e); return; }
   if (!under.length) { if (!more) sel = []; }
   else if (more) sel = sel.includes(under[0]) ? sel.filter(id => id !== under[0]) : [...sel, under[0]];
   else sel = [under[(sel.length === 1 ? under.indexOf(sel[0]) + 1 : 0) % under.length]];
@@ -344,7 +369,7 @@ function addLake(d) {
 function outlineClick(e) {
   if (!line) {
     const s = startAt(e);
-    if (s) { line = { pts: [[s.x, s.y]], z: s.z, to: null }; mark(); hint(t('Nível {0}. Clique nos próximos cantos; Backspace tira o último.', s.z)); }
+    if (s) { line = { pts: [[s.x, s.y]], z: s.z, to: null }; scopeChanged(); mark(); hint(t('Nível {0}. Clique nos próximos cantos; Backspace tira o último.', s.z)); }
     return;
   }
   const p = nextAt(e, line.z), last = line.pts[line.pts.length - 1];
@@ -364,33 +389,47 @@ function outlinePreview() {
 function closeOutline() {
   const pts = cleanOutline(line.pts), z = line.z;
   if (!outlineOk(pts)) { toast(pts.length < 3 ? t('O contorno precisa de pelo menos três cantos.') : t('As bordas não podem se cruzar.'), 'warn'); return; }
-  line = null;
+  line = null; scopeChanged();
   addLake({ pts, z });
 }
 
-function dropOutline() { line = null; dropPreview(); hint(); }
+function dropOutline() { line = null; dropPreview(); hint(); scopeChanged(); }
+function dropLastCorner() { line.pts.pop(); if (line.pts.length) outlinePreview(); else dropOutline(); }
 
 // ------------------------------------------------------------------------------------------------ filling a basin
 
 const projectCols = () => app.project.objects.map(o => ({ model: app.gd.models.get(o.model)?.model, node: app.editor.nodes.get(o.uid) })).filter(e => e.model && e.node)
   .map(({ model, node }) => { node.updateMatrixWorld(true); return { model, matrix: node.matrixWorld.clone() }; });
 
+const LOWER = 10, FAULT = 0.03;                   // steps of 5 cm a full basin may be lowered, and m2 of it dry or of water outside that nobody sees
 // The lake of the place clicked: { rects, z, seed, depth }, or null with the reason said. level: null = by the bar (the depth at the click or the brim)
 async function basinAt(x, y, at, level = null) {
   const mine = busy = {};
   hint(t('Lendo o terreno em volta…'));
   const g = await readGround(app, x, y, projectCols(), () => busy !== mine);
   if (busy !== mine) return null;
-  busy = null;
-  if (on) hint();
+  const done = () => { busy = null; if (on) hint(); };
   const basin = g ? basinOf(g, x, y, at) : null, floor = basin?.floor, start = basin?.start;
-  if (!basin || !Number.isFinite(floor)) { toast(t('Não consegui ler o terreno nesse lugar.'), 'error', 5000); return null; }
+  if (!basin || !Number.isFinite(floor)) { done(); toast(t('Não consegui ler o terreno nesse lugar.'), 'error', 5000); return null; }
   // (the brim: as high as the water stays inside, under the land around it by as much as its waves need to not be seen over it)
   const top = Math.floor((basin.spill - HIDDEN) * 10) / 10;
-  if (top - floor < 0.3) { toast(t('Esse lugar não é uma bacia: a água escorreria. Clique na parte mais funda de um buraco ou vale fechado, ou desenhe o contorno.'), 'warn', 7000); return null; }
+  if (top - floor < 0.3) { done(); toast(t('Esse lugar não é uma bacia: a água escorreria. Clique na parte mais funda de um buraco ou vale fechado, ou desenhe o contorno.'), 'warn', 7000); return null; }
   let z = level ?? (opts.brim ? top : Math.round((floor + opts.depth) * 10) / 10);
   if (z > top) { z = top; toast(t('Acima do nível {0} a água sairia da bacia: o lago ficou nesse nível.', top), 'warn', 6000); }
-  const f = fillBasin(g, start, z, (gx, gy, top) => app.editor.getSurfaceZAt(gx, gy, top));
+  const flood = floodOf(g, start, z), nodes = app.project.objects.map(o => app.editor.nodes.get(o.uid)).filter(Boolean);
+  const drawn = flood && await readDrawn(app, g, aroundOf(g, flood.box), z + 2, nodes, () => busy !== mine);
+  if (busy !== mine) return null;
+  // (at the brim: a little lower while some of the shore stays dry or the water is seen outside, where the ground beyond the rim is as low as it)
+  let f = flood && fillBasin(g, start, z, drawn);
+  const fault = (o) => o.out + o.dry * 2;
+  // (a lake that already took all the rectangles there are has its dry parts for that: lowering it would not help. The editor breathes between two tries)
+  if (f && level === null && opts.brim) for (let i = 1; i <= LOWER && fault(f) > FAULT && f.rects.length < RECTS; i++) {
+    await new Promise(r => setTimeout(r));
+    if (busy !== mine) return null;
+    const lower = Math.round((top - i / 20) * 100) / 100, o = lower - floor >= 0.3 ? fillBasin(g, start, lower, drawn) : null;
+    if (o && fault(o) < fault(f) - 0.02) { f = o; z = lower; }
+  }
+  done();
   if (!f) { toast(t('O nível está abaixo da superfície desse lugar.'), 'warn', 5000); return null; }
   return { rects: f.rects, z, seed: [even(x), even(y), Math.round(floor * 100) / 100], depth: f.depth };
 }
@@ -510,7 +549,7 @@ function keys(e) {
     else if (drag || busy) { drag = busy = null; dropPreview(); hint(); }
     else if (tool !== 'select') setTool('select');
     else if (sel.length) { sel = []; read(); } else closeWater();
-  } else if (line && (k === 'Backspace' || k === 'Delete' || (ctrl && k === 'z'))) { line.pts.pop(); if (line.pts.length) outlinePreview(); else dropOutline(); }
+  } else if (line && (k === 'Backspace' || k === 'Delete')) dropLastCorner();
   else if (line && k === 'Enter') closeOutline();
   else if (sel.length && k === 'Delete') deleteWater();
   else if (sel.length && ctrl && k === 'd') duplicateWater();
@@ -532,6 +571,7 @@ export function openWater() {
   Object.assign(opts, store.get('waterTool', {}));
   ed.clearSelection();
   on = true;
+  openScope('water', { local: { undo: () => (line ? DRAFT : 0), redo: () => 0, step: dropLastCorner } });
   prevHook = ed.clickHook;
   // (a click does not select objects meanwhile. Left behind by another tool that took the clicks and gives them back later, it gives the click back too)
   const hook = own = ed.clickHook = () => { if (on && own === hook) return true; if (ed.clickHook === hook) ed.clickHook = null; return false; };
@@ -545,6 +585,7 @@ export function openWater() {
 export function closeWater() {
   if (!on) return;
   on = false;
+  closeScope('water');
   const ed = app.editor;
   line = drag = busy = held = hover = null; sel = []; at = -1;
   showProject();
@@ -575,7 +616,7 @@ function selectWater(uid) {
 export function setupWaterTool() {
   const ed = app.editor, dom = app.vp.renderer.domElement;
   $('#btnWater')?.addEventListener('click', () => (on ? closeWater() : openWater()));
-  app.on('map-tool', (who) => { if (who === 'door') closeWater(); });
+  app.on('map-tool', (who) => { if (who === 'door' || who === 'walk') closeWater(); });
   dom.parentElement.addEventListener('pointerdown', (e) => { if (on && e.target === dom) down(e); }, true);
   window.addEventListener('pointermove', (e) => { if (on && !held) move(e); });
   window.addEventListener('pointerup', (e) => { if (on) up(e); }, true);

@@ -11,8 +11,12 @@ import { surfaceGroup } from '../data/surfaces.js';
 // The parts of a collision block: { verts, faces, surf (of each face), boxes: [[min x, y, z, max x, y, z, surface]], spheres: [[x, y, z, radius, surface]] }
 export function colParts(buffer, block) {
   const v = new DataView(buffer), p = block.pos, end = p + block.size, f = colFaces(buffer, block), f32 = (at) => v.getFloat32(at, true);
-  const out = { verts: f?.verts || null, faces: f?.faces || null, surf: f ? Uint8Array.from(f.matAt, at => v.getUint8(at)) : null, boxes: [], spheres: [] };
+  const out = { verts: f?.verts || null, faces: f?.faces || null, surf: f ? Uint8Array.from(f.matAt, at => v.getUint8(at)) : null, lit: null, boxes: [], boxLit: [], spheres: [] };
   const old = v.getUint8(p + 3) === 0x4C;                              // version 1: counted lists, and the radius comes before the center
+  const b = p + (old ? 48 : 32);
+  if (b + 24 <= end) { out.min = { x: f32(b), y: f32(b + 4), z: f32(b + 8) }; out.max = { x: f32(b + 12), y: f32(b + 16), z: f32(b + 20) }; }   // its box, as the file says it
+  // (lit: the light of each face, by day in its low half and by night in the high one, that the game gives to who stands on it)
+  if (f) out.lit = Uint8Array.from(f.matAt, at => v.getUint8(at + (old ? 3 : 1)));
   let nS = 0, atS = 0, nB = 0, atB = 0;
   if (old) {
     if (p + 76 > end) return out;
@@ -25,7 +29,7 @@ export function colParts(buffer, block) {
     atS = p + 4 + v.getUint32(p + 84, true); atB = p + 4 + v.getUint32(p + 88, true);
   }
   if (nS && atS + nS * 20 <= end) for (let i = 0; i < nS; i++) { const at = atS + i * 20, k = old ? 4 : 0; out.spheres.push([f32(at + k), f32(at + k + 4), f32(at + k + 8), f32(at + (old ? 0 : 12)), v.getUint8(at + 16)]); }
-  if (nB && atB + nB * 28 <= end) for (let i = 0; i < nB; i++) { const at = atB + i * 28; out.boxes.push([0, 4, 8, 12, 16, 20].map(k => f32(at + k)).concat(v.getUint8(at + 24))); }
+  if (nB && atB + nB * 28 <= end) for (let i = 0; i < nB; i++) { const at = atB + i * 28; out.boxes.push([0, 4, 8, 12, 16, 20].map(k => f32(at + k)).concat(v.getUint8(at + 24))); out.boxLit.push(v.getUint8(at + 27)); }
   return out;
 }
 export const hasParts = (c) => !!c && (!!c.faces?.length || c.boxes.length > 0 || c.spheres.length > 0);
@@ -65,7 +69,7 @@ export async function modelCol(gd, def) {
   if (buf?.from !== gd.entries) { buf = { from: gd.entries, data: gd.readEntry(key) }; }
   archives.delete(key); archives.set(key, buf);                        // (the last used stay)
   if (archives.size > KEEP) archives.delete(archives.keys().next().value);
-  const buffer = await buf.data;
+  const buffer = await buf.data.catch((err) => { if (archives.get(key) === buf) archives.delete(key); throw err; });      // (read again the next time)
   return buffer ? { buffer, block: ref.block } : null;
 }
 const firstBlock = (buffer) => { const block = listColBlocks(buffer)[0]; return block ? { buffer, block } : null; };

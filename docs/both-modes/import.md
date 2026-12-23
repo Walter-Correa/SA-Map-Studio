@@ -34,13 +34,21 @@ JSON object lists, MTA maps (`.map`), the game's IPL (text and binary) and loose
 - `MP` Code exported by older versions, with the Portuguese names, is still imported. The import also reads back the
   settings tables of the [open.mp NPCs](../multiplayer/open-mp-npcs.md) (and NPCs written by hand), every TextDrawFX
   function of the [TextDraws](../multiplayer/textdraws.md#textdraw-effects), the progress bars, the
-  [gates](moving-objects-and-gates.md#gates-and-doors) and the [entrances and exits](entrances.md) (their pickups, 3D
+  [gates](moving-objects-and-gates.md#gates-and-doors), the [objects that move in stages](moving-objects-and-gates.md#movement), the [areas and world bounds](areas.md) (also the
+  `CreateDynamic*` areas of other scripts), the [objective sequences](sequences.md) and the [entrances and exits](entrances.md) (their pickups, 3D
   texts and checkpoints come back as the doors, not as loose items).
 - `SP` Importing a map in Singleplayer brings its objects, texture swaps and removed buildings, and also, when the file
   has them, the spawn place, entrances and exits, custom models, textures replaced in the whole map and game data
   changes. Objects whose models are not in the original game are ignored, and what Singleplayer does not support is
   listed as ignored. The objects of SA-MP are available when SA-MP is installed in the game folder: the mod brings their
   files, so they are mod objects.
+- `SP` Pictures of squares of the radar (`radarNN.txd`, an IMG archive with them, a picture named `radarNN`, or a `.zip` with
+  them) come in as squares of the [radar](../singleplayer/radar-and-map.md#import-pictures), alone or with a map; a Singleplayer
+  project brings its radar too.
+- `SP` A `timecyc.dat` (or `timecycp.dat` and `timecyc_24h.dat`), alone or in a `.zip`, becomes the project's
+  [sky and weather](../singleplayer/sky-and-weather.md#import-a-timecycdat).
+- `SP` The zone files of the game (`info.zon`, `map.zon`, IPL files with zones such as `cull.ipl` and `audiozon.ipl`, `popcycle.dat`)
+  and the zone script of a mod of the editor, alone or in a `.zip`, come in as [game zones](../singleplayer/game-zones.md#mod-import-and-other-mods).
 - When merging into a project that already has a spawn place, the spawn place of the project stays.
 - Maps saved by Texture Studio (`.db`) bring the angle, colors and paint job of the vehicles, and the object texts with
   their line breaks and text size. Colors kept in Texture Studio's internal list are not read: the window says how many

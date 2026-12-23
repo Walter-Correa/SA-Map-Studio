@@ -2,7 +2,7 @@
 
 [← Documentation Hub](../README.md)
 
-An actor is a character placed on the map. In Multiplayer it is a `CreateActor` (or, in an open.mp project, a
+An actor is a character placed on the map. In Multiplayer it is a `CreateActor` (or, for open.mp, a
 [controllable NPC](../multiplayer/open-mp-npcs.md)); in Singleplayer it is a NPC of the game with a weapon and a role,
 and the interface calls it NPC everywhere: the catalog shortcut and the group of the Project tab are **NPCs**, the
 button is **Delete NPC**.
@@ -45,9 +45,9 @@ gizmo and the actions of the right panel work as for objects (see [Editing](edit
 | Comment / Note (Pawn) | `MP` A comment written next to the actor in the Pawn code | Empty |
 | Pawn code for this actor | `MP` The code of the actor, with **Copy** | Closed |
 
-**Export:** `MP` `CreateActor` and `ApplyActorAnimation`. In an open.mp project an actor can become a controllable NPC
-(see [open.mp NPCs](../multiplayer/open-mp-npcs.md)); SA-MP projects show that option locked and export the NPCs as
-actors.
+**Export:** `MP` `CreateActor` and `ApplyActorAnimation`. An actor can become a controllable NPC of open.mp
+(see [open.mp NPCs](../multiplayer/open-mp-npcs.md)); in the code exported for SA-MP the NPCs go as actors (see
+[Code for SA-MP](../multiplayer/export.md#code-for-sa-mp)).
 
 **Notes:** `SP` a NPC with a weapon uses no animation. `MP` the animation of a NPC of open.mp is used only while it is
 stopped or on guard.
@@ -163,4 +163,6 @@ away when it runs out and the NPC fights with its hands), time to come back afte
   protects the place where it is.
 - **Player's enemy**: with a firearm it shoots the player; without a weapon or with a melee weapon it hits him. It
   attacks the player when he comes within 35 m, or, with **Chase the player within 100 m**, follows and attacks him
-  within 100 m (never into interiors and never teleported).
+  within 100 m (never into interiors and never teleported). When it kills him, it leaves him alone when he comes back, until
+  he stays more than 42 m away for some seconds or attacks it. Without the chase, it gives up when he is more than 60 m away, walks back to
+  its place and turns to where it looked. It does not walk while he is more than 120 m away: the ground is not loaded there.

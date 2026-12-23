@@ -30,11 +30,12 @@ export function playSoundPreview(soundid) {
   }).then(blob => {
     if (currentAudio !== audio) return;
     if (!blob) return audio.onerror();
-    audio.src = URL.createObjectURL(blob);
+    audio.src = audio.made = URL.createObjectURL(blob);
     audio.play().catch(() => audio.onerror());
   }).catch(() => { if (currentAudio === audio) audio.onerror(); });
   audio.volume = 0.85;
   audio.onended = () => {
+    freeAudio(audio);
     if (currentAudio === audio) {
       playingSoundId = null;
       currentAudio = null;
@@ -42,6 +43,7 @@ export function playSoundPreview(soundid) {
     }
   };
   audio.onerror = () => {
+    freeAudio(audio);
     if (currentAudio === audio) {
       playingSoundId = null;
       currentAudio = null;
@@ -51,12 +53,16 @@ export function playSoundPreview(soundid) {
   };
 }
 
+// (the sound leaves memory: the address of a blob keeps it)
+function freeAudio(audio) { if (audio.made) { URL.revokeObjectURL(audio.made); audio.made = ''; } }
+
 export function stopSoundPreview() {
   if (currentAudio) {
     try {
       currentAudio.pause();
       currentAudio.src = '';
     } catch {}
+    freeAudio(currentAudio);
     currentAudio = null;
   }
   playingSoundId = null;
@@ -89,7 +95,10 @@ export function initSoundDialog() {
     };
   }
 
-  dialogEl.addEventListener('close', () => stopSoundPreview());
+  dialogEl.addEventListener('close', () => { stopSoundPreview(); found = []; drawnRows = 0; dialogEl.querySelector('#sndList')?.replaceChildren(); });
+  const listEl = dialogEl.querySelector('#sndList');
+  listEl?.addEventListener('click', onListClick);
+  listEl?.addEventListener('scroll', () => { if (listEl.scrollTop + listEl.clientHeight > listEl.scrollHeight - 800) drawRows(drawnRows + PART); });
 
   const searchInp = dialogEl.querySelector('#sndSearch');
   if (searchInp) {
@@ -122,6 +131,16 @@ function updateCategoryButtons() {
   });
 }
 
+// The rows are drawn a part at a time, as the list is scrolled (all of the sounds at once are more than 30 thousand elements)
+const PART = 150;
+let found = [], drawnRows = 0;
+function drawRows(upTo) {
+  const listEl = dialogEl?.querySelector('#sndList');
+  if (!listEl || drawnRows >= found.length) return;
+  listEl.insertAdjacentHTML('beforeend', found.slice(drawnRows, upTo).map(rowHtml).join(''));
+  drawnRows = Math.min(found.length, upTo);
+}
+
 function renderSoundList() {
   if (!dialogEl) return;
   const listEl = dialogEl.querySelector('#sndList');
@@ -141,68 +160,48 @@ function renderSoundList() {
   }
 
   // If the selected sound is not in the filtered list, keeps the ID without forcing an arbitrary selection
-  listEl.innerHTML = filtered.map(s => {
-    const isSel = s.id === selectedSoundId;
-    const isPlaying = s.id === playingSoundId;
-    const cat = s.category || s.cat || '';
-    return `
-      <div class="snd-row ${isSel ? 'selected' : ''}" data-snd-row="${s.id}">
-        <div class="snd-id-badge">#${s.id}</div>
-        <div class="snd-main">
-          <div class="snd-title">${esc(s.desc || s.name)} <span class="tag">${esc(cat)}</span></div>
-          <div class="snd-sub">${esc(s.name)}</div>
-        </div>
-        <div class="snd-actions">
-          <button type="button" class="btn small ${isPlaying ? 'primary' : ''}" data-snd-play="${s.id}" title="Ouvir prévia do som #${s.id}">
-            <svg><use href="#i-${isPlaying ? 'stop' : 'play'}"/></svg> ${isPlaying ? 'Tocando' : 'Ouvir'}
-          </button>
-          <button type="button" class="btn icon small" data-snd-copy="${s.id}" title="Copiar PlayerPlaySound(playerid, ${s.id}, 0.0, 0.0, 0.0)">
-            <svg><use href="#i-copy"/></svg>
-          </button>
-        </div>
+  found = filtered; drawnRows = 0;
+  listEl.replaceChildren();
+  drawRows(PART);
+}
+
+function rowHtml(s) {
+  const isSel = s.id === selectedSoundId;
+  const isPlaying = s.id === playingSoundId;
+  const cat = s.category || s.cat || '';
+  return `
+    <div class="snd-row ${isSel ? 'selected' : ''}" data-snd-row="${s.id}">
+      <div class="snd-id-badge">#${s.id}</div>
+      <div class="snd-main">
+        <div class="snd-title">${esc(s.desc || s.name)} <span class="tag">${esc(cat)}</span></div>
+        <div class="snd-sub">${esc(s.name)}</div>
       </div>
-    `;
-  }).join('');
+      <div class="snd-actions">
+        <button type="button" class="btn small ${isPlaying ? 'primary' : ''}" data-snd-play="${s.id}" title="Ouvir prévia do som #${s.id}">
+          <svg><use href="#i-${isPlaying ? 'stop' : 'play'}"/></svg> ${isPlaying ? 'Tocando' : 'Ouvir'}
+        </button>
+        <button type="button" class="btn icon small" data-snd-copy="${s.id}" title="Copiar PlayerPlaySound(playerid, ${s.id}, 0.0, 0.0, 0.0)">
+          <svg><use href="#i-copy"/></svg>
+        </button>
+      </div>
+    </div>
+  `;
+}
 
-  listEl.querySelectorAll('[data-snd-row]').forEach(row => {
-    row.onclick = (e) => {
-      if (e.target.closest('button')) return;
-      const id = parseInt(row.dataset.sndRow, 10);
-      userSelectedSoundId = id;
-      selectedSoundId = id;
-      listEl.querySelectorAll('.snd-row').forEach(r => r.classList.toggle('selected', r === row));
-      // Plays automatically when the row is selected
-      playSoundPreview(id);
-    };
-  });
-
-  listEl.querySelectorAll('[data-snd-play]').forEach(btn => {
-    btn.onclick = (e) => {
-      e.stopPropagation();
-      const id = parseInt(btn.dataset.sndPlay, 10);
-      userSelectedSoundId = id;
-      selectedSoundId = id;
-      listEl.querySelectorAll('.snd-row').forEach(r => r.classList.toggle('selected', parseInt(r.dataset.sndRow, 10) === id));
-      if (playingSoundId === id) {
-        stopSoundPreview();
-      } else {
-        playSoundPreview(id);
-      }
-    };
-  });
-
-  listEl.querySelectorAll('[data-snd-copy]').forEach(btn => {
-    btn.onclick = (e) => {
-      e.stopPropagation();
-      const id = parseInt(btn.dataset.sndCopy, 10);
-      userSelectedSoundId = id;
-      selectedSoundId = id;
-      listEl.querySelectorAll('.snd-row').forEach(r => r.classList.toggle('selected', parseInt(r.dataset.sndRow, 10) === id));
-      const code = `PlayerPlaySound(playerid, ${id}, 0.0, 0.0, 0.0);`;
-      copyText(code);
-      toast(`Copiado: ${code}`, 'ok');
-    };
-  });
+function onListClick(e) {
+  const row = e.target.closest('[data-snd-row]'), btn = e.target.closest('button');
+  if (!row) return;
+  if (btn && !btn.matches('[data-snd-play], [data-snd-copy]')) return;
+  const id = parseInt(row.dataset.sndRow, 10);
+  userSelectedSoundId = id;
+  selectedSoundId = id;
+  e.currentTarget.querySelectorAll('.snd-row').forEach(r => r.classList.toggle('selected', r === row));
+  if (btn?.matches('[data-snd-copy]')) {
+    const code = `PlayerPlaySound(playerid, ${id}, 0.0, 0.0, 0.0);`;
+    copyText(code);
+    toast(`Copiado: ${code}`, 'ok');
+  } else if (btn && playingSoundId === id) stopSoundPreview();
+  else playSoundPreview(id);                              // (a click on the row plays it too)
 }
 
 export function openSoundDialog(options = {}) {
@@ -227,6 +226,8 @@ export function openSoundDialog(options = {}) {
   renderSoundList();
 
   if (!dialogEl.open) dialogEl.showModal();
+  const at = found.findIndex(s => s.id === selectedSoundId);
+  if (at >= drawnRows) drawRows(at + PART);
 
   // Scrolls to the selected item without playing automatically on open
   setTimeout(() => {

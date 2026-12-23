@@ -9,3 +9,4 @@ Curto-circuito
 NPCs
 zonas
 Estilo (0-3)
+Roda-gigante

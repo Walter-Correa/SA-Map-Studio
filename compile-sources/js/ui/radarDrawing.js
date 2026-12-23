@@ -128,6 +128,7 @@ function openPanel() {
 
 function closePanel() {
   st.open = false;
+  st.tris = null;                                   // (taken again from the selection when it opens)
   drag = null;
   H.dialogEl.querySelector('#gzCanvas')?.style.removeProperty('cursor');
   panel.hidden = true;

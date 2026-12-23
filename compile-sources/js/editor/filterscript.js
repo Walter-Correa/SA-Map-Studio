@@ -22,7 +22,16 @@ const KINDS = [
   ['GangZoneCreate', '_Zone', '', 'GangZoneDestroy'],
   ['CreateDynamicMapIcon', '_DynIcon', 'STREAMER_TAG_MAP_ICON:', 'DestroyDynamicMapIcon'],
   ['CreateDynamicCP', '_DynCp', 'STREAMER_TAG_CP:', 'DestroyDynamicCP'],
-  ['CreateDynamicRaceCP', '_DynCp', 'STREAMER_TAG_CP:', 'DestroyDynamicCP'],
+  ['CreateDynamicRaceCP', '_DynRaceCp', 'STREAMER_TAG_RACE_CP:', 'DestroyDynamicRaceCP'],
+  ['CreateDynamicActor', '_DynActor', 'STREAMER_TAG_ACTOR:', 'DestroyDynamicActor'],
+  // (the Ex ones: what is shown only inside several areas)
+  ['CreateDynamicObjectEx', '_DynObj', 'STREAMER_TAG_OBJECT:', 'DestroyDynamicObject'],
+  ['CreateDynamicPickupEx', '_DynPickup', 'STREAMER_TAG_PICKUP:', 'DestroyDynamicPickup'],
+  ['CreateDynamicCPEx', '_DynCp', 'STREAMER_TAG_CP:', 'DestroyDynamicCP'],
+  ['CreateDynamicRaceCPEx', '_DynRaceCp', 'STREAMER_TAG_RACE_CP:', 'DestroyDynamicRaceCP'],
+  ['CreateDynamicMapIconEx', '_DynIcon', 'STREAMER_TAG_MAP_ICON:', 'DestroyDynamicMapIcon'],
+  ['CreateDynamic3DTextLabelEx', '_DynLabel', 'STREAMER_TAG_3D_TEXT_LABEL:', 'DestroyDynamic3DTextLabel'],
+  ['CreateDynamicActorEx', '_DynActor', 'STREAMER_TAG_ACTOR:', 'DestroyDynamicActor'],
 ];
 const CREATE_RE = new RegExp(`^(\\s*)((?:[\\w\\[\\]]+ = )*)(${KINDS.map(k => k[0]).join('|')})\\(`);
 
@@ -109,8 +118,9 @@ const spaced = (l) => l.replace(/^(\s*)(if|else if|switch|for|while)\(/, '$1$2 (
 const block = (L, head, body) => { L.push(head, '{', ...body.map(l => (l ? '    ' + l : '')), '}', ''); };
 
 // The TextDraws in Pawn: the global ones (created once), the ones of a player and the bars (created for each player, in arrays
-// [MAX_PLAYERS], so their lines use name[playerid]). varOf(td, all): the variable of each one; comment(td): its end-of-line comment.
-export function tdParts(tds, fc, { varOf, comment, preComments = false } = {}) {
+// [MAX_PLAYERS], so their lines use name[playerid]). varOf(td, all): the variable of each one; comment(td): its end-of-line comment;
+// server: the server of the export (the effects that move a TextDraw stay out of a SA-MP script).
+export function tdParts(tds, fc, { varOf, comment, preComments = false, server = 'omp' } = {}) {
   const vOf = varOf || ((td, all) => (td.type === 'progress' ? progressBarVar(td, all) : textDrawVar(td, all)));
   const cmt = comment || ((td) => (td.name ? ` // ${String(td.name).replace(/[\r\n]+/g, ' ').trim()}` : ''));
   const refVar = (uid) => { const o = tds.find(t => t.uid === uid && t.type !== 'progress'); return o ? vOf(o, tds) : null; };
@@ -119,7 +129,7 @@ export function tdParts(tds, fc, { varOf, comment, preComments = false } = {}) {
   for (const td of tds) {
     const v = vOf(td, tds);
     if (td.type === 'progress') bars.push({ v, lines: [...pre(td), ...progressBarPawn(td, v, fc)] });
-    else (td.isPlayer ? playerTds : globalTds).push({ v, lines: [...pre(td), ...textDrawPawn(td, v, fc, undefined, cmt(td), refVar)] });
+    else (td.isPlayer ? playerTds : globalTds).push({ v, lines: [...pre(td), ...textDrawPawn(td, v, fc, undefined, cmt(td), refVar, server)] });
   }
   const perPlayer = [...playerTds, ...bars].map(x => x.v);
   const perPlayerRe = perPlayer.length ? new RegExp(`\\b(${perPlayer.join('|')})\\b(?!\\[)`, 'g') : null;
@@ -147,8 +157,8 @@ export function filterscriptPawn(ctx) {
   // actorid = Fs_Actor[n] = CreateActor(...): the following lines use Fs_Actor[n] directly
   let actorVar = 'actorid';
   const actorLines = track(ctx.actorLines).map(l => {
-    const m = /^actorid = (Fs_Actor\[\d+\]) = /.exec(l);
-    if (m) { actorVar = m[1]; return l.replace(/^actorid = /, ''); }
+    const m = /^actorid = ((?:[\w[\]]+ = )*?)(Fs_(?:Dyn)?Actor\[\d+\]) = /.exec(l);
+    if (m) { actorVar = m[2]; return l.replace(/^actorid = /, ''); }
     return l.replace(/\bactorid\b/g, actorVar);
   });
   const labelLines = track(ctx.labelLines), pickupLines = track(ctx.pickupLines);
@@ -164,7 +174,7 @@ export function filterscriptPawn(ctx) {
 
   // TextDraws: the global ones are created when the script loads, the ones of a player and the bars when each player connects
   const tds = project.textDraws || [];
-  const { globalTds, playerTds, bars, playerTdLines, globalTdLines } = tdParts(tds, fc);
+  const { globalTds, playerTds, bars, playerTdLines, globalTdLines } = tdParts(tds, fc, { server: project.server });
 
   // Checkpoints: one of each kind at a time, chosen with /fscp
   const cpCalls = ctx.checkpointLines.filter(l => /^SetPlayer(Race)?Checkpoint\(/.test(l));
@@ -186,6 +196,7 @@ export function filterscriptPawn(ctx) {
     ['cp', ctx.checkpoints || project.checkpoints || []], // without the points of the races (they have their own script)
     ['icon', project.mapIcons || []],
     ['gate', gateObjs],
+    ['area', ctx.areaSys ? project.areas || [] : []],
   ].filter(([, list]) => list.length);
 
   // SAMP_COMPAT: open.mp accepts the SA-MP names the export writes (and <a_samp> does not warn there); SA-MP ignores it
@@ -197,6 +208,7 @@ export function filterscriptPawn(ctx) {
     `// ${tr('Carregue com: loadfs {0}. Comandos no jogo: /fs', ctx.fileName)}`,
     `// ${tr('Para carregar sempre: o nome {0} em "filterscripts" no server.cfg (SA-MP) ou no config.json (open.mp).', ctx.fileName)}`,
     ...(ctx.warnLines || []),
+    ...(ctx.sampLines || []),
     '// ================================================================',
     '',
     '#define FILTERSCRIPT', `#define SAMP_COMPAT // ${tr('aceita os nomes de funções do SA-MP')}`, '', project.server === 'samp' ? '#include <a_samp>' : '#include <open.mp>'];
@@ -209,11 +221,15 @@ export function filterscriptPawn(ctx) {
   // Arrays with the ids of what the script creates
   const used = ids.used();
   for (const { arr, n, tag } of used) L.push(`new ${tag}${arr}[${n}];`);
-  for (const x of globalTds) L.push(`new Text:${x.v} = INVALID_TEXT_DRAW;`);
+  for (const x of globalTds) L.push(`new Text:${x.v} = Text:INVALID_TEXT_DRAW;`);   // (the tag: the 0.3.7 includes define it without one)
   for (const x of playerTds) L.push(`new PlayerText:${x.v}[MAX_PLAYERS];`);
   for (const x of bars) L.push(`new ${x.v}[MAX_PLAYERS];`);
   if (tds.length) L.push('new bool:Fs_TdHidden[MAX_PLAYERS];');
   if (npcs) L.push('new Fs_NpcTimer;');
+  // with sequences: the checkpoint of each kind the filterscript last showed (its number + 1), which a sequence that took that kind gives back
+  // (Fs_CpBack); Fs_CpTake leaves the player's checkpoint to the sequence while it holds it (samsp_cp, see editor/seqPawn.js)
+  const cpTrack = cpCalls.length > 0 && !!ctx.areaSys && (project.sequences || []).length > 0;
+  if (cpTrack) L.push('new Fs_CpAt[MAX_PLAYERS][2];');
   for (const [k, list] of goto) {
     if (live.has(k)) continue;
     L.push(`stock const Float:Fs_Go_${k}[${list.length}][3] = {`);
@@ -225,8 +241,10 @@ export function filterscriptPawn(ctx) {
   if (ctx.gates.decl) L.push(ctx.gates.decl, '');
   if (npcMod.decl) L.push(npcMod.decl, '');
   if (ctx.gates.code) L.push(ctx.gates.code, '');
+  if (ctx.routeSys) L.push(ctx.routeSys.decl, '', ctx.routeSys.code, '');
   if (npcMod.code) L.push(npcMod.code, '');
   if (ctx.doorSys) L.push(ctx.doorSys.decl, '', ctx.doorSys.code, '');
+  if (ctx.areaSys) L.push(ctx.areaSys.decl, '', ctx.areaSys.code, '');
   if (cams.code) L.push(cams.code, '');
 
   // ---------------------------------------------------------------- create and destroy
@@ -235,6 +253,7 @@ export function filterscriptPawn(ctx) {
   if (ctx.attachDecl) init.push(ctx.attachDecl);
   if (ctx.needVehId) init.push('new vehicleid;');
   const section = (title, lines) => { if (lines.length) init.push('', `// ${title}`, ...lines); };
+  if (ctx.areaSys?.early.length) section(tr('Áreas (antes dos itens que só aparecem dentro delas):'), ctx.areaSys.early);
   section(tr('Objetos'), objLines);
   section(tr('Veículos'), vehLines);
   section(tr('Actors'), actorLines);
@@ -244,7 +263,9 @@ export function filterscriptPawn(ctx) {
   section(tr('MapIcons'), iconDynLines);
   section(tr('TextDraws'), globalTdLines);
   if (npcMod.load) section(tr('NPCs do open.mp:'), [npcMod.load]);
+  if (ctx.routeSys) section(tr('Objetos que se movem por etapas (depois de criados):'), ctx.routeSys.init);
   if (ctx.doorSys) section(tr('Entradas e saídas:'), ctx.doorSys.init);
+  if (ctx.areaSys) section(tr('Áreas (depois dos itens que elas usam):'), ctx.areaSys.init);
   init.push('', `// ${tr('Jogadores que já estão no servidor')}`, 'for(new i = 0; i < MAX_PLAYERS; i++)', '{', '    if(IsPlayerConnected(i) && !IsPlayerNPC(i)) Fs_PlayerLoad(i);', '}');
   init.push(`print(${JSON.stringify('[SA Map Studio] ' + chat('Mapa {0} carregado.', mapName))});`, 'return 1;');
   block(L, 'public OnFilterScriptInit()', init);
@@ -252,6 +273,7 @@ export function filterscriptPawn(ctx) {
   const exit = ['for(new i = 0; i < MAX_PLAYERS; i++)', '{', '    if(IsPlayerConnected(i) && !IsPlayerNPC(i)) Fs_PlayerUnload(i);', '}'];
   if (npcMod.load) exit.push(npcMod.load.replace(/_Load\(\);$/, '_Unload();'));
   if (ctx.doorSys) exit.push(...ctx.doorSys.exit);
+  if (ctx.areaSys) exit.push(...ctx.areaSys.exit);
   for (const { arr, destroy } of used) exit.push(`for(new i = 0; i < sizeof(${arr}); i++) ${destroy}(${arr}[i]);`);
   for (const x of globalTds) exit.push(`TextDrawDestroy(${x.v});`);
   if (ctx.remLines.length) exit.push(`// ${tr('Os prédios removidos só voltam quando o jogador reconecta.')}`);
@@ -266,6 +288,7 @@ export function filterscriptPawn(ctx) {
   for (const x of globalTds) load.push(`TextDrawShowForPlayer(playerid, ${x.v});`);
   load.push(...playerTdLines);
   if (tds.length) load.push('Fs_TdHidden[playerid] = false;');
+  if (cpTrack) load.push('Fs_CpAt[playerid][0] = 0, Fs_CpAt[playerid][1] = 0;');
   if (firstCp >= 0) load.push(`Fs_Checkpoint(playerid, ${firstCp});`);
   if (firstRace >= 0) load.push(`Fs_Checkpoint(playerid, ${firstRace});`);
   if (!load.length) load.push('#pragma unused playerid'); // nothing per player: no warning 203
@@ -292,9 +315,13 @@ export function filterscriptPawn(ctx) {
   }
   if (cpCalls.length) {
     const sw = ['switch(cp)', '{'];
-    cpCalls.forEach((c, k) => sw.push(`    case ${k}: ${c.replace(/\s*\/\/.*$/, '')}`));
+    const race = (c) => (c.startsWith('SetPlayerRaceCheckpoint(') ? 1 : 0);
+    cpCalls.forEach((c, k) => sw.push(`    case ${k}: ${cpTrack ? `if(Fs_CpTake(playerid, ${k}, ${race(c)})) ` : ''}${c.replace(/\s*\/\/.*$/, '')}`));
     sw.push('    default: return 0;', '}', 'return 1;');
+    // (Fs_CpTake before its use: a function with a tag used before it is defined makes the compiler read the script again, warning 208)
+    if (cpTrack) block(L, 'stock bool:Fs_CpTake(playerid, cp, race)', ['Fs_CpAt[playerid][race] = cp + 1;', 'return !(GetPVarInt(playerid, "samsp_cp") & (race ? 1 : 2));']);
     block(L, 'stock Fs_Checkpoint(playerid, cp)', sw);
+    if (cpTrack) block(L, 'stock Fs_CpBack(playerid, race)', ['if(Fs_CpAt[playerid][race]) Fs_Checkpoint(playerid, Fs_CpAt[playerid][race] - 1);', 'return 1;']);
   }
   if (camCalls.length) {
     const sw = ['switch(cam)', '{'];
@@ -327,6 +354,13 @@ export function filterscriptPawn(ctx) {
   if (camCalls.length) help.push([['/fscam', `<0..${camCalls.length - 1}>`], chat('roda uma câmera')]);
   if (gateObjs.length) help.push([['/fsgate'], chat('abre os portões perto de você')]);
   if (npcs) help.push([['/fsnpc'], chat('recria os NPCs')]);
+  // the world bounds: one by its number, or none (the areas' prefix: Area_<id>, see areaPawn.js)
+  const nBounds = ctx.areaSys ? (project.bounds || []).length : 0, AP = ctx.areaSys ? ctx.areaSys.prefix : '';
+  if (nBounds) help.push([['/fslimite', `<0..${nBounds - 1}>`], chat('aplica um limite do mundo (sem número: tira)')]);
+  // the sequences of objectives (their commands are in the areas' part: editor/seqPawn.js)
+  const seqs = ctx.areaSys ? project.sequences || [] : [];
+  for (const s of seqs) help.push([['/' + s.cmd], chat('começa a sequência "{0}"', s.name)]);
+  for (const c of new Set(seqs.map(s => s.cancelCmd))) help.push([['/' + c], chat('cancela a sequência de agora')]);
   const q = (s) => JSON.stringify(s);
   const cmd = ['new idx = 0, name[16];', 'Fs_Token(cmdtext, idx, name, sizeof(name));'];
   cmd.push('if(!strcmp(name, "/fs", true))', '{', `    SendClientMessage(playerid, FS_COLOR_INFO, ${q(chat('Comandos do mapa {0}:', mapName))});`);
@@ -344,6 +378,12 @@ export function filterscriptPawn(ctx) {
   if (gateObjs.length) {
     cmd.push('if(!strcmp(name, "/fsgate", true))', '{', `    for(new i = 0; i < sizeof(${G}_Obj); i++)`, '    {');
     cmd.push(`        if(${G}_State[i] == 0 && IsPlayerInRangeOfPoint(playerid, ${G}_Pos[i][13] + 10.0, ${G}_Pos[i][0], ${G}_Pos[i][1], ${G}_Pos[i][2])) ${G}_Move(i, true);`, '    }', '    return 1;', '}');
+  }
+  if (nBounds) {
+    cmd.push('if(!strcmp(name, "/fslimite", true))', '{', ...arg.map(l => '    ' + l));
+    cmd.push(`    if(!param[0]) { ${AP}_NoBounds(playerid); SendClientMessage(playerid, FS_COLOR_OK, ${q(chat('Limites do mundo tirados.'))}); return 1; }`);
+    cmd.push('    new b = strval(param);', `    if(b < 0 || b >= ${nBounds}) { ${notFound} return 1; }`);
+    cmd.push(`    ${AP}_Bounds(playerid, b);`, `    SendClientMessage(playerid, FS_COLOR_OK, ${q(chat('Limite do mundo aplicado.'))});`, '    return 1;', '}');
   }
   if (npcs) {
     const P = npcMod.load.replace(/_Load\(\);$/, '');

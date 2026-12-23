@@ -6,12 +6,15 @@ The 3D map of San Andreas, moving around it and what the editor shows. Everythin
 
 - [The map](#the-map)
 - [Free camera](#free-camera)
+- [Cinematic movement](#cinematic-movement)
+- [Focus](#focus)
 - [Area sign](#area-sign)
 - [Go to (teleport)](#go-to-teleport)
 - [Interior buttons](#interior-buttons)
 - [Reference points](#reference-points)
 - [Pick on the map](#pick-on-the-map)
 - [View menu](#view-menu)
+- [Reference images](#reference-images)
 - [Sky and light](#sky-and-light)
 - [Click coordinates](#click-coordinates)
 
@@ -43,9 +46,42 @@ Editor-style free camera.
 | Middle button + drag | Slide |
 | Mouse wheel | Forward and back |
 | Mouse wheel with the right button held | Camera speed (2 to 800) |
-| `F` or double click | Focus on the selection |
+| `F` or double click | [Focus](#focus) on the selection |
 
 **Notes:** the camera speed is also in the [View menu](#view-menu). All the keys are in [Shortcuts](../shortcuts.md).
+
+## Cinematic movement
+
+The camera speeds up, turns and stops softly, as in a film shot, instead of starting and stopping at once. It covers the keys, the
+mouse, the wheel and [Focus](#focus), which glides to an item nearby. The movement is the one of the
+[free camera videos](photo-and-video.md#video).
+
+**Path:** Top menu > View > Cinematic movement\
+**Modes:** `MP` `SP`\
+**Since:** 4.7.0
+
+| Option | What it does | Default |
+|---|---|---|
+| Cinematic movement | Turns the soft movement on. Off, the camera answers at once, as before | On |
+| Smoothness | How long the camera glides when it starts and stops (25% to 300%). 100% is the movement of the map videos | 100% |
+
+**Notes:** the speed does not change: with it on or off, the camera reaches the **Camera speed** of the menu and stops in the same place.
+
+## Focus
+
+Takes the camera to an item so that the whole of it fits in the view, whatever its size: close to a small one, far from a big one.
+
+**Path:** Select an item > Right panel > Focus\
+**Shortcut:** `F` or double click\
+**Modes:** `MP` `SP`
+
+- The camera keeps the side it is looking from when the item is seen from there. When a wall, a roof or the back of the item is in the
+  way, it goes to the nearest side from which the item is seen; inside a room it stays inside, on this side of the wall (since 4.7.0).
+- The item goes to the part of the map that no panel covers (since 4.7.0).
+- It works the same for the items of the project, the objects of the game, several of them together and every button that shows an item
+  on the map (the project list, the Map diagnosis, Find and replace, the lists of [Build](build-and-auto-create.md#lists-of-the-project)...).
+- In a place that was far away, the camera looks again when the map around the item has loaded, unless it was moved meanwhile.
+- A spawn point alone is seen from its front.
 
 ## Area sign
 
@@ -189,11 +225,20 @@ What the editor shows and how the camera moves. The choices are remembered.
 
 | Option | What it does | Default |
 |---|---|---|
+| **Camera** | | |
 | View distance | How far the map is drawn (150 to 2500 m); it sets how far the LODs and the structures of the interiors of the game reach | 500 m |
 | Camera speed | Speed of the free camera (2 to 300) | 25 |
+| Cinematic movement, Smoothness | The camera speeds up, turns and stops softly (see [Cinematic movement](#cinematic-movement)) | On, 100% |
+| **Environment in the editor** | | |
 | Weather (0 to 45) | Weather shown in the editor: the number, or its name in the list of the weathers of the game beside it | 10 |
 | Time (HH:MM) | Time of day shown in the editor (also the time of the lights of the models, and of the models of the game that are only there at some hours, such as the lit windows of the night and the beams of daylight of the interiors) | 10:00 |
 | Brighten the night and the interiors | The night and the interiors of the game are very dark. On, they are brighter, to see what is edited; off, they are as in the game (see [Sky and light](#sky-and-light)) | On |
+| Show the rain, lightning and sand of the weather | The rain falls around the camera and splashes on the ground, the lightning lights up the sky, the sandstorm blows by and the sun dazzles, as in the game; off, only the sky and the light change with the weather (since 4.7.0) | On |
+| Play the sound of the rain and thunder | The rain and the thunder of the game while you edit, at the volume of the sounds of the editor (since 4.7.0) | Off |
+| **Images, photo and video** | | |
+| Add image | Puts a reference image on the map; the images of the project are listed below it (see [Reference images](#reference-images)) | |
+| Quick photo, Photo and video | A photo without the interface (`F8`), a poster seen from above and a video of the map (see [Photo and video](photo-and-video.md)) | |
+| **What shows on the map** | | |
 | Show the collision | What players, vehicles and shots hit, with a color for each kind of surface (see [Collision view](collision-view.md)) | Off |
 | Show LOD in the distance | Draws the LOD models far away | On |
 | Show water | Draws the water of the sea, the rivers and the lakes as the game does: its water texture in two layers, almost opaque, with the color the game gives it at the weather and the time of this menu (dark green by day, almost black at night); the sea goes on beyond the edges of the map up to the horizon. The water of an interior (the pool of Madd Dogg's mansion) appears, like the structures of the interiors, only within the view distance. Checkpoints, race checkpoints and the 3D texts of `MP` are drawn over the water, as in the game. The water is a surface for the [items](editing.md#items-on-the-water); off, what is placed goes to its floor | On |
@@ -201,22 +246,60 @@ What the editor shows and how the camera moves. The choices are remembered.
 | Show ground vegetation | `SP` Draws the grass, bushes and rocks the game places on the ground (see [Ground vegetation](../singleplayer/ground-vegetation.md)) | On |
 | Show the region sign | The green [area sign](#area-sign) in the bottom left corner of the map | On |
 | Show selection box | A box around the selection | Off |
-| Move the gizmo toward the camera | The gizmo slides over the object toward the camera and gets smaller as the camera comes near | On |
 | Show a crosshair in the middle of the screen | A discreet crosshair showing where the camera looks | Off |
+| Show the performance counter | In the bottom right corner of the map: how many frames per second the 3D map draws and how many objects of the game are loaded around the camera (each number tells what it is under the mouse) | On |
 | Mark the clicked point | A red circle marks the point of the world that was clicked | On |
 | Show the names of the particles | The name of each particle emitter under its box | On |
 | Show the animations of the objects | Windmills, turning signs, waterfalls, blinking lights and the rest the game animates | On |
 | Show the animation of Actors and NPCs | Actors and NPCs move as in the game: they breathe while standing, play their animation and walk in the preview of a NPC; off, each one stands still in its pose (see [Actors that move as in the game](actors.md#actors-that-move-as-in-the-game)) | On |
+| Show shadows and street lamp light on the ground | The trees, wires, signs, bridges and vehicles have their shadows, which turn and stretch with the hour, and at night the street lamps light the ground under them, with the data of the game itself | On |
 | Show the links of the attached objects | With the item selected and the camera near, a line joins an attached object to the vehicle or object it is fixed to | On |
 | Show streaming density | `MP` Colored squares over the map: how many objects a player has nearby in each place, against the limit (see [Streaming density](map-diagnosis.md#streaming-density)) | Off |
+| **Editing** | | |
+| Move the gizmo toward the camera | The gizmo slides over the object toward the camera and gets smaller as the camera comes near | On |
 | When removing a building or making it editable, take its LOD along | The LOD is removed with a map building, or goes with it when it is made editable (see [Map buildings](editing.md#map-buildings-remove-or-make-editable)) | On |
-| Show the performance counter | In the bottom right corner of the map: how many frames per second the 3D map draws and how many objects of the game are loaded around the camera (each number tells what it is under the mouse) | On |
 | Collapse side menus when moving the camera | The side menus collapse while the camera moves and come back when it stops | Off |
-| Top bar | The design of the top bar: **Two rows** or **Categories** (see [Interface](interface.md#top-bar)) | Two rows |
+| **Top bar** | The design of the top bar: **Two rows** or **Categories** (see [Interface](interface.md#top-bar)) | Two rows |
 | Arrange the top bar | Only in two rows: the order of the buttons and which ones show (see [Interface](interface.md#arrange-the-top-bar)) | |
 
 **Notes:** the animations, particles and lights are described in
 [Interface](interface.md#objects-that-move-as-in-the-game).
+
+## Reference images
+
+A photo, a plan or a drawing to build over: lying on the ground of the map, or fixed on the screen in front of the 3D map
+to copy a photo from its point of view. The images stay in the editor only: they are saved with the project (with its
+versions, its backup and the project file that is exported and imported) and never go into an export or the mod.
+
+**Path:** Top menu > View > Add image\
+**Modes:** `MP` `SP`\
+**Since:** 4.7.0
+
+| Option | What it does | Default |
+|---|---|---|
+| Add image | Opens a PNG, JPG, WebP, BMP or GIF file and lays it on the ground in front of the camera (pictures larger than 2048 pixels are reduced) | |
+| An image of the list | Opens the settings of the image (a click on an unlocked image on the map does the same) | |
+| Eye of an image | Hide the image / Show the image | Shown |
+| Lock of an image | Lock: the image stays in place and clicks go through to the map / Unlock: the image can be dragged and clicks stop on it | Unlocked |
+| Name | The name of the image in the lists | The file name |
+| On the ground / On the camera | Where the image is | On the ground |
+| Opacity | How much of the map shows through the image | 60% |
+| X, Y, Height (Z), Turn (degrees), Width (m) | On the ground: the center of the image, its height, its rotation and its width on the map (the height follows the picture) | |
+| On top of everything | On the ground: the image appears over the terrain and the objects, with nothing in front of it | Off |
+| Bring in front of the camera | On the ground: moves the image to the place the camera looks at | |
+| Match by two points | On the ground: mark two points on the image (with **Zoom** to be precise), like two corners you know, then type where each one is on the map (X and Y) or use **Pick on the map**. **Apply** moves, turns and sizes the image so both points fall in place | |
+| Size (%), Sideways (%), Upwards (%) | On the camera: the size of the image on the screen and how far it moves from the middle | 100%, 0, 0 |
+| Field of view | On the camera: the field of view of the editor camera while the image is shown, to match the lens of the photo | 65° |
+| Save the current camera / Go to the saved camera | On the camera: keeps where the camera is and where it looks, and comes back to it | |
+| Replace the image | Opens another file for the same image, keeping where it is | |
+| Delete the image | Takes the image out of the project, after a confirmation | |
+
+**Notes:**
+- Unlocked, an image on the ground is dragged on the map with the mouse and a click on it opens its settings; an image on
+  the camera is dragged with the mouse and the mouse wheel changes its size. Locked, the mouse works on the map.
+- Only one image on the camera shows at a time. With none shown, the field of view of the camera goes back to normal.
+- An image on the camera starts locked: move the camera until the lines of the map match the ones of the photo.
+- Every change of an image is undone with `Ctrl+Z`. A project has at most 30 reference images.
 
 ## Sky and light
 
@@ -232,7 +315,9 @@ replaces the file shows too).
   their own are respected.
 - The rooms of the game have the light the game gives to each one (`SP`).
 - **Brighten the night and the interiors** keeps the dark hours readable. It only changes what the editor shows.
-- The editor does not draw the rain, the lightning or the glare of the sun.
+- The weather is in the map too, around the camera: rain with its splashes, lightning, sandstorms and the glare of the sun (since 4.7.0). **Show
+  the rain, lightning and sand of the weather** turns them off, and **Play the sound of the rain and thunder** turns their sound on.
+- In Singleplayer, the changes of the project's [Sky and weather](../singleplayer/sky-and-weather.md) show too (since 4.7.0).
 - If the file is missing or cannot be read, the editor uses the simple sky of the earlier versions.
 
 ## Click coordinates

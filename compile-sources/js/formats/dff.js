@@ -118,14 +118,12 @@ function parseEffects(r, end) {
     const at = r.f32array(3), type = r.u32(), size = r.u32(), start = r.pos;
     if (start + size > end) break;
     if (type === 0 && size >= 76) {
-      const color = [r.u8(), r.u8(), r.u8(), r.u8()], far = r.f32();
-      r.f32();
-      const glow = r.f32();
-      r.f32();
-      const flash = r.u8();
-      r.skip(3);
-      const flags = r.u8();
-      out.push({ at: [...at], color, far, size: glow, flash, flags, i });   // i: its place among all the effects of the model
+      const color = [r.u8(), r.u8(), r.u8(), r.u8()], far = r.f32(), range = r.f32(), glow = r.f32(), pool = r.f32(), flash = r.u8();
+      r.skip(2);
+      const bright = r.u8() / 256, flags = r.u8();
+      r.skip(24);
+      // i: its place among all the effects of the model; range: how far it lights people and vehicles; pool: the light it throws on the ground (world/lampPools.js)
+      out.push({ at: [...at], color, far, range, size: glow, flash, flags, i, pool: pool ? { size: pool, bright, texture: r.str(24).toLowerCase(), drop: r.u8() || 15 } : null });
     }
     if (type === 1 && size >= 24) particles.push({ name: r.str(24), at: [...at] });
     r.pos = start + size;

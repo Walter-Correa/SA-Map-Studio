@@ -74,6 +74,22 @@ export function listColBlocks(buffer) {
   return blocks;
 }
 
+// The mesh that throws the shadow of a model (version 3 only): { verts, faces, radius (from the origin of the model) } or null
+export function colShadow(buffer, block) {
+  const v = new DataView(buffer), p = block.pos, end = p + block.size;
+  if (new Uint8Array(buffer, p + 3, 1)[0] < 0x33 || p + 120 > end || !(u32(v, p + 80) & 0x10)) return null;
+  const n = u32(v, p + 108), vStart = p + 4 + u32(v, p + 112), fStart = p + 4 + u32(v, p + 116);
+  if (!n || n > 20000 || fStart + n * 8 > end) return null;
+  const faces = new Uint16Array(n * 3);
+  let last = -1, far = 0;
+  for (let i = 0; i < n; i++) for (let k = 0; k < 3; k++) { const at = v.getUint16(fStart + i * 8 + k * 2, true); faces[i * 3 + k] = at; if (at > last) last = at; }
+  if (vStart + (last + 1) * 6 > end) return null;
+  const verts = new Float32Array((last + 1) * 3);
+  for (let i = 0; i < verts.length; i++) verts[i] = v.getInt16(vStart + i * 2, true) / 128;
+  for (let i = 0; i < verts.length; i += 3) far = Math.max(far, Math.hypot(verts[i], verts[i + 1], verts[i + 2]));
+  return { verts, faces, radius: far };
+}
+
 // The triangles of one collision block: the vertices, the three vertex indexes of each face, where the surface byte of each face
 // is in the buffer (so it can be read or changed) and the bounding box. null when the block has no faces or is broken.
 export function colFaces(buffer, block) {

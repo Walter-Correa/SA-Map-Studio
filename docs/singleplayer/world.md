@@ -3,15 +3,19 @@
 [← Documentation Hub](../README.md)
 
 - [World](#world)
+- [Sky and weather](sky-and-weather.md)
+- [Radar and map](radar-and-map.md)
 - [Spawn point](#spawn-point)
 
 ---
 
 ## World
 
-World settings for the mod. Whatever is left off is not changed.
+World settings for the mod. Whatever is left off is not changed. The window has three tabs: **Start**, with these settings,
+**Sky and weather**, with the colors of the game's day cycle (see [Sky and weather](sky-and-weather.md)), and **Radar and map**, with the
+squares of the radar and of the map of the pause menu that the project changes (see [Radar and map](radar-and-map.md)).
 
-**Path:** Top menu > World\
+**Path:** Top menu > World > Start\
 **Modes:** `SP`\
 **Since:** 4.0.0
 
@@ -24,7 +28,8 @@ World settings for the mod. Whatever is left off is not changed.
 | Time (HH:MM) | The time of day; it can be changed only while Fix the time is on. The hour and the minutes have arrows (minutes go 5 by 5), and the bar under them, from night to day, picks the time by dragging | 00:00 |
 
 **Export:** a CLEO script in the `world` folder of the mod, which sets the weather and the time again every half second.
-It needs CLEO in the game (see [Scripts](modloader-mod.md#scripts)).
+It needs CLEO in the game, and CLEO+ for the weather and the spawn point: both leave the game just before it is saved and come back right after,
+so the [saved games](modloader-mod.md#saved-games) have none of them (since 4.7.0).
 
 ## Spawn point
 
@@ -67,6 +72,6 @@ police) is the spawn point. The player is always put in the main world (interior
 he looks.
 
 **Notes:** in a new game the other cities are still closed and the police (4 stars) goes after a player outside Los Santos. With
-a spawn point outside Los Santos, the mod opens all the cities in a new game, without stars (since 4.6.0); a saved game
-keeps its own progress. The radar icons of the mod are the [MapIcons](../both-modes/map-icons.md). Remove the spawn point to have the
+a spawn point outside Los Santos, the mod opens all the cities in a new game, without stars (since 4.6.0), and they stay open in the games
+saved from it, also without the mod; a saved game keeps its own progress. The radar icons of the mod are the [MapIcons](../both-modes/map-icons.md). Remove the spawn point to have the
 player start again where the saved game was.

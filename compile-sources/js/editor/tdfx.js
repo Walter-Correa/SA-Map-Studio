@@ -113,6 +113,12 @@ export const TDFX_EFFECTS = [
 ];
 // Every function has bool:loop before extra_id (the blink after text and baseColour): it starts the effect again at the end
 for (const e of TDFX_EFFECTS) if (!e.params.some(p => p.k === 'loop')) e.params.push(P('loop', 'bool', false, 'Repetir'));
+// The effects that move the TextDraw need PlayerTextDrawSetPos and TextDrawSetPos, which only open.mp has: on SA-MP the include
+// (TextDrawFX 2.3.0, TDFX_MOTION_SUPPORTED 0) keeps the functions but they return 0 without running. The editor always offers them,
+// marked (open.mp); the code exported for SA-MP (the server chosen in the Export window) leaves them out, and the effect stays saved.
+export const TDFX_MOTION = new Set(['slide', 'bounce', 'bounceCircle', 'orbit', 'shake', 'waveDrift', 'firework', 'pendulum', 'gravityDrop',
+  'vortex', 'letterbox', 'letterRain', 'electricArc', 'hologram', 'shockwaveSlam', 'waveMotion', 'hopLetter']);
+for (const e of TDFX_EFFECTS) e.motion = TDFX_MOTION.has(e.id);
 export const TDFX_BY_ID = Object.fromEntries(TDFX_EFFECTS.map(e => [e.id, e]));
 
 // Box fill: TextDrawTextSize of the box changes from the first value to the second. Aligned left (or right), the value is the
@@ -183,6 +189,8 @@ export const newFx = (type, td) => makeFx({ type }, td);
 
 // The effect that really runs: off when the font or the kind of TextDraw does not take it
 export const tdfxActive = (td) => Boolean(td?.fx && tdfxAllowed(TDFX_BY_ID[td.fx.type], td));
+// The effect that goes into the exported code for this server: the ones that move the TextDraw stay out of a SA-MP script
+export const tdfxInCode = (td, server = 'omp') => tdfxActive(td) && !(server === 'samp' && TDFX_BY_ID[td.fx.type].motion);
 
 const hex8 = (v) => '0x' + (Number(v) >>> 0).toString(16).toUpperCase().padStart(8, '0');
 const pawnFloat = (v) => { const s = String(round4(Number(v) || 0)); return s.includes('.') ? s : s + '.0'; };
@@ -200,10 +208,11 @@ function pawnValue(p, v, ctx) {
   }
 }
 
-// The TextDrawFX call of a TextDraw. text = the text of the TextDraw (textDrawNative), refVar(uid) = variable of another TextDraw.
-export function tdfxPawn(td, varName, text, refVar = () => null) {
+// The TextDrawFX call of a TextDraw. text = the text of the TextDraw (textDrawNative), refVar(uid) = variable of another TextDraw,
+// server = the server of the export ('omp' or 'samp', see tdfxInCode).
+export function tdfxPawn(td, varName, text, refVar = () => null, server = 'omp') {
   const fx = td.fx, e = TDFX_BY_ID[fx?.type];
-  if (!e || !tdfxActive(td)) return '';
+  if (!e || !tdfxInCode(td, server)) return '';
   const player = Boolean(td.isPlayer);
   const args = player ? ['playerid'] : [];
   const ctx = { text };
@@ -265,10 +274,10 @@ export function tdfxFromCall(fn, a, named, helpers) {
 }
 
 // Line of the test server map file: DF|TextDraw number|effect number|number of the other TextDraw (-1)|parameters...|text
-// (the text goes last because it may have a |)
-export function tdfxMapLine(td, tdIdx, text, lineText, refIdx = () => -1) {
+// (the text goes last because it may have a |). server: the kind of the test server (a SA-MP one gets no effect that moves a TextDraw)
+export function tdfxMapLine(td, tdIdx, text, lineText, refIdx = () => -1, server = 'omp') {
   const fx = td.fx, e = TDFX_BY_ID[fx?.type];
-  if (!e || !tdfxActive(td)) return '';
+  if (!e || !tdfxInCode(td, server)) return '';
   const signed = (v) => (Number(v) | 0);
   const out = [];
   let longText = null;

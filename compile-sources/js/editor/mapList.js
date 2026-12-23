@@ -6,7 +6,7 @@
 import { isText } from './materials.js';
 
 // The kinds drawn on the map (the ones that can be hidden or locked)
-export const MAP_KINDS = ['objects', 'vehicles', 'actors', 'labels', 'pickups', 'checkpoints', 'mapIcons', 'spawns', 'waters'];
+export const MAP_KINDS = ['objects', 'vehicles', 'actors', 'labels', 'pickups', 'checkpoints', 'mapIcons', 'spawns', 'waters', 'areas', 'bounds'];
 
 // The category of an item in the list: the objects are split by what they carry (plain, retextured, with text)
 export function categoryOf(kind, item) {

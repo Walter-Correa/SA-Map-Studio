@@ -7,9 +7,11 @@ import { particleEffect, particleExtras, particleKind, particleMarker, particleT
 import { prepDff, prepTxd } from './prep.js';
 import { birthCenter, effectFiles } from './objectEffects.js';
 import { ObjectClip, parseIfp, slidingTexture } from './objectAnim.js';
+import { freePedSpec } from './pedAnim.js';
 import { normalizeMaterial, isText, keepsTexture, isNoneTexture, parseColor, argbParts, SIZE_PIXELS, colorSegments, cssColor } from '../editor/materials.js';
 
 const FLAG_ALPHA1 = 4, FLAG_ALPHA2 = 8, FLAG_NO_ZWRITE = 64, FLAG_NO_CULL = 2097152;
+const TEXT_BYTES = 64 * 1024 * 1024;      // the pictures of the texts written on objects (SetObjectMaterialText) kept at most
 const DRAW_LAST = 2.5;      // render order of the models drawn last (after the water and the grass, at 2)
 
 // The share of the area of a part of a model (a group of its triangles) that faces up, in the model's own coordinates
@@ -27,6 +29,13 @@ function upShare(g, gr) {
   }
   return all ? up / all : 0;
 }
+// A part whose vertices are not all opaque in the light painted on them (g.colors: RGBA, 0 to 255)
+function fadesIn(g, gr) {
+  const c = g.colors, ix = g.index;
+  if (!c) return false;
+  for (let k = gr.start; k < gr.start + gr.count; k++) if (c[ix[k] * 4 + 3] < 255) return true;
+  return false;
+}
 const GENERIC_TXD = { img: 'models/generic/vehicle.txd', offset: 0, size: 0 };
 
 // Special vehicle paint colors -> neutral display colors
@@ -35,6 +44,9 @@ const PAINT_COLORS = {
   '255,0,255': [110, 110, 120], '255,175,0': [255, 140, 0], '0,255,200': [255, 140, 0],
   '185,255,0': [200, 0, 0], '255,60,0': [200, 0, 0],
 };
+
+// The lamps of a vehicle: front left, front right, rear left and rear right
+const LAMPS = { '255,175,0': 0, '0,255,200': 1, '185,255,0': 2, '255,60,0': 3 };
 
 // ---------------------------------------------------------------- worker group
 class LoaderPool {
@@ -45,37 +57,48 @@ class LoaderPool {
     this.nextId = 1;
     this.workers = [];
     if (typeof Worker === 'undefined' || typeof location === 'undefined') return;
-    const n = Math.max(2, Math.min(4, (navigator.hardwareConcurrency || 4) - 1));
-    for (let i = 0; i < n; i++) {
-      try {
-        const w = new Worker(new URL('./loader.worker.js', import.meta.url), { type: 'module' });
-        w.busy = 0;
-        w.onmessage = (ev) => {
-          const job = this.jobs.get(ev.data.id);
-          if (!job) return;
-          this.jobs.delete(ev.data.id);
-          w.busy--;
-          ev.data.ok ? job.resolve(ev.data.data) : job.reject(new Error(ev.data.error));
-        };
-        w.postMessage({ type: 'config', base: location.origin + gd.fs.base, s3tc });
-        this.workers.push(w);
-      } catch { /* no workers: everything runs on the main thread */ }
-    }
+    this.most = Math.max(2, Math.min(4, (navigator.hardwareConcurrency || 4) - 1));
+    for (let i = 0; i < this.most; i++) this.hire();
+  }
+  hire() {
+    try {
+      const w = new Worker(new URL('./loader.worker.js', import.meta.url), { type: 'module' });
+      w.busy = 0;
+      w.onmessage = (ev) => {
+        const job = this.jobs.get(ev.data.id);
+        if (!job) return;
+        this.jobs.delete(ev.data.id);
+        w.busy--;
+        ev.data.ok ? job.resolve(ev.data.data) : job.reject(new Error(ev.data.error));
+        if (!this.jobs.size) this.rest();
+      };
+      w.postMessage({ type: 'config', base: location.origin + this.gd.fs.base, s3tc: this.s3tc });
+      this.workers.push(w);
+      return w;
+    } catch { return null; /* no workers: everything runs on the main thread */ }
+  }
+  // Nothing to read for a while: one of them is enough (each one holds its own memory), and the others come back when there is more
+  rest() {
+    clearTimeout(this.resting);
+    this.resting = setTimeout(() => { if (!this.jobs.size) for (const w of this.workers.splice(1)) w.terminate(); }, 15000);
   }
 
+  // entry.buffer: the bytes themselves, in place of the file (a DFF shown before it is saved: the before and after of a shading)
   async run(type, entry, extra = {}) {
     if (!this.workers.length) {
       // No worker (Node tests): same work, on the main thread
-      const buf = await this.gd.fs.read(entry.img, entry.size ? entry.offset : undefined, entry.size || undefined);
+      const buf = entry.buffer ? entry.buffer.slice(0) : await this.gd.fs.read(entry.img, entry.size ? entry.offset : undefined, entry.size || undefined);
       return type === 'dff' ? prepDff(buf, extra.body).data : prepTxd(buf, this.s3tc).data;
     }
     let w = this.workers[0];
     for (const x of this.workers) if (x.busy < w.busy) w = x;
+    if (w.busy && this.workers.length < this.most) w = this.hire() || w;
     w.busy++;
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
       this.jobs.set(id, { resolve, reject });
-      w.postMessage({ id, type, entry, ...extra });
+      const { buffer, ...where } = entry;
+      w.postMessage({ id, type, entry: where, ...(buffer ? { buffer: buffer.slice(0) } : {}), ...extra });
     });
   }
 }
@@ -97,6 +120,7 @@ export class ModelCache {
     this.clips = new Map();     // id -> ObjectClip of the models with parts that move
     this.lights = new Map();    // id -> lights of the model, in its own coordinates (see objectLights.js)
     this.effects = new Map();   // id -> particle effects of the model ({ name, at }), in its own coordinates (see objectEffects.js)
+    this.flashes = new Map();   // id -> the flash at the muzzle of a weapon (see shotFx.js)
     this.ifps = new Map();      // animation file -> Promise<Map(animation -> parts)>
     this.genericTxd = null;
     this.uploads = [];          // textures waiting to be sent to the graphics card
@@ -107,7 +131,8 @@ export class ModelCache {
   }
 
   // ---------- Texturas ----------
-  makeTexture(t) {
+  // used: it goes to the graphics card at once (the pictures of a TXD wait for a model that has them: each one takes 64 KB there, however small it is)
+  makeTexture(t, used = true) {
     let tex;
     if (t.mips) {
       const fmt = t.compression === 'DXT1'
@@ -126,8 +151,8 @@ export class ModelCache {
     tex.anisotropy = this.anisotropy;
     tex.flipY = false;
     tex.needsUpdate = true;
-    this.uploads.push(tex);
-    return { texture: tex, alpha: t.alpha };
+    if (used) this.uploads.push(tex);
+    return { texture: tex, alpha: t.alpha, sent: used };
   }
 
   loadTxdEntry(key, entry) {
@@ -136,14 +161,16 @@ export class ModelCache {
       p = (entry ? this.pool.run('txd', entry) : Promise.resolve([])).then(list => {
         const map = new Map();
         for (const t of list) {
-          try { const info = this.makeTexture(t); info.txd = key; info.texture.name = info.name = t.name; map.set(t.name, info); } catch { /* ignora */ }
+          try { const info = this.makeTexture(t, false); info.txd = key; info.texture.name = info.name = t.name; map.set(t.name, info); } catch { /* ignora */ }
         }
         return map;
       }).catch(() => new Map());
-      this.txds.set(key, p);
+      this.keepTxd(key, p);
     }
     return p;
   }
+  // (p.map: its textures once they are here, for releaseTxds)
+  keepTxd(key, p) { this.txds.set(key, p); p.then(map => { p.map = map; }); }
 
   loadTxd(name) {
     name = (name || '').toLowerCase();
@@ -191,18 +218,23 @@ export class ModelCache {
 
   // ---------- Materiais ----------
   // anim, animKey: how its picture slides, when it does. solid: a see-through floor of an interior drawn whole (see buildMesh)
-  material(texInfo, color, flags, prelit, isVehicle, flat, anim = null, animKey = '', solid = false) {
+  // fade: the light in its vertices has a part see-through (as the layers of a sculpted terrain, editor/terrainBuild.js): the game mixes it
+  material(texInfo, color, flags, prelit, isVehicle, flat, anim = null, animKey = '', solid = false, fade = false) {
+    if (texInfo && this.gone.has(texInfo.texture)) texInfo = null;      // (released while this model was being made: it would go to the graphics card again, for good)
     let c = solid ? [color[0], color[1], color[2], 255] : color;
-    let carColor = 0;
+    let carColor = 0, lamp = -1;
     if (isVehicle) {
       if (c[0] === 60 && c[1] === 255 && c[2] === 0) carColor = 1;
       else if (c[0] === 255 && c[1] === 0 && c[2] === 175) carColor = 2;
-      const pc = PAINT_COLORS[c[0] + ',' + c[1] + ',' + c[2]];
+      const mark = c[0] + ',' + c[1] + ',' + c[2], pc = PAINT_COLORS[mark];
       if (pc) c = [...pc, c[3]];
+      // (the lamps: that color only says which one it is, and the picture is drawn as it is; ui/walkLights.js puts the one of a lamp that is on)
+      if (LAMPS[mark] !== undefined && String(texInfo?.name || '').toLowerCase() === 'vehiclelights128') { lamp = LAMPS[mark]; c = [255, 255, 255, c[3]]; }
     }
-    const key = (texInfo ? texInfo.texture.uuid : '-') + '|' + c.join(',') + '|' + flags + '|' + (prelit ? 1 : 0) + '|' + (flat ? 1 : 0) + '|' + carColor + (anim ? '|' + animKey : '') + (solid ? '|s' : '');
+    const key = (texInfo ? texInfo.texture.uuid : '-') + '|' + c.join(',') + '|' + flags + '|' + (prelit ? 1 : 0) + '|' + (flat ? 1 : 0) + '|' + carColor + (lamp < 0 ? '' : '|l' + lamp) + (anim ? '|' + animKey : '') + (fade ? '|f' : '') + (solid ? '|s' : '');
     let m = this.materials.get(key);
     if (m) return m;
+    if (texInfo && !texInfo.sent && !anim) { texInfo.sent = true; this.uploads.push(texInfo.texture); }
     const params = {
       color: new THREE.Color(c[0] / 255, c[1] / 255, c[2] / 255),
       map: !texInfo ? null : anim ? this.slidingOf(texInfo, anim, animKey) : texInfo.texture,
@@ -216,6 +248,7 @@ export class ModelCache {
       if (transparentMat) { params.transparent = true; params.opacity = c[3] / 255; params.depthWrite = !(flags & FLAG_NO_ZWRITE); }
       if (flags & FLAG_ALPHA2) params.blending = THREE.AdditiveBlending;
     }
+    if (fade) { params.transparent = true; params.depthWrite = false; }
     if (prelit) {
       params.vertexColors = true;
       m = new THREE.MeshBasicMaterial(params);
@@ -225,6 +258,7 @@ export class ModelCache {
     }
     m.userData.shared = true;
     m.userData.carColor = carColor;
+    if (lamp >= 0) m.userData.lamp = lamp;
     if (anim) m.userData.sliding = { anim, animKey };      // (a texture put in its place slides too)
     this.materials.set(key, m);
     return m;
@@ -233,15 +267,34 @@ export class ModelCache {
   // ---------- Modelos ----------
   getModel(id) {
     let p = this.models.get(id);
+    const have = this.ready.get(id);
+    if (have) have.userData.lastUsed = performance.now();              // (whoever asked is about to use it: see evict)
     if (!p) {
       const age = this.age;
       p = this.buildModel(id).then(t => {
         if (age !== this.age) { freeModelParts(t); return this.getModel(id); }      // made from the files of before (see reset)
+        // (forgotten while it was being made, as an own model is when its project opens: whoever waits gets the one of now)
+        if (this.models.get(id) !== p) { freeModelParts(t); return this.models.get(id) || (this.gd.models.has(id) ? this.getModel(id) : null); }
         this.ready.set(id, t); if (t) this.sizes.set(id, this.measure(id, t)); return t;
-      }).catch(err => { if (age === this.age) { console.warn('Modelo', id, err); this.ready.set(id, null); } return null; });
+      }).catch(err => {
+        if (age !== this.age) return null;
+        if (this.models.get(id) !== p) return this.models.get(id) || null;
+        console.warn('Modelo', id, err); this.ready.set(id, null); this.again(id, age);
+        return null;
+      });
       this.models.set(id, p);
     }
     return p;
+  }
+
+  // A model whose files could not be read (the disk busy, a file in use for a moment) is not given up on: it is tried again, a few times
+  tries = new Map();
+  onAgain = null;
+  again(id, age) {
+    const n = (this.tries.get(id) || 0) + 1;
+    this.tries.set(id, n);
+    if (n > 3) return;
+    setTimeout(() => { if (age === this.age && this.ready.get(id) === null) { this.ready.delete(id); this.models.delete(id); this.onAgain?.(); } }, 700 * n);
   }
 
   // Carl Johnson as SA-MP shows him (the basic clothes: white vest, jeans and sneakers), built as the game builds the player from
@@ -261,7 +314,7 @@ export class ModelCache {
     if (!this.txds.has(key)) {
       const parts = this.gd.cjParts;
       const read = (n) => { const e = parts.get(n + '.txd'); return e ? this.gd.fs.read(e.img, e.offset, e.size).then(b => prepTxd(b, false).data) : Promise.resolve([]); };
-      this.txds.set(key, Promise.all([read(txdName), read(skinTxd)]).then(([top, under]) => {
+      this.keepTxd(key, Promise.all([read(txdName), read(skinTxd)]).then(([top, under]) => {
         const a = top.find(t => t.name.toLowerCase() === texName), b = under.find(t => t.name.toLowerCase() === skinTex);
         const map = new Map();
         if (!a?.rgba) return map;
@@ -496,7 +549,12 @@ export class ModelCache {
       // If the vehicle uses wheel dummies, the 'wheel' atomic template will be instantiated only in addWheels
       if (hasWheelDummies && /^wheel$/.test(fName)) continue;
       // The flash at the muzzle of a weapon shows only while it fires: the game hides it on every copy of the model (in the hand, a pickup, an object)
-      if (def.type === 'weap' && /^gunflash$/.test(fName)) continue;
+      // (world/shotFx.js shows it at each shot)
+      if (def.type === 'weap' && /^gunflash$/.test(fName)) {
+        const flash = this.buildMesh(g, def, findTex, false);
+        if (flash) { flash.userData.frame = dff.frames[a.frame] ? frameMatrix(a.frame).clone() : new THREE.Matrix4(); this.flashes.set(def.id, flash); }
+        continue;
+      }
       used.add(a.geometry + ':' + a.frame);
       // Material indices (SetObjectMaterial's "materialindex") and the original texture of each
       g.materials.forEach((mt, i) => {
@@ -588,6 +646,29 @@ export class ModelCache {
     return group;
   }
 
+  // The broken parts of a vehicle (the pieces *_dam of its file), each one placed as the whole one: a group, empty when it has none. Read when they are
+  // asked for: the map never shows them
+  async brokenParts(id) {
+    const def = this.gd.models.get(id), entry = def && this.gd.entry(def.model + '.dff'), out = new THREE.Group();
+    if (!entry) return out;
+    const [dff, chain] = await Promise.all([this.pool.run('dff', entry), this.txdChain(def.txd)]);
+    const findTex = (name) => { for (const m of name ? chain : []) { const t = m.get(name); if (t) return t; } return null; };
+    const place = (i) => {
+      const f = dff.frames[i], r = f.rot, p = f.pos, m = new THREE.Matrix4().set(r[0], r[3], r[6], p[0], r[1], r[4], r[7], p[1], r[2], r[5], r[8], p[2], 0, 0, 0, 1);
+      return f.parent >= 0 && f.parent !== i && f.parent < dff.frames.length ? place(f.parent).multiply(m) : m;
+    };
+    for (const a of dff.atomics) {
+      const name = (dff.frames[a.frame]?.name || '').toLowerCase(), g = dff.geometries[a.geometry];
+      if (!/_dam$/.test(name) || !g?.positions) continue;
+      const mesh = this.buildMesh(g, def, findTex, true, dff.uvAnims);
+      if (!mesh) continue;
+      mesh.name = mesh.userData.frameName = name;
+      mesh.applyMatrix4(place(a.frame));
+      out.add(mesh);
+    }
+    return out;
+  }
+
   // A model placed in the interiors of the game (the list is made once)
   isInteriorModel(id) {
     if (!this._interiorIds) this._interiorIds = new Set((this.gd?.instances || []).filter(i => i.interior > 0 && i.interior !== 13).map(i => i.id));
@@ -624,7 +705,7 @@ export class ModelCache {
       // room mirrored under them and the floor over it, or only the dark void of the interior. Here the map is under the interiors,
       // so such a floor is drawn whole (the parts facing up of a model of the interiors, not glass, not drawn last)
       const solid = mat.color[3] < 255 && !(def.flags & (FLAG_ALPHA1 | FLAG_ALPHA2)) && this.isInteriorModel(def.id) && upShare(g, gr) >= 0.9;
-      mats.push(this.material(tex, color, def.flags, prelit, isVehicle, samp, anim, anim ? def.model + '/' + anim.name : '', solid));
+      mats.push(this.material(tex, color, def.flags, prelit, isVehicle, samp, anim, anim ? def.model + '/' + anim.name : '', solid, prelit && def.source === 'samsp-custom' && fadesIn(g, gr)));
     }
     // Without precomputed light the material uses lighting, which needs normals
     if (!g.normals && !prelit && !samp) geo.computeVertexNormals();
@@ -663,64 +744,113 @@ export class ModelCache {
   reset() {
     this.age++;
     for (const t of this.ready.values()) freeModelParts(t);
-    for (const m of [this.models, this.ready, this.sizes, this.clips, this.lights, this.effects, this.ifps]) m.clear();
+    for (const m of [this.models, this.ready, this.sizes, this.clips, this.lights, this.effects, this.flashes, this.ifps]) m.clear();
     const pinned = this.pinnedTxds;
     this.pinnedTxds = null;
-    this.releaseTxds();
+    this.releaseTxds(true);
     this.pinnedTxds = pinned;
   }
 
-  // Releases the least recently used models when over the limit (optimized for low RAM use).
+  // What is on the map now (scenes: given by app.js): the ids of the models, the geometries and the textures. A model or a texture freed while
+  // it is drawn goes back to the graphics card at the next frame, and from there nothing would take it away anymore
+  scenes = () => [];
+  shownNow() {
+    const ids = new Set(), geos = new Set(), maps = new Set();
+    for (const s of this.scenes()) s?.traverse((o) => {
+      const id = o.userData.def?.id ?? o.userData.pedRig?.model;
+      if (id !== undefined) ids.add(id);
+      if (!o.material) return;
+      geos.add(o.geometry);
+      for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
+        if (m.map) maps.add(m.map);
+        if (m.uniforms) for (const k in m.uniforms) { const v = m.uniforms[k].value; if (v?.isTexture) maps.add(v); }
+      }
+    });
+    return { ids, geos, maps };
+  }
+
+  // Releases the least recently used models when over the limit (optimized for low RAM use). The ones just asked for stay, whoever waits for them
+  // did not put them on the map yet; so do the ones something holds on purpose (held: the person of Test in editor)
+  held = new Set();
   evict(keep, budget = 250) {
+    const now = performance.now();
     const loaded = [...this.ready.entries()].filter(([, t]) => t);
-    let removed = 0;
+    let removed = 0, shown = null;
+    this.waiting = 0;                                                // the ones that stay only because they were used a moment ago
+    const drawn = (id, t) => {
+      shown ||= this.shownNow();
+      if (shown.ids.has(id)) return true;
+      let yes = false;
+      t.traverse((o) => { if (o.geometry && shown.geos.has(o.geometry)) yes = true; });
+      return yes;
+    };
     if (loaded.length > budget) {
       loaded.sort((a, b) => a[1].userData.lastUsed - b[1].userData.lastUsed);
       for (const [id, t] of loaded) {
         if (loaded.length - removed <= budget * 0.85) break;
-        if (keep.has(id)) continue;
+        if (keep.has(id) || this.held.has(id)) continue;
+        if (now - t.userData.lastUsed < 5000) { this.waiting++; continue; }
+        if (drawn(id, t)) continue;
         freeModelParts(t);
-        this.ready.delete(id);
-        this.models.delete(id);
+        for (const m of [this.ready, this.models, this.clips, this.lights, this.effects, this.flashes]) m.delete(id);
         removed++;
       }
     }
-    this.releaseTxds();
+    this.releaseTxds(false, shown);
     return removed;
   }
 
-  // Removes from memory (and the graphics card) the TXDs that no loaded model uses anymore
-  releaseTxds() {
+  // Removes from memory (and the graphics card) the TXDs that no loaded model uses anymore, nor one that is still being made, nor something on
+  // the map (the clothes of CJ, the paintjob of a car, the textures of another open project). all: these too (the files are other ones now)
+  releaseTxds(all = false, shown = null) {
     const usedTxd = new Set(this.pinnedTxds ? this.pinnedTxds() : []);
+    let cj = false;
     usedTxd.add('*vehicle');
     for (const t of this.ready.values()) if (t) for (const n of t.userData.txds || []) usedTxd.add(n);
-    let freed = 0;
-    for (const [name, p] of this.txds) {
-      if (usedTxd.has(name)) continue;
-      this.txds.delete(name);
-      freed++;
-      p.then(map => {
-        const dead = new Set();
-        for (const info of map.values()) {
-          info.texture.dispose();
-          dead.add(info.texture.uuid);
-          for (const key of info.sliding || []) { const t = this.sliding.get(key)?.texture; this.sliding.delete(key); if (t) { t.dispose(); dead.add(t.uuid); } }
-        }
-        for (const [key, m] of this.materials) {
-          if (m.map && dead.has(m.map.uuid)) {
-            m.dispose();
-            this.materials.delete(key);
-          }
-        }
-        for (const [key, m] of this.overrides) {
-          if (m.map && dead.has(m.map.uuid)) {
-            m.dispose();
-            this.overrides.delete(key);
-          }
-        }
-      }).catch(() => {});
+    for (const id of this.models.keys()) {
+      if (this.ready.has(id)) continue;
+      const def = this.gd.models.get(id);
+      for (const n of this.chainNames(def?.txd)) usedTxd.add(n);
+      if (this.gd.cjParts && String(def?.model).toLowerCase() === 'cj') cj = true;
     }
-    return freed;
+    const onMap = (map) => {
+      shown ||= this.shownNow();
+      for (const info of map.values()) if (shown.maps.has(info.texture) || (info.sliding || []).some(k => shown.maps.has(this.sliding.get(k)?.texture))) return true;
+      return false;
+    };
+    const gone = [];
+    for (const [name, p] of this.txds) {
+      if (usedTxd.has(name) || (cj && name.startsWith('cj:'))) continue;
+      if (!all && (!p.map || onMap(p.map))) continue;                // (no map: still being read, and whoever asked for it is waiting)
+      gone.push(name);
+    }
+    this.dropTxds(gone);
+    return gone.length;
+  }
+  // TXDs taken out of memory, with the materials made with them
+  gone = new WeakSet();             // the textures released
+  dropTxds(names) {
+    const dead = new Set();
+    const drop = (map) => {
+      for (const info of map.values()) {
+        info.texture.dispose();
+        dead.add(info.texture); this.gone.add(info.texture);
+        for (const key of info.sliding || []) { const t = this.sliding.get(key)?.texture; this.sliding.delete(key); if (t) { t.dispose(); dead.add(t); } }
+      }
+    };
+    const sweep = () => {
+      if (!dead.size) return;
+      for (const list of [this.materials, this.overrides]) for (const [key, m] of list) if (m.map && dead.has(m.map)) { m.dispose(); list.delete(key); }
+      this.uploads = this.uploads.filter(t => !dead.has(t));
+      dead.clear();
+    };
+    for (const name of names) {
+      const p = this.txds.get(name);
+      if (!p) continue;
+      this.txds.delete(name);
+      if (p.map) drop(p.map); else p.then((map) => { drop(map); sweep(); });
+    }
+    sweep();
   }
 
   // Marker for a model that does not exist in the game: dashed outline + clickable invisible box
@@ -759,8 +889,7 @@ export class ModelCache {
     const t = this.ready.get(id);
     if (!t) return null;
     t.userData.lastUsed = performance.now();
-    const o = t.clone(true);
-    o.userData = { ...t.userData };
+    const o = copyOf(t);
     const clip = still ? null : this.clips.get(id);
     if (clip) for (const m of o.children) if (m.userData.moves !== undefined) clip.follow(m, m.userData.moves);
     const def = this.gd.models.get(id);
@@ -844,18 +973,30 @@ export class ModelCache {
     }
     m.needsUpdate = true;
     this.overrides.set(key, m);
-    if (this.overrides.size > 4000) this.overrides.delete(this.overrides.keys().next().value);
-    // each version of a text being typed has a picture of its own: the oldest ones are freed (one still on the map is sent to the card again)
-    if (isText(ov)) {
-      this.textKeys.push(key);
-      if (this.textKeys.length > 300) {
-        const k = this.textKeys.shift(), old = this.overrides.get(k);
-        this.overrides.delete(k);
-        old?.map?.dispose();
-        old?.dispose();
-      }
-    }
+    if (this.overrides.size > 4000) for (const [k, old] of this.overrides) if (!old.userData.text) { this.overrides.delete(k); break; }
+    if (isText(ov)) { m.userData.text = true; this.textKeys.push(key); this.trimTexts(); }
     return m;
+  }
+  // Each version of a text being typed has a picture of its own: the oldest ones are freed when they take too much, but not the ones on the map
+  trimTexts() {
+    const size = (k) => { const c = this.overrides.get(k)?.map?.image; return c ? c.width * c.height * 4 : 0; };
+    let sum = 0;
+    for (const k of this.textKeys) sum += size(k);
+    const now = performance.now();
+    if ((sum <= TEXT_BYTES && this.textKeys.length <= 300) || now - (this.textTrim || -1e9) < 3000) return;
+    this.textTrim = now;
+    const { maps } = this.shownNow(), last = this.textKeys.at(-1);     // (the last one is about to go on the map)
+    let left = this.textKeys.length;
+    this.textKeys = this.textKeys.filter((k) => {
+      const old = this.overrides.get(k);
+      if (!old) { left--; return false; }
+      if (k === last || (sum <= TEXT_BYTES * 0.7 && left <= 200) || maps.has(old.map)) return true;
+      sum -= size(k); left--;
+      this.overrides.delete(k);
+      old.map?.dispose();
+      old.dispose();
+      return false;
+    });
   }
 
   // Applies the swaps to an already instantiated object
@@ -1041,7 +1182,24 @@ export function createInvisibleMarkerMesh(id, def, fx = null) {
 // A model leaves memory: its geometry goes and, of the parts made for it alone (userData.modelGpu: the markers of the
 // effects and of the invisible models), also their materials and pictures. The materials of the cache, shared with other
 // models, and the pictures marked shared stay
+// A copy of a model on the map: the geometry, the materials and the data of its parts are the ones of the model (three.js copies the data of each
+// part through text: the weights of a person would be hundreds of KB a copy)
+function copyOf(t) {
+  const datas = [];
+  t.traverse((o) => { datas.push(o.userData); o.userData = {}; });
+  try {
+    const c = t.clone(true);
+    let n = 0;
+    c.traverse((o) => { o.userData = { ...datas[n++] }; });
+    return c;
+  } finally {
+    let n = 0;
+    t.traverse((o) => { o.userData = datas[n++]; });
+  }
+}
+
 export function freeModelParts(t) {
+  if (t) freePedSpec(t);
   t?.traverse(o => {
     if (o.isMesh && o.geometry) o.geometry.dispose();
     if (!o.userData.modelGpu) return;

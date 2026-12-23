@@ -9,9 +9,12 @@ import { t } from './i18n.js';
 import { isText } from '../editor/materials.js';
 import { Project } from '../editor/project.js';
 import { MAP_KINDS, categoryOf, nextName } from '../editor/mapList.js';
+import { builtKind, renameBuilt } from '../editor/builtNames.js';
+import { goodName } from './builtList.js';
 import { openGangZoneDialog } from './gangzoneDialog.js';
 import { openTextDrawEditor } from './textdrawEditor.js';
 import { racePointName } from './raceDialog.js';
+import { SHAPE_NAMES } from './areaPanel.js';
 
 // The categories, in the order of the list. sp / mp: only in that mode (the rest has no equivalent there)
 const CATS = [
@@ -23,6 +26,8 @@ const CATS = [
   { id: 'pickups', kind: 'pickups', title: 'Pickups', icon: 'i-diamond', empty: 'Nenhum pickup criado.' },
   { id: 'checkpoints', kind: 'checkpoints', title: 'Checkpoints', icon: 'i-flag', empty: 'Nenhum checkpoint criado.' },
   { id: 'mapIcons', kind: 'mapIcons', title: 'MapIcons', icon: 'i-pin', empty: 'Nenhum mapicon criado.' },
+  { id: 'areas', kind: 'areas', title: 'Áreas', icon: 'i-area', empty: 'Nenhuma área. Crie em Áreas, na barra de cima.' },
+  { id: 'bounds', kind: 'bounds', title: 'Limites do mundo', icon: 'i-bounds', empty: 'Nenhum limite. Crie em Áreas, na aba Limites do mundo.', mp: true },
   { id: 'gangZones', kind: 'gangZones', title: 'GangZones', icon: 'i-map', empty: 'Nenhuma gangzone criada.', mp: true },
   { id: 'textDraws', kind: 'textDraws', title: 'TextDraws', icon: 'i-text', empty: 'Nenhum textdraw criado.', mp: true },
   { id: 'objects', kind: 'objects', title: 'Objetos', icon: 'i-cube', empty: 'Nenhum objeto padrão.' },
@@ -44,6 +49,18 @@ let lastHtml = null;
 let fromList = false;           // the selection came from a click in the list (no scrolling to it)
 
 const list = () => app.project.list;
+
+// A branch draws this many rows, and as many more at each "Mostrar mais": thousands of items would be hundreds of thousands of elements in the page.
+// The selected ones further down come after the button
+const ROWS = 300, PICKED = 60;
+const more = new Map();                 // branch -> how many rows it shows
+function rowsOf(key, rows, sel, draw = ([k, o]) => itemRow(k, o, sel), picked = ([, o]) => sel.has(o.uid)) {
+  const n = more.get(key) || ROWS;
+  if (rows.length <= n) return rows.map(draw).join('');
+  return rows.slice(0, n).map(draw).join('')
+    + `<button type="button" class="btn small block" data-ml-more="${esc(key)}">${esc(t('Mostrar mais ({0})', rows.length - n))}</button>`
+    + rows.slice(n).filter(picked).slice(0, PICKED).map(draw).join('');
+}
 // The list changed: saved with the project (a step of the undo history: Project.touch), and the map follows it
 function changed() {
   app.project.touch('list');
@@ -62,6 +79,8 @@ function itemLabel(kind, o) {
   else if (kind === 'checkpoints') { name = racePointName(o) || (o.cpKind === 'race' ? `Race CP (Tipo ${o.type ?? 0})` : 'Checkpoint'); id = `R ${o.size ?? 4}`; }
   else if (kind === 'mapIcons') { name = `MapIcon #${o.type ?? 0}`; id = `Estilo ${o.style ?? 0}`; }
   else if (kind === 'spawns') { name = 'Local de spawn'; id = `${Math.round(o.rz || 0)}°`; }
+  else if (kind === 'areas') { name = o.name; id = t(SHAPE_NAMES[o.shape]); }
+  else if (kind === 'bounds') { name = o.name; id = `${fmt(o.sx, 0)} x ${fmt(o.sy, 0)}`; }
   else if (kind === 'gangZones') { name = o.name || 'GangZone'; id = `${o.minx},${o.miny}`; }
   else if (kind === 'textDraws') { name = o.text || 'TextDraw'; id = `Font ${o.font ?? 1}`; }
   else if (kind === 'removed') { name = modelLabel(o.model); id = o.model; }
@@ -144,7 +163,7 @@ function groupBlock(gid, rows, sel, q) {
   const allHidden = uids.every(u => L.hidden.has(u)), allLocked = uids.every(u => L.locked.has(u));
   const open = isOpen('g:' + gid, q, false);
   const active = uids.some(u => sel.has(u));
-  const body = open ? rows.map(([k, o]) => itemRow(k, o, sel)).join('') : '';
+  const body = open ? rowsOf('g:' + gid, rows, sel) : '';
   return `<div class="ml-grp"><div class="ml-grp-head${active ? ' has-active' : ''}" data-group="${esc(gid)}">${caret('g:' + gid, open)}${svg('i-layers')}
     <span class="ol-name" data-rename-group="${esc(gid)}" translate="no">${esc(name)}</span><span class="count">${rows.length}</span>
     ${eyeBtn(`data-grp-eye="${esc(gid)}"`, allHidden, allHidden ? 'Mostrar o grupo' : 'Esconder o grupo')}${lockBtn(`data-grp-lock="${esc(gid)}"`, allLocked, allLocked ? 'Destravar o grupo' : 'Travar o grupo')}</div>
@@ -152,7 +171,7 @@ function groupBlock(gid, rows, sel, q) {
 }
 
 // Rows of items, the objects of one group gathered under it
-function rowsWithGroups(rows, sel, q) {
+function rowsWithGroups(key, rows, sel, q) {
   const groups = new Map(), out = [];
   for (const r of rows) {
     const g = r[1].group?.id;
@@ -160,7 +179,8 @@ function rowsWithGroups(rows, sel, q) {
     if (!groups.has(g)) { groups.set(g, []); out.push(['group', g]); }
     groups.get(g).push(r);
   }
-  return out.map(([k, o]) => (k === 'group' ? groupBlock(o, groups.get(o), sel, q) : itemRow(k, o, sel))).join('');
+  return rowsOf(key, out, sel, ([k, o]) => (k === 'group' ? groupBlock(o, groups.get(o), sel, q) : itemRow(k, o, sel)),
+    ([k, o]) => (k === 'group' ? groups.get(o).some(([, x]) => sel.has(x.uid)) : sel.has(o.uid)));
 }
 
 function doorRows(q) {
@@ -177,16 +197,16 @@ function vegRows(q) {
 function kindView(q, sel) {
   const match = matcher(q);
   return catsHere().map(c => {
+    const key = 'cat:' + c.id, open = isOpen(key, '', true);
     let rows = '', count = 0;
     if (c.id === 'doors') { count = (app.project.doors || []).length; rows = doorRows(q); }
     else if (c.id === 'vegRemoved') { count = (app.project.vegRemoved || []).length; rows = vegRows(q); }
     else {
       const all = itemsOf(c);
       count = all.length;
-      const shown = all.filter(([k, o]) => match(k, o));
-      rows = c.id.startsWith('objects') ? rowsWithGroups(shown, sel, q) : shown.map(([k, o]) => itemRow(k, o, sel)).join('');
+      const shown = open ? all.filter(([k, o]) => match(k, o)) : [];
+      rows = c.id.startsWith('objects') ? rowsWithGroups(key, shown, sel, q) : rowsOf(key, shown, sel);
     }
-    const open = isOpen('cat:' + c.id, '', true);
     const empty = rows ? '' : `<div class="ol-empty">${q ? 'Nada encontrado.' : c.empty}</div>`;
     return `<div class="ol-group">${catHead(c, count)}${open ? rows + empty : ''}</div>`;
   }).join('');
@@ -196,7 +216,7 @@ function kindView(q, sel) {
 function mapItems() {
   const p = app.project, out = [];
   for (const k of MAP_KINDS) {
-    if (k === (isSp() ? 'labels' : 'waters')) continue;
+    if (isSp() ? k === 'labels' || k === 'bounds' : k === 'waters') continue;
     for (const o of p[k] || []) out.push([k, o]);
   }
   return app.outlineInverted ? out.reverse() : out;
@@ -217,7 +237,7 @@ function layerView(q, sel) {
         `<button type="button" class="btn icon" data-layer-del="${l.id}" title="Apagar a camada (os itens ficam no projeto)" aria-label="Apagar a camada">${svg('i-trash')}</button>`
       : '';
     const title = l ? `<span class="ol-name" data-rename-layer="${l.id}" translate="no">${esc(l.name)}</span>` : '<span class="ol-name">Sem camada</span>';
-    const rows = open ? mine.map(([k, o]) => itemRow(k, o, sel)).join('') || `<div class="ol-empty">${q ? 'Nada encontrado.' : 'Nenhum item. Selecione itens e use o botão desta camada, ou arraste as linhas para cá.'}</div>` : '';
+    const rows = open ? rowsOf(key, mine, sel) || `<div class="ol-empty">${q ? 'Nada encontrado.' : 'Nenhum item. Selecione itens e use o botão desta camada, ou arraste as linhas para cá.'}</div>` : '';
     return `<div class="ol-group ml-layer${l?.hidden ? ' is-hidden' : ''}"><div class="ol-head ml-layer-head" data-layer="${l?.id || ''}">${caret(key, open)}${svg('i-layers')}${title} <span class="count">${total}</span>${put}${tools}</div>${rows}</div>`;
   };
   const hint = L.layers.length ? '' : '<div class="ol-empty">Crie uma camada no botão + acima para juntar itens com um nome, e esconder ou travar todos de uma vez.</div>';
@@ -246,7 +266,7 @@ function modelView(q, sel) {
     const active = g.rows.some(([, o]) => sel.has(o.uid));
     return `<div class="ml-grp"><div class="ml-grp-head ml-model${active ? ' has-active' : ''}" data-model="${esc(key)}" title="Clique: seleciona todos os itens deste modelo">${caret(key, open)}
       <span class="ol-name">${esc(name)}</span><span class="ol-id" translate="no">${g.id}</span><span class="count">${g.rows.length}</span></div>
-      <div class="ml-children">${open ? (g.shown.length ? g.shown : g.rows).map(([k, o]) => itemRow(k, o, sel)).join('') : ''}</div></div>`;
+      <div class="ml-children">${open ? rowsOf(key, g.shown.length ? g.shown : g.rows, sel) : ''}</div></div>`;
   }).join('');
 }
 
@@ -271,8 +291,8 @@ function render() {
   const L = list();
   $('#btnMlShowAll')?.classList.toggle('on', L.anyHidden);
   const p = app.project;
-  const count = ['objects', 'vehicles', 'actors', 'labels', 'pickups', 'checkpoints', 'mapIcons', 'spawns', 'gangZones', 'textDraws', 'doors', 'removed']
-    .reduce((n, k) => n + (p[k]?.length || 0), 0) + (isSp() ? (p.vegRemoved?.length || 0) + p.waters.length : 0);
+  const count = ['objects', 'vehicles', 'actors', 'labels', 'pickups', 'checkpoints', 'mapIcons', 'spawns', 'gangZones', 'textDraws', 'doors', 'removed', 'areas']
+    .reduce((n, k) => n + (p[k]?.length || 0), 0) + (isSp() ? (p.vegRemoved?.length || 0) + p.waters.length : p.bounds.length);
   const c = $('#outlineCount');
   if (c) c.textContent = count;
 }
@@ -355,6 +375,8 @@ async function renameItem(el, current, save) {
 
 function renameGroup(gid, name) {
   if (!name) return;
+  // (something made in Montar: its name is the one of its models too)
+  if (builtKind(app.project.objects.find(o => o.group?.id === gid)?.group)) { const ok = goodName(app.project, name, gid); if (ok) renameBuilt(app.project, gid, ok); return; }
   const uids = app.project.objects.filter(o => o.group?.id === gid).map(o => o.uid);
   app.project.updateItems('Renomear grupo', uids, (o) => { o.group = { ...o.group, name: name.slice(0, 60) }; });
 }
@@ -392,6 +414,7 @@ function onClick(e) {
     lastHtml = null; render();
     return;
   }
+  if ((el = b('[data-ml-more]'))) { const k = el.dataset.mlMore; more.set(k, (more.get(k) || ROWS) + ROWS); fromList = true; render(); return; }
   if ((el = b('[data-eye]'))) { toggleSet(L.hidden, el.dataset.eye); changed(); return; }
   if ((el = b('[data-lock]'))) { toggleSet(L.locked, el.dataset.lock); changed(); return; }
   if ((el = b('[data-cat-eye]'))) { toggleSet(L.hiddenCats, el.dataset.catEye); changed(); return; }
@@ -555,6 +578,6 @@ export function setupMapList() {
   $('#outlineSearch')?.addEventListener('input', render);
   app.editor.addEventListener('selection', later);
   app.on('project-change', later);
-  app.on('project', () => { lastHtml = null; render(); app.editor.applyListView(); });
+  app.on('project', () => { lastHtml = null; more.clear(); render(); app.editor.applyListView(); });
   render();
 }

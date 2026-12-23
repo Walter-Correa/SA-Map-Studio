@@ -37,7 +37,8 @@ void main() {
   gl_FragColor = vec4( vColor * ( 0.62 + 0.38 * abs( n.z ) ) * ( 1.0 - line * 0.65 ), 0.66 + line * 0.3 );
 }` });
 // The stripes of a model without collision, only where its texture is not see-through: one material for each material of the models
-const stripes = new WeakMap(), blank = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
+// (all freed when nothing with stripes is drawn anymore: three.js keeps each material of its own shader until then)
+const stripes = new Map(), blank = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
 blank.needsUpdate = true;
 function stripesOf(m) {
   if (!stripes.has(m)) stripes.set(m, new THREE.ShaderMaterial({ uniforms: { map: { value: m.map || blank } }, side: THREE.DoubleSide, transparent: true, depthWrite: false, vertexShader: /* glsl */`
@@ -50,6 +51,7 @@ void main() {
 }` }));
   return stripes.get(m);
 }
+function freeStripes() { for (const s of stripes.values()) s.dispose(); stripes.clear(); }
 
 const root = new THREE.Group(), drawn = new Map();  // what is drawn: key -> { mesh or group, key of the model, uid }
 const parts = new Map();                            // model -> geometry, null (no collision) or undefined while it is read
@@ -147,6 +149,11 @@ function refresh() {
     }
   }
   for (const [key, e] of drawn) if (!keep.has(key)) { root.remove(e.mesh); drawn.delete(key); }
+  if (stripes.size > 200) {                         // (the ones of what stayed behind)
+    const used = new Set();
+    root.traverse(o => { for (const m of [o.material || []].flat()) used.add(m); });
+    for (const [m, s] of stripes) if (!used.has(s)) { s.dispose(); stripes.delete(m); }
+  }
   if (parts.size > KEEP) {
     const used = new Set([...drawn.values()].map(e => e.g));
     for (const [key, g] of parts) { if (parts.size <= KEEP) break; if (!used.has(g)) { g?.dispose(); parts.delete(key); } }
@@ -197,7 +204,7 @@ export function setCollisionView(want) {
   if (on === want) return;
   on = want; told = ''; dirty = true;
   root.visible = on;
-  if (!on) { for (const e of drawn.values()) root.remove(e.mesh); drawn.clear(); }
+  if (!on) { for (const e of drawn.values()) root.remove(e.mesh); drawn.clear(); freeStripes(); }
   show();
 }
 
@@ -213,7 +220,7 @@ export function setupCollisionView() {
   app.editor.on('change', again);
   app.editor.on('selection', again);
   window.addEventListener('samsp-custom-sprites', again);
-  app.on('game-data', () => { generation++; for (const e of drawn.values()) root.remove(e.mesh); drawn.clear(); for (const g of parts.values()) g?.dispose(); parts.clear(); reading.clear(); again(); });
+  app.on('game-data', () => { generation++; for (const e of drawn.values()) root.remove(e.mesh); drawn.clear(); freeStripes(); for (const g of parts.values()) g?.dispose(); parts.clear(); reading.clear(); again(); });
   let down = null;
   dom.addEventListener('pointerdown', (e) => { down = on && e.button === 0 ? [e.clientX, e.clientY] : null; });
   dom.addEventListener('pointerup', (e) => { if (on && down && Math.hypot(e.clientX - down[0], e.clientY - down[1]) <= 4) tell(e); down = null; });

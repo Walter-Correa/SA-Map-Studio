@@ -8,6 +8,7 @@ import { t, uiLocale, onLanguageChange } from './i18n.js';
 import { compareProjects, restoreRows, withNeeded } from '../editor/versions.js';
 import { buildGhost } from './prefabs.js';
 import { projectFromData, saveProject, openAsNew } from './projects.js';
+import { remakeModels } from './versionModels.js';
 
 const ROWS = 150;                                 // rows of the list at a time
 const GHOSTS = 500;                               // items drawn on the map at most: the nearest to the camera
@@ -17,15 +18,18 @@ const KIND = {
   objects: () => t('Objeto'), vehicles: () => t('Veículo'), actors: () => (sp() ? 'NPC' : t('Actor')), removed: () => t('Objeto removido'), vegRemoved: () => t('Vegetação removida'),
   labels: () => t('Texto 3D'), pickups: () => t('Pickup'), gangZones: () => t('GangZone'), textDraws: () => t('TextDraw'), checkpoints: () => t('Checkpoint'), mapIcons: () => t('MapIcon'),
   spawns: () => t('Ponto inicial'), races: () => t('Corrida'), waters: () => t('Água'), doors: () => t('Entrada'),
+  areas: () => t('Área'), bounds: () => t('Limites do mundo'), sequences: () => t('Sequência'),
 };
 const SETTING = {
   world: () => t('Mundo: clima, hora e regras'), retex: () => t('Texturas trocadas no mapa inteiro'), handling: () => t('Handling dos veículos'), weapons: () => t('Dados das armas'),
-  drawDist: () => t('Distância de visão dos modelos'), traffic: () => t('Trânsito e pedestres'), cameras: () => t('Câmeras salvas'), server: () => t('Servidor do projeto'),
-  recordings: () => t('Gravações dos NPCs'),
+  drawDist: () => t('Distância de visão dos modelos'), traffic: () => t('Trânsito e pedestres'), cameras: () => t('Câmeras salvas'), server: () => t('Servidor da exportação'),
+  recordings: () => t('Gravações dos NPCs'), timecyc: () => t('Céu e clima'), gameZones: () => t('Zonas do jogo'), radar: () => t('Radar e mapa'),
+  refImages: () => t('Imagens de referência'), media: () => t('Caminhos do vídeo'),
 };
 const sp = () => app.project?.mode === 'sp';
 
 let panel = null, versions = [], auto = true, chosen = null, then = null, rows = [], show = 'all', shown = ROWS, marks = null, turn = 0, timer = 0;
+let remaking = null;                              // the models of the chosen version being made again: { job ({ cancel }) or null, stop }
 
 const url = (id = '') => `/api/versions/${encodeURIComponent(app.project.name)}${id ? '/' + id : ''}?mode=${sp() ? 'sp' : 'mp'}`;
 const open = () => !!panel && !panel.hidden;
@@ -37,7 +41,7 @@ const when = (at) => new Date(at * 1000).toLocaleString(uiLocale(), { dateStyle:
 function nameOf(r) {
   const o = r.now || r.then;
   if (r.kind === 'setting') return SETTING[r.key]();
-  const own = { actors: () => modelLabel(o.skin), labels: () => o.text, textDraws: () => o.text || o.name, gangZones: () => o.name, races: () => o.name, doors: () => o.name }[r.kind];
+  const own = { actors: () => modelLabel(o.skin), labels: () => o.text, textDraws: () => o.text || o.name, gangZones: () => o.name, races: () => o.name, doors: () => o.name, areas: () => o.name, bounds: () => o.name, sequences: () => o.name }[r.kind];
   return String(own ? own() || '' : o.model ? `${modelLabel(o.model)} (${o.model})` : '').slice(0, 70);
 }
 
@@ -150,7 +154,19 @@ function compare() {
   drawMarks();
 }
 
-function forget() { chosen = null; then = null; rows = []; clearMarks(); }
+function forget() {
+  chosen = null; then = null; rows = []; clearMarks();
+  if (remaking) { remaking.stop = true; remaking.job?.cancel(); remaking = null; }
+  busy(null);
+}
+
+// How far the models of the chosen version are being made again (f: 0 to 1; null: done)
+function busy(f) {
+  const el = panel && $('[data-busy]', panel);
+  if (!el) return;
+  el.hidden = f === null;
+  if (f !== null) $('span', el).textContent = t('Refazendo os modelos desta versão: {0}%', Math.round(f * 100));
+}
 
 async function load() {
   const p = app.project;
@@ -172,11 +188,21 @@ async function choose(id) {
   try {
     const res = await fetch(url(id));
     if (!res.ok) throw new Error('HTTP ' + res.status);
-    const past = await projectFromData(await res.json(), p.name);
+    const data = await res.json();
+    // the models a tool made (terrains, buildings) that the version does not keep are made again from it, away from the window
+    const run = remaking = { job: null, stop: false }, mine = () => !run.stop && p === app.project && chosen === id;
+    await remakeModels(data, [sp() ? 'sp' : 'mp', p.name], {
+      live: mine, onProgress: (f) => { if (mine()) busy(f); }, setRun: (j) => { run.job = j; if (j && !mine()) j.cancel(); },
+    }).catch((err) => { if (err?.message === 'cancel' || !mine()) throw err; console.warn('Versions:', err); toast(t('Não consegui refazer os modelos desta versão'), 'warn'); });
+    if (!mine()) return;
+    remaking = null;
+    busy(null);
+    const past = await projectFromData(data, p.name);
     if (p !== app.project || chosen !== id) return;
     then = past;
     compare();
   } catch (err) {
+    if (err?.message === 'cancel') return;
     console.warn('Versions:', err);
     if (chosen === id) { forget(); renderList(); renderDiff(); toast('Não consegui ler esta versão', 'error'); }
   }
@@ -239,7 +265,7 @@ function look(r) {
   const b = node ? new THREE.Box3().setFromObject(node) : new THREE.Box3();
   if (b.isEmpty()) b.setFromCenterAndSize(new THREE.Vector3(o.x, o.y, o.z), new THREE.Vector3(5, 5, 5));
   if (r.type === 'chg') b.expandByPoint(new THREE.Vector3(r.then.x, r.then.y, r.then.z));
-  ed.focusBox(b);
+  if (r.type !== 'chg' && node) ed.frameOn(() => ({ nodes: [ed.nodes.get(r.uid) || node] })); else ed.focusBox(b);
 }
 
 async function asProject() {
@@ -255,6 +281,7 @@ function draw() {
     <button type="button" class="btn small block" data-b="keep"><svg><use href="#i-plus"/></svg>${esc(t('Guardar a versão de agora'))}</button>
     <label class="check" title="${esc(t('Desligado: ao salvar, o editor não guarda versões sozinho; só ficam as que você guardar'))}"><input type="checkbox" data-c="auto" checked> ${esc(t('Criar versões automaticamente'))}</label>
     <div class="vr-list" data-list></div>
+    <p class="bp-note" data-busy hidden><span></span> <button type="button" class="btn small" data-b="stop">${esc(t('Cancelar'))}</button></p>
     <button type="button" class="btn small block danger" data-b="delall" hidden><svg><use href="#i-trash"/></svg>${esc(t('Apagar todas as versões'))}</button>
     <div class="vr-diff" data-diff hidden>
       <b data-title></b>
@@ -277,6 +304,7 @@ function pick(e) {
   else if (b === 'name') rename(v);
   else if (b === 'del') remove(v);
   else if (b === 'delall') removeAll();
+  else if (b === 'stop') { forget(); renderList(); renderDiff(); }
   else if (b === 'back') back([r], true);
   else if (b === 'backall') back(filtered());
   else if (b === 'new') asProject();

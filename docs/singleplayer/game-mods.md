@@ -44,6 +44,11 @@ files, model lists, data files. All the ones that are on in the Modloader start 
 - A file that is empty, cannot be read or is not in any `gta.dat` line is left out, with a warning under the mod. It never
   stops the editor.
 - The mods made by this editor are not in the list: open the project to see one.
+- When the project changes the [sky and weather](sky-and-weather.md), a mod that also has a `timecyc.dat` says under its name which
+  file the game will use: the mod's (the project's changes do not show), or the project's, made with the colors of that mod when it
+  is shown (since 4.7.0).
+- When the project makes squares of the [radar](radar-and-map.md) again, a mod that also replaces some of them says under its name which
+  ones, and whether the game will use its pictures there (since 4.7.0).
 - Scripts, plugins and sounds are only counted. Effects (`effects.fxp`) and clothes of mods are not shown on the map.
 
 ## Map files

@@ -72,6 +72,7 @@ export async function generateHouse(params, env) {
     return { lane: k % 2, up, yFoot: up < 0 ? y1 : y0, y0, y1 };
   };
   let totalRooms = 0, totalDoors = 0, totalFurniture = 0;
+  const layout = { unit: UNIT, ceil: !!params.ceiling, frame: { ...env.origin }, stories: [] };       // (for the plan of the room builder: editor/roomBridge.js)
 
   for (let k = 0; k < F; k++) {
     const place = placeAt(k);
@@ -198,13 +199,18 @@ export async function generateHouse(params, env) {
     let furnished = 0;
     if (params.furniture > 0) {
       const fp = { ...params, hasCeiling: k < F - 1 || !!params.ceiling };
-      furnished = await furnish(rooms, doors, fp, env, rng, place, edges);
+      // (the furniture is marked: it goes to a group of its own, apart from the construction)
+      const placeFurniture = (...a) => { const it = place(...a); it.furniture = true; return it; };
+      furnished = await furnish(rooms, doors, fp, env, rng, placeFurniture, edges);
       // the stair hall: the two landings (the flights are between them) are decorated too, leaving a unit free next to the stairs
       const fr = 2 * (R - LAND - ROWS), bk = 2 * (R - LAND);
-      const landings = [{ x0: W, x1: W + HALL, y0: 0, y1: fr - 1, type: 'landing', virtualSides: [2] }, { x0: W, x1: W + HALL, y0: bk + 1, y1: D, type: 'landing', virtualSides: [0] }].filter(l => l.y1 - l.y0 >= 3);
-      furnished += await furnish(landings, doors, fp, env, rng, place, edges);
+      const landings = [{ x0: W, x1: W + HALL, y0: 0, y1: fr - 1, type: 'landing', of: hall, virtualSides: [2] }, { x0: W, x1: W + HALL, y0: bk + 1, y1: D, type: 'landing', of: hall, virtualSides: [0] }].filter(l => l.y1 - l.y0 >= 3);
+      furnished += await furnish(landings, doors, fp, env, rng, placeFurniture, edges);
     }
     totalRooms += rooms.length; totalDoors += doors.length; totalFurniture += furnished;
+    const part = (r) => ({ x0: r.x0, y0: r.y0, x1: r.x1, y1: r.y1, type: r.type, wallStyle: r.wallStyle, floorStyle: r.floorStyle, ceilStyle: r.ceilStyle });
+    const fk = flight(k);
+    layout.stories.push({ rooms: [...rooms, hall].map(part), doors: doors.map(d => ({ ...d })), stairs: k < F - 1 ? [{ x: laneX(fk.lane), y: fk.yFoot, a: fk.up < 0 ? 270 : 90 }] : [] });
   }
-  return { items, notes: [], dropped, hallDoors, made: items.length, rooms: totalRooms, doors: totalDoors, furniture: totalFurniture, floors: F, size: { w: (W + HALL) * UNIT, d: D * UNIT } };
+  return { items, notes: [], dropped, hallDoors, made: items.length, rooms: totalRooms, doors: totalDoors, furniture: totalFurniture, floors: F, size: { w: (W + HALL) * UNIT, d: D * UNIT }, layout };
 }

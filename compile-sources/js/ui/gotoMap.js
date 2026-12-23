@@ -2,7 +2,7 @@
 // Go to > Pick on the map: a top view of San Andreas where one click sends the camera to that point.
 // The picture is the radar of the game, joined by serve.py from the GTA folder of the user (/api/radarmap);
 // without it the window shows a plain grid that still works.
-import { app, $, themeVar } from './common.js';
+import { app, $, themeVar, watchSize } from './common.js';
 import { t } from './i18n.js';
 
 const EDGE = 3000;          // the map covers -3000..3000 on both axes
@@ -45,7 +45,7 @@ export function initGotoMap() {
     if (back) setTimeout(back, 0);
   });
 
-  new ResizeObserver(() => { if (dlg.open) resize(false); }).observe(stage);
+  watchSize(() => { if (dlg.open) resize(false); }, stage);
 
   canvas.addEventListener('wheel', (e) => {
     e.preventDefault();
@@ -222,6 +222,9 @@ function paint() {
     ctx.fillStyle = themeVar('--asphalt-800', '#1c2126');
     ctx.fillRect(o.x, o.y, size, size);
   }
+  // the squares of the radar the project makes again (ui/radarState.js), over the ones of the game
+  const tile = size / 12;
+  for (const [n, c] of tilesOf() || []) ctx.drawImage(c, o.x + (n % 12) * tile, o.y + Math.floor(n / 12) * tile, tile, tile);
   grid(o, size);
   if (overlayFn) { ctx.save(); overlayFn(ctx, toScreen); ctx.restore(); }
   pins();
@@ -266,6 +269,9 @@ function grid(o, size) {
 // Pins other tools put on the map (the reference points of ui/refPoints.js): () => [{ x, y, z, name, color }]. A click
 // on one gives its height too; under the mouse it grows and says that a click goes to it
 let pinsOf = () => [];
+let tilesOf = () => null;
+// fn() -> Map n -> canvas: pictures of squares of the radar (radarNN, 12 x 12 of 500 m from the north west) drawn over the map
+export function setGotoMapTiles(fn) { tilesOf = fn || (() => null); draw(); }
 export function setGotoMapPins(fn) { pinsOf = fn || (() => []); }
 const HEAD = 13;                 // from the tip of a pin to the center of its head, in pixels
 function pinAt(sx, sy) {

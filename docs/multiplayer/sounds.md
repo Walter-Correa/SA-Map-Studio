@@ -24,5 +24,5 @@ The header counts the sounds shown out of the total.
 **Notes:**
 - Sound ID 0 is the stop command of SA-MP, and an id with no sound in the game says it has no audio preview.
 - The short sounds in `compile-sources/cache/sounds` are used by the preview of some `PlayerPlaySound` ids. In the test
-  server, `/som [id]` plays a sound (see [Test in game](test-server.md#commands-in-game)).
+  server, `/som [id]` plays a sound (see [Test on server](test-server.md#commands-in-game)).
 - The catalog always opens in the All category.

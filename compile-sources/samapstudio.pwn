@@ -5,10 +5,88 @@
 // objects, the texture and text swaps, removes the buildings and puts the player
 // at the chosen point. Uses only native SA-MP/open.mp functions (no plugins).
 #define SAMP_COMPAT
+// One file, two gamemodes: samapstudio.amx for open.mp and, with SAMSP_SAMP=1 on the compiler line, samapstudio_samp.amx for the
+// SA-MP servers (0.3.7 and 0.3.DL). A script that calls a function its server does not have never starts ("File or function is not
+// found"), and SA-MP has none of the TextDraw getters of open.mp nor TextDrawSetPos. Progress Bar Plus and TextDrawFX take their
+// SA-MP way when they do not see them: in the SA-MP build those functions get other names while open.mp declares them and lose them
+// before the two includes (nothing calls them, so they do not go into the .amx).
+#if defined SAMSP_SAMP
+    #define PlayerTextDrawGetAlignment        SAMSP_omp_00
+    #define PlayerTextDrawGetBackgroundColor  SAMSP_omp_01
+    #define PlayerTextDrawGetBackgroundColour SAMSP_omp_02
+    #define PlayerTextDrawGetBoxColor         SAMSP_omp_03
+    #define PlayerTextDrawGetBoxColour        SAMSP_omp_04
+    #define PlayerTextDrawGetColor            SAMSP_omp_05
+    #define PlayerTextDrawGetColour           SAMSP_omp_06
+    #define PlayerTextDrawGetFont             SAMSP_omp_07
+    #define PlayerTextDrawGetLetterSize       SAMSP_omp_08
+    #define PlayerTextDrawGetOutline          SAMSP_omp_09
+    #define PlayerTextDrawGetPos              SAMSP_omp_10
+    #define PlayerTextDrawGetPreviewRot       SAMSP_omp_11
+    #define PlayerTextDrawGetString           SAMSP_omp_12
+    #define PlayerTextDrawGetTextSize         SAMSP_omp_13
+    #define PlayerTextDrawIsBox               SAMSP_omp_14
+    #define PlayerTextDrawSetPos              SAMSP_omp_15
+    #define TextDrawGetAlignment              SAMSP_omp_16
+    #define TextDrawGetBackgroundColor        SAMSP_omp_17
+    #define TextDrawGetBackgroundColour       SAMSP_omp_18
+    #define TextDrawGetBoxColor               SAMSP_omp_19
+    #define TextDrawGetBoxColour              SAMSP_omp_20
+    #define TextDrawGetColor                  SAMSP_omp_21
+    #define TextDrawGetColour                 SAMSP_omp_22
+    #define TextDrawGetFont                   SAMSP_omp_23
+    #define TextDrawGetLetterSize             SAMSP_omp_24
+    #define TextDrawGetOutline                SAMSP_omp_25
+    #define TextDrawGetPos                    SAMSP_omp_26
+    #define TextDrawGetPreviewRot             SAMSP_omp_27
+    #define TextDrawGetString                 SAMSP_omp_28
+    #define TextDrawGetTextSize               SAMSP_omp_29
+    #define TextDrawIsBox                     SAMSP_omp_30
+    #define TextDrawSetPos                    SAMSP_omp_31
+#endif
 #include <open.mp>
 #include <streamer>
+#if defined SAMSP_SAMP
+    #undef PlayerTextDrawGetAlignment
+    #undef PlayerTextDrawGetBackgroundColor
+    #undef PlayerTextDrawGetBackgroundColour
+    #undef PlayerTextDrawGetBoxColor
+    #undef PlayerTextDrawGetBoxColour
+    #undef PlayerTextDrawGetColor
+    #undef PlayerTextDrawGetColour
+    #undef PlayerTextDrawGetFont
+    #undef PlayerTextDrawGetLetterSize
+    #undef PlayerTextDrawGetOutline
+    #undef PlayerTextDrawGetPos
+    #undef PlayerTextDrawGetPreviewRot
+    #undef PlayerTextDrawGetString
+    #undef PlayerTextDrawGetTextSize
+    #undef PlayerTextDrawIsBox
+    #undef PlayerTextDrawSetPos
+    #undef TextDrawGetAlignment
+    #undef TextDrawGetBackgroundColor
+    #undef TextDrawGetBackgroundColour
+    #undef TextDrawGetBoxColor
+    #undef TextDrawGetBoxColour
+    #undef TextDrawGetColor
+    #undef TextDrawGetColour
+    #undef TextDrawGetFont
+    #undef TextDrawGetLetterSize
+    #undef TextDrawGetOutline
+    #undef TextDrawGetPos
+    #undef TextDrawGetPreviewRot
+    #undef TextDrawGetString
+    #undef TextDrawGetTextSize
+    #undef TextDrawIsBox
+    #undef TextDrawSetPos
+    #undef _INC_open_mp
+    #define TDFX_MAX_GLOBAL_TD 0      // (only player TextDraws here)
+#endif
 #include <ProgressBar>
 #include <TextDrawFX>
+#if defined SAMSP_SAMP
+    #define _INC_open_mp
+#endif
 
 #define SAMSP_ARQUIVO        "samapstudio/map.txt"
 #define SAMSP_MAX_OBJETOS    5000
@@ -23,6 +101,8 @@
 #define SAMSP_MAX_MAPICONS    1024  // 100 slots per player; past them the streamer shares the slots out
 #define SAMSP_MAX_PBARS       85    // MAX_PLAYER_BARS of ProgressBar.inc (3 PlayerTextDraws each)
 #define SAMSP_MAX_GATES       1000  // gates are objects of the map
+#define SAMSP_MAX_ROUTES      500   // objects that move by stages
+#define SAMSP_MAX_ROUTE_PTS   4000  // their points (the stops and the steps of a big turn)
 #define SAMSP_COR_INFO       0xF0A630FF
 #define SAMSP_COR_OK         0x57B77AFF
 
@@ -127,6 +207,22 @@ new Float:gGatePos[SAMSP_MAX_GATES][14];
 new gGateCfg[SAMSP_MAX_GATES][5];
 new gGateState[SAMSP_MAX_GATES]; // 0 closed, 1 opening, 2 open, 3 closing
 new gTotalGates;
+// Objects that move by stages (editor/moveRoute.js): the object (index in gObjetos, -1: left out), first point, last point, repeat (0 cycle,
+// 1 back and forth, 2 once each time it is started), starts by itself; the point it is at, the point it goes to (-1: still), the way along the
+// points, the point it was sent to (-1: none), the waits (one that ended another way does nothing), it goes on by itself
+new gRouteObj[SAMSP_MAX_ROUTES];
+new gRouteCfg[SAMSP_MAX_ROUTES][4];
+new gRouteAt[SAMSP_MAX_ROUTES];
+new gRouteTo[SAMSP_MAX_ROUTES];
+new gRouteDir[SAMSP_MAX_ROUTES];
+new gRouteGoal[SAMSP_MAX_ROUTES];
+new gRouteSeq[SAMSP_MAX_ROUTES];
+new bool:gRouteRun[SAMSP_MAX_ROUTES];
+// Each point: X Y Z RX RY RZ; the time of the way to it (ms), the wait there (ms), its stop (-1: a step that never stops)
+new Float:gRoutePt[SAMSP_MAX_ROUTE_PTS][6];
+new gRoutePtCfg[SAMSP_MAX_ROUTE_PTS][3];
+new gTotalRoutes;
+new gTotalRoutePts;
 new Float:gRemovidos[SAMSP_MAX_REMOVIDOS][4];
 new gRemovidosModelo[SAMSP_MAX_REMOVIDOS];
 new gTotalRemovidos;
@@ -195,6 +291,7 @@ new gCheckpoints[SAMSP_MAX_CHECKPOINTS][E_SAMSP_CP];
 new gTotalCheckpoints;
 new gPlayerNormalCPIdx[MAX_PLAYERS];
 new gPlayerRaceCPIdx[MAX_PLAYERS];
+new bool:gPlayerRaceHeld[MAX_PLAYERS];   // in a race of the side script (player variable samsp_race): the race checkpoint is the race's
 
 enum E_SAMSP_MAPICON
 {
@@ -284,6 +381,8 @@ new bool:gFlyOnSpawn = false;
 new bool:gGodOnSpawn = false;
 new bool:gGod[MAX_PLAYERS];
 new gSkin[MAX_PLAYERS]; // skin chosen with /skin: it stays after death, respawn and /fly
+// The skin of the test window (the 9th field of the S line): the one each player starts with
+new gSpawnSkin = 0;
 new gGodFlip[MAX_PLAYERS]; // for how many turns of the timer the vehicle has been upside down and stopped
 
 // Weather, Time and Map Center
@@ -533,6 +632,7 @@ stock SAMSP_CarregarMapa()
     new linha[1024], tipo[4], txd[64], textura[64], fonte[64], texto[900];
     new Float:sumX = 0.0, Float:sumY = 0.0, Float:sumZ = 0.0;
     new countCoords = 0;
+    new bool:routeOk = false;
 
     while (fread(arquivo, linha))
     {
@@ -556,6 +656,8 @@ stock SAMSP_CarregarMapa()
                 gSpawnMundo = SAMSP_Int(linha, 6);
                 gFlyOnSpawn = (SAMSP_Int(linha, 7) != 0);
                 gGodOnSpawn = (SAMSP_Int(linha, 8) != 0);
+                gSpawnSkin = SAMSP_Int(linha, 9);
+                if (gSpawnSkin < 0 || gSpawnSkin > 32767) gSpawnSkin = 0;
             }
             case 'E':
             {
@@ -947,15 +1049,41 @@ stock SAMSP_CarregarMapa()
                 gGatePos[g][13] = SAMSP_Float(linha, 18);
                 gGateCfg[g][4] = SAMSP_Int(linha, 19);
                 new Float:dist = VectorSize(gGatePos[g][6] - gGatePos[g][0], gGatePos[g][7] - gGatePos[g][1], gGatePos[g][8] - gGatePos[g][2]);
-                // MoveObject turns while it moves: a gate that only turns moves a millimetre so the turn takes its time
+                // MoveObject turns while it moves: a gate that only turns goes up a little so the turn takes its time (from 1 mm to
+                // 10 cm, more for slow turns high up: the same numbers as turnLift in editor/moveRoute.js)
                 if (dist < 0.001)
                 {
-                    gGatePos[g][8] += 0.001;
-                    dist = 0.001;
+                    dist = float(gGateCfg[g][2]) * (floatabs(gGatePos[g][2]) + 10.0) * 0.00000006;
+                    if (dist < 0.001) dist = 0.001;
+                    else if (dist > 0.1) dist = 0.1;
+                    gGatePos[g][8] += dist;
                 }
                 gGatePos[g][12] = dist / (float(gGateCfg[g][2]) / 1000.0);
                 gGateState[g] = 0;
                 gTotalGates++;
+            }
+            case 'W':
+            {
+                // WP|x|y|z|rx|ry|rz|time of the way to it (ms)|wait (ms)|stop (-1: a step): a point of the route above
+                if (tipo[1] == 'P')
+                {
+                    if (!routeOk || gTotalRoutePts >= SAMSP_MAX_ROUTE_PTS) continue;
+                    new p = gTotalRoutePts++;
+                    for (new k = 0; k < 6; k++) gRoutePt[p][k] = SAMSP_Float(linha, 1 + k);
+                    for (new k = 0; k < 3; k++) gRoutePtCfg[p][k] = SAMSP_Int(linha, 7 + k);
+                    gRouteCfg[gTotalRoutes - 1][1] = p - gRouteCfg[gTotalRoutes - 1][0];
+                    continue;
+                }
+                // W|object index|repeat|starts by itself|number of points: a route keeps its number even when its object is left out
+                // (the actions of the areas ask for it by number)
+                routeOk = gTotalRoutes < SAMSP_MAX_ROUTES;
+                if (!routeOk) continue;
+                new indice = SAMSP_Int(linha, 1), r = gTotalRoutes++;
+                gRouteObj[r] = (indice < 0 || indice >= gTotalObjetos || gObjetos[indice] == INVALID_OBJECT_ID || gObjetos[indice] == 0) ? -1 : indice;
+                gRouteCfg[r][0] = gTotalRoutePts;
+                gRouteCfg[r][1] = 0;
+                gRouteCfg[r][2] = SAMSP_Int(linha, 2);
+                gRouteCfg[r][3] = SAMSP_Int(linha, 3);
             }
             case 'G':
             {
@@ -1064,6 +1192,7 @@ stock SAMSP_CarregarMapa()
         }
     }
     fclose(arquivo);
+    SAMSP_RouteStartAll();
 
     // Past 100 map icons the streamer creates them all (it shares out the slots itself, like the Pawn export);
     // without it the ones past the 100 slots are left out
@@ -1132,13 +1261,19 @@ stock SAMSP_SetGod(playerid, bool:on)
     SetPlayerHealth(playerid, on ? (Float:0x7F800000) : 100.0);
 }
 
-// Every 100 ms: keeps the health of the players in god mode, and repairs the vehicle they are in. A vehicle that stays upside down
-// without moving for a second is turned upright (one that goes through a loop or turns over in the air is on the move)
+// Every 100 ms: gives back the race checkpoint of the map to a player whose race ended, keeps the health of the players in god mode
+// and repairs the vehicle they are in. A vehicle that stays upside down without moving for a second is turned upright (one that goes
+// through a loop or turns over in the air is on the move)
 forward SAMSP_GodTick();
 public SAMSP_GodTick()
 {
     for (new playerid = 0; playerid < MAX_PLAYERS; playerid++)
     {
+        if (gTotalCheckpoints > 0 && IsPlayerConnected(playerid) && !SAMSP_InRace(playerid) && gPlayerRaceHeld[playerid])
+        {
+            gPlayerRaceHeld[playerid] = false;
+            SAMSP_ShowPlayerCheckpoints(playerid, false, true);
+        }
         if (!gGod[playerid] || !gPlayerSpawned[playerid] || !IsPlayerConnected(playerid) || IsPlayerNPC(playerid)) continue;
         new Float:health;
         GetPlayerHealth(playerid, health);
@@ -1351,6 +1486,191 @@ public SAMSP_GateClose(g)
     return 1;
 }
 
+// What the actions of the areas and sequences (the script beside the gamemode) do with the gate of the object obj (its line in map.txt):
+// 0 opens it, 1 closes it, 2 switches it; a gate on its way finishes it first (the same rules as the export, editor/areaPawn.js)
+forward SAMSP_GateOp(obj, op);
+public SAMSP_GateOp(obj, op)
+{
+    for (new g = 0; g < gTotalGates; g++)
+    {
+        if (gGateObj[g] != obj) continue;
+        if (op == 0 && gGateState[g] == 0) SAMSP_GateMove(g, true);
+        else if (op == 1 && gGateState[g] == 2) SAMSP_GateMove(g, false);
+        else if (op == 2 && (gGateState[g] == 0 || gGateState[g] == 2)) SAMSP_GateMove(g, gGateState[g] == 0);
+        return 1;
+    }
+    return 0;
+}
+
+// ---------------------------------------------------------------- objects that move by stages (the same rules as the export, editor/moveRoute.js)
+// Sends the object of the route r to its point p (on a way that only turns, or almost, the object goes up or down a few centimetres:
+// the server makes a move that is too slow end late; the same numbers as turnLift in editor/moveRoute.js)
+stock SAMSP_RouteGo(r, p)
+{
+    new k = gRouteCfg[r][0] + p, s = gRouteCfg[r][0] + (p > gRouteAt[r] ? p : gRouteAt[r]);
+    new id = gObjetos[gRouteObj[r]], Float:x, Float:y, Float:z, Float:tz = gRoutePt[k][2];
+    if (SAMSP_ObjDyn(gRouteObj[r])) GetDynamicObjectPos(STREAMER_TAG_OBJECT:id, x, y, z);
+    else GetObjectPos(id, x, y, z);
+    new t = gRoutePtCfg[s][0];
+    if (t < 1) t = 1;
+    x -= gRoutePt[k][0], y -= gRoutePt[k][1], z -= tz;
+    new Float:d = VectorSize(x, y, z), Float:b = float(t) * (floatabs(tz) + 10.0) * 0.00000006;
+    if (b < 0.001) b = 0.001;
+    else if (b > 0.1) b = 0.1;
+    if (d < b)
+    {
+        new Float:up = z < b * 0.5 ? b : 0.0;
+        tz += up;
+        d = VectorSize(x, y, z - up);
+    }
+    gRouteTo[r] = p;
+    if (SAMSP_ObjDyn(gRouteObj[r])) MoveDynamicObject(STREAMER_TAG_OBJECT:id, gRoutePt[k][0], gRoutePt[k][1], tz, d * 1000.0 / float(t), gRoutePt[k][3], gRoutePt[k][4], gRoutePt[k][5]);
+    else MoveObject(id, gRoutePt[k][0], gRoutePt[k][1], tz, d * 1000.0 / float(t), gRoutePt[k][3], gRoutePt[k][4], gRoutePt[k][5]);
+    return 1;
+}
+
+// The next point the way it goes (it turns at the ends)
+stock SAMSP_RouteNext(r)
+{
+    new p = gRouteAt[r] + gRouteDir[r];
+    if (p < 0 || p > gRouteCfg[r][1])
+    {
+        gRouteDir[r] = -gRouteDir[r];
+        p = gRouteAt[r] + gRouteDir[r];
+    }
+    if (p < 0 || p > gRouteCfg[r][1]) return 0;
+    return SAMSP_RouteGo(r, p);
+}
+
+stock SAMSP_RouteStartAll()
+{
+    for (new r = 0; r < gTotalRoutes; r++)
+    {
+        gRouteAt[r] = 0;
+        gRouteTo[r] = -1;
+        gRouteDir[r] = 1;
+        gRouteGoal[r] = -1;
+        gRouteRun[r] = gRouteCfg[r][3] != 0 && gRouteObj[r] >= 0;
+        if (gRouteRun[r]) SAMSP_RouteNext(r);
+    }
+    if (gTotalRoutes > 0) printf("[SA Map Studio] %d objetos que se movem por etapas.", gTotalRoutes);
+    return 1;
+}
+
+// The end of a way: it waits at the stop and goes on, or stays
+stock SAMSP_RouteMoved(objectid, bool:dyn)
+{
+    for (new r = 0; r < gTotalRoutes; r++)
+    {
+        if (gRouteObj[r] < 0 || gRouteTo[r] < 0 || gObjetos[gRouteObj[r]] != objectid || SAMSP_ObjDyn(gRouteObj[r]) != dyn) continue;
+        new p = gRouteTo[r], k = gRouteCfg[r][0];
+        gRouteTo[r] = -1;
+        if (gRouteCfg[r][2] == 0 && p == gRouteCfg[r][1])
+        {
+            // a cycle back at the start: its turn written as at the start
+            p = 0;
+            if (dyn) SetDynamicObjectRot(STREAMER_TAG_OBJECT:objectid, gRoutePt[k][3], gRoutePt[k][4], gRoutePt[k][5]);
+            else SetObjectRot(objectid, gRoutePt[k][3], gRoutePt[k][4], gRoutePt[k][5]);
+        }
+        gRouteAt[r] = p;
+        k += p;
+        if (gRoutePtCfg[k][2] < 0 || (gRouteGoal[r] >= 0 && gRouteGoal[r] != p)) return SAMSP_RouteNext(r), 1;
+        if (gRouteGoal[r] >= 0)
+        {
+            gRouteGoal[r] = -1;
+            return 1;
+        }
+        if (!gRouteRun[r]) return 1;
+        if (gRouteCfg[r][2] == 2 && p == (gRouteDir[r] > 0 ? gRouteCfg[r][1] : 0))
+        {
+            gRouteRun[r] = false;
+            gRouteDir[r] = -gRouteDir[r];
+            return 1;
+        }
+        if (gRoutePtCfg[k][1] <= 0) return SAMSP_RouteNext(r), 1;
+        gRouteSeq[r]++; // before: "++array[i]" given to SetTimerEx reaches the timer wrong with the Pawn compiler of SA-MP 0.3.7
+        SetTimerEx("SAMSP_RouteLeave", gRoutePtCfg[k][1], false, "ii", r, gRouteSeq[r]);
+        return 1;
+    }
+    return 0;
+}
+
+forward SAMSP_RouteLeave(r, seq);
+public SAMSP_RouteLeave(r, seq)
+{
+    if (seq == gRouteSeq[r] && gRouteRun[r] && gRouteTo[r] < 0) SAMSP_RouteNext(r);
+    return 1;
+}
+
+public OnObjectMoved(objectid)
+{
+    SAMSP_RouteMoved(objectid, false);
+    return 1;
+}
+
+public OnDynamicObjectMoved(STREAMER_TAG_OBJECT:objectid)
+{
+    SAMSP_RouteMoved(_:objectid, true);
+    return 1;
+}
+
+// What the actions of the areas (the script beside the gamemode) do with the route r: 0 starts it (or back, once), 1 stops at the next stop,
+// 2 goes to the next stop, 3 goes to the stop `stop`
+forward SAMSP_RouteOp(r, op, stop);
+public SAMSP_RouteOp(r, op, stop)
+{
+    if (r < 0 || r >= gTotalRoutes || gRouteObj[r] < 0) return 0;
+    new m = gRouteCfg[r][1], at = gRouteAt[r], g = at, k = gRouteCfg[r][0];
+    if (op == 1)
+    {
+        gRouteRun[r] = false;
+        gRouteGoal[r] = -1;
+        gRouteSeq[r]++;
+        return 1;
+    }
+    if (gRouteTo[r] >= 0 || m == 0) return 0;
+    gRouteSeq[r]++;
+    if (op == 0)
+    {
+        gRouteRun[r] = true;
+        gRouteGoal[r] = -1;
+        if (gRouteCfg[r][2] == 2) gRouteDir[r] = at >= m ? -1 : at <= 0 ? 1 : gRouteDir[r];
+        return SAMSP_RouteNext(r);
+    }
+    if (op == 2)
+    {
+        if (gRouteCfg[r][2] == 0)
+        {
+            do g++; while (g < m && gRoutePtCfg[k + g][2] < 0);
+            if (g >= m) g = 0;
+        }
+        else
+        {
+            new d = gRouteDir[r];
+            do
+            {
+                g += d;
+                if (g < 0 || g > m)
+                {
+                    d = -d;
+                    g = at + d;
+                }
+            }
+            while (gRoutePtCfg[k + g][2] < 0);
+        }
+    }
+    else
+    {
+        for (g = 0; g <= m; g++) if (gRoutePtCfg[k + g][2] == stop) break;
+        if (g > m) return 0;
+    }
+    if (g == at) return 1;
+    gRouteRun[r] = false;
+    gRouteGoal[r] = g;
+    if (gRouteCfg[r][2] != 0) gRouteDir[r] = g > at ? 1 : -1;
+    return SAMSP_RouteNext(r);
+}
+
 public OnPlayerStateChange(playerid, newstate, oldstate)
 {
     if (newstate == PLAYER_STATE_DRIVER || newstate == PLAYER_STATE_PASSENGER)
@@ -1406,14 +1726,28 @@ stock SAMSP_ShowMapIcons(playerid)
     }
 }
 
-stock SAMSP_ShowPlayerCheckpoints(playerid)
+// A player in a race of the side script: the map leaves the race checkpoint to it and shows its own again when the race ends
+stock SAMSP_InRace(playerid)
+{
+    if (GetPVarType(playerid, "samsp_race") == PLAYER_VARTYPE_NONE) return 0;
+    gPlayerRaceHeld[playerid] = true;
+    return 1;
+}
+
+// The checkpoints of the map (normal: the checkpoint, race: the race checkpoint). A sequence of the script beside the gamemode may hold one
+// of them (the player variable samsp_cp: 1 the race checkpoint, 2 the checkpoint): the map leaves it and shows its own when it gives it back
+stock SAMSP_ShowPlayerCheckpoints(playerid, bool:normal = true, bool:race = true)
 {
     if (gTotalCheckpoints <= 0) return;
     new normIdx = gPlayerNormalCPIdx[playerid];
     new raceIdx = gPlayerRaceCPIdx[playerid];
+    new held = GetPVarInt(playerid, "samsp_cp");
+    if (held & 2) normal = false;
+    if (held & 1) race = false;
+    if (SAMSP_InRace(playerid)) race = false;
 
     new foundNorm = -1;
-    for (new i = 0; i < gTotalCheckpoints; i++)
+    for (new i = 0; i < gTotalCheckpoints && normal; i++)
     {
         new idx = (normIdx + i) % gTotalCheckpoints;
         if (!gCheckpoints[idx][cp_isRace])
@@ -1429,7 +1763,7 @@ stock SAMSP_ShowPlayerCheckpoints(playerid)
     }
 
     new foundRace = -1;
-    for (new i = 0; i < gTotalCheckpoints; i++)
+    for (new i = 0; i < gTotalCheckpoints && race; i++)
     {
         new idx = (raceIdx + i) % gTotalCheckpoints;
         if (gCheckpoints[idx][cp_isRace])
@@ -1448,9 +1782,47 @@ stock SAMSP_ShowPlayerCheckpoints(playerid)
     }
 }
 
+// A sequence gives back the checkpoint it took (race: 1 the race checkpoint, 0 the checkpoint): the map's comes back
+// Where an item of the map is now, for the areas that go with it (asked by the script of the test beside this one). kind: 0 an object, 1 a vehicle;
+// idx: its place in map.txt; what: 0 looks where it is (1 = it is there), then 1 to 4 give X, Y, Z and the angle
+new Float:gItemAt[4];
+forward SAMSP_ItemAt(kind, idx, what);
+public SAMSP_ItemAt(kind, idx, what)
+{
+    if (what > 0) return _:gItemAt[what - 1];
+    if (kind == 1)
+    {
+        if (idx < 0 || idx >= gTotalVeiculos || gVeiculos[idx] == INVALID_VEHICLE_ID) return 0;
+        if (!GetVehiclePos(gVeiculos[idx], gItemAt[0], gItemAt[1], gItemAt[2])) return 0;
+        GetVehicleZAngle(gVeiculos[idx], gItemAt[3]);
+        return 1;
+    }
+    if (idx < 0 || idx >= gTotalObjetos || gObjetos[idx] == INVALID_OBJECT_ID || gObjetos[idx] == 0) return 0;
+    new Float:rx, Float:ry;
+    if (SAMSP_ObjDyn(idx))
+    {
+        GetDynamicObjectPos(STREAMER_TAG_OBJECT:gObjetos[idx], gItemAt[0], gItemAt[1], gItemAt[2]);
+        GetDynamicObjectRot(STREAMER_TAG_OBJECT:gObjetos[idx], rx, ry, gItemAt[3]);
+    }
+    else
+    {
+        GetObjectPos(gObjetos[idx], gItemAt[0], gItemAt[1], gItemAt[2]);
+        GetObjectRot(gObjetos[idx], rx, ry, gItemAt[3]);
+    }
+    return 1;
+}
+
+forward SAMSP_CpBack(playerid, race);
+public SAMSP_CpBack(playerid, race)
+{
+    if (!IsPlayerConnected(playerid)) return 0;
+    SAMSP_ShowPlayerCheckpoints(playerid, race == 0, race != 0);
+    return 1;
+}
+
 public OnPlayerEnterCheckpoint(playerid)
 {
-    if (gTotalCheckpoints <= 0) return 1;
+    if (gTotalCheckpoints <= 0 || (GetPVarInt(playerid, "samsp_cp") & 2)) return 1; // (the checkpoint of a sequence)
     new countNorm = 0;
     for (new i = 0; i < gTotalCheckpoints; i++)
     {
@@ -1467,7 +1839,8 @@ public OnPlayerEnterCheckpoint(playerid)
 
 public OnPlayerEnterRaceCheckpoint(playerid)
 {
-    if (gTotalCheckpoints <= 0) return 1;
+    if (gTotalCheckpoints <= 0 || (GetPVarInt(playerid, "samsp_cp") & 1)) return 1; // (the race checkpoint of a sequence)
+    if (SAMSP_InRace(playerid)) return 1;
     new countRace = 0;
     for (new i = 0; i < gTotalCheckpoints; i++)
     {
@@ -1503,7 +1876,7 @@ public OnPlayerConnect(playerid)
     gNoClip[playerid][noclip_accelmul] = 0.0;
     gReturningFromFly[playerid] = false;
     gGod[playerid] = gGodOnSpawn;
-    gSkin[playerid] = 0;
+    gSkin[playerid] = gSpawnSkin;
 
     SetSpawnInfo(playerid, NO_TEAM, gSkin[playerid], gSpawn[0], gSpawn[1], gSpawn[2], gSpawn[3], 0, 0, 0, 0, 0, 0);
     SetPlayerTime(playerid, gHora, gMinuto);
@@ -1519,6 +1892,7 @@ public OnPlayerConnect(playerid)
     }
     gPlayerNormalCPIdx[playerid] = 0;
     gPlayerRaceCPIdx[playerid] = 0;
+    gPlayerRaceHeld[playerid] = false;
     gHudShown[playerid] = false;
     SAMSP_ShowMapIcons(playerid);
     SAMSP_PreloadAllAnims(playerid);
@@ -1748,7 +2122,9 @@ stock SAMSP_ApplyFx(playerid, i)
         case 4: FadeColorPlayerTextDraw(playerid, td, FH(4), FH(5), FI(6), FB(7), FH(8), FH(9), FI(10), FB(11));
         case 5: ScalePlayerTextDraw(playerid, td, FF(4), FF(5), FF(6), FF(7), FI(8), FI(9), FB(10));
         case 6: PulsePlayerTextDraw(playerid, td, FF(4), FI(5), FI(6), FB(7));
+        #if TDFX_MOTION_SUPPORTED   // (SA-MP cannot move a TextDraw: the editor sends none of these to a SA-MP test server)
         case 7: SlidePlayerTextDraw(playerid, td, FF(4), FF(5), FI(6), FI(7), FB(8));
+        #endif
         case 8:
         {
             SAMSP_FxTag(l, 7, s1, sizeof(s1));
@@ -1760,14 +2136,26 @@ stock SAMSP_ApplyFx(playerid, i)
             FT(6);
             ScramblePlayerTextDraw(playerid, td, txt, FI(4), FB(5));
         }
+        #if TDFX_MOTION_SUPPORTED   // (SA-MP cannot move a TextDraw: the editor sends none of these to a SA-MP test server)
         case 10: BouncePlayerTextDraw(playerid, td, FF(4), FF(5), FF(6), FF(7), FF(8), FF(9), FB(10), FI(11), FB(12));
+        #endif
+        #if TDFX_MOTION_SUPPORTED   // (SA-MP cannot move a TextDraw: the editor sends none of these to a SA-MP test server)
         case 11: BounceCirclePlayerTextDraw(playerid, td, FF(4), FF(5), FF(6), FF(7), FF(8), FB(9), FI(10), FB(11));
+        #endif
+        #if TDFX_MOTION_SUPPORTED   // (SA-MP cannot move a TextDraw: the editor sends none of these to a SA-MP test server)
         case 12: OrbitPlayerTextDraw(playerid, td, FF(4), FF(5), FF(6), FF(7), FF(8), FF(9), FI(10), FB(11));
+        #endif
+        #if TDFX_MOTION_SUPPORTED   // (SA-MP cannot move a TextDraw: the editor sends none of these to a SA-MP test server)
         case 13: ShakePlayerTextDraw(playerid, td, FF(4), FI(5), FB(6));
+        #endif
         case 14: NeonFlickerPlayerTextDraw(playerid, td, FI(4), FI(5), FB(6));
+        #if TDFX_MOTION_SUPPORTED   // (SA-MP cannot move a TextDraw: the editor sends none of these to a SA-MP test server)
         case 15: WaveDriftPlayerTextDraw(playerid, td, FF(4), FF(5), FI(6), FI(7), FB(8));
+        #endif
         case 16: FillPlayerTextDrawProgress(playerid, td, FF(4), FF(5), FI(6), FI(7), FF(8), FB(9));
+        #if TDFX_MOTION_SUPPORTED   // (SA-MP cannot move a TextDraw: the editor sends none of these to a SA-MP test server)
         case 17: FireworkPlayerTextDraw(playerid, td, FI(4), FI(5), FI(6), FF(7), FF(8), FI(9), FB(10));
+        #endif
         case 18:
         {
             FT(7);
@@ -1792,9 +2180,16 @@ stock SAMSP_ApplyFx(playerid, i)
             FT(6);
             SlotMachinePlayerTextDraw(playerid, td, txt, FI(4), FB(5));
         }
+        #if TDFX_MOTION_SUPPORTED   // (SA-MP cannot move a TextDraw: the editor sends none of these to a SA-MP test server)
         case 24: PendulumPlayerTextDraw(playerid, td, FF(4), FF(5), FF(6), FF(7), FF(8), FI(9), FB(10));
+        #endif
+        #if TDFX_MOTION_SUPPORTED   // (SA-MP cannot move a TextDraw: the editor sends none of these to a SA-MP test server)
         case 25: GravityDropPlayerTextDraw(playerid, td, FF(4), FF(5), FF(6), FB(7));
+        #endif
+        #if TDFX_MOTION_SUPPORTED   // (SA-MP cannot move a TextDraw: the editor sends none of these to a SA-MP test server)
         case 26: VortexPlayerTextDraw(playerid, td, FF(4), FF(5), FF(6), FF(7), FI(8), FB(9));
+        #endif
+        #if TDFX_MOTION_SUPPORTED   // (SA-MP cannot move a TextDraw: the editor sends none of these to a SA-MP test server)
         case 27:
         {
             // Cinema bars: this TextDraw is the top bar and the other one of the line the bottom bar
@@ -1803,6 +2198,7 @@ stock SAMSP_ApplyFx(playerid, i)
             if (other >= 0 && other < gTotalTextDraws) bottom = gPlayerTds[playerid][other];
             LetterboxPlayerTextDraw(playerid, td, bottom, FF(4), FI(5), FB(6), FI(7), FB(8));
         }
+        #endif
         case 28: SonarPingPlayerTextDraw(playerid, td, FF(4), FF(5), FF(6), FI(7), FI(8), FB(9));
         case 29:
         {
@@ -1811,11 +2207,13 @@ stock SAMSP_ApplyFx(playerid, i)
             FT(11);
             WaveSweepPlayerTextDraw(playerid, td, txt, s1, s2, FI(6), FI(7), FI(8), FI(9), FB(10));
         }
+        #if TDFX_MOTION_SUPPORTED   // (SA-MP cannot move a TextDraw: the editor sends none of these to a SA-MP test server)
         case 30:
         {
             FT(9);
             LetterRainPlayerTextDraw(playerid, td, txt, FF(4), FF(5), FF(6), FI(7), FB(8));
         }
+        #endif
         case 31:
         {
             SAMSP_FxTag(l, 4, s1, sizeof(s1));
@@ -1823,32 +2221,42 @@ stock SAMSP_ApplyFx(playerid, i)
             FT(9);
             ScannerSweepPlayerTextDraw(playerid, td, txt, s1, s2, FI(6), FI(7), FB(8));
         }
+        #if TDFX_MOTION_SUPPORTED   // (SA-MP cannot move a TextDraw: the editor sends none of these to a SA-MP test server)
         case 32:
         {
             FT(6);
             ElectricArcPlayerTextDraw(playerid, td, txt, FI(4), FB(5));
         }
+        #endif
         case 33:
         {
             FT(7);
             SplitFlapPlayerTextDraw(playerid, td, txt, FI(4), FI(5), FB(6));
         }
+        #if TDFX_MOTION_SUPPORTED   // (SA-MP cannot move a TextDraw: the editor sends none of these to a SA-MP test server)
         case 34:
         {
             FT(6);
             HologramPlayerTextDraw(playerid, td, txt, FI(4), FB(5));
         }
+        #endif
+        #if TDFX_MOTION_SUPPORTED   // (SA-MP cannot move a TextDraw: the editor sends none of these to a SA-MP test server)
         case 35: ShockwaveSlamPlayerTextDraw(playerid, td, FF(4), FF(5), FI(6), FB(7));
+        #endif
+        #if TDFX_MOTION_SUPPORTED   // (SA-MP cannot move a TextDraw: the editor sends none of these to a SA-MP test server)
         case 36:
         {
             FT(11);
             WaveMotionPlayerTextDraw(playerid, td, txt, FF(4), FF(5), FF(6), FF(7), FI(8), FI(9), FB(10));
         }
+        #endif
+        #if TDFX_MOTION_SUPPORTED   // (SA-MP cannot move a TextDraw: the editor sends none of these to a SA-MP test server)
         case 37:
         {
             FT(12);
             HopLetterPlayerTextDraw(playerid, td, txt, FF(4), FF(5), FF(6), FI(7), FI(8), FI(9), FI(10), FB(11));
         }
+        #endif
     }
     #undef FI
     #undef FF

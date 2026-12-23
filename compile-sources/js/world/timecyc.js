@@ -3,40 +3,26 @@
 // 7:00, noon, 19:00, 20:00 and 22:00) and the game goes from one to the next with the clock. Also the boxes of the map where those colors
 // change (the "tcyc" section of the IPL files). What the game does with them was read in its own code and compared with captures of it.
 import { parseDat } from '../formats/text.js';
+import { readTimecycFile, FIELDS } from '../formats/timecyc.js';
 
 export const HOURS = [0, 5, 6, 7, 12, 19, 20, 22];
-const WEATHERS = 23;                       // the weathers of the game; the last two (21 and 22) hold the colors of interiors and special places
 const CLEAR_OF = { 2: 0, 3: 1 };           // the two smoggy weathers of Los Santos: above the smog, the sky of the clear one
 const SMOG_FROM = 20, SMOG_RANGE = 200;    // m of height from where the smog clears, and how many until it is gone
 
-// where each value is in a row of the file
-const AT = { amb: 0, ambObj: 3, skyTop: 9, skyBottom: 12, sunCore: 15, sunCorona: 18, sunSize: 21, farClip: 27, fogStart: 28, clouds: 30, fluffy: 33, water: 36, alpha1: 40, filter1: 41, alpha2: 44, filter2: 45, cloudAlpha: 48 };
-const RGB = ['amb', 'ambObj', 'skyTop', 'skyBottom', 'sunCore', 'sunCorona', 'clouds', 'fluffy', 'filter1', 'filter2'];
-const ONE = ['sunSize', 'farClip', 'fogStart', 'alpha1', 'alpha2', 'cloudAlpha'];
-
-// The weathers of the file: [weather][row of the day] -> { amb: [r, g, b], ... }; null when the file is not one of San Andreas
+// The weathers of the file as the game reads it (formats/timecyc.js): [weather][row of the day] -> { amb: [r, g, b], sunSize: 1, ... };
+// null when the file is not one of San Andreas
 export function readTimecyc(text) {
-  const rows = [];
-  for (const raw of String(text || '').split(/\r?\n/)) {
-    const line = raw.trim();
-    if (!line || line.startsWith('//')) continue;
-    const n = line.split(/[\s,]+/).map(Number);
-    if (n.length < 49 || n.slice(0, 49).some(v => !Number.isFinite(v))) continue;
-    const row = {};
-    for (const k of RGB) row[k] = n.slice(AT[k], AT[k] + 3);
-    for (const k of ONE) row[k] = n[AT[k]];
-    rows.push(row);
-  }
-  if (rows.length < 8 * 8) return null;
-  const out = [];
-  for (let i = 0; i + 8 <= rows.length && out.length < WEATHERS; i += 8) out.push(rows.slice(i, i + 8));
-  return out;
+  const file = readTimecycFile(text, { game: true });
+  return file.ok ? file.table : null;
 }
 
 function mix(a, b, k) {
   const out = {};
-  for (const n of RGB) out[n] = a[n].map((v, i) => v + (b[n][i] - v) * k);
-  for (const n of ONE) out[n] = a[n] + (b[n] - a[n]) * k;
+  for (const { key } of FIELDS) {
+    const x = a[key], y = b[key];
+    if (x === undefined || y === undefined) continue;
+    out[key] = Array.isArray(x) ? x.map((v, i) => v + (y[i] - v) * k) : x + (y - x) * k;
+  }
   return out;
 }
 

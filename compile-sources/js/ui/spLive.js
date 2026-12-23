@@ -6,6 +6,8 @@ import { app, $, esc, store, postJSON, weatherOf, plural } from './common.js';
 import { t, onLanguageChange } from './i18n.js';
 import { addMapBar } from './mapBars.js';
 import { cameraStart, selectionStart, spawnItem } from './spawnPoint.js';
+import { walkFrom, spTestSkin, showTestSkin } from './testCommon.js';
+import { groundUnder } from '../world/spawn.js';
 import { liveMap, liveScripts, instancePlace, restSigns } from './singleplayer.js';
 import { LIVE, LIVE_STATE, liveScript } from '../formats/cleoLive.js';
 import { liveCopy, LIVE_CATEGORIES } from '../formats/cleo.js';
@@ -37,12 +39,13 @@ export const liveBase = (project, made) => ({ project: project.modId, name: proj
 // ---------------------------------------------------------------------------  opening the game
 // base: see liveBase. st: what the server says of the game folder. mod: the number of the mod. start: where the player starts ({ x, y, z, rz,
 // interior }; null = where the game says). own: that is the spawn point of the project, and the script of the mod for it goes on working (it is also
-// where the player comes back when he dies). env: the time and the weather of the View menu. skip: goes into the map by itself
-export async function startLive({ base, st, mod, start, own = false, env, skip }) {
+// where the player comes back when he dies). env: the time and the weather of the View menu. skip: goes into the map by itself. skin: the player's
+// (0: CJ; only one of spSkinOk)
+export async function startLive({ base, st, mod, start, own = false, env, skip, skin = 0 }) {
   const taken = !!st.hasCleo5;
   const test = 'Local\\SAMapStudio-' + [...crypto.getRandomValues(new Uint8Array(8))].map(b => b.toString(16).padStart(2, '0')).join('');
   const g = {
-    test, base, taken, env, skip, start, own, seq: 0, go: 0, pos: start ? [start.x, start.y, start.z, start.rz, start.interior] : null, near: null,
+    test, base, taken, env, skip, start, own, skin, seq: 0, go: 0, pos: start ? [start.x, start.y, start.z, start.rz, start.interior] : null, near: null,
     slots: new Map(), hides: new Map(), slotCount: 0, hideCount: 0, files: new Map(), runs: 0, gens: LIVE_CATEGORIES.map(() => 1), copies: new Map(),
     need: [], far: 0, state: LIVE_STATE.none, tick: -1, tickAt: 0, rev: 0, done: 0, failed: 0, sky: '', clock: false,
   };
@@ -50,7 +53,7 @@ export async function startLive({ base, st, mod, start, own = false, env, skip }
   const now = env ? sky() : { hour: world && w.hour >= 0 ? w.hour : -1, minute: w.minute || 0, weather: world && w.weather >= 0 ? w.weather : -1 };
   g.sky = JSON.stringify(now);
   g.clock = !env && now.hour >= 0;                                    // the hour the map starts with: given once, then the clock of the game goes on
-  const puts = [put(LIVE.hour, [i(now.hour), i(now.minute), i(now.weather)]), put(LIVE.gens, g.gens.map(i))], runs = [];
+  const puts = [put(LIVE.hour, [i(now.hour), i(now.minute), i(now.weather), i(skin > 0 ? skin : 0)]), put(LIVE.gens, g.gens.map(i))], runs = [];
   if (start) puts.push(goTo(g, start));
   if (taken) for (const [c, list] of await liveScripts(app.project, base.map.scripts)) copies(g, c, list, runs);
   const r = await postJSON('/api/sp/live_start', { test, puts, runs, skip, script: base64(liveScript({ name: test, mod, world, taken, plus: !!st.hasCleoPlus })) });
@@ -161,8 +164,8 @@ async function change(g, extra) {
 
 // What changed that this game cannot take: it comes in when the game is opened again
 const PARTS = {
-  retex: () => t('Texturas trocadas no mapa'), doors: () => t('Entradas e saídas'), races: () => t('Corridas'), waters: () => t('Água'), traffic: () => t('Trânsito'),
-  vegetation: () => t('Vegetação'), handling: () => t('Handling e armas'), drawDist: () => t('Distâncias de visão'), start: () => t('Local de spawn e mundo'),
+  retex: () => t('Texturas trocadas no mapa'), doors: () => t('Entradas e saídas'), races: () => t('Corridas'), sequences: () => t('Sequências'), waters: () => t('Água'), traffic: () => t('Trânsito'),
+  vegetation: () => t('Vegetação'), handling: () => t('Handling e armas'), drawDist: () => t('Distâncias de visão'), sky: () => t('Céu e clima'), zones: () => t('Zonas do jogo'), radar: () => t('Radar e mapa do menu'), start: () => t('Local de spawn e mundo'),
   scripts: () => t('Veículos, NPCs, pickups e outros itens'),
 };
 function needs(g, now, lod) {
@@ -252,9 +255,9 @@ function render() {
 // How the open game was started and where the player is, to open it again there; null with none
 export function liveOptions() {
   if (!game) return null;
-  const { env, skip, start, own, state, pos } = game;
+  const { env, skip, start, own, state, pos, skin } = game;
   const here = state === LIVE_STATE.playing && pos && isMine(game);
-  return { env, skip, own: own && !here, start: here ? { x: pos[0], y: pos[1], z: pos[2] - 1, rz: pos[3], interior: pos[4] } : start };      // (the game says the middle of his body)
+  return { env, skip, skin, own: own && !here, start: here ? { x: pos[0], y: pos[1], z: pos[2] - 1, rz: pos[3], interior: pos[4] } : start };      // (the game says the middle of his body)
 }
 // Closes the game the test opened (this page or the one before it)
 export async function stopLive() {
@@ -266,6 +269,7 @@ export async function stopLive() {
 }
 
 // ---------------------------------------------------------------------------  the window of the test
+const GAME_START = { x: 2495.3, y: -1687.4, z: 13.5, rz: 0 };      // where a new game leaves CJ, in Grove Street
 // go(options): opens the game. again(): closes it, installs the mod and opens it in the same place
 export function setupLive({ go, again }) {
   const dlg = $('#dlgSpTest'), env = $('#spTestEnv'), skip = $('#spTestSkip');
@@ -274,12 +278,22 @@ export function setupLive({ go, again }) {
   skip.checked = store.get('spTestSkip', true);
   env.onchange = () => store.set('spTestEnv', env.checked);
   skip.onchange = () => store.set('spTestSkip', skip.checked);
-  $('#spTestGo').onclick = () => {
-    const where = dlg.querySelector('[name="spWhere"]:checked').value, spawn = spawnItem();
+  const where = () => dlg.querySelector('[name="spWhere"]:checked').value;
+  const startOf = (w) => {
+    const spawn = spawnItem();
     const atSpawn = spawn ? { x: spawn.x, y: spawn.y, z: spawn.z, rz: spawn.rz, interior: 0 } : null;
-    const start = where === 'camera' ? cameraStart() : where === 'selection' ? selectionStart() : atSpawn;
+    return w === 'camera' ? cameraStart() : w === 'selection' ? selectionStart() : atSpawn;
+  };
+  $('#spTestGo').onclick = () => {
+    const w = where(), start = startOf(w);
     dlg.close();
-    go({ start, own: where === 'map', env: env.checked, skip: skip.checked });
+    go({ start, own: w === 'map', env: env.checked, skip: skip.checked, skin: spTestSkin() });
+  };
+  // Test in editor (ui/walkTest.js) from the same place; where the game starts is Grove Street, before the house of CJ
+  $('#spTestWalk').onclick = () => {
+    const w = where();
+    const start = startOf(w) || (w === 'map' ? { ...GAME_START, z: groundUnder(app.editor, GAME_START.x, GAME_START.y, GAME_START.z + 3) ?? GAME_START.z } : null);
+    walkFrom(start);
   };
   app.on('project-change', () => {
     if (!game) return;
@@ -290,17 +304,22 @@ export function setupLive({ go, again }) {
   onLanguageChange(render);
 }
 
-// st: what the server says of the game folder
+// st: what the server says of the game folder (null: not known yet; the part of the game stays as it was until liveStatus() tells it)
 export function openLiveDialog(st) {
-  const dlg = $('#dlgSpTest'), linked = !!st.hasCleo, radio = (v) => dlg.querySelector(`[name="spWhere"][value="${v}"]`);
+  const dlg = $('#dlgSpTest'), radio = (v) => dlg.querySelector(`[name="spWhere"][value="${v}"]`);
   const selected = !!(app.editor.selection.length || app.editor.worldSel);
-  for (const el of dlg.querySelectorAll('[data-linked]')) el.hidden = !linked;
-  $('#spTestNoCleo').hidden = linked;
+  if (st) liveStatus(st);
   radio('selection').closest('label').hidden = !selected;
   $('#spWhereSpawn').hidden = !spawnItem();
   $('#spWhereGame').hidden = !!spawnItem();
-  if (!linked) radio('map').checked = true;
-  else if (radio('selection').checked && !selected) radio('camera').checked = true;
-  $('#spTestOpen').hidden = !st.testOpen;
+  if (radio('selection').checked && !selected) radio('camera').checked = true;
+  showTestSkin();
   dlg.showModal();
+}
+// What the window says of the game: with the CLEO, what it does live; without it, that the game only opens; a game of the last test open
+export function liveStatus(st) {
+  const linked = !!st.hasCleo;
+  for (const el of $('#dlgSpTest').querySelectorAll('[data-linked]')) el.hidden = !linked;
+  $('#spTestNoCleo').hidden = linked;
+  $('#spTestOpen').hidden = !st.testOpen;
 }

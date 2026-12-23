@@ -10,6 +10,7 @@
 - [Several projects open](#several-projects-open)
 - [Project panel](#project-panel)
 - [Project tab](#project-tab)
+- [Find and replace](#find-and-replace)
 
 ---
 
@@ -96,6 +97,12 @@ or the whole project can return to how it was.
   is renamed with the project. When the project is deleted, or its versions are, they go to the Recycle Bin, and the folders
   left empty are removed. The versions of older editors, in a folder of each project, move there by themselves.
 - The camera, the selection and what is hidden in the map list are not part of the comparison.
+- A version keeps the own models its items use in the models folder of the project, while it is there. Since 4.7.0 the
+  ones the [terrain builder](terrain.md) and the [room builder](rooms.md) made, while they are still as the tool made them,
+  are not kept: the version keeps how they were made (the grid and the paint of the terrain, the plan of the building) and,
+  when it is chosen, makes them again, the same file by file, with their names and ids. A line shows how far it is, with
+  **Cancel** (a big terrain takes some seconds). An own model that was imported or changed by hand is kept whole, and the
+  versions of older editors keep their models as before.
 
 ## Example project
 
@@ -127,16 +134,15 @@ or changed by accident); merge projects.
 
 ## Project panel
 
-With nothing selected, the right panel shows the open project and its counts. In Multiplayer it also has the server of
-the project.
+With nothing selected, the right panel shows the open project and its counts. The server of the code (open.mp or
+SA-MP) is chosen in the Export window (see [Code for SA-MP](../multiplayer/export.md#code-for-sa-mp)).
 
-**Path:** Right panel > Project server\
+**Path:** Right panel\
 **Modes:** `MP` `SP`
 
 | Option | What it does | Default |
 |---|---|---|
-| Counts | Objects, Vehicles, Actors, Pickups, Checkpoints, MapIcons, Entrances and exits and Removed objects; `SP` also Removed vegetation patches; `MP` also open.mp NPCs (open.mp server), 3D Texts, GangZones, TextDraws and Cameras | |
-| Project server | `MP` open.mp or SA-MP. Controllable NPCs need open.mp; in SA-MP the NPCs are exported as actors (see [open.mp NPCs](../multiplayer/open-mp-npcs.md)) | open.mp |
+| Counts | Objects, Vehicles, Actors, Pickups, Checkpoints, MapIcons, Entrances and exits and Removed objects; `SP` also Removed vegetation patches; `MP` also open.mp NPCs, 3D Texts, GangZones, TextDraws and Cameras | |
 | Move the whole project | Selects every item of the project to move it (shown when the project has items) | |
 
 ## Project tab
@@ -178,3 +184,35 @@ click and the selection loop from taking it.
 - Isolate (`Shift+H`) hides every other item of the project; Show all (`Alt+H`) brings them back.
 - The keys can be changed in the [Shortcuts window](interface.md#shortcuts-window).
 - The tab shows how many items the project has.
+
+## Find and replace
+
+Changes a model, a texture, a color or a text in many items at once. The window lists every item that changes and makes
+them blink in yellow on the map before anything is done; the whole replacement is one step of `Ctrl+Z`, which brings
+every item back exactly as it was.
+
+**Path:** Left panel > Project > Find and replace\
+**Shortcut:** `Ctrl+H`\
+**Modes:** `MP` `SP`\
+**Since:** 4.7.0
+
+| Option | What it does | Default |
+|---|---|---|
+| Model | Items (Objects, Vehicles, Actors or NPCs, Pickups), the model to find (the list has the models of the project with how many items use each) and **Replace with (ID)**, with the name of the new model under it. Position and rotation stay; textures, colors and the parts of a vehicle go along when the new model has room for them | Objects |
+| Adjust the height by the box of the new model | Objects only: the object goes up or down so the base of the new model is where the base of the old one was (objects attached to another item stay as they are) | On |
+| Texture | The texture to find (the textures replaced in the project) and the new one, searched by texture or TXD name. It changes in every index of every object; the color of each replacement stays | |
+| Color | The colors of the project and the new color. `MP`: the colors of the materials, 3D Texts, TextDraws and GangZones; `SP`: the colors of the textures of the objects. Each one keeps the transparency it had | |
+| Vehicle color | Color 1 and color 2 of the vehicles, from the palette of the game (`MP` up to 255, `SP` up to 126) | |
+| Text | Every text written for the game: `MP` the texts of the materials, the 3D Texts, the TextDraws, the messages of the actions of the [areas](areas.md), the names of the [races](races.md), the 3D texts of the [entrances](entrances.md) and the [sequences](sequences.md); `SP` the messages and the menus (title and options) of the [pickups and checkpoints](pickups-and-checkpoints.md), the messages of the actions of the areas and the sequences (the objectives, the messages of the actions of the steps and the end messages). Find, **Replace with**, **Match case** and **Whole text only** | |
+| Where to search | **Whole project**, **Only in the selected items**, **In a layer**, **In a group** or **In an area** (an [area](areas.md) of the project) | Whole project |
+| Replace | Does the replacement and says how many items changed | |
+
+**Notes:**
+- Before **Replace** the window says how many items change; a click on a row of the list selects that item and takes the
+  camera to it. A race, an entrance or a sequence opens in its own window instead, and the points of a race and the two
+  sides of an entrance blink on the map.
+- A replaced text keeps the limits of its field: the menus of the pickups and checkpoints keep only the letters the menu
+  of the game draws (up to 30), and a race name left empty goes back to the default name, as in the Races window.
+- A model that does not fit the type of item (a vehicle ID for an object, for example) can not be chosen.
+- The replaced items go into the export and the mod like any other edit: the Pawn code, the IPL and the mod come out
+  with the new models, textures, colors and texts (each format with what it carries).

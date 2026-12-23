@@ -9,13 +9,20 @@
 //   - SA Map Studio project (.json) and JSON object lists
 //   - MTA map (.map, XML)
 //   - GTA text IPL and binary IPL ("bnry")
-//   - Linhas soltas "modelo x y z rx ry rz"
+//   - loose lines "model x y z rx ry rz"
+//   - timecyc.dat and its variants (the day cycle of the game: Singleplayer)
+//   - the zone files of the game (info.zon, map.zon, IPLs with zones, popcycle.dat) and the zone script of a mod of the editor (Singleplayer)
+//   - squares of the radar (Singleplayer): radarNN.txd, a TXD or an IMG with them, pictures named radarNN (read by ui/radarImport.js)
+import { readTimecycFile } from '../formats/timecyc.js';
+import { radarFileKind, tileOfName } from '../formats/radarTiles.js';
+import { radarUsed } from './radar.js';
 import { parsePwn, isVehicleModel } from './pwn.js';
 import { normalizeMaterial, formatColor, parseColor, decodePawnString, MAX_MATERIAL_INDEX } from './materials.js';
 import { tsPackedCells, tsTextSize, mtaVehicleColors } from './mapFormats.js';
 import { parseIplText } from '../formats/text.js';
 import { emptyTraffic, mergeTraffic, sameTraffic } from './trafficNet.js';
 import { isBinaryIpl, parseIplBinary } from '../formats/iplbin.js';
+import { zoneFileKind } from './gameZoneImport.js';
 
 const empty = () => ({ format: '', name: '', objects: [], vehicles: [], actors: [], removed: [], labels: [], pickups: [], gangZones: [], checkpoints: [], mapIcons: [], textDraws: [], cameras: { shots: [], paths: [] }, camera: null, pwnHeader: '', rawPawn: '', spawn: null, notes: [] });
 
@@ -186,8 +193,8 @@ function fromMta(text, out) {
 
 // ---------------------------------------------------------------- JSON
 // What only the project files have, besides the items every format brings
-const EXTRA_LISTS = ['spawns', 'doors', 'customModels', 'retex', 'races', 'vegRemoved', 'waters'];
-const EXTRA_SETS = ['handling', 'weapons', 'drawDist', 'traffic'];
+const EXTRA_LISTS = ['spawns', 'doors', 'customModels', 'retex', 'races', 'vegRemoved', 'waters', 'areas', 'bounds', 'sequences'];
+const EXTRA_SETS = ['handling', 'weapons', 'drawDist', 'traffic', 'timecyc', 'gameZones'];
 
 function fromJson(data, out) {
   const list = (v) => (Array.isArray(v) ? v : []);
@@ -195,8 +202,10 @@ function fromJson(data, out) {
   if (data.name) out.name = String(data.name);
   if (data.pwnHeader) out.pwnHeader = String(data.pwnHeader);
   if (data.rawPawn) out.rawPawn = String(data.rawPawn);
+  if (data.server === 'samp' || data.server === 'omp') out.server = data.server;     // (the server chosen in the Export window)
   if (data.camera) out.camera = data.camera;
   if (data.cameras) out.cameras = data.cameras;
+  if (data.media && Array.isArray(data.media.paths) && data.media.paths.length) out.media = data.media;   // (the camera paths of the videos)
   out.objects = list(data.objects || data.Objects).filter(o => o && (o.model ?? o.modelid ?? o.ModelID) !== undefined)
     .map(o => ({ ...o, model: +(o.model ?? o.modelid ?? o.ModelID) | 0, x: +(o.x ?? o.posX ?? o.xPos) || 0, y: +(o.y ?? o.posY ?? o.yPos) || 0, z: +(o.z ?? o.posZ ?? o.zPos) || 0,
       rx: +(o.rx ?? o.rotX ?? o.rxRot) || 0, ry: +(o.ry ?? o.rotY ?? o.ryRot) || 0, rz: +(o.rz ?? o.rotZ ?? o.rzRot) || 0, materials: o.materials || [] }));
@@ -210,12 +219,25 @@ function fromJson(data, out) {
   out.mapIcons = list(data.mapIcons || data.MapIcons);
   out.textDraws = list(data.textDraws || data.TextDraws);
   // The spawn point, the doors, the models of its own, the races, the recordings of the NPCs and the game data a project changes
-  for (const k of ['spawns', 'doors', 'customModels', 'retex', 'races', 'vegRemoved', 'waters']) out[k] = list(data[k]);
+  for (const k of EXTRA_LISTS) out[k] = list(data[k]);
   if (data.recordings && typeof data.recordings === 'object') out.recordings = data.recordings;
-  for (const k of ['world', 'handling', 'weapons', 'drawDist', 'traffic']) if (data[k] && typeof data[k] === 'object' && !Array.isArray(data[k])) out[k] = data[k];
+  for (const k of ['world', 'handling', 'weapons', 'drawDist', 'traffic', 'timecyc', 'gameZones']) if (data[k] && typeof data[k] === 'object' && !Array.isArray(data[k])) out[k] = data[k];
+  if (data.radar && typeof data.radar === 'object' && radarUsed(data.radar)) { out.radar = data.radar; if (data.radarPics && typeof data.radarPics === 'object') out.radarPics = data.radarPics; }
+  // the reference images (editor only), with their pictures
+  if (Array.isArray(data.refImages) && data.refImages.length && data.refPics && typeof data.refPics === 'object') { out.refImages = data.refImages; out.refPics = data.refPics; }
 }
 
-// ---------------------------------------------------------------- linhas soltas
+// ---------------------------------------------------------------- day cycle of the game (timecyc.dat, Singleplayer)
+// A file of the colors of the sky by weather and hour: its table (timecycFile), or why San Andreas cannot use it (timecycWhy). Only a file
+// with that name, or one that is clearly one (the rows of San Andreas, or the ones of Vice City), so a list of objects is never taken for it
+function timecycOf(text, filename) {
+  const named = /^timecyc[^/\\]*\.dat$/i.test(String(filename).split(/[\\/]/).pop());
+  const file = readTimecycFile(text);
+  if (file.ok || named || file.why === 'vc') return file;
+  return null;
+}
+
+// ---------------------------------------------------------------- loose lines
 function fromLooseLines(text, out, gd) {
   for (const line of text.split(/\r?\n/)) {
     let comment = '';
@@ -261,6 +283,21 @@ export async function importAny(bytes, { filename = '', gd = null, readSqlite = 
     return finish(out);
   }
   if (startsWith(u8, 'PK\x03\x04')) return importZip(u8, { gd, readSqlite });
+  // the zone script of a mod of the editor (its changes are kept at its end)
+  if (/\.cs$/i.test(filename) && u8.length < 4e6 && zoneFileKind(filename, u8) === 'script') {
+    out.format = 'Zonas do jogo';
+    out.gameZoneFiles = [{ name: filename, bytes: u8 }];
+    return finish(out);
+  }
+  if (/\.cs$/i.test(filename)) return out;
+  // squares of the radar: TXDs and IMGs with them, and pictures named after a square
+  const radar = radarFileKind(filename, u8);
+  if (radar === 'txd' || (radar === 'img' && imgHasRadar(u8)) || (radar === 'picture' && tileOfName(String(filename).split(/[\\/]/).pop()) >= 0)) {
+    out.format = 'Radar do jogo';
+    out.radarFiles = [{ name: filename, bytes: u8 }];
+    return out;
+  }
+  if (radar) return out;
   if (startsWith(u8, '7z') || startsWith(u8, 'Rar!')) {
     out.format = 'Arquivo compactado';
     out.notes.push('Arquivos 7z e rar não podem ser abertos aqui. Extraia e importe o arquivo de dentro, ou compacte em .zip.');
@@ -276,7 +313,7 @@ export async function importAny(bytes, { filename = '', gd = null, readSqlite = 
                     out.labels.length + out.pickups.length + out.gangZones.length + out.textDraws.length +
                     out.checkpoints.length + out.mapIcons.length +
                     EXTRA_LISTS.reduce((sum, k) => sum + (out[k]?.length || 0), 0) + EXTRA_SETS.reduce((sum, k) => sum + Object.keys(out[k] || {}).length, 0) +
-                    (out.cameras?.shots?.length || 0) + (out.cameras?.paths?.length || 0);
+                    (out.cameras?.shots?.length || 0) + (out.cameras?.paths?.length || 0) + (out.radar ? 1 : 0) + (out.refImages?.length || 0) + (out.media?.paths?.length || 0);
       if (count > 0) return finish(out);
     } catch { /* not JSON */ }
   }
@@ -285,13 +322,27 @@ export async function importAny(bytes, { filename = '', gd = null, readSqlite = 
     fromMta(text, out);
     return finish(out);
   }
+  // zone files of the game: a game IPL (with its buildings) brings only its zones; another IPL brings its zones and its objects
+  const zones = zoneFileKind(filename, text);
+  if (zones) {
+    out.gameZoneFiles = [{ name: filename, text }];
+    out.format = zones === 'popcycle' ? 'popcycle.dat' : 'Zonas do jogo';
+    const base = String(filename).replace(/\\/g, '/').split('/').pop().toLowerCase();
+    const gameFile = /\.zon$/i.test(base) || (gd?.iplOrder || []).some(p => p.split('/').pop().toLowerCase() === base);
+    if (zones === 'popcycle' || gameFile || !/^\s*(inst|cars)\s*$/im.test(text)) return finish(out);
+  }
   const pwn = parsePwn(text);
   if (pwn.objects.length + pwn.vehicles.length + (pwn.actors?.length || 0) + pwn.removed.length +
       (pwn.labels?.length || 0) + (pwn.pickups?.length || 0) + (pwn.gangZones?.length || 0) +
       (pwn.checkpoints?.length || 0) + (pwn.mapIcons?.length || 0) +
-      (pwn.textDraws?.length || 0) + pwn.cameras.shots.length + pwn.cameras.paths.length) {
+      (pwn.textDraws?.length || 0) + (pwn.areas?.length || 0) + (pwn.bounds?.length || 0) + (pwn.sequences?.length || 0) + pwn.cameras.shots.length + pwn.cameras.paths.length) {
     Object.assign(out, pwn, { format: 'Código Pawn', notes: [...(pwn.exprNotes || [])] });
     delete out.exprNotes;
+    // The server of the code: <open.mp> is an open.mp script; <a_samp> without <open.mp> (not even a #tryinclude, which serves both, as in
+    // the include the editor exports) and without an open.mp NPC is a SA-MP one; the import then keeps it for the Export window
+    const has = (re) => re.test(text);
+    if (has(/^\s*#\s*include\s*<open\.mp>/m)) out.server = 'omp';
+    else if (has(/^\s*#\s*include\s*<a_samp>/m) && !has(/^\s*#\s*tryinclude\s*<open\.mp>/m) && !(out.actors || []).some(a => a.npc)) out.server = 'samp';
     return finish(out);
   }
   if (/^\s*(inst|cars)\s*$/im.test(text)) {
@@ -301,17 +352,36 @@ export async function importAny(bytes, { filename = '', gd = null, readSqlite = 
     for (const c of r.cars) if (Number.isFinite(c.id) && c.id > 0) out.vehicles.push({ model: c.id, x: c.x, y: c.y, z: c.z, rz: c.angle || 0, color1: -1, color2: -1, respawn: -1 });
     if (out.objects.length || out.vehicles.length) return finish(out);
   }
+  const sky = timecycOf(text, filename);
+  if (sky) {
+    out.format = 'timecyc.dat';
+    if (sky.ok) out.timecycFile = { kind: sky.kind, table: sky.table, hours24: !!sky.hours24 };
+    else out.timecycWhy = sky.why;
+    return finish(out);
+  }
   out.format = 'Lista de objetos';
   fromLooseLines(text, out, gd);
   if (!out.objects.length) out.format = '';
   return finish(out, filename);
 }
 
+// An IMG archive (VER2) with squares of the radar in it
+function imgHasRadar(u8) {
+  if (u8.length < 8) return false;
+  const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength), n = dv.getUint32(4, true), dec = new TextDecoder('latin1');
+  for (let i = 0; i < n && 8 + i * 32 + 32 <= u8.length; i++) {
+    const name = dec.decode(u8.subarray(8 + i * 32 + 8, 8 + i * 32 + 32)).replace(/\0.*$/, '');
+    if (tileOfName(name) >= 0) return true;
+  }
+  return false;
+}
+
 // ---------------------------------------------------------------- ZIP
 // Reads the .zip central directory, decompresses each recognized file (stored or deflate)
 // and merges the items from all of them into a single result.
-const ZIP_EXT = /\.(pwn|p|inc|txt|ipl|map|json|db|sqlite)$/i;
-async function unzipEntries(u8) {
+const ZIP_EXT = /\.(pwn|p|inc|txt|ipl|map|json|db|sqlite|zon|cs)$/i;
+const RADAR_IN_ZIP = /(^|\/)radar\d{1,3}\.(txd|png|jpe?g|bmp|webp|gif)$/i;     // (the squares of the radar of a mod)
+export async function unzipEntries(u8, all = false) {
   const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
   let eocd = -1;
   for (let i = u8.length - 22; i >= Math.max(0, u8.length - 65557); i--) if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
@@ -325,7 +395,7 @@ async function unzipEntries(u8) {
     const local = dv.getUint32(p + 42, true);
     const name = new TextDecoder().decode(u8.subarray(p + 46, p + 46 + nlen));
     p += 46 + nlen + elen + clen;
-    if (name.endsWith('/') || !ZIP_EXT.test(name) || dv.getUint32(local, true) !== 0x04034b50) continue;
+    if (name.endsWith('/') || !(all || ZIP_EXT.test(name) || /(^|\/)(timecyc[^/]*|popcycle)\.dat$/i.test(name) || RADAR_IN_ZIP.test(name)) || dv.getUint32(local, true) !== 0x04034b50) continue;
     const start = local + 30 + dv.getUint16(local + 26, true) + dv.getUint16(local + 28, true);
     const data = u8.subarray(start, start + csize);
     try {
@@ -334,7 +404,7 @@ async function unzipEntries(u8) {
         const stream = new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
         files.push({ name, bytes: new Uint8Array(await new Response(stream).arrayBuffer()) });
       }
-    } catch { /* arquivo corrompido: ignorado */ }
+    } catch { /* a damaged file: left out */ }
   }
   return files;
 }
@@ -346,10 +416,23 @@ async function importZip(u8, opts) {
   const used = [];
   for (const f of files) {
     const r = await importAny(f.bytes, { ...opts, filename: f.name });
+    if (r.radarFiles) { (out.radarFiles ||= []).push(...r.radarFiles); continue; }
+    if (r.gameZoneFiles) { (out.gameZoneFiles ||= []).push(...r.gameZoneFiles); if (!r.objects.length && !r.vehicles.length) { used.push(`${f.name} (${r.format})`); continue; } }
+    if (r.timecycFile || r.timecycWhy) {
+      // the file the game reads wins over its other versions in the same .zip (timecycp.dat, timecyc_24h.dat)
+      const own = /(^|\/)timecyc\.dat$/i.test(f.name);
+      if (r.timecycFile && (!out.timecycFile || own)) { out.timecycFile = r.timecycFile; delete out.timecycWhy; }
+      else if (!out.timecycFile && !out.timecycWhy) out.timecycWhy = r.timecycWhy;
+      used.push(`${f.name} (${r.format})`);
+      continue;
+    }
     const keys = ['objects', 'vehicles', 'actors', 'removed', 'labels', 'pickups', 'gangZones', 'checkpoints', 'mapIcons', 'textDraws'];
     const n = [...keys, ...EXTRA_LISTS].reduce((sum, k) => sum + (r[k]?.length || 0), 0) + EXTRA_SETS.reduce((sum, k) => sum + Object.keys(r[k] || {}).length, 0)
-      + (r.cameras?.shots?.length || 0) + (r.cameras?.paths?.length || 0);
+      + (r.cameras?.shots?.length || 0) + (r.cameras?.paths?.length || 0) + (r.radar ? 1 : 0) + (r.refImages?.length || 0) + (r.media?.paths?.length || 0);
     if (!n) continue;
+    if (r.radar && !out.radar) { out.radar = r.radar; out.radarPics = r.radarPics; }
+    if (r.refImages) { (out.refImages ||= []).push(...r.refImages); out.refPics = { ...(out.refPics || {}), ...r.refPics }; }
+    if (r.media) (out.media ||= { paths: [] }).paths.push(...r.media.paths);
     if (r.traffic && out.traffic && !sameTraffic(out.traffic, r.traffic)) out.notes.push('As ruas do outro projeto foram feitas sobre outros arquivos de trânsito e ficaram de fora.');
     for (const k of EXTRA_LISTS) if (r[k]?.length) (out[k] ||= []).push(...r[k]);
     for (const k of [...EXTRA_SETS, 'recordings', 'world']) if (r[k]) out[k] = k === 'traffic' ? mergeTraffic(out[k] || emptyTraffic(), r[k]) : { ...r[k], ...(out[k] || {}) };
@@ -357,11 +440,12 @@ async function importZip(u8, opts) {
     if (r.cameras) { out.cameras.shots.push(...(r.cameras.shots || [])); out.cameras.paths.push(...(r.cameras.paths || [])); }
     if (!out.pwnHeader && r.pwnHeader) out.pwnHeader = r.pwnHeader;
     if (!out.name && r.name) out.name = r.name;
+    if (!out.server && r.server) out.server = r.server;
     out.notes.push(...(r.notes || []));
     used.push(`${f.name} (${r.format || 'itens'})`);
   }
   if (used.length) out.notes.unshift(`Do .zip: ${used.join(', ')}`);
-  else out.notes.push('Nenhum arquivo de mapa reconhecido dentro do .zip.');
+  else if (!out.radarFiles?.length) out.notes.push('Nenhum arquivo de mapa reconhecido dentro do .zip.');   // (the squares of the radar: ui/dialogs.js tells)
   return out;
 }
 

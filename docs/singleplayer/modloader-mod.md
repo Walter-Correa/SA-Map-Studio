@@ -11,6 +11,7 @@ original game files are never changed and removing the mod is deleting its folde
 - [What goes into the mod](#what-goes-into-the-mod)
 - [The folder of the mod](#the-folder-of-the-mod)
 - [Scripts](#scripts)
+- [Saved games](#saved-games)
 - [Installed mods follow their project](#installed-mods-follow-their-project)
 - [Test in game](#test-in-game)
 
@@ -65,7 +66,7 @@ The mods that this editor installed in the game (the ones with its marker file),
 | State | Meaning |
 |---|---|
 | Up to date | The mod has what its project has now |
-| Out of date | Something of the project that goes into the mod changed after the mod was installed (items, races and every option of them, doors, NPCs, spawn point, world, game data, own models), or a newer editor writes the mod in another way: install it again from the project |
+| Out of date | Something of the project that goes into the mod changed after the mod was installed (items, races and every option of them, doors, NPCs, spawn point, world, sky and weather, game data, own models), or a newer editor writes the mod in another way: install it again from the project |
 | No project | No project of the editor has this mod |
 
 **Uninstall** asks *Uninstall the mod "\<name\>" from the game?* and deletes its folder. The records of its races, when it has any, go to
@@ -89,8 +90,8 @@ computer), and nothing is installed.
 | GTA San Andreas (gta_sa.exe) | Always | `gta_sa.exe`, `gta-sa.exe` or `gta.exe` |
 | CLEO Library | When the mod has scripts (see [Scripts](#scripts)) | `CLEO.asi` |
 | ASI Loader | Always | `dinput8.dll`, `vorbisFile.dll`, `vorbisHooked.dll`, `d3d9.dll` or `ddraw.dll` |
-| CLEO+ | When the mod has NPCs, pickups, checkpoints, races, radar icons, moving objects (gates included) or objects attached to
-vehicles or to moving objects, once CLEO is there | `CLEO+.cleo` or `CLEOPlus.cleo` in `cleo` or in `cleo\cleo_plugins` |
+| CLEO+ | When the mod has NPCs, pickups, checkpoints, races, sequences, radar icons, moving objects (gates included), objects attached to
+vehicles or to moving objects, a spawn point, a fixed weather or changes in the population of the zones, once CLEO is there | `CLEO+.cleo` or `CLEOPlus.cleo` in `cleo` or in `cleo\cleo_plugins` |
 | ModLoader | Always | `modloader.asi` and the `modloader\.data` folder |
 
 Other checks at the same moment:
@@ -132,8 +133,13 @@ Other checks at the same moment:
   [Custom models](../both-modes/custom-models.md#in-singleplayer-models-of-the-mod)). The ids are chosen away from the ones
   the other mods of this editor in the game use.
 - **Game data**: only what was changed goes into the mod (see [Game data](game-data.md)).
-- **World**: the spawn point, the weather and the time (see [World](world.md)).
+- **World**: the spawn point, the weather and the time (see [World](world.md)), and the game's `timecyc.dat` with the colors of the sky and weather the project changes (see [Sky and weather](sky-and-weather.md)).
+- **Radar and map of the pause menu**: the squares of the radar the project changes, made again (see [Radar and map](radar-and-map.md)).
 - **NPCs, pickups, checkpoints, races, radar icons, moving objects and gates**: CLEO scripts (see [Scripts](#scripts)).
+- **Areas and objective sequences**: CLEO scripts too (see [Areas](../both-modes/areas.md) and
+  [Objective sequences](../both-modes/sequences.md)).
+- **Game zones**: the zone files of the game that change, rewritten keeping their formatting, an IPL with the new zones, the
+  `popcycle.dat` and a CLEO script with the names and the population (see [Game zones](game-zones.md#mod-import-and-other-mods)).
 - **Ground vegetation**: the COL files of the terrain models with removed patches (see
   [Ground vegetation](ground-vegetation.md#removing-vegetation)).
 - **SA-MP objects**: available when SA-MP is installed in the game folder; the mod brings their files, so they are mod
@@ -159,7 +165,11 @@ The files of the mod are kept by what they do, with the `README.txt` at the top.
 | `checkpoints` | The scripts of the checkpoints |
 | `races` | The scripts of the races, one for each, and the records the game keeps of each one (see [The records of a race](../both-modes/races.md#the-records-of-a-race)) |
 | `mapicons` | The scripts of the radar icons |
-| `world` | The script of the spawn point, the weather and the time |
+| `areas` | The scripts of the [areas](../both-modes/areas.md) |
+| `sequences` | The scripts of the [objective sequences](../both-modes/sequences.md), one for each |
+| `world` | The script of the spawn point, the weather and the time, and the `timecyc.dat` with the changes of the [sky and weather](sky-and-weather.md#export) |
+| `radar` | The squares of the radar and of the map of the pause menu made again, `radarNN.txd` (see [Radar and map](radar-and-map.md#export)) |
+| `zones` | The zone files of the game that change (such as `info.zon`, `map.zon`, `cull.ipl` and `audiozon.ipl`), the IPL with the new zones, the `popcycle.dat` and the script of the names and the population (see [Game zones](game-zones.md#mod-import-and-other-mods)) |
 | `weapons` | The `weapon.dat` |
 | `traffic` | The streets that changed, `gta3.img/nodes*.dat`, and `roadblox.dat` with the script that hands it to the game (see [Traffic](traffic.md#in-the-mod)) |
 | `water` | The `water.dat` of the game with the changes, and the script of the water that does not fit in it (see [Water](water.md#export)) |
@@ -186,15 +196,38 @@ needs them (CLEO is required in the game only then).
 
 **Notes:**
 - Scripts are used by vehicles, NPCs, pickups, checkpoints, races, radar icons, moving objects, gates, the objects attached to
-  vehicles or to moving objects and gates, and the [World](world.md) settings.
+  vehicles or to moving objects and gates, the areas, the objective sequences, the names and population of the game zones, and
+  the [World](world.md) settings.
 - The CLEO+ plugin (`CLEO+.cleo` or `CLEOPlus.cleo` in the cleo folder, next to the other `.cleo` plugins, or in
-  `cleo/cleo_plugins`, depending on the CLEO version) is needed when the mod has moving objects, objects attached to vehicles, pickups, checkpoints, races, radar icons or NPCs: just before the game is saved the scripts take away what they keep in the world and make it again
-  right after, so the saved games stay free of the mod.
+  `cleo/cleo_plugins`, depending on the CLEO version) is needed when the mod has moving objects, objects attached to vehicles, pickups, checkpoints, races, radar icons, objective sequences, NPCs, a spawn point, a fixed weather or changes in the population of the zones: just before the game is saved the scripts take away what they keep in the world and make it again
+  right after, so the saved games stay free of the mod (see [Saved games](#saved-games)).
 - The scripts are only for the Singleplayer: when the game of that folder is opened with SA-MP, every script of the mod
   ends as soon as it starts, so the mod's races, NPCs and the rest do nothing on a server (before, a race of the mod could
   stop the game with a CLEO error window). A mod installed by an older version does not do that: install it again from
   its project.
 - The assembler is `compile-sources/js/formats/cleo.js` (see [Code structure](../development/code-structure.md)).
+
+## Saved games
+
+A game saved with the mod installed opens with the mod, without it (uninstalled) and with another version of it: the save
+has none of its objects, pickups, radar icons, vehicles, NPCs, gates or attached objects, and no fixed weather, spawn point or population of zones.
+
+**Modes:** `SP`\
+**Since:** 4.0.0; 4.7.0 (fixed weather, spawn point and population of zones too)
+
+**What stays in the save**, as with anything the player does in the game:
+- Money, weapons, health, armour, ammo, skills, the time of day and the stats an action changed. The skin is not saved: the game
+  brings CJ back.
+- A vehicle given by an action: it is an ordinary car of the game, also when it is kept in a garage.
+- The cities opened by a spawn point outside Los Santos (see [Spawn point](world.md#spawn-point)).
+- The zones created by the project, when the game was started with the mod: a saved game keeps its own list of zones, so a
+  new zone shows only in games started with the mod, and stays in them after it is uninstalled, without a name.
+
+**Notes:**
+- A vehicle of the map can't be kept in a garage (the game keeps no car made by a script there): it stays where it was
+  parked until the game closes, and starts at its place in the map when a saved game is loaded.
+- A race in progress ends when the game is saved, and a sequence goes on.
+- Without CLEO+ the scripts can't know that the game is being saved, so the editor asks for it before it installs a mod that needs it.
 
 ## Installed mods follow their project
 
@@ -211,5 +244,5 @@ install puts the mod in a folder with the new name and removes the old one.
 
 Installs the mod and opens the game where you choose, linked to the editor while it is open: see [Test in game](test-in-game.md).
 
-**Path:** Top menu > Test in game\
+**Path:** Top menu > Test > Test in game\
 **Modes:** `SP`

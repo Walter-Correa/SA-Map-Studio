@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
-// The Build panel (Montar): pieces along a path clicked on the map, and copies of the selection in series (line, grid,
-// ring, stairs, spiral). The result is shown as see-through ghosts while the settings change and becomes one group of
+// The Build panel (Montar): pieces along a path clicked on the map, copies of the selection in series (line, grid,
+// ring, stairs, spiral) and rooms drawn on the map (ui/roomBuilder.js). The result is shown as see-through ghosts while the settings change and becomes one group of
 // the project in one undo step. A repetition keeps its settings, so selecting it later lets them be changed again.
 import * as THREE from 'three';
 import { app, $, $$, esc, plural, store, toast } from './common.js';
@@ -12,14 +12,19 @@ import { stopMeasure } from './editTools.js';
 import { closeBrush } from './brush.js';
 import { closeTraffic } from './trafficPanel.js';
 import { closeWater } from './waterTool.js';
+import { roomSteps, roomsBody, mountRooms, showRooms, hideRooms, setupRoomInput, roomsProjectChanged, roomsProjectEdited } from './roomBuilder.js';
+import { terrainSteps, terrainBody, mountTerrain, showTerrain, hideTerrain, terrainProjectChanged, terrainProjectEdited } from './terrainBuilder.js';
+import { openScope, closeScope, scopeChanged, nextStep } from '../editor/undoScope.js';
+import { listBox, bindList, drawList, showOnMap } from './builtList.js';
+import { freeName } from '../editor/builtNames.js';
 
-const YAW_ONLY = new Set(['vehicles', 'actors', 'labels', 'pickups', 'checkpoints', 'mapIcons', 'spawns']);
+const YAW_ONLY = new Set(['vehicles', 'actors', 'labels', 'pickups', 'checkpoints', 'mapIcons', 'spawns', 'areas', 'bounds']);
 const TYPE_NAMES = { line: 'Linha', grid: 'Grade', ring: 'Anel', stairs: 'Escada', spiral: 'Caracol' };
 const num = (v, d = 2) => Number(v).toLocaleString(uiLocale(), { maximumFractionDigits: d });
 
 let panel = null, tab = 'path';
 let ghosts = null, ghostMat = null, line = null, dots = null;
-let points = [], picking = false, ownHook = null, prevHook = null;
+let points = [], undone = [], picking = false, ownHook = null, prevHook = null;
 let routed = null;                 // the points of the path through the streets (or null)
 let editing = null;                // { groupId, project } while a repetition of the project is being changed
 let whole = false;                 // while changing a repetition: the whole group is the base of a new one (a repetition of the repetition)
@@ -59,8 +64,8 @@ async function showGhosts(items) {
 // ------------------------------------------------------------------------------------------------ path
 
 function drawPath(curvePts) {
-  if (line) { scene().remove(line); line.geometry.dispose(); line = null; }
-  if (dots) { scene().remove(dots); dots = null; }
+  if (line) { scene().remove(line); line.geometry.dispose(); line.material.dispose(); line = null; }
+  if (dots) { scene().remove(dots); const d = dots.children[0]; d?.geometry.dispose(); d?.material.dispose(); dots = null; }     // (the dots share both)
   if (curvePts && curvePts.length >= 2) {
     line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(curvePts), new THREE.LineBasicMaterial({ color: 0xf0a630, depthTest: false, transparent: true }));
     line.renderOrder = 998;
@@ -215,6 +220,7 @@ async function curvePoints() {
 let lastPath = [];
 async function updatePath() {
   if (!panel || tab !== 'path') return;
+  scopeChanged();
   const { pts, smooth } = await curvePoints();
   const curve = pathCurve(pts, smooth);
   drawPath(curve ? curve.getSpacedPoints(Math.min(400, Math.max(8, Math.round(curve.getLength() / 2)))) : null);
@@ -241,7 +247,7 @@ function setPicking(on) {
       const p = pt.clone();
       const level = !!(e?.shiftKey && points.length);
       if (level) p.z = points[points.length - 1].z;
-      points.push(p); routed = null;
+      p.n = nextStep(); points.push(p); undone = []; routed = null;
       fitPoint(points.length - 1, level).finally(schedulePath);
       return true;
     };
@@ -263,7 +269,7 @@ function createPath() {
   const p = app.project;
   const id = newGroupId();
   // (the name is kept in the project and shown as it is: translated now, singular and plural as whole texts)
-  const name = t(lastPath.length === 1 ? 'Caminho ({0} peça)' : 'Caminho ({0} peças)', lastPath.length);
+  const name = freeName(p, t(lastPath.length === 1 ? 'Caminho ({0} peça)' : 'Caminho ({0} peças)', lastPath.length));
   const data = lastPath.map((it, i) => ({ kind: 'objects', ...it, group: { id, name, gen: { type: 'path', params: {} }, src: 0, n: i + 1 } }));
   const uids = p.addItems(t('Caminho de peças'), data);
   app.editor.select(uids);
@@ -388,7 +394,7 @@ function applyRepeat() {
   const p = base[0].project;
   const making = !editing || whole;                                 // a new group (with "the whole group": a repetition of the repetition)
   const id = making ? newGroupId() : editing.groupId;
-  const name = making ? t('Repetição: {0}', t(TYPE_NAMES[type])) : (base[0].item.group?.name || TYPE_NAMES[type]);
+  const name = making ? freeName(app.project, t('Repetição: {0}', t(TYPE_NAMES[type]))) : (base[0].item.group?.name || TYPE_NAMES[type]);
   const gen = { type, params: { ...prm } };
   const baseUids = base.map(s => s.uid);
   const old = making ? [] : p.objects.filter(o => o.group?.id === id && (o.group.n | 0) > 0).map(o => o.uid);
@@ -435,12 +441,12 @@ function copyGroup() {
   const box = new THREE.Box3();
   for (const o of members) { const node = app.editor.nodes.get(o.uid); if (node) box.expandByObject(node); else box.expandByPoint(new THREE.Vector3(o.x, o.y, o.z)); }
   const dx = Math.round((box.max.x - box.min.x + 2) * 100) / 100;
-  const id = newGroupId();
+  const id = newGroupId(), name = freeName(p, members[0].group.name || t('Grupo'));
   const data = members.map(o => {
     const c = JSON.parse(JSON.stringify(o));
     for (const k of ['uid', 'origin', 'preComment', 'blankLinesBefore']) delete c[k];
     c.x = Math.round((c.x + dx) * 1e4) / 1e4;
-    c.group = { ...c.group, id };
+    c.group = { ...c.group, id, name };
     return { ...c, kind: 'objects' };
   });
   const uids = p.addItems(t('Copiar grupo'), data);
@@ -460,8 +466,11 @@ function build() {
     <div class="bp-tabs" role="tablist">
       <button type="button" class="chip" data-tab="path" role="tab">Caminho de peças</button>
       <button type="button" class="chip" data-tab="repeat" role="tab">Repetir seleção</button>
+      <button type="button" class="chip" data-tab="rooms" role="tab">Cômodos</button>
+      <button type="button" class="chip" data-tab="terrain" role="tab">Terreno</button>
     </div>
     <div class="bp-body" data-body="path">
+      ${listBox('path')}
       <label class="field">Peças (IDs, em sequência)<span class="bp-row"><input id="bpModels" placeholder="970, 1408" spellcheck="false"><button type="button" class="btn small" data-b="fromsel" title="Usa os modelos dos objetos selecionados">Da seleção</button></span></label>
       <label class="field">Espaço entre as peças<select id="bpSpacing"><option value="touch">Encostadas, pelo tamanho de cada peça</option><option value="every">Uma a cada tantos metros</option></select></label>
       <div class="pair">
@@ -490,6 +499,7 @@ function build() {
       </div>
     </div>
     <div class="bp-body" data-body="repeat" hidden>
+      ${listBox('repeat')}
       <div class="bp-info" id="brBase"></div>
       <label class="field">Tipo<select id="brType">${REPEAT_TYPES.map(k => `<option value="${k}">${esc(t(TYPE_NAMES[k]))}</option>`).join('')}</select></label>
       <div class="bp-fields" id="brFields"></div>
@@ -500,10 +510,17 @@ function build() {
         <button type="button" class="btn small" id="brCopy" data-b="copygroup" hidden title="Cria outro grupo igual a este, ao lado, com a mesma repetição, para mudar em separado">Copiar grupo</button>
         <button type="button" class="btn small primary" id="brApply" data-b="apply">Criar</button>
       </div>
-    </div>`;
+    </div>${roomsBody()}${terrainBody()}`;
   for (const ev of ['pointerdown', 'mousedown', 'wheel', 'keydown']) panel.addEventListener(ev, (e) => e.stopPropagation());
   app.editor.vp.renderer.domElement.parentElement.appendChild(panel);
+  // (a path is only its pieces: it is chosen on the map; a repetition chosen opens with its settings)
+  const choose = (id) => { app.editor.select(app.project.objects.filter(o => o.group?.id === id).map(o => o.uid)); showOnMap(app.project, id); };
+  for (const k of ['path', 'repeat']) bindList($(`[data-built="${k}"]`, panel), { open: choose });
+  mountRooms(panel);
+  mountTerrain(panel);
+  setupRoomInput();
   panel.addEventListener('click', (e) => {
+    if (e.target.closest('[data-body="rooms"], [data-body="terrain"]')) return;            // (the rooms and the terrain have their own handlers)
     const tb = e.target.closest('[data-tab]');
     if (tb) { setTab(tb.dataset.tab); return; }
     const b = e.target.closest('[data-b]');
@@ -511,8 +528,8 @@ function build() {
     const a = b.dataset.b;
     if (a === 'close') closeBuilder();
     else if (a === 'pick') setPicking(!picking);
-    else if (a === 'undo') { points.pop(); routed = null; updatePath(); }
-    else if (a === 'clear') { points = []; routed = null; updatePath(); }
+    else if (a === 'undo') undoPoint();
+    else if (a === 'clear') { points = []; undone = []; routed = null; updatePath(); }
     else if (a === 'create') createPath();
     else if (a === 'fromsel') {
       const ids = [...new Set(app.editor.selectedObjects().map(s => s.item.model))];
@@ -522,12 +539,14 @@ function build() {
     else if (a === 'apply') applyRepeat();
   });
   panel.addEventListener('input', (e) => {
+    if (e.target.closest('[data-body="rooms"], [data-body="terrain"]')) return;
     if (e.target.closest('[data-body="path"]')) { if (e.target.id === 'bpRoute') routed = null; syncSpacing(); schedulePath(); }
     else if (e.target.id === 'brType') { renderRepeatFields(); updateRepeat(); }
     else if (e.target.id === 'brWhole') { whole = e.target.checked; updateRepeat(); }
     else updateRepeat();
   });
   panel.addEventListener('change', async (e) => {
+    if (e.target.closest('[data-body="rooms"], [data-body="terrain"]')) return;
     if (e.target.closest('[data-body="path"]')) {
       if (e.target.id === 'bpRoute') routed = null;
       syncSpacing();
@@ -544,10 +563,17 @@ function build() {
   syncSpacing();
   setupPointDrag();
   app.editor.addEventListener('selection', () => {
+    if (panel && !panel.hidden) drawLists();
     if (!panel || panel.hidden || tab !== 'repeat') return;
     syncEditing();
     updateRepeat();
   });
+}
+
+// The lists of the paths and of the repetitions (the ones of the rooms and the terrain are drawn by their own tabs)
+function drawLists() {
+  const ids = new Set(app.editor.selectedObjects().map(s => s.item.group?.id)), one = ids.size === 1 ? [...ids][0] : null;
+  for (const k of ['path', 'repeat']) drawList($(`[data-built="${k}"]`, panel), one);
 }
 
 function syncSpacing() {
@@ -556,12 +582,16 @@ function syncSpacing() {
   store.set('builder', { models: field('bpModels').value, spacing: field('bpSpacing').value, fit: field('bpFit').checked });
 }
 
-function setTab(name) {
+function setTab(name, groupId) {
   tab = name;
   $$('[data-tab]', panel).forEach(b => b.classList.toggle('active', b.dataset.tab === name));
   $$('[data-body]', panel).forEach(b => { b.hidden = b.dataset.body !== name; });
+  panel.classList.toggle('wide', name === 'rooms' || name === 'terrain');
+  drawLists();
   clearGhosts();
-  if (name === 'path') { drawPath(null); updatePath(); } else {
+  if (name !== 'rooms') hideRooms();
+  if (name !== 'terrain') hideTerrain();
+  if (name === 'rooms') { setPicking(false); drawPath(null); showRooms(groupId); } else if (name === 'terrain') { setPicking(false); drawPath(null); showTerrain(groupId); } else if (name === 'path') { drawPath(null); updatePath(); } else {
     setPicking(false); drawPath(null);
     syncEditing();
     if (!repParams) { const base = baseItems(); if (base.length) repParams = repeatDefaults(baseFrame(base).size); }
@@ -571,18 +601,29 @@ function setTab(name) {
   }
 }
 
-export function openBuilder(which) {
+// The steps each tab keeps itself: the points of the path, the plan of the rooms and the strokes of the terrain
+const pathSteps = { undo: () => points.at(-1)?.n || 0, redo: () => undone.at(-1)?.n || 0, step: (redo) => (redo ? redoPoint() : undoPoint()) };
+const steps = () => ({ path: pathSteps, rooms: roomSteps, terrain: terrainSteps }[tab] || null);
+function undoPoint() { const p = points.pop(); if (!p) return; p.n = nextStep(); undone.push(p); routed = null; updatePath(); }
+function redoPoint() { const p = undone.pop(); if (!p) return; p.n = nextStep(); points.push(p); routed = null; updatePath(); }
+
+// which: the tab; groupId: with "rooms", the construction of the project to change; with "terrain", the terrain
+export function openBuilder(which, groupId) {
   closeBrush(); closeTraffic(); closeWater();
   if (!panel) build();
   panel.hidden = false;
+  openScope('builder', { local: { undo: () => steps()?.undo() || 0, redo: () => steps()?.redo() || 0, step: (redo) => steps()?.step(redo) } });
   $('#btnBuilder')?.setAttribute('aria-pressed', 'true');
-  setTab(which || tab);
+  setTab(which || tab, groupId);
 }
 
 export function closeBuilder() {
   if (!panel) return;
+  closeScope('builder');
   setPicking(false);
   clearGhosts(); drawPath(null);
+  hideRooms();
+  hideTerrain();
   panel.hidden = true;
   editing = null; whole = false; repParams = null;
   $('#btnBuilder')?.setAttribute('aria-pressed', 'false');
@@ -591,6 +632,6 @@ export function closeBuilder() {
 export function setupBuilder() {
   $('#btnBuilder')?.addEventListener('click', () => (panel && !panel.hidden ? closeBuilder() : openBuilder()));
   // the project changed under the panel (undo, another project): the preview follows
-  app.on('project-change', () => { if (panel && !panel.hidden && tab === 'repeat') updateRepeat(); });
-  app.on('project', () => { if (panel && !panel.hidden) setTab(tab); });
+  app.on('project-change', (ch) => { if (panel && !panel.hidden) drawLists(); if (panel && !panel.hidden && tab === 'repeat') updateRepeat(); if (panel && !panel.hidden && tab === 'rooms') roomsProjectEdited(ch); if (panel && !panel.hidden && tab === 'terrain') terrainProjectEdited(); });
+  app.on('project', () => { roomsProjectChanged(); terrainProjectChanged(); if (panel && !panel.hidden) setTab(tab); });
 }

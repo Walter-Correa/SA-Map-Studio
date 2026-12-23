@@ -16,7 +16,7 @@
 
 ## Controllable NPC
 
-In a Multiplayer project for **open.mp** (the project server, in the [project panel](../both-modes/projects.md#project-panel)), any actor can become a **NPC
+In a Multiplayer project, any actor can become a **NPC
 controlled by the server**, using the official NPC component of open.mp (`NPC_*` natives, no plugins).
 
 **Path:** Select an actor > Right panel > Controllable NPC (open.mp)\
@@ -33,8 +33,9 @@ The settings come in groups that open and close: **Behavior**, **Health and dama
 virtual world and animation stay in the actor itself (see [Actors](../both-modes/actors.md)).
 
 **Notes:**
-- SA-MP projects show the option locked: the NPC component only exists in open.mp (there the NPCs are exported as
-  actors).
+- The NPC component only exists in open.mp: in the code exported for SA-MP (the server of the
+  [Export](export.md#code-for-sa-mp) window) and on a SA-MP test server, the NPCs go as standing actors (`CreateActor`),
+  without weapon or route.
 - Two NPCs with the same name: the export adds a number to the end of the second one (the inspector warns).
 - Each NPC takes a player slot: the test server creates at most 900 of them and open.mp has 1000 slots in all, players
   included (the inspector warns above 900).
@@ -111,6 +112,9 @@ On foot along the sidewalks, or driving along the roads.
 | Option | What it does | Default |
 |---|---|---|
 | Range (m) | Attacks the player who comes within range (with the weapon or bare-handed) and goes back to its place when the player leaves or dies (1 to 300) | 20 |
+
+The player it kills is left alone when he comes back, until he leaves the range or attacks it. The other NPCs that fight do the
+same.
 
 ### Follow the player
 
@@ -350,8 +354,9 @@ uses the Streamer plugin. Put a vehicle on the map for the NPC to drive or ride 
 
 ## Preview, test and recording
 
-**Preview in the editor** (the NPC walks its path or recording at its speed) and the **real test** in the open.mp test
-server, which compiles and runs exactly the exported code (see [Test in game](test-server.md)).
+**Preview in the editor** (the NPC walks its path or recording at its speed), [Test in editor](../both-modes/test-in-editor.md#npcs-enemies-and-protectors)
+(all of them at once, with what they do: wander, guard, follow, fight, drive; since 4.7.0) and the **real test** in the open.mp test
+server, which compiles and runs exactly the exported code (see [Test on server](test-server.md)).
 
 **Path:** Select an actor > Right panel > Controllable NPC (open.mp) > Behavior > Preview in the editor\
 **Modes:** `open.mp only`

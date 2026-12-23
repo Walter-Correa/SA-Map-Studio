@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 // Logging, error tracking and diagnostics system for SA Map Studio
-import { $, toast, copyText } from './common.js';
+import { $, toast, copyText, plural } from './common.js';
 import { t } from './i18n.js';
 
 function isServerRelevantError(line) {
@@ -199,8 +199,8 @@ class LoggerSystem {
       }
       if (btn) {
         btn.title = this.hasErrors
-          ? `${count} erro(s) ou alerta(s) no sistema. Clique para ver diagnóstico.`
-          : `${count} aviso(s) no sistema. Clique para ver diagnóstico.`;
+          ? plural(count, 'erro ou alerta no sistema. Clique para ver o diagnóstico.', 'erros ou alertas no sistema. Clique para ver o diagnóstico.')
+          : plural(count, 'aviso no sistema. Clique para ver o diagnóstico.', 'avisos no sistema. Clique para ver o diagnóstico.');
       }
     } else {
       badge.hidden = true;

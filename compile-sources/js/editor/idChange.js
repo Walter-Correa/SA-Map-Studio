@@ -12,8 +12,7 @@ const materials = (list) => (Array.isArray(list) ? list : []).map(normalizeMater
 
 export const idOf = (kind, o) => (kind === 'actors' ? (o.skin ?? 0) : o.model);
 function putId(kind, o, id) {
-  o.model = id;
-  if (kind === 'actors') o.skin = id;
+  if (kind === 'actors') o.skin = id; else o.model = id;        // (an actor has no model field: one left here would go on saying the old skin)
 }
 
 // The part of an item that depends on its id

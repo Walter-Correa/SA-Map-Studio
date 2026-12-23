@@ -80,7 +80,7 @@ SQLite format 3
 Rar!
 Português
 SA Map Studio - servidor local
-vehicleid = {0}{1}
+vehicleid = {0}{1}{2}
 AddVehicleComponent(vehicleid, {0}){1}
 Tierra Robada
 Cesar Vialpando
@@ -475,3 +475,48 @@ Rockstar Games (Grand Theft Auto: San Andreas)
 Control
 Meta
 Open Limit Adjuster
++{0} ms
+/limite <0..{0}>
+Circle
+Cuboid
+Cylinder
+Ex
+Float:
+Rectangle
+Sphere
+Vehicle
+actorid =
+input, textarea, select
+{0}, {1}, {2}, float({3}) / 1000.0, {4}, {5}, {6}
+{0}Ex({1})
+~r~{speed} km/h
+Da Nang Boys
+Mafia
+Mountain Cloud Triads
+Varrio Los Aztecas
+English
+Français
+Deutsch
+Italiano
+Español
+modloader/SA Map Studio/{0}
+GangZone
+GangZones
+MapIcon
+MapIcons
+TextDraw
+TextDraws
+3DTexts
+ID {0}
+{0} (LOD)
+Fs
+Gate
+Route
+Area
+Npc
+areaid[{0}] = {1}; // {2}
+doorpickup[{0}] = {1}; // {2}
+> {0} km/h
+{0}: {1} ms{2}
+{0} // {1}{2} ({3}, {4} m, {5} ms)
+Num 8 Num 2

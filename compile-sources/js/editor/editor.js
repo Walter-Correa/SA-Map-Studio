@@ -11,16 +11,21 @@ import { normalizeMaterial, isText, keepsTexture, parseColor, MAX_MATERIAL_INDEX
 import { CAR_COLORS } from '../world/vehicleMods.js';
 import { createLabelNode } from '../world/labels.js';
 import { createPickupFallbackMesh, pickupSpin } from '../world/pickups.js';
+import { clockNow } from '../world/clock.js';
 import { getNextGangZoneName } from '../world/gangzones.js';
 import { createCheckpointNode, updateRaceCheckpointsChain, refreshCheckpointVisual } from '../world/checkpoints.js';
 import { autoKind, hasWater } from './raceAuto.js';
 import { createMapIconNode, getNextMapIconName } from '../world/mapicons.js';
-import { createSpawnNode, frontView, stickToSurface } from '../world/spawn.js';
+import { createSpawnNode, frontView, INSIDE_VIEW, stickToSurface } from '../world/spawn.js';
+import { frameView, clearBetween } from './framing.js';
+import { createAreaNode, createBoundNode, markAreaSelected } from './areaView.js';
 import { roadSnap, warmRoad, isRoadSnappable } from './roadSnap.js';
 import { isRoadModel } from '../world/roadPieces.js';
 import { isRailModel, railPose } from './trains.js';
 import { gatePose } from './gates.js';
-import { Project, makeObject, makeVegRemoved, relinkItems } from './project.js';
+import { Project, makeObject, makeVegRemoved, relinkItems, movePlaces } from './project.js';
+import { nameCopies } from './builtNames.js';
+import { keepPlans, looseGroup, furnitureOf, takeParts, backParts } from './groupKeep.js';
 import { LockMarks } from './lockMarks.js';
 import { planRepeat, recordChain, repeatSettings } from './dupRepeat.js';
 import { writingGhost } from '../world/models.js';
@@ -32,7 +37,8 @@ const GIZMO_MIN_DIST = 2.5, GIZMO_MIN_SIZE = 0.45, GIZMO_FULL_DIST = 7;     // t
 const D2R = Math.PI / 180, R2D = 180 / Math.PI;
 
 export function eulerFromItem(o, kind) {
-  return (kind === 'vehicles' || kind === 'actors' || kind === 'labels' || kind === 'pickups' || kind === 'checkpoints' || kind === 'mapIcons' || kind === 'spawns')
+  if (kind === 'bounds') return new THREE.Euler(0, 0, 0, 'ZXY');         // (world bounds are never turned: SetPlayerWorldBounds)
+  return (kind === 'areas' || kind === 'vehicles' || kind === 'actors' || kind === 'labels' || kind === 'pickups' || kind === 'checkpoints' || kind === 'mapIcons' || kind === 'spawns')
     ? new THREE.Euler(0, 0, (o.rz || 0) * D2R, 'ZXY')
     : new THREE.Euler((o.rx || 0) * D2R, (o.ry || 0) * D2R, (o.rz || 0) * D2R, 'ZXY');
 }
@@ -46,8 +52,8 @@ export function quatOfItem(o, kind = 'objects') {
 // Frees the GPU memory of a node taken out of the map. The models of the game share their geometry and materials with every
 // copy (and with the cache), so only what was made for this one node is freed: the markers (3D texts, checkpoints, spawn,
 // map icons) and the stand-in diamond of a pickup without a model
-const OWN_NODE_KINDS = new Set(['labels', 'checkpoints', 'spawns', 'mapIcons']);
-const MARKER_KINDS = new Set(['labels', 'pickups', 'checkpoints', 'spawns', 'mapIcons']); // not a surface to stand on
+const OWN_NODE_KINDS = new Set(['labels', 'checkpoints', 'spawns', 'mapIcons', 'areas', 'bounds']);
+const MARKER_KINDS = new Set(['labels', 'pickups', 'checkpoints', 'spawns', 'mapIcons', 'areas', 'bounds']); // not a surface to stand on
 // How high above the ground the game keeps a person standing: measured in the game, 1.000 m for every skin (CJ too), still or
 // playing an animation (sitting included). The feet of each skin are a few cm higher or lower than that, as in the game
 export const PED_GROUND = 1.0;
@@ -67,11 +73,18 @@ function disposeNode(node) {
       m.dispose?.();
     }
   });
+  node.userData?.dispose?.();                                // (an area or world bounds: editor/areaView.js stops knowing it)
   if (OWN_NODE_KINDS.has(node.userData?.kind)) { free(node, node.userData.kind !== 'checkpoints'); return; }
   node.traverse(c => { if (c.userData?.ownsGpu) free(c, true); });
 }
 
 const round = (v, d = 4) => Math.round(v * 10 ** d) / 10 ** d;
+// The name of a copy: "Name 2", "Name 3"... (the first number free among the items of that kind)
+export function copyName(name, list) {
+  const base = String(name || '').replace(/\s+\d+$/, '') || String(name || '');
+  const used = new Set((list || []).map(x => x.name));
+  for (let n = 2; ; n++) if (!used.has(`${base} ${n}`)) return `${base} ${n}`.slice(0, 60);
+}
 // Angles keep their sign (-30 stays -30) and go up to 360 either way. An angle worked out again from a turn (gizmo,
 // surface, road) takes the value nearest to the one the item had, so a negative angle does not jump to its positive twin
 const keepDeg = (a) => { let v = +a || 0; if (Math.abs(v) > 360.00005) v %= 360; v = round(v, 4); return v === 0 ? 0 : v; };
@@ -103,11 +116,13 @@ export class Editor extends EventTarget {
     this.project = null;
     this.root = new THREE.Group();
     this.root.name = 'projeto';
+    this.root.userData.inGame = true;   // (the items the game draws too stay in a photo without the marks of the editor: ui/media.js)
     viewport.scene.add(this.root);
     this.nodes = new Map();          // uid -> Object3D
     this.writingNodes = new Set();   // uids of clean writing planes, drawn see-through blue while not selected
     this.selection = [];             // project uids
     this.worldSelection = [];        // selected map instances
+    this.clickFollowers = new Set(); // (event, hit): the panels that follow a click made with no tool (true: the click was theirs)
     this.vegSelection = [];          // selected procedural vegetation items (procobj / grass patches)
     this.vegOverlayLineMat = new THREE.LineBasicMaterial({ color: 0xff5555, depthTest: false });
     if (this.vegetation) {
@@ -159,7 +174,8 @@ export class Editor extends EventTarget {
     });
     tc.addEventListener('objectChange', () => this.onGizmoChange());
     // The whole project moved: what goes with it (carryFrame), and the locks drawn on the locked items (LockMarks)
-    Project.afterRecord = (p, op) => this.carryRecord(p, op);
+    // (before it, the pieces of a construction that were changed one by one: editor/groupKeep.js)
+    Project.afterRecord = (p, op) => { keepPlans(p, op); this.carryRecord(p, op); };
     this.lockMarks = new LockMarks(this);
     viewport.onFrame(() => { this.carryFrame(); this.lockMarks.update(); });
 
@@ -263,7 +279,7 @@ export class Editor extends EventTarget {
     const factor = dist * Math.min(1.9 * Math.tan(Math.PI * cam.fov / 360) / (cam.zoom || 1), 7);
     const R = 0.5 * factor * (this.tc.size || 0.9) / 4;
     const items = this.selectedItems();
-    const yawOnly = items.length > 0 && items.every(s => ['vehicles', 'actors', 'labels', 'pickups', 'checkpoints', 'mapIcons', 'spawns'].includes(s.kind));
+    const yawOnly = items.length > 0 && items.every(s => ['vehicles', 'actors', 'labels', 'pickups', 'checkpoints', 'mapIcons', 'spawns', 'areas', 'bounds'].includes(s.kind));
     const local = this.space === 'local' && items.length === 1;
     const q = local ? this.pivot.quaternion : new THREE.Quaternion();
     const eye = cam.position.clone().sub(c).normalize();
@@ -321,7 +337,8 @@ export class Editor extends EventTarget {
   // ------------------------------------------------------------------ the whole project moved
   // "Mover todo o projeto" selects every item drawn on the map; what has a place on the map without being one of them goes with them:
   // the doors (the inside too when it is among the objects of the project, not in an interior of the game), the camera points, the
-  // gang zones, where the gates open to and the moving objects go to, and the points of the NPC paths with the places in their actions.
+  // gang zones, where the gates open to and the moving objects go to, the points of the NPC paths with the places in their actions, the ones
+  // in the actions of areas, checkpoints and pickups (where they take the player only when it is among the objects) and the sequences.
   // The move is read from one item of the selection (where it is now against where it was), so every way of moving the selection
   // (manipulator, mouse, fields, keys) carries them, and it goes into the same undo step as the items. It is a move of the whole project
   // only when the other items went the same way: what changes each item by itself (align, to the ground, turn each one) carries nothing
@@ -345,8 +362,20 @@ export class Editor extends EventTarget {
       cameras: clone(p.cameras),
       zones: (p.gangZones || []).map(z => ({ uid: z.uid, minx: z.minx, miny: z.miny, maxx: z.maxx, maxy: z.maxy, snap: p.snapshot(z.uid) })),
       npcs: (p.actors || []).filter(a => a.npc?.points?.length && this.selection.includes(a.uid)).map(a => ({ uid: a.uid, points: clone(a.npc.points) })),
+      places: this.placesOf(p, near),
       extras: p.snapshotExtras(), meta: p.metaFields(),
     };
+  }
+  // The items with places of their own besides where they are (movePlaces), as they are now, and the world bounds (their sides swap in a quarter of
+  // a turn). far: the places the player is taken to that are away from the project, which stay
+  placesOf(p, near) {
+    const out = [], stay = new Set(), clone = (v) => JSON.parse(JSON.stringify(v));
+    for (const k of ['areas', 'sequences', 'checkpoints', 'pickups']) for (const o of p[k] || []) {
+      let some = false;
+      movePlaces(o, (q, far) => { some = true; if (far && !near(q)) stay.add(`${q.x} ${q.y} ${q.z}`); return null; });
+      if (some) out.push({ uid: o.uid, was: clone(o), snap: p.snapshot(o.uid) });
+    }
+    return { list: out, stay, bounds: (p.bounds || []).map(b => ({ uid: b.uid, sx: b.sx, sy: b.sy })) };
   }
   // Every frame while the whole project is selected: follows its move (true when something changed). A change of the project that
   // did not come from a move of the selection (undo, redo, a door edited) only takes the new state as the start; force: a move being
@@ -386,6 +415,13 @@ export class Editor extends EventTarget {
       const hw = (quarter ? b.maxy - b.miny : b.maxx - b.minx) / 2, hh = (quarter ? b.maxx - b.minx : b.maxy - b.miny) / 2;
       z.minx = round(m.x - hw); z.maxx = round(m.x + hw); z.miny = round(m.y - hh); z.maxy = round(m.y + hh);
     }
+    for (const b of c.places.bounds) { const o = p.find(b.uid); if (o) [o.sx, o.sy] = quarter ? [b.sy, b.sx] : [b.sx, b.sy]; }
+    for (const b of c.places.list) {
+      const o = p.find(b.uid);
+      if (!o) continue;
+      const n = movePlaces(JSON.parse(JSON.stringify(b.was)), (q, far) => (far && c.places.stay.has(`${q.x} ${q.y} ${q.z}`) ? null : { ...at(q), turn: yaw }));
+      for (const k of ['triggers', 'action', 'menu', 'steps', 'start', 'prize']) if (b.was[k]) o[k] = n[k];
+    }
     for (const b of c.npcs) {
       const a = p.find(b.uid);
       if (a?.npc?.points?.length !== b.points.length) continue;
@@ -401,7 +437,14 @@ export class Editor extends EventTarget {
     }
     for (const b of c.targets) {
       const o = p.find(b.uid);
-      if (o?.move && b.move) {
+      if (o?.move?.stops && b.move?.stops?.length === o.move.stops.length) {
+        // the stops of an object that moves by stages go with it (the first one is the object itself)
+        o.move.stops.forEach((q, i) => {
+          if (!i) return;
+          Object.assign(q, at(b.move.stops[i]));
+          if (yaw) q.rz = turn(b.move.stops[i].rz);
+        });
+      } else if (o?.move && b.move && !b.move.stops) {
         const m = at({ x: b.move.targetX, y: b.move.targetY, z: b.move.targetZ });
         Object.assign(o.move, { targetX: m.x, targetY: m.y, targetZ: m.z });
         if (yaw && Number.isFinite(b.move.targetRz) && b.move.targetRz !== -1000) o.move.targetRz = turn(b.move.targetRz);
@@ -423,12 +466,13 @@ export class Editor extends EventTarget {
     if (ref) this.syncOne(p, p.kindOf(c.uid), ref);
     for (const k of c.check) { const o = p.find(k.uid); if (o) this.syncOne(p, p.kindOf(k.uid), o); }
     this.carryFrame(true);                                            // the last move (the frame has not come yet)
-    const zones = c.zones.filter(z => { const now = p.snapshot(z.uid); return JSON.stringify(now) !== JSON.stringify(z.snap) && !op.after.some(s => s.uid === z.uid); });
+    const zones = [...c.zones, ...c.places.list].filter(z => { const now = p.snapshot(z.uid); return JSON.stringify(now) !== JSON.stringify(z.snap) && !op.after.some(s => s.uid === z.uid); });
     op.before.push(...zones.map(z => z.snap));
     op.after = [...op.after.map(s => p.snapshot(s.uid)), ...zones.map(z => p.snapshot(z.uid))];   // (the NPCs have their paths moved too)
     const extras = p.snapshotExtras(), meta = p.metaFields();
-    if (extras !== c.extras) { op.extras = { key: 'doors', before: c.extras, after: extras, at: 0 }; p._extras = extras; }
-    if (JSON.stringify(meta) !== JSON.stringify(c.meta)) op.meta = { before: c.meta, after: meta };
+    if (extras !== c.extras) { op.extras = p.extrasStep('doors', c.extras, extras); p._extras = extras; }
+    const own = p.metaStep(c.meta, meta);
+    if (own) op.meta = own;
     c.version = -1;                                                   // taken again at the next still frame
     if (op.extras) queueMicrotask(() => p.emit({ type: 'extras', uids: [] }));
     if (op.meta) queueMicrotask(() => p.emit({ type: 'cameras', uids: [] }));
@@ -449,7 +493,7 @@ export class Editor extends EventTarget {
       if (n) v.applyQuaternion(n.quaternion);
     }
     const Q = new THREE.Quaternion().setFromAxisAngle(v, deg * D2R);
-    const yawOnly = (k) => k === 'vehicles' || k === 'actors' || k === 'labels' || k === 'pickups' || k === 'checkpoints' || k === 'mapIcons' || k === 'spawns';
+    const yawOnly = (k) => k === 'areas' || k === 'bounds' || k === 'vehicles' || k === 'actors' || k === 'labels' || k === 'pickups' || k === 'checkpoints' || k === 'mapIcons' || k === 'spawns';
     for (const s of items) {
       const node = this.nodes.get(s.uid);
       if (!node) continue;
@@ -641,6 +685,8 @@ export class Editor extends EventTarget {
     else if (kind === 'pickups') sig = JSON.stringify([o.model, o.type]);
     else if (kind === 'checkpoints') sig = JSON.stringify([o.isRace, o.cpKind, o.type, o.size, o.nextx, o.nexty, o.nextz, o.x, o.y, o.z, o.hasNext]);
     else if (kind === 'mapIcons') sig = JSON.stringify([o.type, o.color, o.style]);
+    else if (kind === 'areas') sig = JSON.stringify([o.shape, o.r, o.sx, o.sy, o.h, o.limited, o.points, o.color, o.name, o.triggers.map(t => t.when)]);
+    else if (kind === 'bounds') sig = JSON.stringify([o.sx, o.sy, o.name, o.onSpawn]);
 
     if (!node || node.userData.model !== modelId || node.userData.matSig !== sig) {
       if (node) { this.root.remove(node); disposeNode(node); }
@@ -707,7 +753,7 @@ export class Editor extends EventTarget {
 
   // Only the items with these uids (the ones an edit changed)
   syncSome(uids) {
-    const KINDS = ['objects', 'vehicles', 'actors', 'labels', 'pickups', 'checkpoints', 'mapIcons', 'spawns'];
+    const KINDS = ['objects', 'vehicles', 'actors', 'labels', 'pickups', 'checkpoints', 'mapIcons', 'spawns', 'areas', 'bounds'];
     const projects = [this.project, ...(this.extraProjects ? [...this.extraProjects.values()].map(e => e.project) : [])];
     for (const p of projects) {
       if (!p.checkpoints) continue;
@@ -739,7 +785,7 @@ export class Editor extends EventTarget {
     const alive = new Set();
     for (const p of projects) {
       if (p.checkpoints) { this.updateRouteAir(p); updateRaceCheckpointsChain(p.checkpoints, p.races); }
-      for (const kind of ['objects', 'vehicles', 'actors', 'labels', 'pickups', 'checkpoints', 'mapIcons', 'spawns']) {   // GangZones live only in their own editor, not in the 3D map
+      for (const kind of ['objects', 'vehicles', 'actors', 'labels', 'pickups', 'checkpoints', 'mapIcons', 'spawns', 'areas', 'bounds']) {   // GangZones live only in their own editor, not in the 3D map
         for (const o of (p[kind] || [])) {
           alive.add(o.uid);
           this.syncOne(p, kind, o);
@@ -783,6 +829,11 @@ export class Editor extends EventTarget {
     }
     if (kind === 'spawns') {
       const node = createSpawnNode(o);
+      node.traverse(c => { c.userData.uid = o.uid; c.userData.kind = kind; });
+      return node;
+    }
+    if (kind === 'areas' || kind === 'bounds') {
+      const node = kind === 'areas' ? createAreaNode(o) : createBoundNode(o, { inBounds: this.boundsLabel?.() });
       node.traverse(c => { c.userData.uid = o.uid; c.userData.kind = kind; });
       return node;
     }
@@ -836,8 +887,10 @@ export class Editor extends EventTarget {
     return node;
   }
 
+  // (what it gives back ends when the paintjob, which is read from a file of its own, is on the vehicle)
   applyVehicleVisuals(m, o) {
-    if (!m || !o) return;
+    if (!m || !o) return null;
+    let painted = null;
     const def = this.models.gd.models.get(o.model);
     const modelName = (def?.model || m.name || '').toLowerCase();
 
@@ -915,7 +968,7 @@ export class Editor extends EventTarget {
         `paintjob${pjNum}`
       ];
       // The paintjobs of the game are the files <model>1.txd, <model>2.txd and <model>3.txd (elegy1.txd...), each one with the texture that goes on the body
-      this.models.loadTxd(`${modelName}${pjNum}`).then(map => {
+      painted = this.models.loadTxd(`${modelName}${pjNum}`).then(map => {
         let pj = null;
         for (const [name, info] of map) { if (/body|remap/i.test(name)) { pj = info; break; } pj = pj || info; }
         return pj;
@@ -1151,6 +1204,7 @@ export class Editor extends EventTarget {
         }
       }
     }
+    return painted;
   }
 
   updateVehicleVisuals(uid) {
@@ -1264,12 +1318,14 @@ export class Editor extends EventTarget {
     this.emit('selection');
   }
 
-  // The uids selected together with this one: every member of its group (alone = true, or no group: only it)
-  groupOf(uid, alone = false) {
+  // The uids selected together with this one: every member of its group (other = true, Alt held: only it). The pieces of a construction and its
+  // furniture are the other way around: a click takes one, to be changed by itself, and Alt + click all of them (the construction with its furniture)
+  groupOf(uid, other = false) {
     const p = this.findProjectOf(uid);
-    const g = p?.find(uid)?.group?.id;
-    if (!g || alone) return [uid];
-    return p.objects.filter(o => o.group?.id === g).map(o => o.uid);
+    const g = p?.find(uid)?.group;
+    if (!g?.id || !!other !== looseGroup(p, g)) return [uid];
+    const furn = furnitureOf(p, g);
+    return p.objects.filter(o => o.group?.id === g.id || (furn && o.group?.id === furn)).map(o => o.uid);
   }
 
   selectedItems() { return this.selection.map(u => { const p = this.findProjectOf(u); return { uid: u, kind: p.kindOf(u), item: p.find(u), project: p }; }).filter(s => s.item); }
@@ -1280,6 +1336,7 @@ export class Editor extends EventTarget {
   }
 
   attachGizmo() {
+    if (this.externalGizmo?.hold) return;                 // a stop of a route has it (ui/routeView.js), with the object still selected
     // while measuring the clicks are only for the tape: the manipulator goes away and comes back when the measuring ends
     // (the same during the preview of a NPC, which moves the NPC and its vehicle: holdGizmo, given by npcOverlay.js)
     if (!this.selection.length || this.placing || this.measuring || this.holdGizmo || this.mode === 'texture') { this.tc.detach(); this.updateSlotHighlight(); return; }
@@ -1317,7 +1374,7 @@ export class Editor extends EventTarget {
     this.tc.attach(this.pivot);
     this.tc.setMode(this.mode);
     this.tc.setSpace(this.mode === 'rotate' && items.length === 1 ? this.space : this.space);
-    const onlyYaw = items.every(s => s.kind === 'vehicles' || s.kind === 'actors' || s.kind === 'labels' || s.kind === 'pickups' || s.kind === 'checkpoints' || s.kind === 'mapIcons' || s.kind === 'spawns');
+    const onlyYaw = items.every(s => s.kind === 'areas' || s.kind === 'bounds' || s.kind === 'vehicles' || s.kind === 'actors' || s.kind === 'labels' || s.kind === 'pickups' || s.kind === 'checkpoints' || s.kind === 'mapIcons' || s.kind === 'spawns');
     this.tc.showX = !(this.mode === 'rotate' && onlyYaw);
     this.tc.showY = !(this.mode === 'rotate' && onlyYaw);
     this.tc.showZ = true;
@@ -1361,6 +1418,8 @@ export class Editor extends EventTarget {
       ...(this.project.checkpoints || []),
       ...(this.project.mapIcons || []),
       ...(this.project.spawns || []),
+      ...(this.project.areas || []),
+      ...(this.project.bounds || []),
     ].map(o => o.uid);
     if (pickable) all = all.filter(u => !this.listBlocked(u));
     if (all.length) {
@@ -1451,7 +1510,7 @@ export class Editor extends EventTarget {
     }
     const cam = this.vp.camera.position;
     const dir = this.vp.camera.getWorldDirection(new THREE.Vector3());
-    const box = new THREE.Box3();
+    const box = new THREE.Box3(), corner = this._corner ||= new THREE.Vector3();
     let target = null, radius = 1;
     // the place of a box (in the space of the box) that the line of sight points to
     const aim = (lb, o, d) => {
@@ -1474,7 +1533,7 @@ export class Editor extends EventTarget {
         const node = this.nodes.get(s.uid);
         const lb = node && getLocalBox(node);
         if (!lb) continue;
-        for (const x of [lb.min.x, lb.max.x]) for (const y of [lb.min.y, lb.max.y]) for (const z of [lb.min.z, lb.max.z]) box.expandByPoint(node.localToWorld(new THREE.Vector3(x, y, z)));
+        for (const x of [lb.min.x, lb.max.x]) for (const y of [lb.min.y, lb.max.y]) for (const z of [lb.min.z, lb.max.z]) box.expandByPoint(node.localToWorld(corner.set(x, y, z)));
       }
       if (!box.isEmpty()) { target = aim(box, cam.clone(), dir); radius = box.getSize(new THREE.Vector3()).length() / 2; }
     }
@@ -1493,6 +1552,7 @@ export class Editor extends EventTarget {
 
   beginDrag() {
     this.dragging = true;
+    if (this.externalGizmo) { this.dragStart = null; return; }   // something else has the manipulator: the selection stays
     const items = this.selectedItems();
     this.dragStart = {
       ground: this.snap.ground && this.mode === 'translate' ? new GroundDrag(this, items.map(s => startOf(this, s))) : null,
@@ -1534,7 +1594,7 @@ export class Editor extends EventTarget {
         if (item) {
           item.x = round(node.position.x); item.y = round(node.position.y); item.z = round(node.position.z);
           const e = new THREE.Euler().setFromQuaternion(node.quaternion, 'ZXY');
-          if (kind === 'vehicles' || kind === 'actors' || kind === 'labels' || kind === 'pickups' || kind === 'checkpoints' || kind === 'mapIcons' || kind === 'spawns') item.rz = normDeg(e.z * R2D, item.rz);
+          if (kind === 'bounds') { /* never turned */ } else if (kind === 'areas' || kind === 'vehicles' || kind === 'actors' || kind === 'labels' || kind === 'pickups' || kind === 'checkpoints' || kind === 'mapIcons' || kind === 'spawns') item.rz = normDeg(e.z * R2D, item.rz);
           else { item.rx = normDeg(e.x * R2D, item.rx); item.ry = normDeg(e.y * R2D, item.ry); item.rz = normDeg(e.z * R2D, item.rz); }
         }
       }
@@ -1701,7 +1761,7 @@ export class Editor extends EventTarget {
 
       s.item.x = round(node.position.x); s.item.y = round(node.position.y); s.item.z = round(node.position.z);
       const e = new THREE.Euler().setFromQuaternion(node.quaternion, 'ZXY');
-      if (s.kind === 'vehicles' || s.kind === 'actors' || s.kind === 'labels' || s.kind === 'pickups' || s.kind === 'checkpoints' || s.kind === 'mapIcons' || s.kind === 'spawns') s.item.rz = normDeg(e.z * R2D, s.item.rz);
+      if (s.kind === 'bounds') { /* never turned */ } else if (s.kind === 'areas' || s.kind === 'vehicles' || s.kind === 'actors' || s.kind === 'labels' || s.kind === 'pickups' || s.kind === 'checkpoints' || s.kind === 'mapIcons' || s.kind === 'spawns') s.item.rz = normDeg(e.z * R2D, s.item.rz);
       else { s.item.rx = normDeg(e.x * R2D, s.item.rx); s.item.ry = normDeg(e.y * R2D, s.item.ry); s.item.rz = normDeg(e.z * R2D, s.item.rz); }
     }
     for (const s of items) if (s.item.attach?.to) this.attachFromItem(s.item);
@@ -1730,7 +1790,8 @@ export class Editor extends EventTarget {
   // change: the caller records the undo step and updates the 3D
   turnItemTo(o, kind, rot, pivot = null) {
     const before = quatOfItem(o, kind);
-    const yawOnly = ['vehicles', 'actors', 'labels', 'pickups', 'checkpoints', 'mapIcons', 'spawns'].includes(kind);
+    if (kind === 'bounds') return;
+    const yawOnly = ['vehicles', 'actors', 'labels', 'pickups', 'checkpoints', 'mapIcons', 'spawns', 'areas'].includes(kind);
     for (const k of ['rx', 'ry', 'rz']) if (rot[k] !== undefined && (k === 'rz' || !yawOnly)) o[k] = keepDeg(rot[k]);
     if (o.attach?.to) this.attachFromItem(o);
     if (!pivot || o.attach?.to || !Number.isFinite(o.x)) return;
@@ -1787,6 +1848,15 @@ export class Editor extends EventTarget {
         const e = new THREE.Euler().setFromQuaternion(childNode.quaternion, 'ZXY');
         obj.rx = normDeg(e.x * R2D, obj.rx); obj.ry = normDeg(e.y * R2D, obj.ry); obj.rz = normDeg(e.z * R2D, obj.rz);
       }
+      // (an area goes with its item without turning with it: only its place turns around the item, as in the Streamer)
+      for (const a of p.areas || []) {
+        if (!a.attach?.to || (this.dragging && this.selection.includes(a.uid))) continue;
+        const parent = this.nodes.get(a.attach.to), node = this.nodes.get(a.uid);
+        if (!parent || !node) continue;
+        node.position.set(a.attach.ox || 0, a.attach.oy || 0, a.attach.oz || 0).applyQuaternion(parent.quaternion).add(parent.position);
+        node.updateMatrixWorld(true);
+        a.x = round(node.position.x); a.y = round(node.position.y); a.z = round(node.position.z);
+      }
     }
   }
 
@@ -1839,17 +1909,17 @@ export class Editor extends EventTarget {
     );
     const targetQuat = new THREE.Quaternion().setFromEuler(targetRot);
 
-    let startTime = performance.now();
+    let startTime = clockNow();         // (the clock of the map: a video being made has its own, world/clock.js)
     if (!this.activeMoveAnims) this.activeMoveAnims = new Map();
 
-    const loop = (now) => {
-      let elapsed = now - startTime;
+    const loop = () => {
+      let elapsed = clockNow() - startTime;
       let t = Math.min(1, elapsed / duration);
 
       node.position.lerpVectors(startPos, targetPos, t);
       if (hasRot) node.quaternion.slerpQuaternions(startQuat, targetQuat, t);
       node.updateMatrixWorld(true);
-      this.refreshSelectionBoxes();
+      this.refreshSelectionBoxes(true);
       this.updateAttachedChildren();
 
       if (t >= 1) {
@@ -1883,15 +1953,16 @@ export class Editor extends EventTarget {
       node.position.set(p.x, p.y, p.z);
       node.quaternion.setFromEuler(new THREE.Euler(p.rx * D2R, p.ry * D2R, p.rz * D2R, 'ZXY'));
       node.updateMatrixWorld(true);
-      this.refreshSelectionBoxes();
+      this.refreshSelectionBoxes(true);
       this.updateAttachedChildren();
     };
     // phases: opening, open (waiting), closing
     const phases = [[0, 1, g.time], [1, 1, g.closeDelay], [1, 0, g.time]];
-    let k = 0, start = performance.now();
+    let k = 0, start = clockNow();
     on.moveStart?.(uid);
     place(0);
-    const loop = (now) => {
+    const loop = () => {
+      const now = clockNow();
       const [a, b, dur] = phases[k];
       const t = dur > 0 ? Math.min(1, (now - start) / dur) : 1;
       place(a + (b - a) * t);
@@ -1961,6 +2032,14 @@ export class Editor extends EventTarget {
     return m;
   }
 
+  // The signs of what is selected, off while a photo or a video is made (the selection itself stays)
+  showSelected(on) {
+    for (const o of [...(this.selOverlays || []), ...(this.slotOverlays || []), this.selBoxes]) if (o) o.visible = on;
+    if (this._selShown === on) return;
+    this._selShown = on;
+    for (const n of this._areaSel || []) markAreaSelected(n, on);
+  }
+
   // moved: the selected items only changed place, so their red highlight (which goes with them) stays and only the boxes are drawn again
   refreshSelectionBoxes(moved = false) {
     if (moved && this.selOverlays?.length) {
@@ -1974,7 +2053,7 @@ export class Editor extends EventTarget {
       if (n) writingGhost(n, !this.selection.includes(uid)); else this.writingNodes.delete(uid);
     }
     for (const c of this.selBoxes.children) {
-      if (c.userData?.ownsGeo) c.geometry?.dispose?.();
+      if (c.type === 'Box3Helper') c.dispose(); else if (c.userData?.ownsGeo) c.geometry?.dispose?.();
     }
     this.selBoxes.clear();
     for (const ov of this.selOverlays || []) {
@@ -2019,9 +2098,16 @@ export class Editor extends EventTarget {
       for (const inst of this.worldSelection) { const obj = this.streamer.shown.get(inst.index); if (obj) add(obj, 0xff5555); }
       return;
     }
+    // an area or world bounds shows its own selection (brighter): a box around a big see-through volume says nothing
+    for (const n of this._areaSel || []) if (!this.selection.includes(n.userData.uid) || this.nodes.get(n.userData.uid) !== n) markAreaSelected(n, false);
+    this._areaSel = [];
+    for (const u of this.selection) {
+      const n = this.nodes.get(u), k = n?.userData?.kind;
+      if (k === 'areas' || k === 'bounds') { markAreaSelected(n, true); this._areaSel.push(n); }
+    }
     for (const u of this.selection) {
       const p = this.findProjectOf(u);
-      if (p?.kindOf(u) === 'labels') continue;
+      if (p?.kindOf(u) === 'labels' || p?.kindOf(u) === 'areas' || p?.kindOf(u) === 'bounds') continue;
       const n = this.nodes.get(u);
       if (n?.userData?.isLabel || n?.userData?.kind === 'labels') continue;
       if (n) {
@@ -2275,10 +2361,18 @@ export class Editor extends EventTarget {
         if (wasLasso) { down = null; this.lassoHook.end(e); return; }
       }
       if (e.button !== 0 || !down) return;
-      const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y) > 4;
+      // (the hand shakes a little in a quick click)
+      const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y) > (performance.now() - down.t < 250 ? 9 : 4);
       down = null;
-      if (moved || this.tc.dragging || this.tc.axis) return;
-      const clickPt = this.surfacePoint(e);
+      if (moved || this.tc.dragging) return;
+      // A click on an arrow or a ring of the manipulator that did not move it: the item seen behind it is what was clicked (near an item, the
+      // manipulator covers much of the screen). With nothing else there, the selection stays
+      if (this.tc.axis) {
+        const uid = !this.clickHook && !this.placing && this.mode !== 'texture' ? this.itemUnder(e) : null;
+        if (uid && !this.selection.includes(uid)) this.pick(e);
+        return;
+      }
+      const clickPt = this.surfacePoint(e, null, !!this.clickHook);      // (a place picked on the map is never the one of a name or a marker)
       if (clickPt && clickPt.point) {
         this.emit('map-click-coords', clickPt.point);
       }
@@ -2289,7 +2383,7 @@ export class Editor extends EventTarget {
     });
     dom.addEventListener('dblclick', (e) => {
       if (this.placing || this.clickHook) return;           // (two clicks of the tape measure on the same place are its points)
-      if (this.selection.length) this.focusSelection();
+      if (this.selection.length || this.worldSelection.length) this.focusSelection();
     });
   }
 
@@ -2343,6 +2437,8 @@ export class Editor extends EventTarget {
     if (camHit?.object.userData.camPoint && camHit.object.parent?.visible) { this.setClickMark(null); this.emit('camera-point', camHit.object.userData.camPoint); return; }
     // (on the water the mark lies on it, where the click landed, and not on the floor under it)
     const water = hit && this.waterAt(e, hit.distance);
+    // (an open panel with something of its own on the map follows the click; it only takes it where no item of the project is)
+    for (const f of this.clickFollowers) if (f(e, hit)) { this.setClickMark(null); if (!e.shiftKey && !e.ctrlKey) this.clearSelection(); return; }
     this.setClickMark(hit && !hit.object.userData.uid && !hit.object.userData.isVeg ? (water ? { ...hit, face: null, point: water.point } : hit) : null);
     if (!hit) { if (!e.shiftKey && !e.ctrlKey) this.clearSelection(); return; }
     const uid = hit.object.userData.uid;
@@ -2364,6 +2460,17 @@ export class Editor extends EventTarget {
     }
     const inst = hit.object.userData.instance;
     if (inst) this.selectWorld([inst], e.shiftKey || e.ctrlKey);
+  }
+
+  // A click of a tool that found nothing of its own: the item of the project under the mouse is selected, as with no tool open (true: there was one)
+  pickItem(e) {
+    if (!this.itemUnder(e)) return false;
+    this.pick(e);
+    return true;
+  }
+  // The item of the project under the mouse (its uid), or null
+  itemUnder(e) {
+    return this.vp.raycast(this.vp.ndc(e), this.pickTargets(), undefined, this.pickFilter)?.object?.userData?.uid || null;
   }
 
   // The mark of the click: a see-through red circle lying on the surface of the world where it was clicked (only one at a time). A click on an
@@ -2591,6 +2698,7 @@ export class Editor extends EventTarget {
   cancelPlacing() {
     if (!this.placing) return;
     this.vp.scene.remove(this.placing.ghost);
+    this.placing.ghost.traverse(o => { if (o.type === 'Box3Helper') o.dispose(); });
     this.placing = null;
     this.vp.renderer.domElement.style.cursor = '';
     this.attachGizmo();
@@ -2675,12 +2783,17 @@ export class Editor extends EventTarget {
           itemCopy.maxy = Math.round(itemCopy.maxy + chosen[1]);
           itemCopy.name = getNextGangZoneName(s.item.name || s.item.comment, p.gangZones);
           itemCopy.comment = itemCopy.name;
+        } else if (s.kind === 'areas' || s.kind === 'bounds') {
+          itemCopy.name = copyName(s.item.name, p[s.kind]);
         }
         return { ...itemCopy, kind: s.kind };
       });
       // new uids; the copies of a group form a new group, and a copy attached to another copied item goes with that copy
       // (it stayed on the original before)
+      const back = backParts(p, data, takeParts(p, data));   // (the copy of one wall of a construction is another piece of it)
       relinkItems(data);
+      back();
+      nameCopies(p, data);
       const uids = p.addItems(pItems.length > 1 ? `Duplicar ${pItems.length} itens` : 'Duplicar', data);
       if (pItems.some(s => s.kind === 'checkpoints')) {
         this.refreshCheckpointsChain();
@@ -2838,31 +2951,58 @@ export class Editor extends EventTarget {
     return true;
   }
 
+  // Takes the camera to what is selected, near or far according to its size and on a side it is seen from (editor/framing.js)
   focusSelection() {
     // a spawn point alone is seen from its front (where its arrow points): from behind, the camera would be in the wall
     const only = this.selection.length === 1 && this.kindOf(this.selection[0]) === 'spawns' ? this.findProjectOf(this.selection[0])?.find(this.selection[0]) : null;
-    if (only) { const v = frontView(only.x, only.y, only.z, only.rz); this.vp.camera.position.copy(v.pos); this.vp.fly.lookAt(v.at); this.streamer.invalidate(); return; }
-    let box = new THREE.Box3();
-    // (an item that is not drawn in the 3D, such as a GangZone chosen in the map list, has no place to go to)
-    if (this.selection.length) for (const u of this.selection) { const n = this.nodes.get(u); if (n) box.expandByObject(n); }
-    else if (this.worldSelection.length) {
-      for (const inst of this.worldSelection) {
-        const o = this.streamer.shown.get(inst.index);
-        if (o) box.expandByObject(o);
-        else box.expandByPoint(new THREE.Vector3(inst.x, inst.y, inst.z));
-      }
-    } else if (this.vegSelection.length) {
-      for (const v of this.vegSelection) {
-        if (v.triVerts) {
-          for (let i = 0; i + 2 < v.triVerts.length; i += 3) box.expandByPoint(new THREE.Vector3(v.triVerts[i], v.triVerts[i + 1], v.triVerts[i + 2]));
-        } else {
-          box.expandByPoint(new THREE.Vector3(v.x, v.y, v.z));
-        }
-      }
+    if (only) for (const inside of [false, true]) {
+      const v = frontView(only.x, only.y, only.z, only.rz, ...(inside ? [INSIDE_VIEW.dist, INSIDE_VIEW.up] : []));
+      if (clearBetween(this.pickTargets(), this.vp.camera, v.pos, v.at)) { this.vp.fly.goTo(v.pos, v.at); this.streamer.invalidate(); return; }
     }
-    if (box.isEmpty()) return;
-    this.focusBox(box);
+    // (an item that is not drawn in the 3D, such as a GangZone chosen in the map list, has no place to go to)
+    if (this.selection.length) { const uids = [...this.selection]; this.frameOn(() => ({ nodes: uids.map(u => this.nodes.get(u)).filter(Boolean) })); return; }
+    if (this.worldSelection.length) {
+      const list = [...this.worldSelection];
+      this.frameOn(() => {
+        const nodes = list.map(i => this.streamer.shown.get(i.index)).filter(Boolean);
+        return nodes.length ? { nodes } : { box: new THREE.Box3().setFromPoints(list.map(i => new THREE.Vector3(i.x, i.y, i.z))).expandByScalar(4) };
+      });
+    } else if (this.vegSelection.length) {
+      const box = new THREE.Box3();
+      for (const v of this.vegSelection) {
+        if (v.triVerts) for (let i = 0; i + 2 < v.triVerts.length; i += 3) box.expandByPoint(new THREE.Vector3(v.triVerts[i], v.triVerts[i + 1], v.triVerts[i + 2]));
+        else box.expandByPoint(new THREE.Vector3(v.x, v.y, v.z)).expandByPoint(new THREE.Vector3(v.x, v.y, v.z + 1));
+      }
+      this.focusBox(box);
+    }
   }
+
+  // what(): { nodes } or { box }, asked again once the map around it has loaded (a place that was far away): only then its walls and
+  // the real size of the item are known. The second look is given up as soon as the camera is moved
+  frameOn(what) {
+    const { camera, fly } = this.vp, go = () => {
+      const view = frameView(this.vp, this.pickTargets(), what());
+      if (!view) return false;
+      fly.goTo(view.pos, view.at);
+      this.streamer.invalidate();
+      return true;
+    };
+    clearTimeout(this._frameAgain);
+    if (!go()) return;
+    const pose = () => { const g = fly.goal(); return [g.pos.x, g.pos.y, g.pos.z, Math.cos(g.yaw), Math.sin(g.yaw), g.pitch].map(v => v.toFixed(3)).join(); };
+    const mine = pose(), started = performance.now();
+    let calm = 0;
+    const look = () => {
+      if (pose() !== mine || performance.now() - started > 12000) return;
+      const st = this.streamer, busy = st.dirty || st.loading > 0 || st.stats.pending > 0;
+      calm = busy ? 0 : calm + 1;
+      if (calm >= 2) { if (performance.now() - started > 700) go(); return; }      // (all was there already: the first view stands)
+      this._frameAgain = setTimeout(look, 200);
+    };
+    this._frameAgain = setTimeout(look, 200);
+  }
+
+  focusBox(box) { if (!box.isEmpty()) { const b = box.clone(); this.frameOn(() => ({ box: b })); } }
 
   // Takes the camera to the edit arrows (selection center), keeping the current view direction
   focusGizmo(distance = 18) {
@@ -2870,19 +3010,7 @@ export class Editor extends EventTarget {
     const center = this.pivot.getWorldPosition(new THREE.Vector3());
     const pos = center.clone().addScaledVector(this.vp.fly.direction(), -distance);
     pos.z = Math.max(pos.z, center.z + distance * 0.3);
-    this.vp.camera.position.copy(pos);
-    this.vp.fly.lookAt(center);
-    this.streamer.invalidate();
-  }
-
-  focusBox(box) {
-    const center = box.getCenter(new THREE.Vector3());
-    const size = Math.max(4, box.getSize(new THREE.Vector3()).length());
-    const dir = this.vp.fly.direction();
-    const pos = center.clone().addScaledVector(dir, -size * 1.4);
-    pos.z = Math.max(pos.z, center.z + size * 0.25);
-    this.vp.camera.position.copy(pos);
-    this.vp.fly.lookAt(center);
+    this.vp.fly.goTo(pos, center);
     this.streamer.invalidate();
   }
 
@@ -3410,12 +3538,11 @@ function findMagneticSnap(sourceObj, candidateNodes, maxDist = 0.8) {
   const srcPts = getAlignmentPoints(sourceObj);
   let bestDelta = null;
   let minDistSq = maxDist * maxDist;
-  const srcPos = new THREE.Vector3();
+  const srcPos = new THREE.Vector3(), tgtPos = new THREE.Vector3();
   sourceObj.getWorldPosition(srcPos);
 
   for (const target of candidateNodes) {
     if (!target || target === sourceObj) continue;
-    const tgtPos = new THREE.Vector3();
     target.getWorldPosition(tgtPos);
     if (srcPos.distanceTo(tgtPos) > 40) continue;
 

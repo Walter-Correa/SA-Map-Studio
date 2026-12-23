@@ -26,8 +26,8 @@
 | Disk | About 170 MB free: about 37 MB for `SA Map Studio.exe` + 125 MB for the `sa-map-studio` folder created on the first run (the built-in browser cache grows a little with use). |
 | Screen | At least 1050 x 650. |
 | Game | Original GTA San Andreas for PC (the same version as SA-MP), with `gta_sa.exe`, `data\gta.dat` and `models\gta3.img`. The Definitive Edition is not compatible. The editor only reads the game files. |
-| Singleplayer mods | The Modloader and an ASI loader in the GTA folder. CLEO when the mod uses scripts (vehicles, NPCs, pickups, checkpoints, races, radar icons, moving objects, gates, or the spawn point, weather and time of the World window), plus the CLEO+ plugin, CLEO+.cleo (or CLEOPlus.cleo) in the cleo folder, next to the other .cleo plugins (or in cleo/cleo_plugins, depending on the CLEO version), when the mod has moving objects, pickups, checkpoints, races, radar icons or NPCs, so the saved games stay free of the mod. The editor warns when something is missing and links to where to get it (see [What the game needs](singleplayer/modloader-mod.md#what-the-game-needs)). |
-| Test in game | Multiplayer: an SA-MP client (`samp.exe`) in the GTA folder or installed on the computer; the editor comes with the samp.dll of 0.3.7-R1, R2, R3-1, R4-2, R5 and 0.3.DL-R1 to choose from (see [Client of the test](multiplayer/test-server.md#client-of-the-test)). The open.mp test server is included and uses UDP port 7777 (Windows Firewall may ask for permission). Singleplayer: what the mod needs, in the row above. |
+| Singleplayer mods | The Modloader and an ASI loader in the GTA folder. CLEO when the mod uses scripts (vehicles, NPCs, pickups, checkpoints, races, radar icons, moving objects, gates, areas, objective sequences, the names and population of the game zones, or the spawn point, weather and time of the World window), plus the CLEO+ plugin, CLEO+.cleo (or CLEOPlus.cleo) in the cleo folder, next to the other .cleo plugins (or in cleo/cleo_plugins, depending on the CLEO version), when the mod has moving objects, pickups, checkpoints, races, radar icons, objective sequences or NPCs, so the saved games stay free of the mod. The editor warns when something is missing and links to where to get it (see [What the game needs](singleplayer/modloader-mod.md#what-the-game-needs)). |
+| Test on server and Test in game | Multiplayer: an SA-MP client (`samp.exe`) in the GTA folder or installed on the computer; the editor comes with the samp.dll of 0.3.7-R1, R2, R3-1, R4-2, R5 and 0.3.DL-R1 to choose from (see [Client of the test](multiplayer/test-server.md#client-of-the-test)). The open.mp test server is included and uses UDP port 7777 (Windows Firewall may ask for permission). Singleplayer: what the mod needs, in the row above. |
 | Internet | Not required. Used to download extra animation previews, to look for a new version and to download it with **Update now**. |
 
 The program does not need Python, Visual C++ or any other installation: everything is inside the `.exe`.
@@ -100,12 +100,12 @@ it with everything inside:
 SA Map Studio\
 ├── SA Map Studio.exe      the program (launcher with the embedded package)
 └── sa-map-studio\
-    ├── projects\              your maps (saved automatically as indented .json files, in multiplayer\ and singleplayer\, each one with
-    │                          a folder for its own models) and the catalog of own models (models\)
+    ├── projects\              your maps (saved automatically as indented .json files, in multiplayer\ and singleplayer\, with the own
+    │                          models of each one in models\ and its versions in versions\) and the catalog of own models (models\)
     ├── exported\              exported maps (.pwn, .inc, .ipl, .db, .map) and the files of their own models (models\)
     ├── singleplayer\          Singleplayer mods built by the editor
     ├── data\                  settings, prefabs, texture cache, thumbnails and logs
-    ├── test-server\           server used by "Test in game"
+    ├── test-server\           server used by "Test on server"
     └── system\                internal program files
 ```
 
@@ -146,7 +146,8 @@ projects\
 │       └── model.json               its code, its ids, its base model and the rest the files do not say
 └── multiplayer\
     ├── My map.json
-    └── My map\models\bar sign\      the copy of this project
+    ├── models\My map\bar sign\      the copy of this project
+    └── versions\My map\             the versions of this project
 test-server\models\bar_sign_1000\    the models of the open project, for the test
 ```
 
@@ -169,7 +170,8 @@ The folders can be changed by hand, with the editor open or closed; it adapts wi
   is open), until the editor closes. Changes made by hand in the folders are not among them: Windows Explorer has its own `Ctrl+Z`. When a
   folder was changed by hand after a step, the editor asks before undoing it, and `Ctrl+Y` brings back what was there.
 
-To take a project to another computer, copy its `.json` and the folder with its name.
+To take a project to another computer, copy its `.json` and its folders in `models\` and `versions\`. Up to 4.6.0 the own models of a
+project were in `My map\models\`: a folder like that is moved to `models\My map\` by itself.
 
 ## The project file changed by hand
 

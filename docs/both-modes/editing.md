@@ -126,9 +126,10 @@ the selection)\
 **Modes:** `MP` `SP`
 
 **Notes:** a click on a piece of a group selects the whole group (`Alt` + click a single piece), see
-[Groups and prefabs](groups-and-prefabs.md). Selecting an item in the project list turns on the gizmo and takes the
+[Groups and prefabs](groups-and-prefabs.md); in a building of [Rooms](rooms.md#editing-the-pieces-one-by-one) it is the opposite. Selecting an item in the project list turns on the gizmo and takes the
 camera to it (see [Projects](projects.md#project-tab)). The items of a project that is not editable can not be selected.
 The items hidden or locked in the map list are not taken by a click, by the loop or by `Ctrl+A`.
+An item of the project is also taken through the gaps of what is in front of it, such as wires, leaves or a fence (since 4.7.0).
 
 ## Free-hand selection loop
 
@@ -158,7 +159,7 @@ What the right panel shows for a selected object, from top to bottom.
 | Name, ID and category | The picture, the name and the size of the model (see [Size of the selected item](#size-of-the-selected-item)) | |
 | Change ID: | See [Changing the ID](#changing-the-id) | |
 | Delete object | Deletes the selected object (`Delete`) | |
-| Move or rotate several items | Selected / Project (N): the second one selects every item of the project, to move or rotate the whole map. The entrances and exits go along (the inside side only when it is near the objects of the project), and in `MP` also the cameras, the gangzones and the paths of the open.mp NPCs; the panel says which | Selected |
+| Move or rotate several items | Selected / Project (N): the second one selects every item of the project, to move or rotate the whole map. The areas, the world bounds, the sequences and the places in the actions go along, and so do the entrances and exits (the inside side only when it is near the objects of the project), and in `MP` also the cameras, the gangzones and the paths of the open.mp NPCs; the panel says which | Selected |
 | Position | X, Y and Z: type a value, drag the letter (`Shift`: fine) or use the arrows (`Shift`: fine, `Ctrl`: fast) | |
 | Rotation (degrees) | X, Y and Z, the same way, with a button to [turn to the other side](#rotation-fields-and-turning-to-the-other-side) | |
 | Speed | Movement and Rotation of the gizmo, from 0.001 to 10 (the arrows change it by 0.1); remembered | 1.0 |
@@ -485,3 +486,11 @@ again and again shows a single notice with the count (`Undone: Distribute 7x`), 
 repeated while it is on the screen does the same. In the window of the custom models
 `Ctrl+Z` / `Ctrl+Y` undo the changes to the models (see
 [The folders of the custom models](../getting-started.md#the-folders-of-the-custom-models)).
+
+**Inside a tool:** while a tool that works on the 3D map is open, undo and redo act only on what was done since it was opened, with the buttons and
+with the keys; when there is nothing left of it to undo, they stop there. With the tool closed, they act on the whole project again, starting with the
+last thing done in the tool (since 4.7.0). It is so in [Build](build-and-auto-create.md#build-panel), the [object brush](build-and-auto-create.md#object-brush),
+the texture brush, the [tape measure](#tape-measure), [Areas](areas.md), [Find and replace](projects.md#find-and-replace), the
+[reference images](map-and-camera.md#reference-images), the placing of races and entrances, the video paths of the [Photo and video](photo-and-video.md) window and, in Singleplayer, [Water](../singleplayer/water.md),
+[Traffic](../singleplayer/traffic.md), [Radar and map](../singleplayer/radar-and-map.md), [Sky and weather](../singleplayer/sky-and-weather.md) and the population of the [game zones](../singleplayer/game-zones.md). In Build they also undo each corner,
+point or brush stroke before the item is created.

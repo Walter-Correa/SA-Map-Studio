@@ -20,7 +20,7 @@ const PED_LIFT = 0.06;
 let renderer = null, target = null, scene = null, camera = null, pixels = null;
 const spheres = new Map();  // modelo -> Promise<[cx, cy, cz, r] | null>
 const images = new Map();   // chave -> { canvas, ready }
-const posedPeds = new Map(); // modelo -> Promise<THREE.Group | null>
+const posedPeds = new Map(); // model -> { template, made: Promise<THREE.Group | null> }
 let idlePose = null;         // Promise<Map(osso -> { q, t }) | null>
 
 // First frame of the IDLE_stance animation (ANP3 file): rotation of each bone and root bone position
@@ -124,9 +124,16 @@ function posePed(template, pose) {
   return group.children.length ? group : null;
 }
 
+// (made again when the model was loaded again; only the last ones stay)
+const POSED_KEPT = 16;
+const freePosed = (id) => { const e = posedPeds.get(id); posedPeds.delete(id); e?.made.then(g => g?.traverse(o => o.geometry?.dispose())); };
 function posedPed(app, id, template) {
-  if (!posedPeds.has(id)) posedPeds.set(id, loadIdlePose().then(pose => posePed(template, pose)).catch(() => null));
-  return posedPeds.get(id);
+  let e = posedPeds.get(id);
+  if (e && e.template !== template) { freePosed(id); e = null; }
+  if (!e) e = { template, made: loadIdlePose().then(pose => posePed(template, pose)).catch(() => null) };
+  posedPeds.delete(id); posedPeds.set(id, e);
+  if (posedPeds.size > POSED_KEPT) freePosed(posedPeds.keys().next().value);
+  return e.made;
 }
 
 function setup(app) {
@@ -205,29 +212,37 @@ async function render(app, td, entry) {
   scene.remove(holder);
   // The reading goes from bottom to top
   const ctx = entry.canvas.getContext('2d');
-  const img = ctx.createImageData(SIZE, SIZE);
+  const img = shown ||= ctx.createImageData(SIZE, SIZE);
   for (let y = 0; y < SIZE; y++) img.data.set(pixels.subarray((SIZE - 1 - y) * SIZE * 4, (SIZE - y) * SIZE * 4), y * SIZE * 4);
   ctx.putImageData(img, 0, 0);
   entry.ready = true;
 }
 
+let shown = null;                                          // (what goes into the canvas of each one)
+const KEPT = 48, IN_USE = 150;                             // pictures in memory; ms since one was last asked for while it is still on the screen
 // 256 x 256 preview image (or null while rendering); onReady is called when it is ready
 export function clearModelPreviews() { images.clear(); }
 
 export function modelPreviewImage(app, td, onReady) {
   const key = [td.previewModel ?? 0, td.previewRotX, td.previewRotY, td.previewRotZ, td.previewZoom, td.previewColor1, td.previewColor2].join('|');
   let entry = images.get(key);
-  if (!entry) {
-    const canvas = document.createElement('canvas');
-    canvas.width = SIZE; canvas.height = SIZE;
+  if (entry) { images.delete(key); images.set(key, entry); } else {
+    // (a model that spins has another picture in every frame: the oldest one is painted again. The ones on the screen stay, however many there are)
+    let canvas = null;
+    for (const [first, old] of images) {
+      if (images.size < KEPT || performance.now() - old.asked < IN_USE) break;
+      images.delete(first);
+      if (old.ready) canvas = old.canvas;
+    }
+    if (!canvas) { canvas = document.createElement('canvas'); canvas.width = SIZE; canvas.height = SIZE; }
     entry = { canvas, ready: false, failed: false, waiting: new Set() };
     images.set(key, entry);
-    if (images.size > 96) images.delete(images.keys().next().value);
     render(app, td, entry).catch(() => { entry.failed = true; }).finally(() => {
       for (const cb of entry.waiting) { try { cb(); } catch { /* preview closed */ } }
       entry.waiting.clear();
     });
   }
+  entry.asked = performance.now();
   if (!entry.ready && !entry.failed && onReady) entry.waiting.add(onReady);
   return entry.ready ? entry.canvas : (entry.failed ? false : null);
 }

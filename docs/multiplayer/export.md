@@ -11,6 +11,7 @@ Singleplayer the same button builds the mod: see [The Modloader mod](../singlepl
 - [IPL for singleplayer](#ipl-for-singleplayer)
 - [Texture Studio and MTA:SA](#texture-studio-and-mtasa)
 - [The exported code](#the-exported-code)
+- [Code for SA-MP](#code-for-sa-mp)
 - [The code editor](#the-code-editor)
 - [Custom models](#custom-models)
 
@@ -33,12 +34,18 @@ before it is copied or saved.
 | IPL for singleplayer | An IPL of the game (see [IPL for singleplayer](#ipl-for-singleplayer)); the Pawn options are hidden | |
 | Texture Studio (.db) | A map saved by Texture Studio (see [Texture Studio and MTA:SA](#texture-studio-and-mtasa)) | |
 | MTA:SA (.map) | A map of MTA:SA, in XML (see [Texture Studio and MTA:SA](#texture-studio-and-mtasa)) | |
+| **Server** | Shown with the Pawn format and saved in the project (since 4.7.0; before, it was in the project panel) | |
+| open.mp | Code for open.mp: `#include <open.mp>`, the [open.mp NPCs](open-mp-npcs.md) and every TextDraw effect | ✓ |
+| SA-MP | Code for SA-MP 0.3.7 and 0.3.DL: `#include <a_samp>`, with a list below of what is left out or changes (see [Code for SA-MP](#code-for-sa-mp)) | |
 | **Objects** | | |
 | CreateDynamicObject (streamer) | Objects of the Streamer plugin | ✓ |
 | CreateObject | Objects of SA-MP / open.mp | |
+| **Areas** | Shown when the project has [areas](../both-modes/areas.md) or world bounds (since 4.7.0) | |
+| Areas with the Streamer | The areas of the Streamer plugin: `OnPlayerEnterDynamicArea`, `OnPlayerLeaveDynamicArea` and the items shown only inside them | Like the objects |
+| Areas without the Streamer | The script checks the areas itself every half second, without a plugin | |
 | **Layout** | | |
 | Ready-to-use functions | The lines inside ready functions (`Map_<name>_Load()`, `Map_<name>_Unload()`, `Map_<name>_Player(playerid)`, `Map_<name>_Remove(playerid)`) with a "How to use" note at the top that lists the callback where each function goes | ✓ |
-| Lines only | Just the lines, without functions, in the order to paste them: first the variables of the gates, doors and NPCs (outside the functions, at the top of the script), then the lines for a function (`OnGameModeInit`; the removed objects go in `OnPlayerConnect`), then the functions that stay outside the others | |
+| Lines only | Only the lines that create each item, with its settings, for who knows where to put them (see [Lines only](#lines-only)) | |
 | Export as filterscript | A complete filterscript (see [Export as filterscript](#export-as-filterscript)) | |
 | Export as include | A `.inc` file for the gamemode that hooks into the callbacks by itself (see [Export as include](#export-as-include)) | |
 | **Include** | | |
@@ -62,7 +69,9 @@ The line above the buttons counts the objects, material changes, vehicles, remov
 code.
 
 **Notes:**
-- The generated code compiles **without warnings**, in every layout, with `<open.mp>` and with `<a_samp>`; *Compile* checks the code of a SA-MP project as the SA-MP compiler does.
+- The generated code compiles **without warnings**, in every layout, with `<open.mp>` and with `<a_samp>`; *Compile* checks
+  the code exported for SA-MP as the SA-MP compiler does. With the original includes of SA-MP 0.3.7 or 0.3.DL the
+  compiler gives warning 239 (see [Code for SA-MP](#code-for-sa-mp)).
 - The file is named after the project (`name.pwn`, `name_fs.pwn` for the filterscript, `name.inc` for the include,
   `name.ipl`), so a filterscript or an include never replaces the module of the same map.
 - The options are remembered for the next export, except the format and *Positions relative to the map center*.
@@ -92,12 +101,14 @@ name. In the game: /fs shows the commands."
 | Command | What it does |
 |---|---|
 | `/fs` | Lists the commands of the map |
-| `/fsgo <type> <number>` | Goes to an item of the map; the types are the ones the project has: `obj`, `veh`, `actor`, `npc`, `label`, `pickup`, `cp`, `icon`, `gate` |
+| `/fsgo <type> <number>` | Goes to an item of the map; the types are the ones the project has: `obj`, `veh`, `actor`, `npc`, `label`, `pickup`, `cp`, `icon`, `gate`, `area` |
 | `/fstd` | Shows or hides the textdraws |
 | `/fscp <number>` | Shows a checkpoint |
 | `/fscam <number>` | Runs a camera |
 | `/fsgate` | Opens the gates near you |
 | `/fsnpc` | Creates the NPCs again |
+| `/fslimite <number>` | Applies a world bound; without a number it takes the bound away |
+| The command of each [sequence](../both-modes/sequences.md) | Starts that sequence; its cancel command stops it |
 
 **Notes:**
 - Each command only exists when the project has that kind of item.
@@ -190,6 +201,37 @@ Clean export of a Pawn script ready to compile.
   [open.mp NPCs](open-mp-npcs.md), [TextDraws](textdraws.md), [3D Texts](3d-texts.md), [GangZones](gangzones.md),
   [cameras](cameras.md) and the rest.
 
+## Code for SA-MP
+
+The server of the code is chosen in the Export window (*Server*) and saved in the project: a project of an older
+version keeps the server it had, and changing it can be undone. While editing, nothing is hidden: what only exists in
+open.mp shows "(open.mp)" (the [open.mp NPCs](open-mp-npcs.md) and 17 [TextDraw effects](textdraws.md#textdraw-effects)),
+and the limits while editing are the ones of open.mp. The [Map diagnosis](../both-modes/map-diagnosis.md) checks the
+server chosen here.
+
+**Path:** Top menu > Export > Server\
+**Modes:** `MP`\
+**Since:** 4.7.0
+
+With SA-MP chosen, a list below the option says, before saving, what the project loses on SA-MP (only what applies;
+with nothing, it says so):
+
+- the open.mp NPCs are exported as standing actors (`CreateActor`), without weapon or route;
+- the TextDraw effects that move the text are left out of the code: only open.mp moves a TextDraw;
+- the custom models only appear on SA-MP 0.3.DL (on 0.3.7 the base model stays);
+- with `CreateObject`, the objects past 999 do not appear (use `CreateDynamicObject`, of the Streamer plugin).
+
+The same list goes to the top of the code, as comments, in *Ready-to-use functions*, *Export as filterscript* and
+*Export as include* (*Lines only* keeps only the warning of the limits), with two notes: compile with Pawn 3.10 or
+newer; with the original includes of SA-MP 0.3.7 or 0.3.DL the compiler gives warning 239 (a fixed text in a parameter
+without `const`), which does no harm, and the community includes with `const` do not give it.
+
+**Notes:**
+- The [test server](test-server.md) does not follow this option: it follows the kind of the test server, so on a SA-MP
+  server the open.mp NPCs go as actors and the effects that move a TextDraw are left out.
+- Importing a Pawn script with `#include <a_samp>` and without `<open.mp>` chooses SA-MP (when the script has no open.mp
+  NPC); a project file brings its own server.
+
 ## The code editor
 
 The code of the Export window is shown in an editor with colors, line numbers and search, linked to the map.
@@ -228,6 +270,29 @@ The code of the Export window is shown in an editor with colors, line numbers an
 - The window fits the screen: the code and the list of errors keep their own scroll bars above the buttons, and in a
   narrow window the options go above the code.
 
+## Lines only
+
+**Path:** Top menu > Export > Lines only\
+**Modes:** `MP`
+
+The code has no function at all: only the include, the variables the lines need and the calls that create each item, separated by type under a comment
+(objects, vehicles, actors, pickups, areas, 3D texts and the rest of what the project has), as in:
+
+```pawn
+// Objects
+CreateDynamicObject(1634, 1484.0, -1695.0, 13.5, 0.0, 0.0, 0.0);
+
+// Areas
+areaid[0] = CreateDynamicCircle(1480.0, -1700.0, 10.0); // Area 1
+```
+
+- What depends on a moment of the game goes as the call to make then, with a comment: the `MoveDynamicObject` that opens and closes a gate, each stage of
+  a movement, what each area does when the player enters or leaves, where each entrance leads.
+- Without the Streamer the server has no function for areas: their numbers go in comments, to compare with the position of the player.
+- The behavior of the NPCs only exists in **Ready-to-use functions**.
+- The [Pawn import](../both-modes/import.md) reads this code back.
+- Until 4.6.0 this layout also had the functions of the gates, doors and areas.
+
 ## Custom models
 
 **Modes:** `MP`\
@@ -235,3 +300,9 @@ The code of the Export window is shown in an editor with colors, line numbers an
 
 **Export:** the AddSimpleModel lines, and the files copied, each model in its folder, with an `artconfig.txt` to
 `exported\models` (see [Custom models](../both-modes/custom-models.md#in-multiplayer-addsimplemodel)).
+
+- In the code for open.mp each line is `if (!IsValidCustomModel(id)) AddSimpleModel(...)`: a model the `artconfig.txt`
+  already added is not added again (open.mp writes an error in its log for a model added twice).
+- In the code for SA-MP the lines are inside `#if defined AddSimpleModel`, so the script also compiles for SA-MP 0.3.7,
+  which has no custom models. The `IsValidCustomModel` check is inside `#if defined IsValidCustomModel`: it is there when
+  the script is compiled with the open.mp includes, and SA-MP 0.3.DL goes straight to the line.

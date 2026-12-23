@@ -75,7 +75,10 @@ export function parseIde(text, source = '') {
       def.flags = parseInt(f[5], 10) || 0;
     } else if (section === 'cars') {
       def.vehicleType = (f[3] || '').toLowerCase();
+      def.handling = f[4] || '';
       def.gameName = f[5] || '';
+      def.wheelF = parseFloat(f[12]) || 0; def.wheelR = parseFloat(f[13]) || 0;   // how wide the front and the rear wheels are (m)
+      def.anims = (f[6] || '').toLowerCase();            // how the driver sits: the animations of a bike or quad ("null": a car)
       def.drawDist = 300;
     } else if (section === 'weap') {
       def.drawDist = parseFloat(f[5]) || 100;

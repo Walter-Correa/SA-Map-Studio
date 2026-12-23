@@ -190,7 +190,8 @@ export function radarReady() {
     if (!img) return null;
     const c = new OffscreenCanvas(img.width, img.height), g = c.getContext('2d', { willReadFrequently: true });
     g.drawImage(img, 0, 0);
-    radarPix = { w: img.width, h: img.height, d: g.getImageData(0, 0, img.width, img.height).data };
+    img.close();
+    radarPix = { w: c.width, h: c.height, d: g.getImageData(0, 0, c.width, c.height).data };
     return radarPix;
   }).catch(() => null);
   return radarLoad;

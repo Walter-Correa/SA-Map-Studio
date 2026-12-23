@@ -4,6 +4,8 @@ import { uiLocale, t, onLanguageChange } from './i18n.js';
 import * as THREE from 'three';
 import { Project, newModId } from '../editor/project.js';
 import { sampMissing } from '../editor/importers.js';
+import { sweepPics } from '../editor/radar.js';
+import { sweepRefPics } from '../editor/refImages.js';
 import { app, $, esc, plural, store, toast, showConfirm, fileJson } from './common.js';
 import { AppLogger } from './logger.js';
 import { importExtras } from './dialogs.js';
@@ -115,7 +117,8 @@ function logSaveError(name, reason) {
 
 // What a project has that counts as a change (the camera and the selection do not). Some windows change it without telling, so it is
 // compared as a whole, and only when the file is not the one the editor knows
-const textOf = (p) => JSON.stringify({ ...p.toJSON(), savedAt: 0, camera: 0, lastSelection: 0 });
+// (a picture has an id made of its content, so the ids in the project are enough: this text stays in memory)
+const textOf = (p) => JSON.stringify({ ...p.toJSON(), savedAt: 0, camera: 0, lastSelection: 0, refPics: undefined, radarPics: undefined });
 const isChanged = (p) => textOf(p) !== p.savedText;
 
 // force: writes over a file changed outside the editor (which goes to the Recycle Bin), or makes again one that was deleted; closing:
@@ -240,7 +243,7 @@ async function closeDeleted(project) {
   if (project !== app.project) app.editor.removeExtraProject(project.name);
   await fetch(projUrl(project.name), { method: 'DELETE' });
   if (project !== app.project) return;
-  const empty = new Project(await uniqueName('Meu mapa'));
+  const empty = new Project(await uniqueName(t('Meu mapa')));
   empty.placeholder = true;
   useProject(empty);
   openProjectsDialog();
@@ -350,6 +353,10 @@ function setBackup(name, value, mode = Project.defaultMode) {
   if (value) list[k] = value;
   else if (k in list) delete list[k];
   else return;
+  if (store.set('backups', list) || !(value?.project?.refPics || value?.project?.radarPics)) return;
+  // The browser's storage is full: the map is kept without the pictures of its reference images and of its radar
+  const { refImages, refPics, radar, radarPics, ...rest } = value.project;
+  list[k] = { ...value, project: rest };
   store.set('backups', list);
 }
 
@@ -438,7 +445,7 @@ async function restoreBackup() {
 }
 
 // Camera on open or import: computes the center of all the project's items and focuses on the item closest to it
-const SPATIAL_KINDS = ['objects', 'vehicles', 'actors', 'labels', 'pickups', 'checkpoints', 'mapIcons', 'spawns'];
+const SPATIAL_KINDS = ['objects', 'vehicles', 'actors', 'labels', 'pickups', 'checkpoints', 'mapIcons', 'spawns', 'areas', 'bounds'];
 
 export function projectFocusItem(p) {
   const items = SPATIAL_KINDS.flatMap(k => p?.[k] || [])
@@ -470,6 +477,16 @@ export function positionCameraOverProject(p) {
   app.streamer.invalidate();
 }
 
+// The pictures (of the radar and of reference) of the projects that were closed leave memory
+function sweepPictures() {
+  const used = new Set();
+  for (const p of openOnes()) {
+    const steps = [...p.undoStack, ...p.redoStack].map(o => [o.extras, o.states, o.meta?.before?.refImages, o.meta?.after?.refImages]);
+    for (const id of JSON.stringify([p.radar, p.refImages, p._states?.refImages, steps]).match(/\b[pq][0-9a-f]{16}\b/g) || []) used.add(id);
+  }
+  sweepPics(used); sweepRefPics(used);
+}
+
 // Puts the project in the editor (the previous one must already have been saved)
 // keepCamera: uses the camera saved in the project instead of focusing on the items' center
 export function useProject(p, { keepCamera = false } = {}) {
@@ -493,6 +510,7 @@ export function useProject(p, { keepCamera = false } = {}) {
   store.set(lastKey(), p.name);
   setSaveState('Salvo');
   app.emit('project', p);
+  sweepPictures();
   syncModels(p);
   // Objects of SA-MP in a project, and SA-MP is not installed: they are not loaded
   const lost = sampMissing(p.objects, app.gd);
@@ -520,7 +538,7 @@ export async function openInitialProject() {
   const list = await listProjects(), replaced = !!last && (list.example?.was || []).some(n => sameName(n, last));
   const order = [...list.projects].sort((a, b) => (replaced ? b.example - a.example : a.example - b.example));
   for (const p of order) { try { useProject(await fetchProject(p.name), { keepCamera: !!p.example }); app.initialProjectLoaded = true; return; } catch { /* next */ } }
-  useProject(new Project('Meu mapa'));
+  useProject(new Project(t('Meu mapa')));
   saveNow();
   app.initialProjectLoaded = true;
 }
@@ -585,6 +603,7 @@ async function openProjectsDialog() {
       checkpoints: app.project.checkpoints?.length || 0,
       textDraws: app.project.textDraws?.length || 0,
       removed: app.project.removed?.length || 0,
+      areas: app.project.areas?.length || 0,
     } : {
       objects: p.counts?.objects || 0,
       vehicles: p.counts?.vehicles || 0,
@@ -596,8 +615,10 @@ async function openProjectsDialog() {
       checkpoints: p.counts?.checkpoints || 0,
       textDraws: p.counts?.textDraws || 0,
       removed: p.counts?.removed || 0,
+      areas: p.counts?.areas || 0,
     };
-    const statsLine = Project.defaultMode === 'sp' ? `Objetos: ${counts.objects} | Veículos: ${counts.vehicles} | NPCs: ${counts.actors} | Pickups: ${counts.pickups} | Removidos: ${counts.removed}` : `Objetos: ${counts.objects} | Veículos: ${counts.vehicles} | Actors: ${counts.actors} | Pickups: ${counts.pickups} | 3D Texts: ${counts.labels} | GangZones: ${counts.gangZones} | Map Icons: ${counts.mapIcons} | Checkpoints: ${counts.checkpoints} | TextDraws: ${counts.textDraws} | Removidos: ${counts.removed}`;
+    const areas = counts.areas ? ` | ${t('Áreas: {0}', counts.areas)}` : '';
+    const statsLine = Project.defaultMode === 'sp' ? `Objetos: ${counts.objects} | Veículos: ${counts.vehicles} | NPCs: ${counts.actors} | Pickups: ${counts.pickups} | Removidos: ${counts.removed}${areas}` : `Objetos: ${counts.objects} | Veículos: ${counts.vehicles} | Actors: ${counts.actors} | Pickups: ${counts.pickups} | 3D Texts: ${counts.labels} | GangZones: ${counts.gangZones} | Map Icons: ${counts.mapIcons} | Checkpoints: ${counts.checkpoints} | TextDraws: ${counts.textDraws} | Removidos: ${counts.removed}${areas}`;
 
     if (isCurrent) li.className = 'current';
     li.innerHTML = `
@@ -690,7 +711,7 @@ async function openProjectsDialog() {
       if (extraEntry) app.editor.removeExtraProject(extraKey);
       await fetch(projUrl(p.name), { method: 'DELETE' });
       // the open project was deleted: an empty map stands in, and it is kept only if the window closes without opening another project
-      if (isCurrent) { const empty = new Project(await uniqueName('Meu mapa')); empty.placeholder = true; useProject(empty); }
+      if (isCurrent) { const empty = new Project(await uniqueName(t('Meu mapa'))); empty.placeholder = true; useProject(empty); }
       openProjectsDialog();
     };
 

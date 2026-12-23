@@ -5,7 +5,7 @@ import { gzColorToRgba, gzColorToHexAndAlpha, hexAndAlphaToGzColor, DEFAULT_GANG
 import { makeGangZone, newGroupId } from '../editor/project.js';
 import { initRadarDrawing, drawRadarPreview, closeRadarDrawing, radarDrawingOpen, drawEditFrame, frameHit, frameCursor } from './radarDrawing.js';
 import { MAX_GANG_ZONES } from '../world/zoneArt.js';
-import { toast, arrowStep, showAlert, themeVar, esc, withFieldDone, copyText, plural } from './common.js';
+import { toast, arrowStep, showAlert, themeVar, esc, withFieldDone, copyText, plural, watchSize } from './common.js';
 import { scheduleSave } from './projects.js';
 import { matches as keyIs } from './keymap.js';
 import { t as tr } from './i18n.js';
@@ -277,7 +277,7 @@ export function initGangZoneDialog(app) {
     gzPushUndo();
     gzLeftAt = appRef.project?.undoStack.at(-1);
   });
-  new ResizeObserver(() => { if (dialogEl.open) { resizeCanvas(); redrawCanvas(); } }).observe(dialogEl.querySelector('#gzCanvasWrap'));
+  watchSize(() => { if (dialogEl.open) { resizeCanvas(); redrawCanvas(); } }, dialogEl.querySelector('#gzCanvasWrap'));
   app.on?.('project-closing', resetGangZoneHistory);
   initRadarDrawing({
     app, dialogEl, worldToCanvas, canvasToWorld, redraw: () => redrawCanvas(), viewCenter: viewCenterWorld,

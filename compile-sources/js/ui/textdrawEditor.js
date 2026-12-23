@@ -4,13 +4,15 @@
 // interactive dragging, fonts 0-5 (including Font 5 model previews), boxes, alignment, RGBA colors and Pawn export.
 import { makeTextDraw, textDrawNative, progressBarPawn, progressBarVar, textDrawVar, PB_LIMITS, pbMinSize, fitPbBorder, maxPbBorder, clampPbBlinkInterval, clampPbBlinkDuration, clampPbStyle, clampPbSegments, clampPbSegmentScale, clampPbAutoFillMax, pbAutoFillValue, textDrawPawn, pbMinOf, pbCurrentColour, pbLerpValue, clampPbLerpMs, pbLabelTextDraw, clampPbLabelText, PB_INCLUDE, makeTdLayout } from '../editor/project.js';
 import { RULER, SNAP_PX, ZOOM_MAX, ASPECTS, DEFAULT_ASPECT, unitStretch, HUD_ZONES, drawRuler, snapTargets, bestSnap, edgesOf, unionBounds } from './tdLayout.js';
-import { TDFX_EFFECTS, TDFX_BY_ID, TDFX_INCLUDE, tdfxActive, tdfxAllowed, tdfxParams, tdfxFrame, tdfxLength, makeFx, newFx, letterboxBar, letterboxTopSize, letterboxBottomSize } from '../editor/tdfx.js';
+import { TDFX_EFFECTS, TDFX_BY_ID, TDFX_INCLUDE, tdfxActive, tdfxInCode, tdfxAllowed, tdfxParams, tdfxFrame, tdfxLength, makeFx, newFx, letterboxBar, letterboxTopSize, letterboxBottomSize } from '../editor/tdfx.js';
 import { TD_SCREEN, TD_WIDTH, TD_HEIGHT, loadGtaFonts, drawTextDraw, textDrawRect, textDrawTextWidth, drawProgressBar, layoutTextDraw } from '../editor/tdrender.js';
-import { toast, arrowStep, themeVar, esc, wrapSelect, withFieldDone, copyText, plural } from './common.js';
+import { toast, arrowStep, themeVar, esc, wrapSelect, withFieldDone, copyText, plural, watchSize } from './common.js';
 import { scheduleSave } from './projects.js';
 import { matches as keyIs } from './keymap.js';
 import { modelPreviewImage } from '../editor/modelPreview.js';
 import { t, tGame, onLanguageChange } from './i18n.js';
+import { sampTdHeader } from '../editor/pwn.js';
+import { tr } from '../editor/pawnText.js';
 
 const RIGHT_BOX_HINT = 'No jogo, a caixa alinhada à direita vai da borda esquerda da tela até o texto';
 import { openSpritePicker } from './spritePicker.js';
@@ -287,6 +289,7 @@ function getSpriteImage(lib, name) {
   img.src = primaryUrl;
   img.onload = () => {
     if (dialogEl && dialogEl.classList.contains('open')) redrawCanvas();
+    pictureCame?.();
   };
   // On the very first run the sprites are still being drawn from the game files: tries again when they are ready
   img.onerror = () => window.addEventListener('game-assets-ready', () => { img.src = primaryUrl + '?r=1'; }, { once: true });
@@ -341,6 +344,8 @@ export function initTextDrawEditor(app) {
   appRef = app;
   dialogEl = document.getElementById('dlgTextDraw');
   if (!dialogEl) return;
+  // another project was opened: the history of the one before goes with it
+  app.on('project', () => { if (tdUndoProject !== app.project) { tdUndoProject = null; tdUndoStack = []; tdRedoStack = []; tdBase = null; } });
   // the pictures of the own models changed (a picture added or removed): drawn again
   window.addEventListener('samsp-custom-sprites', () => {
     for (const k of [...spriteImageCache.keys()]) if (k.startsWith('mdl-')) spriteImageCache.delete(k);
@@ -366,7 +371,7 @@ export function initTextDrawEditor(app) {
     setupRulerEvents();
     // the window, the expanded mode or the side panel changed size: the canvas follows
     const wrap = dialogEl.querySelector('#tdCanvasWrap');
-    if (wrap && window.ResizeObserver) new ResizeObserver(() => { if (dialogEl.open) { layoutCanvas(); redrawCanvas(); } }).observe(wrap);
+    if (wrap) watchSize(() => { if (dialogEl.open) { layoutCanvas(); redrawCanvas(); } }, wrap);
   }
 
   loadGameBg();
@@ -384,7 +389,13 @@ function canvasPoint(e) {
 
 // Drawing in 640x448 units (background, grid, sprites, models and selection)
 function useLogicalUnits() {
-  ctx.setTransform(TD_SCREEN.w / TD_WIDTH, 0, 0, TD_SCREEN.h / TD_HEIGHT, 0, 0);
+  const [kx, ky] = paint?.scale || ONE;
+  ctx.setTransform(TD_SCREEN.w / TD_WIDTH * kx, 0, 0, TD_SCREEN.h / TD_HEIGHT * ky, 0, 0);
+}
+// The pixels of the reference screen (TD_SCREEN): in this window its own canvas has that size; the test in the editor draws them at the size it has
+function useScreenUnits() {
+  const [kx, ky] = paint?.scale || ONE;
+  ctx.setTransform(kx, 0, 0, ky, 0, 0);
 }
 
 function setupDialogEvents() {
@@ -2225,7 +2236,8 @@ function fxTypeOptions(td) {
   for (const e of TDFX_EFFECTS) {
     const o = document.createElement('option');
     o.value = e.id;
-    o.textContent = t(e.label);
+    // (the effects that move the TextDraw exist only in open.mp: marked like "NPC controlável (open.mp)")
+    o.textContent = e.motion ? `${t(e.label)} (open.mp)` : t(e.label);
     o.disabled = !tdfxAllowed(e, td);
     sel.appendChild(o);
   }
@@ -2253,8 +2265,10 @@ function syncFxFields(td) {
     const msg = !e ? '' : off ? (!td.isPlayer && !e.gfn ? 'Este efeito só existe para PlayerTextDraw.' : 'Este efeito não funciona com esta fonte.')
       : e.id === 'fill' ? 'A include liga a caixa. Alinhado à esquerda ou à direita, o valor é o X onde a caixa termina; centralizado, é a largura da caixa.'
       : e.id === 'letterbox' ? 'As faixas são caixas pretas da largura da tela; o efeito só as move. A altura delas vem do tamanho da letra Y.' : '';
-    note.textContent = msg ? t(msg) + (e.id === 'letterbox' && !off ? ' ' + t('Escolhido num texto, o texto continua e aparece aos poucos junto com as faixas, como no demo.') : e.id === 'fill' && !off ? ' ' + t('Escolhido num texto, o editor cria uma barra própria embaixo dele e o texto conta de 0 a 100%, como no demo.') : '') : '';
-    note.style.display = msg ? 'block' : 'none';
+    // (an effect that moves the TextDraw: the code exported for SA-MP leaves it out, see the Export window)
+    const motion = e && !off && e.motion ? t('Este efeito move o TextDraw e só existe no open.mp: na exportação para SA-MP, ele fica fora do código.') : '';
+    note.textContent = [msg ? t(msg) + (e.id === 'letterbox' && !off ? ' ' + t('Escolhido num texto, o texto continua e aparece aos poucos junto com as faixas, como no demo.') : e.id === 'fill' && !off ? ' ' + t('Escolhido num texto, o editor cria uma barra própria embaixo dele e o texto conta de 0 a 100%, como no demo.') : '') : '', motion].filter(Boolean).join(' ');
+    note.style.display = msg || motion ? 'block' : 'none';
   }
   if (!e) return;
   const changed = (restart = true) => { appRef.project.modified = true; if (restart) restartBlinkPreview(); else redrawCanvas(); };
@@ -2400,12 +2414,12 @@ function syncPbBorderLimit(td) {
 }
 let blinkStart = 0, blinkTimer = null;
 function blinkPhaseOf(td) {
-  if (!td?.pbBlink || !dialogEl?.open) return false;
+  if (!td?.pbBlink || !(paint || dialogEl?.open)) return false;
   const interval = clampPbBlinkInterval(td.pbBlinkInterval);
   const duration = clampPbBlinkDuration(td.pbBlinkDuration);
   let t = performance.now() - blinkStart;
   if (duration > 0) {
-    t %= duration + 1000;
+    if (!paint) t %= duration + 1000;
     if (t >= duration) return false;
   }
   return Math.floor(t / interval) % 2 === 0;
@@ -2415,6 +2429,7 @@ function blinkPhaseOf(td) {
 function fxElapsed(td) {
   const len = tdfxLength(td.fx, td);
   let t = performance.now() - blinkStart;
+  if (paint && len > 0 && !td.fx.loop) return Math.min(t, len);
   if (len > 0 && !td.fx.loop) t %= len + 1500; // a repeating effect starts again at once, like the include
   return t;
 }
@@ -2423,7 +2438,7 @@ function fxElapsed(td) {
 let fxFrames = new Map(), fxMoved = new Map();
 function computeFxFrames() {
   fxFrames = new Map(); fxMoved = new Map();
-  if (!dialogEl?.open) return;
+  if (!paint && !dialogEl?.open) return;
   const tds = appRef.project?.textDraws || [];
   for (const td of tds) {
     if (!tdfxActive(td)) continue;
@@ -2434,14 +2449,15 @@ function computeFxFrames() {
 }
 // Bars: the value of this moment (auto fill or the smooth change when it appears)
 function barPreviewValue(td) {
-  if (td.pbAutoFill) return autoFillPreviewValue(td);
+  if (td.pbAutoFill) return paint ? pbAutoFillValue(td, performance.now() - blinkStart) : autoFillPreviewValue(td);
   if (td.pbLerp) {
     const ms = clampPbLerpMs(td.pbLerpMs);
-    return pbLerpValue(td, (performance.now() - blinkStart) % (ms + 1500));
+    return pbLerpValue(td, paint ? Math.min(ms, performance.now() - blinkStart) : (performance.now() - blinkStart) % (ms + 1500));
   }
   return Math.max(pbMinOf(td), Math.min(Number(td.pbMax) || 0, Number(td.pbValue) || 0));
 }
-const isAnimated = (td) => (td.type === 'progress' ? Boolean(td.pbAutoFill || td.pbBlink || td.pbLerp) : tdfxActive(td));
+// What a TextDraw or bar draws changes with the time
+export const isAnimated = (td) => (td.type === 'progress' ? Boolean(td.pbAutoFill || td.pbBlink || td.pbLerp) : tdfxActive(td));
 
 function restartBlinkPreview() {
   blinkStart = performance.now();
@@ -2571,6 +2587,27 @@ function drawGrid() {
   useLogicalUnits();
 }
 
+// The TextDraws of the project as the player sees them, on the canvas of the test in the editor (TD_SCREEN, transparent). since: when they
+// appeared (performance.now()): the effects run from there and end as in the game, without starting again as in this window
+const ONE = [1, 1];
+let paint = null;
+let pictureCame = null;                 // called when a picture that was still loading arrives
+export function paintTextDraws(target, since, onPicture, scale = ONE) {
+  const kept = [ctx, fxFrames, fxMoved, blinkStart];
+  ctx = target; blinkStart = since; paint = { onPicture, scale }; pictureCame = onPicture;
+  try {
+    useScreenUnits();
+    ctx.clearRect(0, 0, TD_SCREEN.w, TD_SCREEN.h);
+    useLogicalUnits();
+    computeFxFrames();
+    for (const td of appRef.project?.textDraws || []) renderTextDraw(td, false);
+  } finally {
+    [ctx, fxFrames, fxMoved, blinkStart] = kept;
+    paint = null;
+  }
+}
+export const stopPainting = () => { pictureCame = null; };
+
 function renderTextDraw(real, isSelected) {
   const bounds = getTextDrawBounds(real);
   // A TextDraw with an effect is drawn as it is at this moment of the effect (null: hidden), plus what the effect
@@ -2587,7 +2624,7 @@ function renderTextDraw(real, isSelected) {
     const colour = pbCurrentColour(real, value);
     const blinkOn = blinkPhaseOf(real);
     ctx.save();
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    useScreenUnits();
     drawProgressBar(ctx, { ...real, pbValue: value, pbMax: real.pbMax, pbMin: pbMinOf(real), color: colour, pbBorderColor: real.pbBorderColor || ((Number(real.color) >>> 0) & 0xFF) }, blinkOn);
     const label = pbLabelTextDraw(real, value, blinkOn && real.pbBlinkColor ? real.pbBlinkColor : colour);
     if (label) drawTextDraw(ctx, label);
@@ -2606,14 +2643,14 @@ function renderTextDraw(real, isSelected) {
   } else {
     // Text and box with GTA SA's calculations and fonts, in reference screen pixels
     ctx.save();
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    useScreenUnits();
     drawTextDraw(ctx, td);
     ctx.restore();
     useLogicalUnits();
   }
   if (fr?.extras?.length) {
     ctx.save();
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    useScreenUnits();
     for (const ex of fr.extras) drawTextDraw(ctx, ex);
     ctx.restore();
     useLogicalUnits();
@@ -2677,7 +2714,7 @@ function renderSpriteTextDraw(td, bounds) {
         ctx.drawImage(img, bounds.x, bounds.y, bounds.w, bounds.h);
       }
     }
-  } else {
+  } else if (!paint) {
     // Fallback vector / placeholder while the image loads
     const spLower = sprite.toLowerCase();
     ctx.fillStyle = col.css;
@@ -2706,7 +2743,7 @@ function renderSpriteTextDraw(td, bounds) {
 
 function renderModelPreview(td, bounds, isSelected = false) {
   // If not selected and no active box, draws only a discreet outline
-  if (!isSelected && !td.useBox) {
+  if (!isSelected && !td.useBox && !paint) {
     ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
     ctx.lineWidth = 1;
     ctx.strokeRect(bounds.x, bounds.y, bounds.w, bounds.h);
@@ -2717,10 +2754,12 @@ function renderModelPreview(td, bounds, isSelected = false) {
   const bg = toHexRgba(td.backgroundColor ?? 0x00000000);
   if (bg.a > 0) { ctx.fillStyle = bg.css; ctx.fillRect(bounds.x, bounds.y, bounds.w, bounds.h); }
   // Real 3D model, drawn as in the game (256 x 256 stretched to the box)
-  const img = modelPreviewImage(appRef, td, () => { if (dialogEl?.open) redrawCanvas(); });
+  const img = modelPreviewImage(appRef, td, () => { if (dialogEl?.open) redrawCanvas(); pictureCame?.(); });
 
   if (img) {
     ctx.drawImage(img, bounds.x, bounds.y, bounds.w, bounds.h);
+  } else if (paint) {
+    return;
   } else if (img === null) {
     ctx.font = 'bold 11px Inter, sans-serif';
     ctx.fillStyle = 'rgba(101,181,255,0.8)';
@@ -3251,9 +3290,11 @@ function copyTextDrawsPawn() {
   const lines = [];
   // Includes the code needs, each with the link to download it
   if (tds.some(td => td.type === 'progress')) lines.push(PB_INCLUDE);
-  if (tds.some(tdfxActive)) lines.push(TDFX_INCLUDE);
+  const server = appRef.project?.server;
+  if (tds.some(td => tdfxInCode(td, server))) lines.push(TDFX_INCLUDE);
   if (lines.length) lines.push('');
-  lines.push('// TextDraws exportados pelo SA Map Studio');
+  lines.push(`// ${tr('TextDraws exportados pelo SA Map Studio')}`);
+  lines.push(...sampTdHeader(appRef.project)); // SA-MP chosen in the Export window: what is left out of this code
   const hex = (v) => '0x' + (Number(v) >>> 0).toString(16).toUpperCase().padStart(8, '0');
   const num = (v) => { const t = String(+(+v || 0).toFixed(4)); return t.includes('.') ? t : t + '.0'; };
   tds.forEach((td, i) => {
@@ -3262,7 +3303,7 @@ function copyTextDrawsPawn() {
       lines.push('');
       return;
     }
-    lines.push(...textDrawPawn(td, textDrawVar(td, tds), num, undefined, '', (uid) => { const o = tds.find(x => x.uid === uid && x.type !== 'progress'); return o ? textDrawVar(o, tds) : null; }));
+    lines.push(...textDrawPawn(td, textDrawVar(td, tds), num, undefined, '', (uid) => { const o = tds.find(x => x.uid === uid && x.type !== 'progress'); return o ? textDrawVar(o, tds) : null; }, server));
     lines.push('');
   });
 

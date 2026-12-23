@@ -13,7 +13,7 @@ import { colorPalette, openVehicleColorPicker } from './palette.js';
 import { t, tGame, uiLocale, onLanguageChange } from './i18n.js';
 import { vehicleLine, EXPORT_DEFAULTS, carriageAlone, carriageNote } from '../editor/pwn.js';
 import { isCarriage } from '../editor/trains.js';
-import { app, $, $$, esc, fmt, plural, store, toast, copyText, modelLabel, bindScrub, modelSizeText, wrapSelect } from './common.js';
+import { app, $, $$, esc, fmt, plural, store, toast, copyText, modelLabel, bindScrub, modelSizeText, wrapSelect, watchSize } from './common.js';
 import { carColorHex, COMPONENT_TYPES, VEHICLE_COMPONENTS, supportsPaintjob, isVehicleValidForColor, isVehicleValidForModding, isPaintjobValidForVehicle, isModValidForVehicle, getCompatiblePaintjobs } from '../world/vehicleMods.js';
 import { POPULAR_ANIMATIONS, ALL_SKINS, getSkinLabel } from '../world/actors.js';
 import { openAnimPicker } from './animPicker.js';
@@ -35,12 +35,12 @@ const round = (v, d = 4) => Math.round((+v || 0) * 10 ** d) / 10 ** d;
 
 export function getTotalProjectItems() {
   const p = app.project;
-  return (p.objects?.length || 0) + (p.vehicles?.length || 0) + (p.actors?.length || 0) + (p.labels?.length || 0) + (p.pickups?.length || 0) + (p.checkpoints?.length || 0) + (p.mapIcons?.length || 0) + (p.spawns?.length || 0);
+  return (p.objects?.length || 0) + (p.vehicles?.length || 0) + (p.actors?.length || 0) + (p.labels?.length || 0) + (p.pickups?.length || 0) + (p.checkpoints?.length || 0) + (p.mapIcons?.length || 0) + (p.spawns?.length || 0) + (p.areas?.length || 0) + (p.bounds?.length || 0);
 }
-// What "Mover todo o projeto" takes: the items and what goes with them (doors; in Multiplayer the gang zones and the camera points too)
+// What "Mover todo o projeto" takes: the items and what goes with them (doors, sequences; in Multiplayer the gang zones and the camera points too)
 export function wholeProjectCount(p = app.project) {
   const mp = p.mode !== 'sp', c = p.cameras || { shots: [], paths: [] };
-  return getTotalProjectItems() + (p.doors?.length || 0) + (mp ? (p.gangZones?.length || 0) + c.shots.length + c.paths.length : 0);
+  return getTotalProjectItems() + (p.doors?.length || 0) + (p.sequences?.length || 0) + (mp ? (p.gangZones?.length || 0) + c.shots.length + c.paths.length : 0);
 }
 
 export function getVehicleAttachedObjects(vehicleUid, project = app.project) {
@@ -164,8 +164,24 @@ export function openCreateCheckpointPanel() {
   renderInspector();
 }
 
+// The name in the title of an item keeps one line (the title has one height for every id): a long name gets a smaller
+// font instead of being cut, also when the inspector narrows (a scroll bar comes in)
+function fitNames(root) {
+  for (const n of root.querySelectorAll('.insp-title.steady .insp-name')) {
+    n.style.fontSize = '';
+    let size = parseFloat(getComputedStyle(n).fontSize);
+    while (n.scrollWidth > n.clientWidth + 0.5 && size > 11) { size -= 0.5; n.style.fontSize = size + 'px'; }
+  }
+}
+
 export function setupInspector() {
   const ed = app.editor;
+  const box = $('#inspector');
+  if (box) {
+    const fit = () => fitNames(box);   // (the observers already gather the changes of one task)
+    new MutationObserver(fit).observe(box, { childList: true, subtree: true, characterData: true });
+    watchSize(fit, box);
+  }
   const rerender = () => { if (!suppress) renderInspector(); };
   ed.addEventListener('selection', () => {
     creatingLabelDraft = null;
@@ -187,10 +203,16 @@ export function renderInspector() {
   const ed = app.editor;
   if (waterOpen()) { renderWaterPanel(el); return; }
   const items = ed.selectedItems();
+  // The panel of these two tabs, until something is selected (on the map, in the diagnosis, in the project list): then it is its own
+  if (areaToolOpen() && !items.length && !ed.worldSel && !ed.vegSel && !(ed.worldSelection?.length > 1) && !(ed.vegSelection?.length > 1)) {
+    if (areaTab() === 'game') { renderGameZonePanel(el); return; }
+    if (areaTab() === 'seq') { renderSeqPanel(el); return; }
+  }
   if (ed.worldSelection?.length > 1) { el.innerHTML = worldMultiInspector(ed.worldSelection); bindWorldMulti(); return; }
   if (ed.worldSel) { el.innerHTML = worldInspector(ed.worldSel); bindWorld(); return; }
   if (ed.vegSelection?.length > 1) { el.innerHTML = vegMultiInspector(ed.vegSelection); bindVegMulti(); return; }
   if (ed.vegSel) { el.innerHTML = vegInspector(ed.vegSel); bindVeg(); return; }
+  if (!items.length && areaToolOpen()) { el.innerHTML = areaListHtml(areaTab()); bindAreaList(); return; }
   if (!items.length) {
     if (creatingLabelDraft) {
       el.innerHTML = labelCreateInspector(creatingLabelDraft);
@@ -205,13 +227,6 @@ export function renderInspector() {
     el.innerHTML = emptyInspector();
     const btnAll = $('#btnSelectAll');
     if (btnAll) btnAll.onclick = () => ed.selectAll(true);
-    const selServer = $('#selProjectServer');
-    if (selServer) selServer.onchange = () => {
-      app.project.server = selServer.value === 'samp' ? 'samp' : 'omp';
-      app.project.touch('server');
-      if (app.project.server === 'samp' && (app.project.actors || []).some(a => a.npc)) toast('No SA-MP os NPCs são exportados como actors (CreateActor). As configurações deles ficam guardadas.', 'ok', 6000);
-      renderInspector();
-    };
     return;
   }
   const objs = items.filter(i => i.kind === 'objects').map(i => i.item);
@@ -250,11 +265,22 @@ export function renderInspector() {
   } else if (kind === 'spawns') {
     el.innerHTML = spawnInspector(item);
     bindActor(item);
+  } else if (kind === 'areas') {
+    el.innerHTML = areaInspector(item);
+    bindAreaInspector(item, renderInspector);
+  } else if (kind === 'bounds') {
+    el.innerHTML = boundInspector(item);
+    bindBoundInspector(item, renderInspector);
   } else {
     el.innerHTML = objectInspector(item);
     bindItem(item);
     bindMaterials([item]);
     titleThumb(item.model);
+  }
+  // Multiplayer: the areas the item is shown in (ui/areaPanel.js)
+  if (ONLY_INSIDE_KINDS.has(kind)) {
+    const extra = onlyInsideHtml(item);
+    if (extra) { el.insertAdjacentHTML('beforeend', extra); bindOnlyInside(item, renderInspector); }
   }
 }
 
@@ -341,7 +367,8 @@ function titleSize(model) {
 const idLists = new Map();                                           // kind -> { size, ids }
 const isObjectModel = (id) => { const d = app.gd.models.get(id); return !!d && d.type !== 'peds' && d.type !== 'cars'; };
 const isSkin = new Set(ALL_SKINS.map(s => s.id));
-const idFits = (kind, id) => (kind === 'vehicles' ? app.gd.models.get(id)?.type === 'cars' && !isCarriage(id) : kind === 'actors' ? isSkin.has(id) && app.gd.models.has(id) : isObjectModel(id));
+// (also used by ui/findReplace.js)
+export const idFits = (kind, id) => (kind === 'vehicles' ? app.gd.models.get(id)?.type === 'cars' && !isCarriage(id) : kind === 'actors' ? isSkin.has(id) && app.gd.models.has(id) : isObjectModel(id));
 function nextId(kind, cur, dir) {
   let list = idLists.get(kind);
   if (!list || list.size !== app.gd.models.size) {
@@ -416,18 +443,19 @@ function emptyInspector() {
     <div class="stat-line"><span>Objetos</span><b>${p.objects?.length || 0}</b></div>
     <div class="stat-line"><span>Veículos</span><b>${p.vehicles?.length || 0}</b></div>
     <div class="stat-line"><span>Actors</span><b>${p.actors?.length || 0}</b></div>
-    ${sp || p.server === 'samp' ? '' : `<div class="stat-line"><span>NPCs do open.mp</span><b>${(p.actors || []).filter(a => a.npc).length}</b></div>`}
+    ${sp ? '' : `<div class="stat-line"><span>NPCs do open.mp</span><b>${(p.actors || []).filter(a => a.npc).length}</b></div>`}
     ${sp ? '' : `<div class="stat-line"><span>Textos 3D</span><b>${p.labels?.length || 0}</b></div>`}
     <div class="stat-line"><span>Pickups</span><b>${p.pickups?.length || 0}</b></div>
     <div class="stat-line"><span>Checkpoints</span><b>${p.checkpoints?.length || 0}</b></div>
     <div class="stat-line"><span>MapIcons</span><b>${p.mapIcons?.length || 0}</b></div>
     <div class="stat-line"><span>Entradas e saídas</span><b>${p.doors?.length || 0}</b></div>
+    <div class="stat-line"><span>Áreas</span><b>${p.areas?.length || 0}</b></div>
+    <div class="stat-line"><span>Sequências</span><b>${p.sequences?.length || 0}</b></div>
     ${sp ? '' : `<div class="stat-line"><span>GangZones</span><b>${p.gangZones?.length || 0}</b></div>
     <div class="stat-line"><span>TextDraws</span><b>${p.textDraws?.length || 0}</b></div>`}
     <div class="stat-line"><span>Objetos removidos</span><b>${p.removed?.length || 0}</b></div>
     ${sp && p.vegRemoved?.length ? `<div class="stat-line"><span>Trechos de vegetação removidos</span><b>${p.vegRemoved.reduce((n, r) => n + r.faces.length, 0)}</b></div>` : ''}
     ${sp ? '' : `<div class="stat-line"><span>Câmeras</span><b>${c.shots.length + c.paths.length}</b></div>`}
-    ${sp ? '' : `<div class="pair" style="margin-top:10px;"><label title="Os NPCs controláveis exigem open.mp">Servidor do projeto<select id="selProjectServer"><option value="omp" ${p.server !== 'samp' ? 'selected' : ''}>open.mp</option><option value="samp" ${p.server === 'samp' ? 'selected' : ''}>SA-MP</option></select></label></div>`}
     ${total > 0 ? `<button type="button" class="btn primary block" id="btnSelectAll" style="margin: 12px 0 16px;"><svg><use href="#i-move"/></svg>Mover todo o projeto (${plural(total, 'item', 'itens')})</button>` : ''}
     <ul>
       <li>Escolha um objeto na aba Objetos e clique no mapa para posicionar.</li>
@@ -523,32 +551,8 @@ function objectInspector(o) {
     ${editToolsSection(true)}
     <button type="button" class="btn block" data-act="similar" title="Mostra no catálogo os modelos do mesmo TXD (a mesma família de objetos)"><svg><use href="#i-search"/></svg>Parecidos no catálogo</button>
 
-    <!-- MoveObject -->
-    <div class="insp-section">
-      <div class="insp-label">${app.project?.mode === 'sp' ? 'Movimento' : 'Movimento (MoveObject)'}</div>
-      <label class="check" style="margin: 4px 0 8px;"><input type="checkbox" id="chkMoveObj" ${o.move ? 'checked' : ''} ${o.attach ? 'disabled' : ''}> Ativar movimento</label>
-      ${o.attach ? '<div class="insp-note" style="color: var(--sodium);">Objetos acoplados não podem se mover de forma independente. Somente o objeto ou veículo pai pode ter movimento.</div>' : (o.move ? `
-        <button type="button" class="btn small block" data-move-act="settarg" title="Usar coordenadas atuais do objeto como alvo" style="margin-bottom:6px;"><svg><use href="#i-pin"/></svg>Usar posição atual como alvo</button>
-        <div class="pair">
-          <label>Alvo X<input type="number" step="0.1" data-move="targetX" value="${fmt(o.move.targetX)}"></label>
-          <label>Alvo Y<input type="number" step="0.1" data-move="targetY" value="${fmt(o.move.targetY)}"></label>
-          <label>Alvo Z<input type="number" step="0.1" data-move="targetZ" value="${fmt(o.move.targetZ)}"></label>
-          <label>Velocidade<input type="number" step="0.5" min="0.1" data-move="speed" value="${fmt(o.move.speed)}"></label>
-        </div>
-        <label class="check" data-mp style="margin-top:6px;"><input type="checkbox" id="chkMoveRot" ${o.move.targetRx !== -1000 ? 'checked' : ''}> Rotacionar durante o movimento</label>
-        ${o.move.targetRx !== -1000 ? `
-          <div class="pair" data-mp style="margin-top:4px;">
-            <label>Alvo RX<input type="number" step="1" data-move="targetRx" value="${fmt(o.move.targetRx)}"></label>
-            <label>Alvo RY<input type="number" step="1" data-move="targetRy" value="${fmt(o.move.targetRy)}"></label>
-            <label>Alvo RZ<input type="number" step="1" data-move="targetRz" value="${fmt(o.move.targetRz)}"></label>
-          </div>
-        ` : ''}
-        <div class="mini-actions" style="margin-top:8px;">
-          <button type="button" class="btn primary small" data-move-act="test" title="Testar animação em tempo real no mapa"><svg><use href="#i-play"/></svg>Testar</button>
-          <button type="button" class="btn small" data-move-act="stop" title="Parar animação"><svg><use href="#i-stop"/></svg>Parar</button>
-          <button type="button" class="btn small" data-move-act="reset" title="Resetar posição"><svg><use href="#i-restore"/></svg>Resetar</button>        </div>
-      ` : (app.project?.mode === 'sp' ? '<div class="insp-note">Move o objeto suavemente até outra coordenada.</div>' : '<div class="insp-note">Move o objeto suavemente até outra coordenada com MoveObject / MoveDynamicObject.</div>'))}
-    </div>
+    <!-- MoveObject: a route of stops (see routePanel.js) -->
+    ${moveSection(o)}
     ${gateSection(o)}
 
     <!-- AttachObjectToVehicle / AttachObjectToObject (in Singleplayer the mod's scripts attach them: see attachPlan) -->
@@ -558,7 +562,7 @@ function objectInspector(o) {
       ${hasChildren ? '<div class="insp-note" style="color: var(--sodium);">Este objeto é pai de outros objetos acoplados nele e não pode ser acoplado a nenhum outro elemento.</div>' : (o.attach ? `
         <label style="margin-bottom:6px; display:block;">Acoplar em
           <select id="selAttachType" style="width:100%;">
-            <option value="vehicle" ${attachType === 'vehicle' ? 'selected' : ''}>${sp ? `Veículo (máx. ${ATTACH_MAX})` : 'Veículo (AttachObjectToVehicle - máx. 25)'}</option>
+            <option value="vehicle" ${attachType === 'vehicle' ? 'selected' : ''}>${`Veículo (máx. ${sp ? ATTACH_MAX : 25})`}</option>
             <option value="object" ${attachType === 'object' ? 'selected' : ''}>${sp ? `Objeto (máx. ${ATTACH_MAX})` : 'Objeto (AttachObjectToObject)'}</option>
           </select>
         </label>
@@ -681,7 +685,7 @@ function vehicleInspector(v) {
         ${isPaintjobValidForVehicle(1, v.model) ? `<option value="1" ${v.paintjob === 1 ? 'selected' : ''}>Paintjob 2 (1)</option>` : ''}
         ${isPaintjobValidForVehicle(2, v.model) ? `<option value="2" ${v.paintjob === 2 ? 'selected' : ''}>Paintjob 3 (2)</option>` : ''}
       </select>
-      <div class="insp-note">Veículo compatível com ${getCompatiblePaintjobs(v.model).length} paintjob(s).</div>
+      <div class="insp-note">Veículo compatível com ${plural(getCompatiblePaintjobs(v.model).length, 'paintjob', 'paintjobs')}.</div>
       ` : `
       <div class="insp-note">Este modelo não suporta paintjobs.</div>
       `}
@@ -759,11 +763,16 @@ function vehicleInspector(v) {
 import { npcSection, bindNpc, actionSection, bindAction, menuSection, bindMenu } from './spInspector.js';
 import { routeSection, bindRouteSection, pointKindName } from './raceDialog.js';
 import { gateSection, bindGate } from './gateInspector.js';
+import { moveSection, bindMove } from './routePanel.js';
 import { waterOpen } from './waterTool.js';
 import { renderWaterPanel } from './waterPanel.js';
 import { ompNpcSection, bindOmpNpc } from './ompNpcInspector.js';
 import { poseButtons } from './clipboard.js';
 import { parseAndNormalizeHexColor } from './gangzoneDialog.js';
+import { areaToolOpen, areaTab } from './areaTool.js';
+import { renderGameZonePanel } from './gameZoneTool.js';
+import { renderSeqPanel } from './seqPanel.js';
+import { areaInspector, bindAreaInspector, boundInspector, bindBoundInspector, areaListHtml, bindAreaList, onlyInsideHtml, bindOnlyInside, ONLY_INSIDE_KINDS } from './areaPanel.js';
 
 function spawnInspector(s) {
   return `<div class="insp-title">
@@ -829,7 +838,7 @@ function actorInspector(a) {
         <label data-mp>Mundo virtual<input type="number" step="1" min="-1" data-field="world" value="${a.world ?? -1}"></label>
         <label data-mp>Vida (Health)<input type="number" step="1" min="0" max="1000" data-field="health" value="${a.health ?? 100}"></label>
       </div>
-      <label class="check" style="margin-top:6px;"><input type="checkbox" id="chkInvulnerable" ${a.invulnerable ? 'checked' : ''}> ${app.project?.mode === 'sp' ? 'Invulnerável (tem prioridade sobre a vida)' : (a.npc && app.project?.server !== 'samp' ? 'Invulnerável (NPC_SetInvulnerable)' : 'Invulnerável (SetActorInvulnerable)')}</label>
+      <label class="check" style="margin-top:6px;"><input type="checkbox" id="chkInvulnerable" ${a.invulnerable ? 'checked' : ''}> ${app.project?.mode === 'sp' ? 'Invulnerável (tem prioridade sobre a vida)' : (a.npc ? 'Invulnerável (NPC_SetInvulnerable)' : 'Invulnerável (SetActorInvulnerable)')}</label>
     </div>
 
     ${npcSection(a)}
@@ -837,10 +846,10 @@ function actorInspector(a) {
 
     <!-- Animation -->
     <div class="insp-section">
-      <div class="insp-label">${app.project?.mode === 'sp' ? 'Animação' : (a.npc && app.project?.server !== 'samp' ? 'Animação (NPC_ApplyAnimation)' : 'Animação (ApplyActorAnimation)')}</div>
+      <div class="insp-label">${app.project?.mode === 'sp' ? 'Animação' : (a.npc ? 'Animação (NPC_ApplyAnimation)' : 'Animação (ApplyActorAnimation)')}</div>
       <label class="check" style="margin: 4px 0 8px;"><input type="checkbox" id="chkActorAnim" ${a.anim ? 'checked' : ''} ${app.project?.mode === 'sp' && a.weapon ? 'disabled' : ''}> Ativar animação</label>
       ${app.project?.mode === 'sp' && a.weapon ? '<div class="insp-note">Com uma arma o NPC não usa animação.</div>' : ''}
-      ${a.anim && a.npc && app.project?.mode !== 'sp' && app.project?.server !== 'samp' && !['idle', 'guard'].includes(a.npc.mode) ? '<div class="insp-note warn" style="margin-bottom: 6px;">A animação só é usada quando o NPC está parado ou de guarda: andando, ela fica de fora.</div>' : ''}
+      ${a.anim && a.npc && app.project?.mode !== 'sp' && !['idle', 'guard'].includes(a.npc.mode) ? '<div class="insp-note warn" style="margin-bottom: 6px;">A animação só é usada quando o NPC está parado ou de guarda: andando, ela fica de fora.</div>' : ''}
       ${a.anim ? `
         <button type="button" class="btn small block" id="btnOpenAnimPicker" style="margin: 6px 0 8px;"><svg><use href="#i-search"/></svg> Abrir Galeria de Animações</button>
         <div style="padding: 7px 10px; background: var(--asphalt-800); border: 1px solid var(--line); border-radius: var(--radius-s); margin-bottom: 8px; display: flex; align-items: center; justify-content: space-between;">
@@ -881,6 +890,7 @@ function allCarried() {
   const p = app.project, mp = p.mode !== 'sp', c = p.cameras || { shots: [], paths: [] };
   const parts = [];
   if (p.doors?.length) parts.push(plural(p.doors.length, 'entrada e saída', 'entradas e saídas'));
+  if (p.sequences?.length) parts.push(plural(p.sequences.length, 'sequência', 'sequências'));
   if (mp && p.gangZones?.length) parts.push(plural(p.gangZones.length, 'gangzone', 'gangzones'));
   const cams = mp ? c.shots.length + c.paths.length : 0;
   if (cams) parts.push(plural(cams, 'câmera', 'câmeras'));
@@ -1167,7 +1177,7 @@ function bindRotInvert(uids) {
     const field = btn.dataset.rotInvert;
     const ed = app.editor;
     const list = uids.map(u => ({ uid: u, p: ed.findProjectOf(u) })).filter(s => s.p?.find(s.uid));
-    const kindOk = (u) => field === 'rz' || !['vehicles', 'actors', 'labels', 'pickups', 'checkpoints', 'mapIcons', 'spawns'].includes(ed.kindOf(u));
+    const kindOk = (u) => field === 'rz' || !['vehicles', 'actors', 'labels', 'pickups', 'checkpoints', 'mapIcons', 'spawns', 'areas', 'bounds'].includes(ed.kindOf(u));
     const todo = list.filter(s => kindOk(s.uid));
     if (!todo.length) return;
     const key = field + '|' + todo.map(s => s.uid).join(',');
@@ -1289,96 +1299,9 @@ function bindItem(item) {
 
   bindIdSection('objects', uid, project);
 
-  // MoveObject binding
-  const chkMove = $('#chkMoveObj');
-  if (chkMove) {
-    chkMove.onchange = () => {
-      const cur = project.find(uid);
-      if (cur?.attach) {
-        chkMove.checked = false;
-        toast('Objetos acoplados não podem se mover de forma independente. Somente o objeto ou veículo pai pode ter movimento.', 'warn');
-        return;
-      }
-      project.updateItems(app.project?.mode === 'sp' ? 'Alterar movimento' : 'Alterar MoveObject', [uid], (o) => {
-        if (chkMove.checked) {
-          o.gate = null;
-          o.move = {
-            targetX: o.x + 5, targetY: o.y, targetZ: o.z,
-            speed: 3.0,
-            targetRx: -1000, targetRy: -1000, targetRz: -1000,
-          };
-        } else {
-          app.editor.stopMoveObject(uid);
-          o.move = null;
-        }
-      });
-      renderInspector();
-    };
-  }
-
+  // The movement (a route of stops) and the gate
+  bindMove(uid, renderInspector);
   bindGate(uid, renderInspector);
-  $$('#inspector [data-move]').forEach(inp => {
-    inp.addEventListener('change', () => {
-      const f = inp.dataset.move;
-      const v = parseFloat(inp.value);
-      if (!Number.isFinite(v)) return;
-      project.updateItems(app.project?.mode === 'sp' ? `Editar movimento ${f}` : `Editar MoveObject ${f}`, [uid], (o) => {
-        if (!o.move) return;
-        o.move[f] = v;
-      });
-    });
-  });
-
-  const chkMoveRot = $('#chkMoveRot');
-  if (chkMoveRot) {
-    chkMoveRot.onchange = () => {
-      project.updateItems('Alterar Rotação MoveObject', [uid], (o) => {
-        if (!o.move) return;
-        if (chkMoveRot.checked) {
-          o.move.targetRx = o.rx || 0;
-          o.move.targetRy = o.ry || 0;
-          o.move.targetRz = o.rz || 0;
-        } else {
-          o.move.targetRx = -1000;
-          o.move.targetRy = -1000;
-          o.move.targetRz = -1000;
-        }
-      });
-      renderInspector();
-    };
-  }
-
-  $$('#inspector [data-move-act]').forEach(btn => {
-    btn.onclick = () => {
-      const act = btn.dataset.moveAct;
-      if (act === 'test') {
-        app.editor.testMoveObject(uid, false);
-        toast(app.project?.mode === 'sp' ? 'Testando movimento (1 vez)' : 'Testando MoveObject (1 vez)');
-      } else if (act === 'stop') {
-        app.editor.stopMoveObject(uid);
-        toast('Movimento parado');
-      } else if (act === 'reset') {
-        app.editor.resetMoveObject(uid);
-        toast('Posição resetada');
-      } else if (act === 'settarg') {
-        const cur = project.find(uid);
-        if (cur && cur.move) {
-          project.updateItems(app.project?.mode === 'sp' ? 'Definir alvo do movimento' : 'Definir Alvo MoveObject', [uid], (o) => {
-            o.move.targetX = o.x;
-            o.move.targetY = o.y;
-            o.move.targetZ = o.z;
-            if (o.move.targetRx !== -1000) {
-              o.move.targetRx = o.rx;
-              o.move.targetRy = o.ry;
-              o.move.targetRz = o.rz;
-            }
-          });
-          toast('Coordenadas atuais copiadas para o alvo');
-          renderInspector();
-        }
-      }
-    };
-  });
 
   // AttachObjectToVehicle / AttachObjectToObject binding
   const chkAttach = $('#chkAttach');

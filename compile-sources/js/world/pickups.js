@@ -3,6 +3,7 @@
 // As specified:
 // and official list of pickup IDs:
 import * as THREE from 'three';
+import { clockNow } from './clock.js';
 
 export const PICKUP_TYPES = [
   { type: 1, name: '1 - Sempre visível (Não pode ser pego, ideal para entradas, teleports e marcadores)' },
@@ -146,7 +147,7 @@ export function getPickupLabel(model) {
 // The game turns every pickup about its height, all of them together: the angle at this moment, one turn in PICKUP_TURN_MS (by the clock,
 // not by the frames, which go at 30 or 60 a second)
 export const PICKUP_TURN_MS = 2048;
-export const pickupSpin = (now = performance.now()) => (now % PICKUP_TURN_MS) / PICKUP_TURN_MS * Math.PI * 2;
+export const pickupSpin = (now = clockNow()) => (now % PICKUP_TURN_MS) / PICKUP_TURN_MS * Math.PI * 2;
 
 // The stand-in of a pickup whose model is not there (yet): a floating diamond over a ring on the ground
 export function createPickupFallbackMesh(model) {

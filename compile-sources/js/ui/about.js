@@ -10,6 +10,29 @@ const REPO_URL = 'https://github.com/Walter-Correa/SA-Map-Studio';
 // Update History: everything in this dialog is English and never translated (no keys in the language files)
 const CHANGELOG = [
   {
+    version: '4.7.0', date: '23/12/2026', items: [
+      'Areas: draw circles, cylinders, spheres, rectangles, cuboids and polygons that fire actions when the player enters, leaves, stays or presses a key, with conditions, with or without the Streamer and in the mod. Multiplayer also has world bounds; in Singleplayer, pickups and checkpoints get the new actions too (gate, camera, wanted level).',
+      'Sky and weather (Singleplayer): World > Sky and weather edits every weather of the game at its 8 hours (sky, sun, clouds, light, water and fog), on the map, with copies, presets and the original to compare.',
+      'Rooms: Build > Rooms draws buildings room by room, with walls at any angle, floors, stairs, doors, windows and a finish for each face, as SA-MP pieces or one custom model with collision. Edit the plan opens them again, Furnish fills the rooms, the furniture follows each change and each piece can be moved, painted or deleted alone.',
+      'Game zones (Singleplayer): Areas > Game zones edits the zones of the game on the map: names in every language, effects (camera, no rain, army), ambient sounds, light, population, dealers, gang strength and how many people and cars show up.',
+      'Radar and map (Singleplayer): World > Radar and map redraws in the style of the game only the radar and pause map squares the project changes, or uses a photo of the map or a picture, with each square before and after.',
+      'Test in editor: walk, climb, swim, drive, fight and shoot as in the game, with its screen, camera, sights, collision, physics, damage, effects, weather and sounds. What the project has works, NPCs too. On its bar: Go to, free camera, temporary vehicle, weather, weapons, photo, video and the problems found.',
+      'Find and replace: Project > Find and replace (Ctrl+H) changes a model, a texture, a color or a text in many items at once, in the whole project or a part of it. What changes blinks first; one Ctrl+Z undoes it all.',
+      'Reference images: View > Add image puts a photo, a plan or a drawing on the ground, placed by two points, or on the camera to copy a photo from its point of view. They are saved with the project, never in an export or the mod.',
+      'Movement in stages: an object\'s Movement is a list of stops (position, rotation, speed, wait) in a cycle, back and forth or once, with a timeline, templates and area actions.',
+      'Photo and video: View > Photo and video takes photos without the interface up to 4 times the screen (F8: quick), posters seen from above with a legend, and WebM videos that orbit the selection, follow a camera path, your free camera or Test in editor.',
+      'Light and shadow: Models > Light and shadow paints into a custom model the light of the sky and the shadows between its faces, like the game\'s buildings, with the sun, the strength and the night colors; Rooms and Terrain shade too. The map shows the game\'s shadows, lamp light and rain.',
+      'Terrain: Build > Terrain draws islands, hills and valleys on the ground, as custom models, flat or from a heightmap: brushes shape it, up to 4 textures blend, the edge fits the game\'s ground and pieces get collision and LODs.',
+      'Objective sequences: Areas > Sequences chains steps (go to, get into a vehicle, arrive in time, pick up, stay, wait or a scene) with an objective, a marker, failure and a prize; a command starts them in Multiplayer, a side-mission marker in Singleplayer.',
+      'Camera: Cinematic movement (View, on by default) speeds up, turns and stops softly, with a Smoothness setting. Focus (F) frames each item by its size, from a side where it is seen, also in rooms.',
+      'Undo and redo: with Build, Brush, Measure, Areas, Water, Traffic or another tool open, Ctrl+Z and Ctrl+Y act only on what was done in it; closed, on the whole project again. The editor uses less memory.',
+      'Build: each tab lists what the project has (paths, repetitions, buildings, terrains), to show, open, rename or delete. Auto Create furniture no longer faces the wrong way.',
+      'Export (Multiplayer): the server, open.mp or SA-MP, is chosen in the Export window, with a list of what SA-MP leaves out, and TextDrawFX effects compile for SA-MP. Lines only now has just the lines that create each item, by type. Test in game is now Test on server and also picks the skin.',
+      'Projects: all of this is kept in the project versions; areas, rooms and movements also go into prefabs and copy and paste. Sky, radar and game zones come in from game files, a .zip or another mod. Each project keeps its custom models in its own folder, and the Map diagnosis checks the new items.',
+      'Fixes: SA-MP tests and races, gates that only turn, custom models, half-saved files, false change notices, cut texts. Singleplayer: saving in a vehicle or a mission no longer breaks the save, weather and spawn stay out of saves, Test in game opens with protectors, moving objects carry the player; gate height, parked vehicles, basin gaps, NPCs.',
+    ],
+  },
+  {
     version: '4.6.0', date: '16/12/2026', items: [
       'Brush: paints trees, rocks, bushes or any mix of objects on the surface by dragging the mouse, with radius, spacing, random turn, lean, a slope limit and only on one texture. Ready mixes or your own, and Shift erases what was painted.',
       'Follow the surface (J): dragged items stay on the terrain, the water and the other objects, slopes included, alone, as a set or each one on its own ground, and can lean with the slope.',

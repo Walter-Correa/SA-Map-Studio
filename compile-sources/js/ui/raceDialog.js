@@ -6,7 +6,7 @@
 import * as THREE from 'three';
 import { app, $, esc, toast, showConfirm, store, copyText, postJSON } from './common.js';
 import { t, getLanguage } from './i18n.js';
-import { makeRace, makeCheckpoint, makeRacePrize, RACE_MAX_GRID, raceLevelLabel, raceLevelName } from '../editor/project.js';
+import { makeRace, makeCheckpoint, makeRacePrize, RACE_MAX_GRID, raceLevelLabel, raceLevelName, opSeq } from '../editor/project.js';
 import { racePoints, raceGrid, pointAir, pointKind, AIR_HEIGHT } from '../world/checkpoints.js';
 import { raceScript } from '../editor/gameScripts.js';
 import { sanitizeIdent } from '../editor/pwn.js';
@@ -15,6 +15,7 @@ import { raceVehicles, vehicleName, vehicleSize, RACE_DEFAULT_VEHICLE } from '..
 import { roadZ, streetAt, streetPoints, racePath, searchText, racePick, waterLevel, waterClick, radarReady, raceGround, pointBase, autoKind, WADE } from '../editor/raceAuto.js';
 import { cameraPreview, vehiclePreview, stopPreview } from './racePreview.js';
 import { openGotoMap, closeGotoMap, redrawGotoMap, setGotoMapNote } from './gotoMap.js';
+import { openScope, closeScope } from '../editor/undoScope.js';
 
 let current = null; // uid of the race shown in the window
 let placing = null; // { uid, mode: 'add' | 'start' | 'end', start, hook, stop }: points being added by clicking the map
@@ -428,7 +429,7 @@ function renderForm() {
     <div class="door-row">
       <button type="button" class="btn" data-act="preview" ${canPreview}><svg><use href="#i-play"/></svg>${esc(t('Prévia com a câmera'))}</button>
       <button type="button" class="btn" data-act="previewCar" ${canPreview}><svg><use href="#i-car"/></svg>${esc(t('Prévia com um veículo'))}</button>
-      <button type="button" class="btn" data-act="test"><svg><use href="#i-gamepad"/></svg>${esc(t('Testar no jogo'))}</button>
+      <button type="button" class="btn" data-act="test"><svg><use href="#i-gamepad"/></svg>${esc(t('Testar'))}</button>
       <button type="button" class="btn" data-act="viewStart" ${pts.length ? '' : 'disabled'}><svg><use href="#i-focus"/></svg>${esc(loop ? t('Ir para a largada e chegada') : t('Ir para a largada'))}</button>
       ${loop ? '' : `<button type="button" class="btn" data-act="viewEnd" ${pts.length >= 2 ? '' : 'disabled'}><svg><use href="#i-focus"/></svg>${esc(t('Ir para a chegada'))}</button>`}
     </div>
@@ -667,6 +668,7 @@ function startPlacing(race, mode = 'add') {
     }
   };
   window.addEventListener('keydown', onKey, true);
+  openScope('races', { from: openedAt });
   placing = { uid: race.uid, mode, start: null, hook, stop: () => {
     window.removeEventListener('keydown', onKey, true);
     if (ed.clickHook === hook) ed.clickHook = prev;
@@ -681,9 +683,11 @@ function stopPlacing(reopen = false) {
   const uid = placing.uid;
   placing.stop();
   placing = null;
+  closeScope('races');
   refreshRaceOverlay(); // (the start just picked goes away)
-  if (reopen) openRaces(uid);
+  if (reopen) { reopening = true; openRaces(uid); }
 }
+let reopening = false;
 
 // ---------------------------------------------------------------------------  preview (ui/racePreview.js)
 const previewCtx = { busy: () => busy, setBusy: (v) => { busy = v; }, render, reopen: (uid) => { if (find(uid)) openRaces(uid); } };
@@ -806,7 +810,10 @@ export function bindRouteSection(cp, rerender) {
   document.getElementById('btnCpRouteOpen').onclick = () => openRaces(cp.route);
 }
 
+let openedAt = 0;             // the number of the last step when the window opened: what is undone while the points are put on the map
 export function openRaces(uid = null) {
+  if (!placing && !reopening) openedAt = opSeq();
+  reopening = false;
   creating = false;
   if (uid) current = uid;
   if (!find(current)) current = races()[0]?.uid || null;

@@ -47,7 +47,7 @@ points are placed and how the preview runs.
 | End of the race | Whether the racers go back to the start at the end (see [End of the race](#end-of-the-race)) | |
 | Prizes | What the first places get (see [Prizes](#prizes)) | |
 | Camera preview / Vehicle preview | Runs the route (see [Preview](#preview)) | |
-| Test in game | `MP` Opens the [Test the map in game](../multiplayer/test-server.md#test-the-map-in-game) window. `SP` The same as [Test in game](../singleplayer/modloader-mod.md#test-in-game) at the top: installs the mod when needed and opens the game | |
+| Test | Opens the *Test the map* window, the same as **Test** at the top: on the [test server](../multiplayer/test-server.md#test-the-map) (`MP`) or [in the game](../singleplayer/test-in-game.md) (`SP`), or [here in the editor](test-in-editor.md) | |
 | Go to the start / Go to the finish | Closes the window and takes the camera to the start (from behind it, with the grid, looking along the race) or to the finish (as the racers reach it). In a circuit there is one button, **Go to the start and finish** | |
 | Export > Save filterscript / Save include | `MP` Saves the races of the project as a filterscript or as an include, in the export folder | |
 | Export > Copy filterscript / Copy include | `MP` Copies that code | |

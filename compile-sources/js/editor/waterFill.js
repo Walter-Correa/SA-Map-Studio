@@ -1,20 +1,23 @@
 // SPDX-License-Identifier: MPL-2.0
 // Filling a basin of the ground with water: from a place clicked inside it, the shore is found by the collision the game uses (world/groundCol.js), on a
-// grid of 1 m, and covered with few rectangles (their corners are on the 2 m of the water of the game). They go a little into the ground around, where the land is higher than the water and hides them, so
-// the shore seen is the one of the land; they never come out on the other side of it. The level from where the water would run out is worked out too.
+// grid of 1 m, then by the ground as it is drawn, in parts of 0.125 m (coarser for a big lake), and covered with few rectangles (their corners are on the
+// 2 m of the water of the game). They go a little into the ground around, where the land is higher than the water: the shore seen is the one of the land.
+// No point of the shore is left dry, and they do not come out on the other side of it. The level from where the water would run out is worked out too.
 import * as THREE from 'three';
 import { sharedGround, COL_REACH } from '../world/groundCol.js';
 import { iplQuaternion } from '../world/models.js';
 import { GRID, even } from './waterModel.js';
 
 export const FILL_REACH = 380;                    // m to each side of the click
-const RECTS = 160;                                // the most rectangles of one lake
+export const RECTS = 160;                                // the most rectangles of one lake
 const STEP = 1;                                   // m of each square of the ground read
 const WET = 4;                                    // how much more the water counts than the land at its shore
 const INTO = 10;                                  // how far they may go into the land (cells)
-const LOOK = 3;                                   // squares of 2 m around the water where the drawn land is looked at
+const FINE = [8, 4, 2], PARTS = 3e6;              // parts of a square to each side, for the ground as it is drawn: the most of them that keep it under PARTS
+const SKIN = 0.02;                                // m of water that is none: a surface at the level itself
 const SHORE = 5;                                  // m from the shore of the collision where the drawn ground is looked at too
 export const HIDDEN = 0.25;                              // m the land has to be over the water to hide it
+const WASH = 0.12;                                // m over the water that its waves reach: ground outside the basin as low as this is seen under it
 const LAYERS = 8;                                 // surfaces kept in each square (the lowest ones): the ground, floors, roofs, bridges
 const HEAD = 4;                                   // m over the water where a surface still holds it (a wall, a floor around a pool); higher, it is over it
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
@@ -171,10 +174,56 @@ function pop(h) {
   return top;
 }
 
-// The water of the basin at a level: { rects, area (m2), depth (m, the deepest place) }, or null when nothing is under the level there.
-// look(x, y, top): the height of the ground drawn on the screen there (or null). The collision of a shore is often coarser than its drawing: squares
-// of land near the water where the drawing is under the level get water too, so no corner of the drawn shore stays dry
-export function fillBasin(g, start, level, look = null) {
+// The ground as it is drawn, for the shore of a lake: the highest surface of each part of a square (fine: parts to a side) that is not over `top`, of the map and of the objects of
+// the project (nodes), or -Infinity where nothing is drawn (or only the low models of far away). Read from the triangles: thousands of rays take
+// seconds. box: [i0, j0, i1, j1] of the squares of 1 m to read. The leaves and the wires do not count (what has no collision), nor what is not shown
+export async function readDrawn(app, g, [i0, j0, i1, j1], top, nodes = [], stop = () => false) {
+  const size = (i1 - i0 + 1) * (j1 - j0 + 1), fine = FINE.find(n => size * n * n <= PARTS) || FINE.at(-1);
+  const w = (i1 - i0 + 1) * fine, h = (j1 - j0 + 1) * fine, z = new Float32Array(w * h).fill(-Infinity), X = g.x0 + i0, Y = g.y0 + j0, D = 1 / fine;
+  const box = new THREE.Box3(), a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), list = [];
+  const ghost = (def) => sharedGround(app.gd, app.streamer).col(def.model) === null;
+  const take = (root) => root.traverseVisible(o => {
+    if (!o.isMesh || o.isSkinnedMesh || o.isInstancedMesh || o.userData.noPick || !o.geometry?.attributes.position) return;
+    const inst = o.userData.instance;
+    if (inst?.isLod) return;
+    if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
+    o.updateWorldMatrix(true, false);
+    box.copy(o.geometry.boundingBox).applyMatrix4(o.matrixWorld);
+    if (box.min.x < X + w * D && box.max.x > X && box.min.y < Y + h * D && box.max.y > Y && box.min.z < top) list.push([o, inst]);
+  });
+  for (const o of app.streamer.pickables()) if (o.visible) take(o);
+  for (const o of nodes) if (o.visible) take(o);
+  let t = performance.now();
+  for (const [o, inst] of list) {
+    const pos = o.geometry.attributes.position, index = o.geometry.index, n = index ? index.count : pos.count, mats = Array.isArray(o.material) ? o.material : null, flip = o.matrixWorld.determinant() < 0 ? -1 : 1;
+    const none = inst?.def && ghost(inst.def);
+    for (const part of mats ? o.geometry.groups : [{ start: 0, count: n, materialIndex: 0 }]) {
+      const m = mats ? mats[part.materialIndex] : o.material;
+      if (!m || m.visible === false || (none && (m.transparent || m.alphaTest > 0))) continue;
+      for (let k = part.start, end = Math.min(n, part.start + part.count); k + 2 < end; k += 3) {
+        a.fromBufferAttribute(pos, index ? index.getX(k) : k).applyMatrix4(o.matrixWorld);
+        b.fromBufferAttribute(pos, index ? index.getX(k + 1) : k + 1).applyMatrix4(o.matrixWorld);
+        c.fromBufferAttribute(pos, index ? index.getX(k + 2) : k + 2).applyMatrix4(o.matrixWorld);
+        const nz = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+        if (Math.abs(nz) < 1e-7 || (m.side === THREE.FrontSide && nz * flip < 0) || (m.side === THREE.BackSide && nz * flip > 0)) continue;
+        const p0 = Math.max(0, Math.ceil((Math.min(a.x, b.x, c.x) - X) / D - 0.5)), p1 = Math.min(w - 1, Math.floor((Math.max(a.x, b.x, c.x) - X) / D - 0.5));
+        const q0 = Math.max(0, Math.ceil((Math.min(a.y, b.y, c.y) - Y) / D - 0.5)), q1 = Math.min(h - 1, Math.floor((Math.max(a.y, b.y, c.y) - Y) / D - 0.5));
+        for (let q = q0; q <= q1; q++) for (let p = p0; p <= p1; p++) {
+          const x = X + (p + 0.5) * D, y = Y + (q + 0.5) * D;
+          const s = ((x - a.x) * (c.y - a.y) - (c.x - a.x) * (y - a.y)) / nz, r = ((b.x - a.x) * (y - a.y) - (x - a.x) * (b.y - a.y)) / nz;
+          if (s < -1e-6 || r < -1e-6 || s + r > 1 + 1e-6) continue;
+          const v = a.z + (b.z - a.z) * s + (c.z - a.z) * r, at = q * w + p;
+          if (v <= top && v > z[at]) z[at] = v;
+        }
+      }
+    }
+    if (performance.now() - t > 30) { await sleep(0); if (stop()) return null; t = performance.now(); }
+  }
+  return { z, w, h, i0, j0, i1, j1, fine };
+}
+
+// The squares of 1 m under a level that are joined to the one it starts from: { wet, count, deep (the lowest), box: [i0, j0, i1, j1] }, or null
+export function floodOf(g, start, level) {
   const { low, n } = g;
   if (!(low[start] < level)) return null;
   const wet = new Uint8Array(n * n), open = [start];
@@ -187,73 +236,77 @@ export function fillBasin(g, start, level, look = null) {
     a0 = Math.min(a0, i); a1 = Math.max(a1, i); b0 = Math.min(b0, j); b1 = Math.max(b1, j);
     for (const [o, ok] of [[k - 1, i > 0], [k + 1, i < n - 1], [k - n, j > 0], [k + n, j < n - 1]]) if (ok && !wet[o] && low[o] < level) { wet[o] = 1; open.push(o); }
   }
-  if (look) {
-    let edge = [];
-    for (let k = 0; k < n * n; k++) if (wet[k]) edge.push(k);
-    const seen = new Uint8Array(n * n);
-    for (let ring = 0; ring < SHORE && edge.length; ring++) {
+  return { wet, count, deep, box: [a0, b0, a1, b1] };
+}
+
+// The squares around a flood where its rectangles may go
+export const aroundOf = (g, [a0, b0, a1, b1]) => { const r = INTO * GRID; return [Math.max(0, a0 - r), Math.max(0, b0 - r), Math.min(g.n - 1, a1 + r), Math.min(g.n - 1, b1 + r)]; };
+
+// The water of the basin at a level: { rects, area (m2), depth (m, the deepest place), out (m2 of it seen outside the basin), dry (m2 of the basin with none) }, or null
+// when nothing is under the level there. drawn: the ground as it is drawn (readDrawn), read around it. The collision of a shore is often coarser than its drawing, and
+// the rim of a pool narrower than the squares of the water: each square of 2 m is looked at in small parts, as water of the basin, land that hides the
+// water, or ground outside where it would be seen
+export function fillBasin(g, start, level, drawn = null) {
+  const { low, n } = g, f = floodOf(g, start, level), fine = drawn?.fine || 2;
+  if (!f) return null;
+  const S = GRID / STEP, N = Math.floor(n / S), [a0, b0, a1, b1] = f.box, x0 = Math.max(0, Math.floor(a0 / S) - INTO), x1 = Math.min(N - 1, Math.floor(a1 / S) + INTO);
+  const y0 = Math.max(0, Math.floor(b0 / S) - INTO), y1 = Math.min(N - 1, Math.floor(b1 / S) + INTO), w = x1 - x0 + 1, h = y1 - y0 + 1;
+  const W = w * S * fine, H = h * S * fine, at = new Float32Array(W * H), sea = new Uint8Array(W * H);         // sea: 1 = water of the basin, 2 = its shore, that the waves wash
+  let edge = [];
+  for (let q = 0; q < H; q++) for (let p = 0; p < W; p++) {
+    const i = x0 * S + (p / fine | 0), j = y0 * S + (q / fine | 0), k = j * n + i, o = q * W + p;
+    let z = -Infinity;
+    if (drawn && i >= drawn.i0 && i <= drawn.i1 && j >= drawn.j0 && j <= drawn.j1) z = drawn.z[((j - drawn.j0) * fine + q % fine) * drawn.w + (i - drawn.i0) * fine + p % fine];
+    at[o] = z === -Infinity ? (Number.isFinite(low[k]) ? low[k] : -Infinity) : z;                                // (nothing drawn: by the collision)
+    if (f.wet[k] && at[o] < level - SKIN) sea[o] = 1;
+  }
+  // the parts of the drawing under the level beside that water are water too, and so is the shore a little over it
+  const grow = (mark, under, rings) => {
+    for (let r = 0; r < rings && edge.length; r++) {
       const next = [];
-      for (const k of edge) {
-        const i = k % n, j = (k - i) / n;
-        for (const [o, ok] of [[k - 1, i > 0], [k + 1, i < n - 1], [k - n, j > 0], [k + n, j < n - 1]]) {
-          if (!ok || wet[o] || seen[o]) continue;
-          seen[o] = 1;
-          const a = o % n, b = (o - a) / n, z = look(g.x0 + (a + 0.5) * STEP, g.y0 + (b + 0.5) * STEP, level + 2);
-          if (z === null || z === undefined || !(z < level - 0.02)) continue;
-          wet[o] = 1; next.push(o); count++;
-          a0 = Math.min(a0, a); a1 = Math.max(a1, a); b0 = Math.min(b0, b); b1 = Math.max(b1, b);
-        }
+      for (const o of edge) {
+        const p = o % W, q = (o - p) / W;
+        for (const [k, ok] of [[o - 1, p > 0], [o + 1, p < W - 1], [o - W, q > 0], [o + W, q < H - 1]]) if (ok && !sea[k] && at[k] < under && at[k] !== -Infinity) { sea[k] = mark; next.push(k); }
       }
       edge = next;
     }
-  }
-  // In squares of 2 m: 1 = may be covered (land that hides it), 1 + WET = has to be (there is water in it), 2 = better covered (the first land around the
-  // water, the corners too: the shore may go a little into it), 0 = may not
-  const S = GRID / STEP, N = Math.floor(n / S), x0 = Math.max(0, Math.floor(a0 / S) - INTO), x1 = Math.min(N - 1, Math.floor(a1 / S) + INTO);
-  const y0 = Math.max(0, Math.floor(b0 / S) - INTO), y1 = Math.min(N - 1, Math.floor(b1 / S) + INTO), w = x1 - x0 + 1, h = y1 - y0 + 1;
-  const state = new Uint8Array(w * h);
-  // (land the drawing has lower than the collision does not hide the water: it would be seen over it)
-  const drawnHigh = (p, q) => {
-    if (!look) return true;
-    for (let b = q; b < Math.min(n, q + S); b++) for (let a = p; a < Math.min(n, p + S); a++) {
-      const z = look(g.x0 + (a + 0.5) * STEP, g.y0 + (b + 0.5) * STEP, level + 2);
-      if (z !== null && z !== undefined && z < level + HIDDEN) return false;
-    }
-    return true;
   };
-  let left = 0;
+  const border = () => { edge = []; for (let o = 0; o < sea.length; o++) if (sea[o]) edge.push(o); };
+  border(); grow(1, level - SKIN, SHORE * fine);
+  border(); grow(2, level + WASH, SHORE * fine);
+  // In squares of 2 m: 1 = may be covered (land that hides it), 1 + WET = has to be (there is water in it), 2 = better covered (the first land around the
+  // water: the shore may go a little into it), 0 = may not (the water would be seen outside)
+  const state = new Uint8Array(w * h), seen = new Float32Array(w * h), wet = new Float32Array(w * h), F = S * fine;
+  let left = 0, count = 0;
   for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
-    const p = (i + x0) * S, q = (j + y0) * S;
-    let water = false, near = false, land = Infinity;
-    for (let b = Math.max(0, q - 1); b <= Math.min(n - 1, q + S); b++) for (let a = Math.max(0, p - 1); a <= Math.min(n - 1, p + S); a++) {
-      const k = b * n + a, inside = a >= p && b >= q && a < p + S && b < q + S;
-      if (wet[k]) { near = true; if (inside) water = true; }
-      else if (inside) land = Math.min(land, Number.isFinite(low[k]) ? low[k] : -Infinity);
+    let water = 0, out = 0, under = 0, near = false;
+    for (let q = j * F - 1; q <= j * F + F; q++) for (let p = i * F - 1; p <= i * F + F; p++) {
+      if (p < 0 || q < 0 || p >= W || q >= H) continue;
+      const o = q * W + p, inside = p >= i * F && q >= j * F && p < i * F + F && q < j * F + F;
+      if (sea[o] === 1) { near = true; if (inside) water++; }
+      else if (inside && !sea[o] && at[o] < level + WASH) { if (at[o] < level) { under++; out++; } else out += 0.5; }             // (over the level only the waves reach it)
     }
-    const s = state[j * w + i] = water ? 1 + WET : near ? 2 : land >= level + HIDDEN ? 1 : 0;
+    count += water;
+    wet[j * w + i] = water;
+    seen[j * w + i] = out;
+    const s = state[j * w + i] = water && water * 2 >= under ? 1 + WET : out ? 0 : near ? 2 : 1;
     if (s) left += s - 1;
   }
-  // the drawing is looked at in the land near the shore (the rectangles cross more land only between two parts of the water)
-  if (look) for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
-    if (state[j * w + i] !== 1) continue;
-    let close = false;
-    for (let b = Math.max(0, j - LOOK); b <= Math.min(h - 1, j + LOOK) && !close; b++) for (let a = Math.max(0, i - LOOK); a <= Math.min(w - 1, i + LOOK); a++) if (state[b * w + a] > 1) { close = true; break; }
-    if (close && !drawnHigh((i + x0) * S, (j + y0) * S)) state[j * w + i] = 0;
-  }
-  const rects = [];
+  const rects = [], parts = fine * fine;
+  let out = 0, dry = count;
   while (left > 0 && rects.length < RECTS) {
     const r = bestRect(state, w, h);
-    if (!r || r.gain < WET) break;               // (only some strips of the shore are left, under half a meter wide)
-    for (let j = r.j0; j <= r.j1; j++) for (let i = r.i0; i <= r.i1; i++) state[j * w + i] = 0;
+    if (!r || r.gain < WET) break;               // (only the land beside the shore is left)
+    for (let j = r.j0; j <= r.j1; j++) for (let i = r.i0; i <= r.i1; i++) { const o = j * w + i; state[o] = 0; out += seen[o]; dry -= wet[o]; seen[o] = wet[o] = 0; }
     left -= r.gain;
     const X = (i) => g.x0 + (i + x0) * GRID, Y = (j) => g.y0 + (j + y0) * GRID;
     rects.push([X(r.i0), Y(r.j0), X(r.i1 + 1), Y(r.j1 + 1)]);
   }
-  return rects.length ? { rects, area: count * STEP * STEP, depth: level - deep } : null;
+  return rects.length ? { rects, area: count / parts, depth: level - f.deep, out: out / parts, dry: dry / parts } : null;
 }
 
 // The rectangle that covers the most of what is still to be covered, with the least land under it
-function bestRect(state, w, h) {
+export function bestRect(state, w, h) {
   const need = new Int32Array((w + 1) * (h + 1));
   for (let j = 0; j < h; j++) for (let i = 0, row = 0; i < w; i++) { row += state[j * w + i] > 1 ? state[j * w + i] - 1 : 0; need[(j + 1) * (w + 1) + i + 1] = need[j * (w + 1) + i + 1] + row; }
   const high = new Int32Array(w + 1), stack = new Int32Array(w + 2);

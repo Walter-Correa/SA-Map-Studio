@@ -14,11 +14,14 @@ change in the map appears in the open game.
 
 ## Starting the test
 
-Generates and installs the mod, without asking, and opens the game.
+**Test** at the top opens the *Test the map* window. **Test in game** generates and installs the mod, without asking, and
+opens the game; **Test in editor** walks around the map right here in the editor instead (see
+[Test in editor](../both-modes/test-in-editor.md)).
 
-**Path:** Top menu > Test in game\
+**Path:** Top menu > Test > Test in game\
 **Modes:** `SP`\
-**Since:** 4.0.0 (where to start, going straight into the map and the link with the editor: 4.6.0)
+**Since:** 4.0.0 (where to start, going straight into the map and the link with the editor: 4.6.0; the window shared with
+Test in editor, the skin, and the time and weather: 4.7.0)
 
 | Option | What it does | Default |
 |---|---|---|
@@ -26,9 +29,17 @@ Generates and installs the mod, without asking, and opens the game.
 | On the surface, where the camera is looking | The player starts on the ground (or on the water) at the point the camera looks at, facing the same way. When that point is inside something or against a wall, he starts some steps back, toward the camera | ✓ |
 | On top of the selected object | Starts on top of the selected item, or of the selected object of the game. It is there only with something selected | |
 | At the project's spawn point | Starts at the spawn point of the [World](world.md) window, where the mod starts too for who plays it. In a project without one the option is **Where the game starts**: CJ is where the new game, or the saved game, puts him | |
-| **Options** | | |
-| Use the weather and time of the View menu | The game has the weather and the time of the **View** menu, and follows them when you change them there. Off: the ones of the World window, or the game's own | Off |
-| Go straight into the map, without videos, menu and intro | The editor starts a new game by itself: it leaves out the opening videos, chooses **Start Game > New Game** in the menu and skips the scenes of the intro. Off: the game opens as usual, and you choose a new game or a saved one; the player goes to the chosen place as soon as he is in the map | On |
+| Skin | The skin of the player; **Choose** opens the skin gallery. In the game only a ped of the game can be the player: with another number he stays CJ, and the window says so | 0 |
+| **Time and weather** | | |
+| Time (HH:MM) / Weather (0 to 45) | The same ones of the **View** menu: changing one changes the other | 10:00 / 10 |
+| **Game only** | | |
+| Use the time and weather above in the game | The game has the time and the weather above, and follows them when you change them (here or in the View menu). Off: the ones of the World window, or the game's own | Off |
+| Go straight into the map, without videos, menu and intro | The editor starts a new game by itself: it leaves out the opening videos, chooses **Start Game > New Game** in the menu and skips the scenes of the intro. Until CJ is at the place of the test, the mouse and the keyboard do nothing in the window of the game, so that a click, a move or a key does not get in the way; `Alt+Tab` gives them back (since 4.7.0). Off: the game opens as usual, and you choose a new game or a saved one; the player goes to the chosen place as soon as he is in the map | On |
+
+| Button | What it does |
+|---|---|
+| Test in editor | Walks around the map here in the editor, from the place to start chosen above (see [Test in editor](../both-modes/test-in-editor.md)) |
+| Test in game | Installs the mod and opens the game |
 
 **Notes:**
 - Inside an interior (the camera or the selected object is in one), the player starts in the interior of that place, with
@@ -39,15 +50,17 @@ Generates and installs the mod, without asking, and opens the game.
 - In a new game all the cities are open during the test, so the police does not go after the player outside Los Santos.
 - When the game of the last test is still open, it is closed first. A game you opened yourself is never closed: the editor
   warns (*The game is already running. Close it before testing.*).
-- Without CLEO in the game (a mod with no scripts does not need it), the game only opens: there is no place to choose and
-  no link with the editor.
+- Without CLEO in the game (a mod with no scripts does not need it), the game only opens: there is no place to choose, no
+  skin and no link with the editor. The window says so under *Game only*.
+- The skin of the player changes as soon as he is in the map, on foot. The line under the buttons says that *Test in
+  editor* starts at once but is not the game: what has to be right is checked in the game.
 
 ## Changing the map with the game open
 
 While the game opened by the test is open, a bar over the map says how the link is, and everything you change in the
 project is sent to the game. There is nothing to press.
 
-**Path:** Top menu > Test in game\
+**Path:** Top menu > Test > Test in game\
 **Modes:** `SP`\
 **Since:** 4.6.0
 
@@ -91,8 +104,8 @@ with **Open again**.
 - That file works only in a game opened by the editor. If the program or the computer is closed in the middle and the file
   stays behind, it ends as soon as it starts, and the next start of the editor deletes it.
 - The saved games and the settings of the game are not changed: to go into the map the editor presses keys in the window
-  of the game, as a person does. Just before you save the game, the objects of the test leave the map (with CLEO+) and come
-  back after it, so the save has nothing of them.
+  of the game, as a person does. Just before you save the game, the objects and the weather of the test leave the map (with CLEO+) and come
+  back after it, so the save has nothing of them. Another saved game can be loaded in the pause menu: the test goes on in it.
 - When the editor is closed with the game open, the game goes on as it is, without the link.
 
 **Notes:** going straight into the map and hiding buildings in the open game need `gta_sa.exe` 1.0 US, the version most mods are

@@ -205,7 +205,10 @@ function updateSkinPreview(id) {
   if (prevTitle) prevTitle.textContent = skin.name;
   if (prevSub) prevSub.textContent = `Modelo DFF: ${skin.model} · TXD: ${skin.txd || skin.model}`;
   if (prevBadge) prevBadge.textContent = `ID ${id}`;
-  if (prevCode) prevCode.textContent = `CreateActor(${id}, x, y, z, rz);`;
+  if (prevCode) {
+    prevCode.textContent = `CreateActor(${id}, x, y, z, rz);`;
+    prevCode.parentElement.hidden = app.project?.mode === 'sp';      // (Pawn is of the Multiplayer)
+  }
   if (btnApply) {
     btnApply.disabled = false;
     btnApply.innerHTML = `<svg><use href="#i-check"/></svg> Aplicar Skin ${id}`;

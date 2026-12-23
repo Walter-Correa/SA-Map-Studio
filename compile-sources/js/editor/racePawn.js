@@ -333,7 +333,7 @@ static MsRc_Give(playerid, r, place)
         // ${tr('no modo deus a vida de verdade está guardada e volta quando ele sai da corrida: é ela que aumenta')}
         if (MsRc_Godded[playerid]) v = MsRc_Hp[playerid];
         else GetPlayerHealth(playerid, v);
-        if (v < 100.0)
+        if (v > 0.0 && v < 100.0)
         {
             v += float(MsRc_Prize[k][pzHealth]);
             if (v > 100.0) v = 100.0;
@@ -592,6 +592,7 @@ static MsRc_Clear(playerid)
     if (MsRc_Own[playerid] && GetVehicleModel(MsRc_Own[playerid])) SetVehicleVirtualWorld(MsRc_Own[playerid], MsRc_World[playerid]);
     MsRc_Own[playerid] = 0;
     MsRc_In[playerid] = -1;
+    DeletePVar(playerid, "samsp_race");
 }
 
 // ${tr('A corrida que largou acabou para o jogador: ele sai dela e, com a volta para a largada, vai para a vaga dele da grade (a pé quando o veículo era da corrida, no veículo dele quando é o motorista)')}
@@ -767,6 +768,8 @@ static MsRc_Join(playerid, r, seat)
     new name[MAX_PLAYER_NAME + 1], msg[144], time[16], k;
     GetPlayerName(playerid, name, sizeof name);
     MsRc_In[playerid] = r;
+    format(msg, sizeof msg, "%s", MsRc_Name[r]);
+    SetPVarString(playerid, "samsp_race", msg);
     MsRc_Seat[playerid] = seat;
     MsRc_Next[playerid] = 0;
     MsRc_Best[playerid] = 0;
@@ -798,8 +801,9 @@ static MsRc_Join(playerid, r, seat)
 // ${tr('Confere se o jogador pode entrar (a corrida espera a largada, tem vaga e ele não está em outra) e põe ele na primeira vaga livre')}
 static MsRc_TryJoin(playerid, r)
 {
-    new msg[144], o = MsRc_In[playerid], seat = MsRc_FreeSeat(r);
+    new msg[144], o = MsRc_In[playerid], seat = MsRc_FreeSeat(r), seq[32];
     if (o != -1) format(msg, sizeof msg, "${S('Você já está na corrida "%s". Para sair dela, digite /race.')}", MsRc_Name[o]);
+    else if (GetPVarString(playerid, "samsp_seq", seq, sizeof seq)) format(msg, sizeof msg, "${S('Você já está numa sequência. Para sair: {0}', '%s')}", seq);
     else if (!MsRc_State[r]) format(msg, sizeof msg, "${S('A corrida "%s" não foi acionada. Acione a corrida no /race para ela começar.')}", MsRc_Name[r]);
     else if (MsRc_State[r] >= 2) format(msg, sizeof msg, "${S('A corrida "%s" já começou. Espere ela terminar.')}", MsRc_Name[r]);
     else if (seat == -1) format(msg, sizeof msg, "${S('A corrida "%s" está cheia.')}", MsRc_Name[r]);
@@ -1033,8 +1037,10 @@ static MsRc_Finish(playerid, r, now)
 // ${tr('O jogador entrou no ponto: ele conta na próxima volta do relógio (MsRc_Tick), com a hora de agora. No open.mp um checkpoint de corrida criado dentro de OnPlayerEnterRaceCheckpoint nunca conta: o servidor acha que o jogador já está dentro dele')}
 static MsRc_Reached(playerid)
 {
-    new r = MsRc_In[playerid];
+    new r = MsRc_In[playerid], p;
     if (r == -1 || MsRc_State[r] != 3 || MsRc_Time[playerid]) return 0;
+    p = MsRc_Point(r, MsRc_Next[playerid]);
+    if (!IsPlayerInRangeOfPoint(playerid, MsRc_Pt[p][3] / 2.0 + 15.0, MsRc_Pt[p][0], MsRc_Pt[p][1], MsRc_Pt[p][2])) return 0;
     if (!MsRc_Hit[playerid])
     {
         MsRc_Hit[playerid] = true;
@@ -1265,7 +1271,7 @@ static MsRc_YesNo(on, out[], size = sizeof (out))
 static MsRc_EndText(r, out[], size = sizeof (out))
 {
     new s = MsRc_Race[r][rcEndTime];
-    if (s) format(out, size, "${S('Depois de %d chegada(s), os outros têm %d:%02d')}", MsRc_Race[r][rcEndAfter], s / 60, s % 60);
+    if (s) format(out, size, "${S('Depois da chegada nº %d, os outros têm %d:%02d')}", MsRc_Race[r][rcEndAfter], s / 60, s % 60);
     else format(out, size, "${S('Acaba na chegada nº %d')}", MsRc_Race[r][rcEndAfter]);
 }
 

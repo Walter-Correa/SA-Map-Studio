@@ -4,6 +4,7 @@
 // since the game only has water where the pieces meet to the meter. Nothing here touches the project: the functions return the new data by unit,
 // for the preview while dragging and for the step of the undo history when it is done.
 import { GRID, EDGE, even, rectOf, rectPts, outlineOk, outlineArea, orderCorners, corner, lakeShape, splitOutline, meanZ } from './waterModel.js';
+import { bestRect } from './waterFill.js';
 
 const MIN = GRID;                                 // the smallest side of a piece
 const LEVEL = 1;                                  // m: pieces on one line are joined when their levels are this near
@@ -27,7 +28,7 @@ export function waterUnits(resolved, waters, { hidden = () => false, locked = ()
 export const isLake = (d) => d.type === 'lake';
 export const boxOfLake = (d) => (isLake(d) ? rectOf(d) : null);
 
-// The corners shown for a unit: of a piece or an outline; of a filled basin (many rectangles) none, as its shore is worked out by the ground
+// The corners shown for a unit: of a piece or an outline; a lake of many rectangles (a filled basin) has none here: its shore is pulled by moveShore
 export function ringOf(d) {
   if (!isLake(d)) { const v = d.v; return v.length === 4 ? [v[0], v[1], v[3], v[2]].map(p => [p.x, p.y]) : v.map(p => [p.x, p.y]); }
   const b = boxOfLake(d);
@@ -133,6 +134,110 @@ function pushLine(units, byId, take, u, axis, at, by, joined) {
   by = roomOf(byId, line, by);
   for (const id of line.ids) { const before = byId.get(id).data, d = take(id); if (!slide(d, line, by) && !rigid(before)) Object.assign(d, copy(before)); }
   return true;
+}
+
+// ---- the shore of a lake of many rectangles (a filled basin)
+
+// The squares of 2 m that rectangles cover, with one around them; more: rectangles that have to fit too
+function squaresOf(rects, more = []) {
+  const all = [...rects, ...more], x0 = Math.min(...all.map(r => r[0])) - GRID, y0 = Math.min(...all.map(r => r[1])) - GRID;
+  const w = (Math.max(...all.map(r => r[2])) - x0) / GRID + 1, h = (Math.max(...all.map(r => r[3])) - y0) / GRID + 1, on = new Uint8Array(w * h);
+  const each = ([a, b, c, d], fn) => { for (let j = (b - y0) / GRID; j < (d - y0) / GRID; j++) for (let i = (a - x0) / GRID; i < (c - x0) / GRID; i++) if (fn(j * w + i, i, j) === false) return false; return true; };
+  for (const r of rects) each(r, k => { on[k] = 1; });
+  return { x0, y0, w, h, on, each };
+}
+
+const shores = new WeakMap();                     // by the rectangles of the lake: it is asked for at every move of the mouse
+// { sides: [{ axis (0: its x is `at`, 1: its y), at, lo, hi, out (1 or -1: where the land is), shown }], corners: [{ x, y, sides: [the one across x, the one across y], shown }] }
+export function shoreOf(d) {
+  let s = shores.get(d.rects);
+  if (s) return s;
+  const { x0, y0, w, h, on } = squaresOf(d.rects), sides = [], corners = [], ends = new Map(), from = [x0, y0];
+  for (const axis of [0, 1]) {
+    const n = axis ? h : w, m = axis ? w : h, step = axis ? w : 1, side = axis ? 1 : w;
+    for (let a = 1; a < n; a++) for (let b = 0, run = null; b <= m; b++) {
+      const k = a * step + b * side, out = b < m ? on[k - step] - on[k] : 0;
+      if (run && run.out !== out) { run.hi = from[1 - axis] + b * GRID; run = null; }
+      if (out && !run) sides.push(run = { axis, at: from[axis] + a * GRID, lo: from[1 - axis] + b * GRID, hi: 0, out });
+    }
+  }
+  // (a dot on the ones that are long for this lake; the others are pulled by their line)
+  const long = Math.max(2 * GRID, Math.max(w, h) * GRID * 0.05);
+  for (const q of sides) q.shown = q.hi - q.lo >= long;
+  for (const q of sides) if (!q.axis) for (const y of [q.lo, q.hi]) ends.set(`${q.at} ${y}`, q);
+  for (const q of sides) if (q.axis) for (const x of [q.lo, q.hi]) { const o = ends.get(`${x} ${q.at}`); if (o) corners.push({ x, y: q.at, sides: [o, q], shown: o.shown && q.shown }); }
+  shores.set(d.rects, s = { sides, corners });
+  return s;
+}
+export const hasShore = (d) => isLake(d) && !ringOf(d).length;
+
+// The rectangles with one side of the shore pulled: more water on its whole length, or less (what is left there keeps 2 m)
+function pushShore(rects, s, by) {
+  const { axis, at, lo, hi, out } = s, more = by * out > 0, end = Math.max(GRID - EDGE, Math.min(EDGE - GRID, at + by));
+  const strip = (a, b) => (axis ? [lo, Math.min(a, b), hi, Math.max(a, b)] : [Math.min(a, b), lo, Math.max(a, b), hi]);
+  if (end === at || (end - at) * by < 0) return rects;
+  by = end - at;
+  const g = squaresOf(rects, [strip(at, end)]), step = axis ? g.w : 1, side = axis ? 1 : g.w, changed = new Uint8Array(g.on.length);
+  if (more) g.each(strip(at, end), k => { if (!g.on[k]) changed[k] = 1; });
+  else {
+    // (from the side inwards, while there is water: what is on the other side of a gap stays)
+    const first = ((at - (axis ? g.y0 : g.x0)) / GRID - (out > 0 ? 1 : 0)) * step, wide = [], most = Math.abs(end - at) / GRID;
+    for (let b = (lo - (axis ? g.x0 : g.y0)) / GRID; b < (hi - (axis ? g.x0 : g.y0)) / GRID; b++) { let n = 0; while (n <= most && g.on[first + b * side - out * n * step]) n++; wide.push([b, n]); }
+    const deep = Math.min(most, Math.max(...wide.map(q => q[1])) - 1);
+    if (deep < 1) return rects;
+    for (const [b, n] of wide) for (let i = 0; i < Math.min(n, deep); i++) changed[first + b * side - out * i * step] = 1;
+    by = -out * deep * GRID;
+  }
+  // the rectangles that only have to be longer or shorter, and what is left as few new ones
+  const kept = [], left = new Uint8Array(g.on.length), i = axis + (out > 0 ? 2 : 0), back = axis + (out > 0 ? 0 : 2), o = 1 - axis;
+  const none = (r) => g.each(r, k => !changed[k]), all = (r) => g.each(r, k => !!changed[k]);
+  if (more) left.set(changed);
+  for (const r of rects) {
+    const to = r.with(i, r[i] + by), own = r[i] === at && r[o] >= lo && r[o + 2] <= hi;
+    if (more) {
+      const won = own && to.with(back, r[i]);
+      if (won && all(won)) { kept.push(to); g.each(won, k => { left[k] = 0; }); } else kept.push(r);
+    } else if (none(r)) kept.push(r);
+    else if (own && to[axis] < to[axis + 2] && none(to) && all(r.with(back, to[i]))) kept.push(to);
+    else g.each(r, k => { if (!changed[k]) left[k] = 1; });
+  }
+  return joinRects([...kept, ...coverOf(g, left)]);
+}
+// Squares as few rectangles
+function coverOf(g, left) {
+  const out = [], ks = [];
+  left.forEach((v, k) => { if (v) ks.push(k); });
+  if (!ks.length) return out;
+  const is = ks.map(k => k % g.w), i0 = is.reduce((a, b) => Math.min(a, b)), i1 = is.reduce((a, b) => Math.max(a, b)), j0 = Math.floor(ks[0] / g.w), j1 = Math.floor(ks[ks.length - 1] / g.w), w = i1 - i0 + 1, h = j1 - j0 + 1, state = new Uint8Array(w * h);
+  for (const k of ks) state[(Math.floor(k / g.w) - j0) * w + k % g.w - i0] = 2;
+  for (let r; (r = bestRect(state, w, h));) {
+    for (let j = r.j0; j <= r.j1; j++) state.fill(0, j * w + r.i0, j * w + r.i1 + 1);
+    out.push([g.x0 + (i0 + r.i0) * GRID, g.y0 + (j0 + r.j0) * GRID, g.x0 + (i0 + r.i1 + 1) * GRID, g.y0 + (j0 + r.j1 + 1) * GRID]);
+  }
+  return out;
+}
+// Two that share a whole side are one
+function joinRects(rects) {
+  for (let i = 0; i < rects.length; i++) for (let j = i + 1; j < rects.length; j++) {
+    const a = rects[i], b = rects[j], x = a[0] === b[0] && a[2] === b[2] && (a[3] === b[1] || b[3] === a[1]), y = a[1] === b[1] && a[3] === b[3] && (a[2] === b[0] || b[2] === a[0]);
+    if (x || y) { rects.splice(j, 1); rects[i] = [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])]; return joinRects(rects); }
+  }
+  return rects;
+}
+
+// A side (k: its place in shoreOf) or a corner (after the sides) of the shore of such a lake follows the mouse. The parts of the lake along it change together
+export function moveShore(units, id, k, dx, dy) {
+  return change(units, (byId, take) => {
+    const { data } = byId.get(id), { sides, corners } = shoreOf(data), pulled = k < sides.length ? [sides[k]] : corners[k - sides.length].sides;
+    let { rects } = data;
+    for (const s of pulled) {
+      // (the second side of a corner is another length once the first one moved)
+      const now = rects === data.rects ? s : shoreOf({ rects }).sides.filter(q => q.axis === s.axis && q.at === s.at && q.out === s.out && q.lo < s.hi && q.hi > s.lo).sort((a, b) => Math.min(b.hi, s.hi) - Math.max(b.lo, s.lo) - Math.min(a.hi, s.hi) + Math.max(a.lo, s.lo))[0];
+      if (now) rects = pushShore(rects, now, even(s.axis ? dy : dx));
+    }
+    take(id).rects = rects.map(r => [...r]);
+    return true;
+  });
 }
 
 // A corner of a unit: of a piece or a rectangle, its two sides; of a free outline (or free: a rectangle pulled out of its shape), the corner alone and

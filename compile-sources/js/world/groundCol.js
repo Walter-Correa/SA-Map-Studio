@@ -5,7 +5,7 @@
 // it crosses. The archives are read only when a place needs them, once, and onReady says when the last one read is there.
 import * as THREE from 'three';
 import { colIndex } from './colIndex.js';
-import { listColBlocks, colFaces } from '../formats/rwwrite.js';
+import { listColBlocks, colFaces, colShadow } from '../formats/rwwrite.js';
 import { colParts } from './collision.js';
 import { iplQuaternion } from './models.js';
 
@@ -13,6 +13,7 @@ import { iplQuaternion } from './models.js';
 // than 250 m from their center to a corner
 export const COL_REACH = 260;
 const CELL = 200;   // the cells of the streamer's grid of instances (world/streamer.js)
+const FINE_KEEP = 60000;   // ms: that index leaves memory this long after its last use (the one of the whole map has dozens of MB)
 const FINE = 16;    // m: the squares of the index of the instances whose collision reaches each place (many places asked, as a whole map)
 
 // The boxes of one collision block (min and max corners in model space), after its spheres
@@ -102,6 +103,13 @@ export class GroundCol {
   near(x, y) {
     const st = this.streamer;
     if (!this.fine || this.fine.grid !== st.grid) this.fine = { grid: st.grid, cells: new Map(), built: new Map(), ready: new Set() };
+    this.fineAt = performance.now();
+    this.fineTimer ||= setInterval(() => {
+      if (this.fine && performance.now() - this.fineAt < FINE_KEEP) return;
+      this.fine = null;
+      clearInterval(this.fineTimer);
+      this.fineTimer = 0;
+    }, FINE_KEEP / 2);
     const F = this.fine, fx = Math.floor(x / FINE), fy = Math.floor(y / FINE), key = fx * 100000 + fy;
     if (!F.ready.has(key)) {
       const r = Math.ceil(COL_REACH / CELL) + 1, cx = Math.floor(x / CELL), cy = Math.floor(y / CELL);
@@ -120,9 +128,11 @@ export class GroundCol {
     for (const inst of list) if (!inst.isLod && this.col(inst.def.model) === undefined) return false;
     for (const inst of list) {
       if (inst.isLod) continue;
-      const col = this.col(inst.def.model), b = col?.bounds;
-      if (!b) continue;
-      const rad = Math.sqrt(Math.max(b[0] * b[0], b[3] * b[3]) + Math.max(b[1] * b[1], b[4] * b[4]) + Math.max(b[2] * b[2], b[5] * b[5])) + 0.5;
+      const col = this.col(inst.def.model), b = col?.bounds, s = col?.spheres;
+      let rad = b ? Math.sqrt(Math.max(b[0] * b[0], b[3] * b[3]) + Math.max(b[1] * b[1], b[4] * b[4]) + Math.max(b[2] * b[2], b[5] * b[5])) : 0;
+      if (s) for (let i = 0; i < s.length; i += 4) rad = Math.max(rad, Math.hypot(s[i], s[i + 1], s[i + 2]) + s[i + 3]);      // (a cone or a hydrant is made of spheres only)
+      if (!rad) continue;
+      rad += 0.5;
       for (let i = Math.floor((inst.x - rad) / FINE); i <= Math.floor((inst.x + rad) / FINE); i++) for (let j = Math.floor((inst.y - rad) / FINE); j <= Math.floor((inst.y + rad) / FINE); j++) {
         const key = i * 100000 + j;
         let c = F.cells.get(key);
@@ -156,9 +166,15 @@ export class GroundCol {
       const buf = await this.gd.readEntry(file);
       if (buf && index === this.index) for (const block of listColBlocks(buf)) {
         if (this.cols.has(block.name) || this.index.get(block.name)?.file !== file) continue;
-        const f = colFaces(buf, block), boxes = colBoxes(buf, block);
-        const bounds = f?.bounds || (boxes ? [...boxBounds(boxes)] : null);
-        this.cols.set(block.name, f || boxes || colParts(buf, block).spheres.length ? { verts: f?.verts || null, faces: f?.faces || null, boxes, bounds } : null);
+        const f = colFaces(buf, block), boxes = colBoxes(buf, block), parts = colParts(buf, block);
+        const bounds = f?.bounds || (boxes ? [...boxBounds(boxes)] : null), shadow = colShadow(buf, block);     // (shadow: world/castShadows.js)
+        // (the surfaces and the spheres are for the walker of Test in editor, world/walkCol.js: the lines down above use faces and boxes)
+        this.cols.set(block.name, f || boxes || parts.spheres.length || shadow ? {
+          shadow,
+          verts: f?.verts || null, faces: f?.faces || null, boxes, bounds, surf: parts.surf, lit: parts.lit,
+          boxSurf: Uint8Array.from(parts.boxes, b => b[6]), boxLit: Uint8Array.from(parts.boxLit), spheres: parts.spheres.length ? Float32Array.from(parts.spheres.flatMap(s => s.slice(0, 4))) : null,
+          sphSurf: Uint8Array.from(parts.spheres, s => s[4]),
+        } : null);
       }
     } catch { /* an archive that cannot be read is skipped */ }
     // the models of an archive that did not come are taken as without collision, so nothing waits for them forever

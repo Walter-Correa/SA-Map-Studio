@@ -6,6 +6,7 @@ import { app } from '../ui/common.js';
 import { projectNpcs, npcSpeed, npcLegs } from './ompNpc.js';
 import { parseRec, npcHome } from './npcRoute.js';
 import { pedMove, moveAction, cycleSpeed } from '../world/pedAnim.js';
+import { clockNow } from '../world/clock.js';
 
 const COL = { path: 0x4fc3f7, dim: 0x4fc3f7, point: 0xffffff, act: 0xf0a630, guard: 0xe53935, rec: 0xab47bc, sel: 0xffeb3b, area: 0x66bb6a, street: 0x26a69a };
 let group = null, timer = 0, preview = null;
@@ -38,7 +39,7 @@ export function npcRoutePoints(a) {
 export function recPoints(a) {
   const data = app.project?.recordings?.[a.npc.rec];
   if (!data) return null;
-  if (!recCache.has(data)) recCache.set(data, parseRec(data));
+  if (!recCache.has(data)) { recCache.set(data, parseRec(data)); if (recCache.size > 60) recCache.delete(recCache.keys().next().value); }
   const r = recCache.get(data);
   if (!r) return null;
   if (!a.npc.recFromNpc) return r.points;
@@ -115,11 +116,13 @@ function rebuild() {
 export function refreshNpcOverlay() { if (!timer) timer = setTimeout(rebuild, 30); }
 
 // Where a NPC sits in its vehicle (in the vehicle's space): the seat dummies of the model, the driver on the left as in the game
-const seatOf = (vehNode, seat) => {
+export const seatOf = (vehNode, seat) => {
   const d = vehNode.children[0]?.userData?.dummies;
   if (!d) return null;
-  const m = (seat >= 2 && d.ped_backseat) || d.ped_frontseat;
+  // (on a bike and a quad the seats are in the middle, one behind the other)
+  const row = d.ped_frontseat && Math.abs(d.ped_frontseat.elements[12]) < 0.05, m = (seat >= (row ? 1 : 2) && d.ped_backseat) || d.ped_frontseat;
   const p = m ? new THREE.Vector3().setFromMatrixPosition(m) : new THREE.Vector3(0.45, 0, 0.1);
+  if (row) return p;
   p.x = (seat === 0 || seat === 2 ? -1 : 1) * Math.abs(p.x);
   return p;
 };
@@ -134,13 +137,31 @@ const cycleFor = (mps, weapon) => {
 // game, and stops at the actions that wait. A NPC in a vehicle sits in its seat and the vehicle goes along the path.
 export function previewNpc(uid, onEnd) {
   stopNpcPreview();
-  const a = app.project.find(uid), node = app.editor.nodes.get(uid);
-  if (!a?.npc || !node) return false;
+  const run = npcRun(uid);
+  if (!run) return false;
+  const loop = () => {
+    if (!preview) return;
+    if (!run.step(clockNow())) { stopNpcPreview(); onEnd?.(); return; }               // (the clock of the map: a video being made has its own, world/clock.js)
+    preview.raf = requestAnimationFrame(loop);
+  };
+  preview = { uid, run, raf: requestAnimationFrame(loop) };
+  // The selection stays, without the manipulator: moving or turning the NPC (or its vehicle) while it walks would be lost
+  app.editor.holdGizmo = true;
+  app.editor.attachGizmo();
+  return true;
+}
+// One NPC on its way (the preview above, and all of them at once in the test in the editor: ui/walkNpcs.js), or null when it has none:
+// step(now, in ms): puts it where it is by then, false once its way ended; stop(): back to its place; moves: the uids that go along the way.
+// onActs(acts): it got to a point with actions
+// as: the actor as it is now, when an action changed what it does; ped(): the one animated, when it is not the node of the map
+export function npcRun(uid, { onActs = null, as = null, ped = null } = {}) {
+  const a = as || app.project.find(uid), node = app.editor.nodes.get(uid), who = () => ped?.() || node;
+  if (!a?.npc || !node) return null;
   const n = a.npc, inVeh = !!n.vehicle && n.vehicle.seat === 0;
   let segs = [];
   if (n.mode === 'playback') {
     const rp = recPoints(a);
-    if (!rp || rp.length < 2) return false;
+    if (!rp || rp.length < 2) return null;
     for (let i = 1; i < rp.length; i++) segs.push({ from: rp[i - 1], to: rp[i], ms: Math.max(1, rp[i].t - rp[i - 1].t), wait: 0 });
   } else if (n.mode === 'path' && n.points.length) {
     const pts = npcRoutePoints(a), mps = npcSpeed(n, inVeh);
@@ -148,42 +169,48 @@ export function previewNpc(uid, onEnd) {
     for (let i = 1; i < pts.length; i++) {
       const pi = seq[i - 1] ?? 0, pt = n.points[pi];
       const wait = (pt?.acts || []).filter(x => x.t === 'wait').reduce((s, x) => s + x.ms, 0);
-      segs.push({ from: pts[i - 1], to: pts[i], ms: Math.max(1, Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y, pts[i].z - pts[i - 1].z) / mps * 1000), wait });
+      segs.push({ from: pts[i - 1], to: pts[i], ms: Math.max(1, Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y, pts[i].z - pts[i - 1].z) / mps * 1000), mps, wait, acts: pt?.acts || [] });
     }
     // the way back stops at the actions of the points too (each one ends where the leg before it ended)
-    if (n.loop === 'pingpong') segs = segs.concat(segs.slice(1).map((s, i) => ({ from: s.to, to: s.from, ms: s.ms, wait: segs[i].wait })).reverse());
-  } else return false;
+    if (n.loop === 'pingpong') segs = segs.concat(segs.slice(1).map((s, i) => ({ from: s.to, to: s.from, ms: s.ms, mps: s.mps, wait: segs[i].wait, acts: segs[i].acts })).reverse());
+  } else return null;
+  if (!segs.length) return null;
   const home = { x: node.position.x, y: node.position.y, z: node.position.z, rz: node.rotation.z };
   // In a vehicle: the vehicle is what goes along the path, with the NPC sitting in its seat
-  const veh = n.vehicle ? app.editor.nodes.get(n.vehicle.uid) : null, seat = veh ? seatOf(veh, n.vehicle.seat) : null;
-  const carrier = seat ? veh : node;
+  let veh = n.vehicle ? app.editor.nodes.get(n.vehicle.uid) : null, seat = veh ? seatOf(veh, n.vehicle.seat) : null, carrier = seat ? veh : node;
   const vehHome = seat ? { x: veh.position.x, y: veh.position.y, z: veh.position.z, rz: veh.rotation.z } : null;
-  const weapon = app.project.server !== 'samp' ? (n.weapon | 0) : 0;
+  const weapon = n.weapon | 0;
   const type = { auto: 'walk', drive: 'sprint' }[n.moveType] || n.moveType;
   const own = cycleSpeed(moveAction(type, weapon).name), walkRate = n.speed > 0 && own > 0 ? Math.min(2.5, Math.max(0.4, n.speed / own)) : 1;
-  if (seat) pedMove(node, n.vehicle.seat === 0 ? 'sit' : 'sitp');
+  if (seat) pedMove(who(), n.vehicle.seat === 0 ? 'sit' : 'sitp');
   const wp = new THREE.Vector3();
-  let k = 0, start = performance.now(), waiting = false;
-  const loop = (now) => {
-    if (!preview) return;
+  let k = 0, start = null, waiting = false, told = -1, legs = 0, off = null, offLeg = -1, ended = false;
+  const step = (now) => {
+    start ??= now;
     let s = segs[k], t = (now - start) / s.ms;
     while (t >= 1 && (now - start) >= s.ms + s.wait) {
-      start += s.ms + s.wait; k++;
+      if (told !== k && s.acts?.length) onActs?.(s.acts);       // (a point with no wait: its actions as he goes by)
+      start += s.ms + s.wait; k++; told = -1; legs++;
+      if (off && legs > offLeg) off = null;
       // A path of one point is walked once, as in the game (there it stays at the point)
       const once = n.loop === 'once' || (n.mode === 'path' && n.points.length === 1) || (n.mode === 'playback' && !n.recLoop);
-      if (k >= segs.length) { if (once) { stopNpcPreview(); onEnd?.(); return; } k = n.mode === 'path' && segs.length > 1 ? 1 : 0; }   // (the way from where it stands to the first point is walked once)
+      if (k >= segs.length) { if (once) return false; k = n.mode === 'path' && segs.length > 1 ? 1 : 0; }   // (the way from where it stands to the first point is walked once)
       s = segs[k]; t = (now - start) / s.ms;
     }
+    if (t >= 1 && told !== k) { told = k; if (s.acts?.length) onActs?.(s.acts); }
     if (!seat) {                                          // on foot: its cycle while it moves, its own animation while it waits at a point
-      if (t >= 1) { if (!waiting) pedMove(node, 'idle'); }   // (once: an animation that plays once is not started again every frame)
-      else if (n.mode === 'playback') { const c = cycleFor(Math.hypot(s.to.x - s.from.x, s.to.y - s.from.y) / (s.ms / 1000), weapon); pedMove(node, c.type, c.rate); }
-      else pedMove(node, type, walkRate);
+      if (t >= 1) { if (!waiting) pedMove(who(), 'idle'); }   // (once: an animation that plays once is not started again every frame)
+      else if (n.mode === 'playback') { const c = cycleFor(Math.hypot(s.to.x - s.from.x, s.to.y - s.from.y) / (s.ms / 1000), weapon); pedMove(who(), c.type, c.rate); }
+      else pedMove(who(), type, walkRate);
       waiting = t >= 1;
     }
     t = Math.min(1, t);
-    carrier.position.set(s.from.x + (s.to.x - s.from.x) * t, s.from.y + (s.to.y - s.from.y) * t, s.from.z + (s.to.z - s.from.z) * t);
-    const dx = s.to.x - s.from.x, dy = s.to.y - s.from.y;
-    if (Math.hypot(dx, dy) > 0.01) carrier.rotation.z = Math.atan2(dy, dx) - Math.PI / 2;
+    ended = t >= 1;
+    if (off && ended && legs < offLeg) return true;            // (he waits where he got in or out)
+    const f = off && legs === offLeg ? off : s.from;
+    carrier.position.set(f.x + (s.to.x - f.x) * t, f.y + (s.to.y - f.y) * t, f.z + (s.to.z - f.z) * t);
+    const dx = s.to.x - f.x, dy = s.to.y - f.y;
+    if (!waiting && Math.hypot(dx, dy) > 0.01) carrier.rotation.z = Math.atan2(dy, dx) - Math.PI / 2;
     carrier.updateMatrixWorld(true);
     if (seat) {
       wp.copy(seat).applyMatrix4(veh.matrixWorld);
@@ -191,21 +218,28 @@ export function previewNpc(uid, onEnd) {
       node.rotation.z = veh.rotation.z;
       node.updateMatrixWorld(true);
     }
-    preview.raf = requestAnimationFrame(loop);
+    return true;
   };
-  preview = { uid, node, home, veh: seat ? veh : null, vehHome, raf: requestAnimationFrame(loop) };
-  // The selection stays, without the manipulator: moving or turning the NPC (or its vehicle) while it walks would be lost
-  app.editor.holdGizmo = true;
-  app.editor.attachGizmo();
-  return true;
+  // He got into a vehicle on his way, or out of it (v: { uid, seat } or null): it goes on with it, at its speed, from where it is ({ x, y, z })
+  const board = (v, at) => {
+    off = at; offLeg = legs + (ended ? 1 : 0);
+    if (!ended) start = null;
+    veh = v ? app.editor.nodes.get(v.uid) : null; seat = veh ? seatOf(veh, v.seat) : null; carrier = seat ? veh : node;
+    const mps = npcSpeed(n, !!seat && v.seat === 0);
+    for (const s of segs) if (s.mps) { s.ms *= s.mps / mps; s.mps = mps; }
+    waiting = false;
+  };
+  const stop = () => {
+    node.position.set(home.x, home.y, home.z); node.rotation.z = home.rz; node.updateMatrixWorld(true);
+    if (vehHome) { veh.position.set(vehHome.x, vehHome.y, vehHome.z); veh.rotation.z = vehHome.rz; veh.updateMatrixWorld(true); }
+    pedMove(node, null);
+  };
+  return { uid, node, step, stop, board, vehicle: seat ? n.vehicle.uid : '', moves: seat ? [uid, n.vehicle.uid] : [uid], get waiting() { return waiting; } };
 }
 export function stopNpcPreview() {
   if (!preview) return;
   cancelAnimationFrame(preview.raf);
-  const { node, home, veh, vehHome } = preview;
-  node.position.set(home.x, home.y, home.z); node.rotation.z = home.rz; node.updateMatrixWorld(true);
-  if (veh) { veh.position.set(vehHome.x, vehHome.y, vehHome.z); veh.rotation.z = vehHome.rz; veh.updateMatrixWorld(true); }
-  pedMove(node, null);
+  preview.run.stop();
   const uids = [preview.uid, app.project.find(preview.uid)?.npc?.vehicle?.uid].filter(u => u && app.project.find(u));
   preview = null;
   app.editor.holdGizmo = false;
@@ -219,7 +253,7 @@ export function initNpcOverlay() {
   group.userData.noPick = true;
   app.vp.scene.add(group);
   app.on('project-change', refreshNpcOverlay);
-  app.on('project', () => { stopNpcPreview(); refreshNpcOverlay(); });
+  app.on('project', () => { stopNpcPreview(); recCache.clear(); refreshNpcOverlay(); });
   app.editor.on('selection', () => { if (preview && !app.editor.selection.includes(preview.uid)) stopNpcPreview(); refreshNpcOverlay(); });   // (another item selected, or the NPC deleted)
   refreshNpcOverlay();
   bindPointDrag();
@@ -244,7 +278,8 @@ function bindPointDrag() {
   };
   const stop = (e) => { e.stopImmediatePropagation(); e.preventDefault(); };
   dom.addEventListener('pointerdown', (e) => {
-    if (e.button !== 0 || app.editor.placing) return;
+    const hook = app.editor.clickHook;
+    if (e.button !== 0 || app.editor.placing || (hook && !hook.npcPick)) return;      // (another tool has the clicks)
     const d = pickDot(e);
     if (!d) return;
     stop(e);

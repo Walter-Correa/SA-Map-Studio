@@ -290,6 +290,7 @@ export function initTrainCars() {
   group = new THREE.Group();
   group.userData.noPick = true;
   app.vp.scene.add(group);
+  group.userData.inGame = true;   // (the game draws it too: a photo without the marks of the editor keeps it, ui/media.js)
   app.on('project-change', scheduleCars);
   app.on('project', scheduleCars);
   // While a train is dragged or turned, its carriages follow it (when the move pauses)

@@ -101,17 +101,18 @@ function landingMarks(door, g, hex) {
 function gameMarker(door, side, g, models) {
   const mp = door.mp || {};
   const text = String((side === 'out' ? mp.labelOut : mp.labelIn) || '').trim();
-  if (mp.label && text) g.add(textLabel(text, DOOR_LABEL_Z + (+mp.labelZ || 0)));
+  if (mp.label && text) { const l = textLabel(text, DOOR_LABEL_Z + (+mp.labelZ || 0)); l.userData.inGame = true; g.add(l); }
   if (mp.marker === 'checkpoint') {
     // The radius is the reach across (the size: the scripts put the checkpoint's point 1 m up, at the middle of the body)
     const cp = createCheckpointNode({ size: doorCpSize(mp.cpSize) * 2 });
     markerOrder(cp);
+    cp.userData.inGame = true;                       // (what the game draws too: ui/gameOnly.js)
     g.add(cp);
     return;
   }
   const holder = new THREE.Group();
   holder.position.z = DOOR_PICKUP_Z + (+mp.pickupZ || 0);
-  holder.userData.pickupSpin = true;
+  holder.userData.pickupSpin = holder.userData.inGame = true;
   g.add(holder);
   const put = (m) => {
     if (!m) { m = createPickupFallbackMesh(mp.model); m.userData.ownsGpu = true; }

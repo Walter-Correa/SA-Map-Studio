@@ -3,8 +3,10 @@
 // and close again on its own after a while. The closed position is the object's own one.
 // Shared by the editor (inspector and test), the Pawn export and import, the test server and the singleplayer mod.
 
+import { turnLift } from './moveRoute.js';
+
 // The keys SA-MP lets a script read (OnPlayerKeyStateChange): constant, value, default keys of the PC on foot and in a vehicle ('' = none there)
-const GATE_MP_KEYS = [
+export const GATE_MP_KEYS = [
   ['KEY_ACTION', 1, 'Tab', 'LCtrl / AltGr / Num0'], ['KEY_CROUCH', 2, 'C', 'H / CapsLock'], ['KEY_FIRE', 4, 'LCtrl / LMB', 'LAlt'],
   ['KEY_SPRINT', 8, 'Space', 'W'], ['KEY_SECONDARY_ATTACK', 16, 'Enter / F', 'Enter / F'], ['KEY_JUMP', 32, 'LShift', 'S'],
   ['KEY_LOOK_RIGHT', 64, '', 'E'], ['KEY_HANDBRAKE', 128, 'RMB', 'Space'], ['KEY_LOOK_LEFT', 256, '', 'Q'],
@@ -24,7 +26,7 @@ const OLD_TRIGGERS = ['key', 'horn', 'foot', 'vehicle'];      // numbers of the 
 
 // Singleplayer: the keyboard keys and mouse buttons CLEO reads (0AB0, Windows virtual-key codes)
 const span = (first, n, name) => Array.from({ length: n }, (_, i) => [first + i, name(i)]);
-const SP_NAMES = new Map([
+export const SP_NAMES = new Map([
   ...span(65, 26, i => String.fromCharCode(65 + i)), ...span(48, 10, String),
   [9, 'Tab'], [13, 'Enter'], [16, 'Shift'], [17, 'Ctrl'], [18, 'Alt'], [20, 'CapsLock'], [32, 'Space'], [8, 'Backspace'], [38, 'Up'], [40, 'Down'],
   [37, 'Left'], [39, 'Right'], [45, 'Insert'], [46, 'Delete'], [36, 'Home'], [35, 'End'], [33, 'PageUp'], [34, 'PageDown'],
@@ -177,12 +179,14 @@ export function gatePawn(gates, { id, dynamic, server = [], center, fmt, tr }) {
   gates.forEach((o, k) => {
     const g = o.gate, r = gateOpenRot(o);
     const dist = gateDistance(o);
-    // MoveObject turns while it moves: a gate that only turns moves a millimetre so the turn takes its time
-    const oz = dist < 0.001 ? g.oz + 0.001 : g.oz;
-    const speed = Math.max(dist, 0.001) / (g.time / 1000);
+    // MoveObject turns while it moves: a gate that only turns goes up a little (turnLift) so the turn takes its time
+    const lift = dist < 0.001 ? turnLift(g.time, o.z) : 0;
+    const oz = g.oz + lift;
+    const speed = Math.max(dist, lift) / (g.time / 1000);
     const v = [o.x - center.x, o.y - center.y, o.z - center.z, o.rx || 0, o.ry || 0, o.rz || 0,
       g.ox - center.x, g.oy - center.y, oz - center.z, r.rx, r.ry, r.rz].map(x => fmt(x));
-    v.push(fmt(+speed.toFixed(4)), fmt(g.range));
+    // a slow speed keeps more decimals: 4 would make the turn up to 5% shorter or longer
+    v.push(fmt(+speed.toFixed(lift ? 6 : 4)), fmt(g.range));
     L.push(`    {${v.join(', ')}}${k < n - 1 ? ',' : ''}${o.comment ? ` // ${o.comment}` : ''}`);
   });
   L.push('};');
@@ -288,11 +292,15 @@ export function importGates(masked, vars) {
       const [foot, car] = (keys.get(m[1])?.[k] || []).map(token);
       const opens = was ? { trigger: token(was[k]?.[0]) === 'KEY_HORN' ? 'horn' : OLD_TRIGGERS[+was[k]?.[1]], key: token(was[k]?.[0]) }
         : foot === '0' ? { trigger: 'vehicle', key: car } : car === '0' ? { trigger: 'foot', key: foot } : { trigger: 'key', key: foot, carKey: car };
-      const dist = Math.hypot(v[6] - v[0], v[7] - v[1], v[8] - v[2]);
+      const dist = Math.hypot(v[6] - v[0], v[7] - v[1], v[8] - v[2]), dz = v[8] - v[2];
+      const time = c[0] !== undefined ? +c[0] : (v[12] > 0 ? Math.max(dist, 0.001) / v[12] * 1000 : undefined);
+      // a gate that only turns went up a little (turnLift; 1 mm up to 4.6.0): it stays where it is
+      const turns = dist <= 0.0011 || (Math.hypot(v[6] - v[0], v[7] - v[1]) < 0.0001 && dz > 0 && time > 0
+        && [o.z, v[2]].some(z => Math.abs(dz - turnLift(time, z)) < 0.0005));
       o.gate = normalizeGate({
-        ox: v[6] - v[0] + o.x, oy: v[7] - v[1] + o.y, oz: (dist <= 0.0011 ? v[2] : v[8]) - v[2] + o.z,
+        ox: v[6] - v[0] + o.x, oy: v[7] - v[1] + o.y, oz: (turns ? v[2] : v[8]) - v[2] + o.z,
         orx: v[9], ory: v[10], orz: v[11], range: v[13],
-        time: c[0] !== undefined ? +c[0] : (v[12] > 0 ? Math.max(dist, 0.001) / v[12] * 1000 : undefined),
+        time,
         closeDelay: c[1], sound: c[2] === undefined ? true : +c[2] !== 0, ...opens,
       }, o);
       o.move = null;

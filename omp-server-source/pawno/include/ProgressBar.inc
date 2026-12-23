@@ -4,7 +4,7 @@
     gauge library for SA-MP and Open.MP.
 
     Author:      Walter Corrêa
-    Version:     2.2.0
+    Version:     2.3.0
     Repository:  https://github.com/Walter-Correa/Progress-Bar-Plus
     License:     Mozilla Public License 2.0 (MPL-2.0)
 ================================================================================
@@ -17,9 +17,9 @@
 #define _progressbarplus_included
 
 #define PROGRESSBAR_VERSION_MAJOR             2
-#define PROGRESSBAR_VERSION_MINOR             2
+#define PROGRESSBAR_VERSION_MINOR             3
 #define PROGRESSBAR_VERSION_PATCH             0
-#define PROGRESSBAR_VERSION_STRING            "2.2.0"
+#define PROGRESSBAR_VERSION_STRING            "2.3.0"
 
 #if !defined _samp_included && !defined _INC_open_mp
 	#if __Pawn >= 0x030A

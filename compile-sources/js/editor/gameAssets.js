@@ -12,7 +12,7 @@ export async function prepareGameAssets(onProgress = () => {}) {
   if (status.done) return;
   const haveSprite = new Set(status.sprites);
   const haveIcon = new Set(status.mapicons);
-  const sprites = TEXTDRAW_SPRITES
+  const sprites = TEXTDRAW_SPRITES.filter(sp => !sp.custom)
     .map(sp => ({ lib: sp.lib, name: sp.name, path: String(sp.thumb || '').replace(/^\/cache\//, '') }))
     .filter(sp => /^sprites\/[^/]+\/[^/]+\.png$/.test(sp.path) && !haveSprite.has(sp.path.slice('sprites/'.length, -4).toLowerCase()));
   const mapicons = Array.from({ length: 64 }, (_, i) => i).filter(i => !haveIcon.has(i));

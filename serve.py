@@ -48,7 +48,7 @@ from http import HTTPStatus
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import quote, unquote, urlparse, parse_qs
 
-VERSION = "4.6.0"
+VERSION = "4.7.0"
 FROZEN = getattr(sys, "frozen", False)
 # Root folder where the .exe lives (or the repository root in development)
 if FROZEN:
@@ -697,6 +697,7 @@ def migrate_projects():
         except OSError:
             pass
     migrate_versions()
+    migrate_models()
 
 
 WINDOWS_RESERVED = {"con", "prn", "aux", "nul"} | {"com%d" % i for i in range(1, 10)} | {"lpt%d" % i for i in range(1, 10)}
@@ -718,9 +719,10 @@ SP_MARK = ".samapstudio-mod"
 SP_MAX_BYTES = 300 * 1024 * 1024
 SP_TEMP = ".~"  # prefix of the folders an install uses while it swaps a mod (never listed as mods)
 SP_OLD, SP_NEW, SP_GONE = SP_TEMP + "old-", SP_TEMP + "new-", SP_TEMP + "del-"  # the mod being replaced, the one taking its place, one being removed
-# The only kinds of file the editor puts in a mod (scripts, models, collisions, textures, IDE/IPL, vehicle and weapon data)
+# The only kinds of file the editor puts in a mod (scripts, models, collisions, textures, IDE/IPL, vehicle and weapon data, water, sky, game zones)
 SP_FILE_EXTS = (".cs", ".dff", ".txd", ".col", ".ide", ".ipl")
-SP_FILE_NAMES = tuple("nodes%d.dat" % i for i in range(64)) + ("roadblox.dat", "water.dat", "handling.cfg", "weapon.dat", "object.dat", "readme.txt")
+SP_FILE_NAMES = tuple("nodes%d.dat" % i for i in range(64)) + ("roadblox.dat", "water.dat", "timecyc.dat", "handling.cfg", "weapon.dat", "object.dat", "readme.txt",
+                                                         "info.zon", "map.zon", "popcycle.dat")
 
 
 def sp_build_dir(name):
@@ -981,7 +983,11 @@ def sp_readme(name, info):
         "Remove: delete this folder. The original game files are never changed.",
     ] + (["Needs these other mods in the 'modloader' folder too (without them the game closes while it loads): " + ", ".join(str(x)[:80] for x in info["needs"][:50])]
          if isinstance(info.get("needs"), list) and info["needs"] else []) + (["Records of the races: the game writes one .ini file for each race, in the folder 'races'."] if info.get("races") else []) + [
-    ] + (["Needs a limit adjuster in the game folder (Open Limit Adjuster, for example: https://github.com/GTAmodding/III.VC.SA.LimitAdjuster): the mod adds more new models than the game has room for, and without it the game closes while it loads."] if info.get("limits") else []) + [
+    ] + (["Needs a limit adjuster in the game folder (Open Limit Adjuster, for example: https://github.com/GTAmodding/III.VC.SA.LimitAdjuster): the mod adds more new models than the game has room for, and without it the game closes while it loads."] if info.get("limits") else []) + (
+        ["Sky and weather: the game's timecyc.dat is in the folder 'world', with the colors of %d hours changed. The game uses only one timecyc.dat: another mod with its own and a higher priority in modloader.ini wins over this one." % info["sky"]]
+        if isinstance(info.get("sky"), int) and info["sky"] > 0 else []) + (
+        ["Radar and map of the pause menu: %d of the game's radar pictures (radarNN.txd of gta3.img) are in the folder 'radar', drawn again with the changes of the map. Another radar mod with a higher priority in modloader.ini wins over this one." % info["radar"]]
+        if isinstance(info.get("radar"), int) and info["radar"] > 0 else []) + [
         "",
         "New objects: %s, new parked vehicles: %s" % (info.get("objects", 0), info.get("vehicles", 0)),
         "Original objects removed (buried below the map): %s, IPL files patched: %s" % (info.get("buried", 0), info.get("patched", 0)),
@@ -1393,30 +1399,31 @@ def mods_priority(value):
 
 
 def sp_write_files(root, files, meta=None):
-    """Writes {relative path: base64} under root (previous content of the mod folder is replaced)."""
+    """Writes {relative path: base64} under root (previous content of the mod folder is replaced). files is emptied as it is written: a mod may
+    have hundreds of MB, so only one file at a time is in memory twice."""
     total = 0
     clean = {}
-    for rel, b64 in (files or {}).items():
+    files = files or {}
+    for rel, b64 in files.items():
         parts = [x for x in str(rel).replace("\\", "/").split("/") if x]
         if not parts or any(x in (".", "..") or ":" in x for x in parts):
             raise ValueError("Caminho inválido: " + str(rel))
         low = parts[-1].lower()
         if not (low.endswith(SP_FILE_EXTS) or low in SP_FILE_NAMES):
             raise ValueError("Caminho inválido: " + str(rel))
-        data = base64.b64decode(b64 or "")
-        total += len(data)
+        total += len(base64.b64decode(b64 or ""))  # (a broken text raises here, before anything is deleted)
         if total > SP_MAX_BYTES:
             raise ValueError("Arquivos grandes demais")
-        clean[os.path.join(root, *parts)] = data
+        clean[os.path.join(root, *parts)] = rel
     # (only the files go first: the folders may be open in File Explorer, by the button of this window that shows them)
     for d, _, names in os.walk(root):
         for n in names:
             os.remove(os.path.join(d, n))
     os.makedirs(root, exist_ok=True)
-    for full, data in clean.items():
+    for full, rel in clean.items():
         os.makedirs(os.path.dirname(full), exist_ok=True)
         with open(full, "wb") as f:
-            f.write(data)
+            f.write(base64.b64decode(files.pop(rel) or ""))
     drop_empty_dirs(root)
     mark = {"app": "SA Map Studio", "note": "Created by SA Map Studio. Delete this folder to remove the mod.",
             "name": str((meta or {}).get("name") or ""), "hash": str((meta or {}).get("hash") or ""),
@@ -1572,7 +1579,7 @@ def update_examples():
 
 # ---------------------------------------------------------------------------
 # The own models of the user. They are made and kept in the catalog (projects/models). A project does not use the catalog: the ones its
-# map uses are copied to its own folder (projects/<mode>/<project>/models), so what is done to the catalog never reaches a
+# map uses are copied to its own folder (projects/<mode>/models/<project>), so what is done to the catalog never reaches a
 # project, and what is done to a model in a project stays in it. The prefabs keep copies too (data/prefabs/models).
 # In each of these places a model is a folder with its name: <name>.dff, .txd and .col and a model.json with what the files do
 # not say. The code in it stands for what the model is: copies have the same code, and one that is changed while another place has
@@ -1584,7 +1591,10 @@ LIB_DIR = os.path.join(PROJECTS_DIR, "models")
 LIB_INDEX = os.path.join(DATA_DIR, "models-index.json")  # place -> folder -> its model.json, to bring it back when it is deleted
 LIB_JSON = "model.json"
 LIB_KINDS = ("dff", "txd", "col")
-LIB_KEYS = ("code", "family", "id", "mpId", "kind", "baseId", "world", "drawDist", "textures", "sign", "collision", "surface", "flags", "timeOn", "timeOff", "ok")
+LIB_KEYS = ("code", "family", "id", "mpId", "kind", "baseId", "world", "drawDist", "textures", "sign", "collision", "surface", "flags", "timeOn", "timeOff", "shade", "ok")
+# A shaded model (the light of the sky and its shadows painted in its vertices, ui/modelShade.js) keeps the DFF it had before in a file
+# of its own folder, with this end: to go back to it, and to shade it again with other options
+LIB_ORIGINAL = ".original.dff"
 LIB_CODE = re.compile(r"[0-9a-f]{8,32}")
 LIB_QUIET = 3.0      # seconds without changes before a folder is read (a copy may be going on)
 LIB_EMPTY = 120.0    # an empty folder that never was a model is left alone this long (files may be on their way)
@@ -1598,6 +1608,9 @@ _LIB_USES = {}       # path of a project or prefab -> (its time and size, the co
 # step keeps what the model was: before the change from the start, after it from the moment it is undone. The contents go to
 # data/models-history, one file per content, emptied at every start. What is done by hand in the folders is not a step.
 LIB_HIST = os.path.join(DATA_DIR, "models-history")
+# The files a model made before 4.7.0 had before its light was updated (ModelLib.relight): one folder per place (catalog, or mode and
+# project), and in it one folder per model. They stay there until the user deletes them.
+OLD_LIGHT_DIR = os.path.join(DATA_DIR, "models-old-light")
 LIB_STEPS, LIB_HIST_MAX = 50, 512 * 1024 * 1024
 _LIB_UNDO, _LIB_REDO = [], []
 
@@ -1630,11 +1643,46 @@ def _lib_clean(d):
         "sign": {"w": float(sign.get("w") or 0), "h": float(sign.get("h") or 0), "tex": str(sign.get("tex") or "")[:31]} if sign else None,
         "collision": d.get("collision") if d.get("collision") in ("mesh", "box", "none") else "",
         # what the collision the editor made is of, and how the Singleplayer mod shows the model (its line in the .ide: editor/ideFlags.js)
-        "surface": num("surface", 0, 178, 0), "flags": num("flags", 0, 2 ** 31 - 1, 0), "timeOn": num("timeOn", -1, 23, -1), "timeOff": num("timeOff", -1, 23, -1), "ok": str(d.get("ok") or "")[:200],
+        "surface": num("surface", 0, 178, 0), "flags": num("flags", 0, 2 ** 31 - 1, 0), "timeOn": num("timeOn", -1, 23, -1), "timeOff": num("timeOff", -1, 23, -1),
+        "shade": _lib_shade(d.get("shade")), "ok": str(d.get("ok") or "")[:200],
+        # a model a tool of the editor made (a piece of a terrain, the model of a building): the fingerprint of its files and data as it was
+        # made (_lib_built), which a restore point does not keep while they stay the same (version_recipes)
+        **({"built": str(d["built"])} if re.fullmatch(r"[0-9a-f]{32}", str(d.get("built") or "")) else {}),
     }
 
 
+# what tells a model a tool made from another one: its files and the data the game uses
+_LIB_BUILT_KEYS = ("kind", "baseId", "world", "drawDist", "textures", "sign", "collision", "surface", "flags", "timeOn", "timeOff", "shade")
+_LIB_BUILT_SEEN = {}  # path of the model.json -> (fingerprint of the folder, the model is still as it was made)
+
+
+def _lib_built(blobs, info):
+    """The fingerprint of a model: its files (kind -> bytes, "original" too) and its data (_lib_clean)."""
+    h = hashlib.md5(json.dumps({k: info.get(k) for k in _LIB_BUILT_KEYS}, sort_keys=True).encode("utf-8"))
+    for k in LIB_KINDS + ("original",):
+        if blobs.get(k):
+            h.update(("%s:%d:" % (k, len(blobs[k]))).encode("ascii"))
+            h.update(blobs[k])
+    return h.hexdigest()
+
+
+def _lib_shade(s):
+    """The options of the shading of a model (formats/shade.js shadeOptions), or None when it is not shaded."""
+    if not isinstance(s, dict):
+        return None
+    num = lambda k, lo, hi, v: max(lo, min(hi, int(s[k]))) if isinstance(s.get(k), (int, float)) and not isinstance(s.get(k), bool) else v
+    return {"strength": num("strength", 0, 100, 80), "sun": s.get("sun") is not False, "az": num("az", 0, 359, 120), "el": num("el", 5, 90, 35),
+            "night": s.get("night") is not False, "split": s.get("split") is True}
+
+
+def _lib_original(folder, names):
+    """The file with the DFF a shaded model had before (see LIB_ORIGINAL) among the .dff of its folder, or ""."""
+    return next((n for n in names[1:] if n.lower().endswith(LIB_ORIGINAL)), "") if names and names[0].lower() == (folder + ".dff").lower() else ""
+
+
 def _lib_write(path, data):
+    if isinstance(data, dict) and "shade" in data and data["shade"] is None:  # (a model not shaded keeps the model.json of before)
+        data = {k: v for k, v in data.items() if k != "shade"}
     with open(path + ".tmp", "w", encoding="utf-8", newline="\n") as f:
         json.dump(data, f, ensure_ascii=False, indent="\t")
         f.write("\n")
@@ -1873,6 +1921,11 @@ class ModelLib:
                             os.rename(os.path.join(full, m["files"][k][0]), os.path.join(full, folder + "." + k))
                             m["files"][k][0] = folder + "." + k
                             changed = True
+                    orig = next((n for n in m["files"]["dff"][1:] if n.lower().endswith(LIB_ORIGINAL)), "")
+                    if orig and orig != folder + LIB_ORIGINAL and m["files"]["dff"][0] == folder + ".dff":
+                        os.rename(os.path.join(full, orig), os.path.join(full, folder + LIB_ORIGINAL))
+                        m["files"]["dff"][m["files"]["dff"].index(orig)] = folder + LIB_ORIGINAL
+                        changed = True
                     if _lib_clean(m["disk"] or {}) != d:
                         _lib_write(os.path.join(full, m["info"] or LIB_JSON), d)
                         changed = True
@@ -1883,6 +1936,10 @@ class ModelLib:
                     if m["files"][k]:
                         path = os.path.join(full, m["files"][k][0])
                         entry["files"][k] = {"size": os.path.getsize(path), "rev": _lib_rev(path)}
+                orig = _lib_original(folder, m["files"]["dff"])
+                if orig:
+                    path = os.path.join(full, orig)
+                    entry["original"] = {"size": os.path.getsize(path), "rev": _lib_rev(path)}
             except OSError as err:
                 entry["quiet"] = False  # a file in use: looked at again in a moment
                 print("Models: %s: %s" % (folder, err))
@@ -1938,16 +1995,20 @@ class ModelLib:
                 temp = os.path.join(self.dir, ".new-" + os.urandom(4).hex())
                 os.makedirs(temp)
                 for k, data in blobs.items():
-                    with open(os.path.join(temp, folder + "." + k), "wb") as f:
+                    with open(os.path.join(temp, folder + (LIB_ORIGINAL if k == "original" else "." + k)), "wb") as f:
                         f.write(data)
-                _lib_write(os.path.join(temp, LIB_JSON), _lib_clean({**req, "code": code}))
+                info = _lib_clean({**req, "code": code})
+                info.pop("built", None)
+                if req.get("made") is True:  # (made by a tool of the editor)
+                    info["built"] = _lib_built(blobs, info)
+                _lib_write(os.path.join(temp, LIB_JSON), info)
                 os.rename(temp, os.path.join(self.dir, folder))
             else:
                 full = os.path.join(self.dir, folder)
                 files, info, _, _, _ = self.look(folder)
                 old = _lib_clean(_lib_read_json(os.path.join(full, info or LIB_JSON)) or {"code": code})
                 new = _lib_clean({**old, **{k: req[k] for k in LIB_KEYS if k in req}, "code": code, "family": old["family"]})
-                data = bool(blobs) or any(new[k] != old[k] for k in ("kind", "baseId", "world", "drawDist", "sign", "surface", "flags", "timeOn", "timeOff"))
+                data = bool(blobs) or any(new[k] != old[k] for k in ("kind", "baseId", "world", "drawDist", "sign", "surface", "flags", "timeOn", "timeOff", "shade"))
                 # (a model that just came in is put in order once, and a file with another date may have the same inside)
                 if (data and (step or old["ok"])) or (old["ok"] and new["ok"] != old["ok"] and not lib_same_files(code, self, folder)):
                     if self.key == "catalog":
@@ -1956,13 +2017,24 @@ class ModelLib:
                         now = os.urandom(8).hex()
                         new.update(code=now, id=0, mpId=lib_free_mp(lib_mp_ids()))
                 for k, data in blobs.items():
+                    if k == "original":
+                        continue
                     path = os.path.join(full, files[k][0] if files[k] else folder + "." + k)
                     with open(path + ".tmp", "wb") as f:
                         f.write(data)
                     replace_retry(path + ".tmp", path)
+                # the DFF of before a shading: written once, when the model is shaded, and taken away when it goes back to it
+                orig = _lib_original(folder, files["dff"])
+                if "original" in blobs:
+                    path = os.path.join(full, orig or folder + LIB_ORIGINAL)
+                    with open(path + ".tmp", "wb") as f:
+                        f.write(blobs["original"])
+                    replace_retry(path + ".tmp", path)
+                elif orig and "shade" in req and not new["shade"]:
+                    os.remove(os.path.join(full, orig))
                 _lib_write(os.path.join(full, info or LIB_JSON), new)
                 name = lib_name(req["name"]) if req.get("name") else folder
-                if name == folder and not blobs and new == old:
+                if name == folder and not blobs and new == old and not (orig and "shade" in req and not new["shade"]):
                     step = None  # nothing changed
                 if name != folder:
                     folder = self.rename(folder, name)
@@ -1988,6 +2060,63 @@ class ModelLib:
                     _hist_step(self, step, [code, code], folder, before, [was, None])
                 self._scan()
             return bool(folder)
+
+    def relight(self, code, blobs, info, was, where=None):
+        """A model made before 4.7.0 gets the files the editor made again with the light of now (ui/modelBuild.js relitFiles): the same code,
+        id, name and files, so what uses it goes on as it was. Its files of before go to OLD_LIGHT_DIR first, and the step can be undone.
+        was: the SHA-256 of the DFF the editor read (LookupError "changed" when the file is not that one anymore); info: the textures and
+        the flags of the model now. Returns the folder of the copy."""
+        with _LIB_LOCK:
+            self._scan()
+            code = str(code or "")
+            folder = self.folders.get(code)
+            if not folder:
+                raise LookupError("gone")
+            full = os.path.join(self.dir, folder)
+            files, info_name, _, _, _ = self.look(folder)
+            old = _lib_read_json(os.path.join(full, info_name)) if info_name and files["dff"] else None
+            if not old:
+                raise LookupError("gone")
+            with open(os.path.join(full, files["dff"][0]), "rb") as f:
+                dff_now = f.read()
+            if hashlib.sha256(dff_now).hexdigest() != was:
+                raise LookupError("changed")
+            revs = lambda: "|".join(_lib_rev(os.path.join(full, files[k][0])) if files[k] else "" for k in LIB_KINDS)
+            in_order = old.get("ok") == revs()
+            place = os.path.join(OLD_LIGHT_DIR, *(["catalog"] if not where else [safe_name(str(where[0])), safe_name(str(where[1]))]))
+            copy, n = os.path.join(place, folder), 2
+            while os.path.isdir(copy):
+                kept = [x for x in os.listdir(copy) if x.lower().endswith(".dff")]
+                if kept:
+                    with open(os.path.join(copy, kept[0]), "rb") as f:
+                        if f.read() == dff_now:
+                            break                               # (undone and updated again: the copy is there already)
+                copy, n = os.path.join(place, "%s %d" % (folder, n)), n + 1
+            if not os.path.isdir(copy):
+                os.makedirs(copy + ".tmp", exist_ok=True)
+                for k in LIB_KINDS:
+                    for name in files[k][:1]:
+                        shutil.copy2(os.path.join(full, name), os.path.join(copy + ".tmp", name))
+                shutil.copy2(os.path.join(full, info_name), os.path.join(copy + ".tmp", info_name))
+                os.rename(copy + ".tmp", copy)
+            was_mark, before = self.mark(folder), self.keep(folder)
+            for k, data in blobs.items():
+                path = os.path.join(full, files[k][0] if files[k] else folder + "." + k)
+                with open(path + ".tmp", "wb") as f:
+                    f.write(data)
+                replace_retry(path + ".tmp", path)
+                if not files[k]:
+                    files[k] = [folder + "." + k]
+            new = _lib_clean({**old, **{k: info[k] for k in ("textures", "flags") if k in info}, "code": code})
+            if in_order:
+                new["ok"] = revs()                              # (the editor made these files: nothing to put in order)
+            _lib_write(os.path.join(full, info_name), new)
+            self.touched(folder)
+            if before:
+                _hist_step(self, {"what": "light", "detail": ""}, [code, code], folder, before, [was_mark, self.mark(folder)])
+            else:
+                self.moved(code, was_mark, self.mark(folder))
+            return copy
 
     def adopt(self, codes, force=False):
         """Copies here the models this place lacks, from wherever they are. False when one is still being put in order by the editor
@@ -2033,6 +2162,27 @@ class ModelLib:
             self.call_it(old, self.codes()[old][0], self.unique(name))
             self.aside[old] = name
 
+    def give_names(self, names, spare):
+        """The models a tool of the editor made have the name of what they are of (names: code -> name), also when it is renamed or made
+        again. The version of one that only an undo of the map still needs leaves the name to it and is called spare (with {0} for the
+        name)."""
+        with _LIB_LOCK:
+            want = {str(c): lib_name(n) for c, n in names.items()}
+            for code, name in want.items():
+                have = self.codes()
+                if code not in have or have[code][0] == name:
+                    continue
+                holder = next((c for c, (n, _) in have.items() if n.lower() == name.lower() and c != code), None)
+                if holder:
+                    if want.get(holder, "").lower() == name.lower():
+                        continue  # (two of them with one name: the first one has it)
+                    info = _lib_read_json(os.path.join(self.dir, have[holder][0], LIB_JSON)) or {}
+                    if holder not in want and not info.get("built"):
+                        continue  # a model of the user has this name
+                    self.call_it(holder, have[holder][0], self.unique(lib_name(spare.replace("{0}", name[:28]))))
+                if self.unique(name, skip=have[code][0]) == name:
+                    self.call_it(code, have[code][0], name)
+
     def call_it(self, code, folder, name):
         """The editor itself gives a model another name: that is neither a step nor a change made by hand."""
         was = self.mark(folder)
@@ -2040,21 +2190,55 @@ class ModelLib:
         self.touched(name)
         self.moved(code, was, self.mark(name))
 
+    def drop(self, code, folder):
+        """A model leaves this place (to the Recycle Bin; one that another place has is just deleted). False when a file of it is in use."""
+        full = os.path.join(self.dir, folder)
+        try:
+            if lib_elsewhere(code, self) and not self.look(folder)[2]:
+                _lib_free(full)
+                shutil.rmtree(full)
+            else:
+                recycle(full)
+            return True
+        except OSError as err:
+            print("Models: %s: %s" % (folder, err))
+            return False
+
+    def as_built(self, code):
+        """The model is as a tool of the editor made it: the same files and data (see _lib_built)."""
+        with _LIB_LOCK:
+            folder = self.codes().get(code, (None,))[0]
+            if not folder:
+                return False
+            path = os.path.join(self.dir, folder, LIB_JSON)
+            try:
+                files, _, _, mark, _ = self.look(folder)
+                if _LIB_BUILT_SEEN.get(path, (None,))[0] == mark:
+                    return _LIB_BUILT_SEEN[path][1]
+                info = _lib_clean(_lib_read_json(path) or {})
+                blobs = {}
+                for k, name in [(k, files[k][0]) for k in LIB_KINDS if files[k]] + [("original", folder + LIB_ORIGINAL)]:
+                    if os.path.isfile(os.path.join(self.dir, folder, name)):
+                        with open(os.path.join(self.dir, folder, name), "rb") as f:
+                            blobs[k] = f.read()
+                same = bool(info.get("built")) and info["built"] == _lib_built(blobs, info)
+            except OSError:
+                return False
+            _LIB_BUILT_SEEN[path] = (mark, same)
+            return same
+
+    def prune(self, codes):
+        """These models leave (a tool of the editor made them and nothing uses them anymore). Returns the ones that left."""
+        with _LIB_LOCK:
+            have = self.codes()
+            return [c for c in codes if c in have and self.drop(c, have[c][0])]
+
     def tidy(self, codes):
-        """The models that are not used here anymore leave: one that another place has is just deleted."""
+        """The models that are not used here anymore leave."""
         with _LIB_LOCK:
             for code, (folder, _) in self.codes().items():
-                full = os.path.join(self.dir, folder)
-                if code in codes:
-                    continue
-                try:
-                    if lib_elsewhere(code, self) and not self.look(folder)[2]:
-                        _lib_free(full)
-                        shutil.rmtree(full)
-                    else:
-                        recycle(full)
-                except OSError as err:
-                    print("Models: %s: %s" % (folder, err))
+                if code not in codes:
+                    self.drop(code, folder)
             for d in (self.dir, os.path.dirname(self.dir)) if self.key not in ("catalog", "prefabs") else ():
                 try:
                     os.rmdir(d)  # only when nothing is left inside
@@ -2118,6 +2302,48 @@ def lib_key(where):
     return "%s/%s" % (PROJECT_FOLDERS["sp" if where[0] == "sp" else "mp"], safe_name(str(where[1])).lower())
 
 
+def models_dir(mode, name):
+    """The own models of a project: projects/<mode>/models/<project>, all of a mode in one folder (as the restore points are in versions)"""
+    return os.path.join(projects_dir(mode), "models", safe_name(name))
+
+
+def migrate_models():
+    """The own models of the projects of older versions, in projects/<mode>/<project>/models, go to projects/<mode>/models/<project>; the project's
+    folder that is left empty goes away. One that is changing right now (a copy going on) waits for the next look."""
+    for mode in PROJECT_FOLDERS:
+        pdir = projects_dir(mode)
+        try:
+            names = os.listdir(pdir)
+        except OSError:
+            continue
+        for n in names:
+            old = os.path.join(pdir, n, "models")
+            if n.lower() == "models" or not os.path.isdir(old):  # (a project called "models" has the same folder in both)
+                continue
+            try:
+                if n.lower() == "versions" and not any(os.path.isfile(os.path.join(old, f, LIB_JSON)) for f in os.listdir(old)):
+                    continue  # (the restore points of a project called "models")
+                if any(time.time() - os.path.getmtime(d) < LIB_QUIET for d, _, _ in os.walk(old)):
+                    continue
+                new = models_dir(mode, n)
+                with _LIB_LOCK:
+                    if os.path.isdir(new) and has_files(new):  # (both: the ones of the old place that the new one does not have go along)
+                        for f in os.listdir(old):
+                            if not os.path.exists(os.path.join(new, f)):
+                                move_dir(os.path.join(old, f), os.path.join(new, f))
+                        if has_files(old):
+                            recycle(old)
+                    else:
+                        os.makedirs(os.path.dirname(new), exist_ok=True)
+                        move_dir(old, new)
+                    _LIBS.pop(lib_key([mode, n]), None)
+                    for d in (old, os.path.join(pdir, n)):
+                        if os.path.isdir(d):
+                            os.rmdir(d)
+            except OSError:
+                pass  # (still in use, or files of the user in it: next time)
+
+
 def lib_at(where=None):
     """The models of a place: the catalog (nothing), "prefabs" or a project ([mode, name])."""
     if not where:
@@ -2125,7 +2351,7 @@ def lib_at(where=None):
     elif where == "prefabs":
         key, path = "prefabs", os.path.join(PREFABS_DIR, "models")
     else:
-        key, path = lib_key(where), os.path.join(projects_dir("sp" if where[0] == "sp" else "mp"), safe_name(str(where[1])), "models")
+        key, path = lib_key(where), models_dir("sp" if where[0] == "sp" else "mp", str(where[1]))
     if key not in _LIBS:
         _LIBS[key] = ModelLib(key, path)
     return _LIBS[key]
@@ -2135,9 +2361,8 @@ def lib_all():
     """Every place with models on the disk, the catalog first."""
     out = [lib_at(), lib_at("prefabs")]
     for mode in PROJECT_FOLDERS:
-        pdir = projects_dir(mode)
-        out += [lib_at([mode, n]) for n in sorted(os.listdir(pdir)) if os.path.isdir(os.path.join(pdir, n, "models"))
-                and (n.lower() != "versions" or os.path.isfile(os.path.join(pdir, n + ".json")))] if os.path.isdir(pdir) else []  # (versions: restore points)
+        root = os.path.join(projects_dir(mode), "models")
+        out += [lib_at([mode, n]) for n in sorted(os.listdir(root)) if os.path.isdir(os.path.join(root, n))] if os.path.isdir(root) else []
     return out
 
 
@@ -2170,6 +2395,7 @@ def lib_file(code, name):
     """Path of a file of a model, by its code and the extension of `name` ("" when there is none). The name the editor asks for has
     the mark of the file ("~<mark>.dff"), so the place with that very file answers."""
     kind = str(name or "").lower().rsplit(".", 1)[-1]
+    original = str(name or "").lower().endswith(LIB_ORIGINAL)  # the DFF of before a shading
     code, rev, best = str(code or ""), re.match(r"~([0-9a-f]+-[0-9a-f]+)\.", str(name or "")), ""
     if kind not in LIB_KINDS or not LIB_CODE.fullmatch(code):
         return ""
@@ -2179,6 +2405,8 @@ def lib_file(code, name):
                 folder = lib.folders.get(code) if known else lib.codes().get(code, ("",))[0]
                 if folder and os.path.isdir(os.path.join(lib.dir, folder)):
                     files = lib.look(folder)[0][kind]
+                    if original:
+                        files = [_lib_original(folder, files)] if _lib_original(folder, files) else []
                     path = os.path.join(lib.dir, folder, files[0]) if files else ""
                     if path and (not rev or _lib_rev(path) == rev.group(1)):
                         return path
@@ -2301,9 +2529,25 @@ def version_content(data):
                                      sort_keys=True).encode("utf-8")).hexdigest()[:20]
 
 
-def version_about(data, at, note=""):
-    lists = [v for k, v in data.items() if isinstance(v, list) and k not in ("customModels", "recordings", "retex")]
-    models = [str(m["asset"]) for m in data.get("customModels") or [] if isinstance(m, dict) and m.get("asset")]
+def version_recipes(data, lib):
+    """The own models of a project that a tool of the editor made and can make again from what the project keeps of it (the grid of a terrain,
+    the plan of a building, in params.build of its first piece: the codes it makes), still as they were made: a restore point does not keep
+    them, and the editor makes them again when it is opened (ui/versionModels.js)."""
+    out = set()
+    for o in data.get("objects") if isinstance(data.get("objects"), list) else []:
+        build = o
+        for k in ("group", "gen", "params", "build"):
+            build = build.get(k) if isinstance(build, dict) else None
+        if isinstance(build, dict) and isinstance(build.get("codes"), list):
+            out.update(str(c) for piece in build["codes"] if isinstance(piece, list) for c in piece if c)
+    return {c for c in out if lib.as_built(c)}
+
+
+def version_about(data, at, note="", remade=()):
+    """What the list shows of a restore point, with the own models it keeps (models): all of them, but the ones the editor makes again
+    (remade: see version_recipes)."""
+    lists = [v for k, v in data.items() if isinstance(v, list) and k not in ("customModels", "recordings", "retex", "refImages")]
+    models = [str(m["asset"]) for m in data.get("customModels") or [] if isinstance(m, dict) and m.get("asset") and str(m["asset"]) not in remade]
     return {"at": at, "note": note, "items": sum(len(v) for v in lists), "objects": len(data.get("objects") or []), "hash": version_content(data),
             "id": str(data.get("modId") or ""), **({"models": models} if models else {})}
 
@@ -2384,16 +2628,17 @@ def version_thin(index):
 def version_keep(mode, name, body, at, note="", smaller=False):
     """Makes a restore point of a project's file (body, as it was at `at`). Without a note it is an automatic one: only when it is time, and
     different from the last. Returns its id, or None."""
+    data = json.loads(body.decode("utf-8"))
+    if not isinstance(data, dict):
+        return None
+    remade = version_recipes(data, lib_at([mode, name]))  # (before the lock of the versions: this one takes the lock of the models)
     with _VERSION_LOCK:
         d = versions_dir(mode, name)
         index = versions_index(d)
         last = max(index, default=None)
         if not note and last and not smaller and time.time() - index[last].get("made", index[last]["at"]) < VERSION_EVERY:
             return None
-        data = json.loads(body.decode("utf-8"))
-        if not isinstance(data, dict):
-            return None
-        about = {**version_about(data, at, note), "made": time.time()}
+        about = {**version_about(data, at, note, remade), "made": time.time()}
         if last and index[last]["hash"] == about["hash"]:
             if not note:  # it is there already
                 return None
@@ -2444,31 +2689,20 @@ def lib_move(mode, old, new, follow=False):
     """A project got another name: its models and its restore points go with it. What is there with the new name without a project is of one that
     was deleted outside the editor: it goes to the Recycle Bin. follow: the file has the new name already."""
     with _LIB_LOCK:
-        src, dst = (os.path.join(projects_dir(mode), safe_name(str(n))) for n in (old, new))
-        vsrc, vdst = versions_dir(mode, old), versions_dir(mode, new)
-        other = src.lower() != dst.lower()
-        models, versions = os.path.isdir(os.path.join(src, "models")), os.path.isdir(vsrc)
-        if (models or versions) and other and (os.path.isdir(dst) or os.path.isdir(vdst)) and (follow or not os.path.isfile(dst + ".json")):
-            lib_forget(mode, safe_name(str(new)))
-        if (not models and not versions) or (other and ((models and os.path.exists(os.path.join(dst, "models"))) or (versions and os.path.exists(vdst)))):
+        old, new = str(old), str(new)
+        pairs = [(where(mode, old), where(mode, new)) for where in (models_dir, versions_dir)]
+        other = safe_name(old).lower() != safe_name(new).lower()
+        there = [p for p in pairs if os.path.isdir(p[0])]
+        if there and other and any(os.path.isdir(dst) for _, dst in pairs) and (follow or not os.path.isfile(os.path.join(projects_dir(mode), safe_name(new) + ".json"))):
+            lib_forget(mode, safe_name(new))
+        if not there or (other and any(os.path.exists(dst) for _, dst in there)):
             return False
         with _VERSION_LOCK:
-            if versions:
+            for src, dst in there:
                 if other:
-                    move_dir(vsrc, vdst)
-                else:
-                    os.rename(vsrc, vdst)
-            if models:
-                if not other:
-                    os.rename(src, dst)
-                elif not os.path.exists(dst) and set(os.listdir(src)) == {"models"}:
                     move_dir(src, dst)
-                else:  # (files of the user in it)
-                    move_dir(os.path.join(src, "models"), os.path.join(dst, "models"))
-                    try:
-                        os.rmdir(src)
-                    except OSError:
-                        pass
+                else:
+                    os.rename(src, dst)
         a, b = lib_key([mode, old]), lib_key([mode, new])
         _LIBS.pop(a, None)
         _LIBS.pop(b, None)
@@ -2483,22 +2717,26 @@ def lib_move(mode, old, new, follow=False):
 
 
 def lib_forget(mode, name):
-    """A project was deleted: its models and its restore points go to the Recycle Bin (its folder too, when nothing else of the user is in it)."""
+    """A project was deleted: its models and its restore points go to the Recycle Bin."""
     with _LIB_LOCK:
-        full, vers = os.path.join(projects_dir(mode), name), versions_dir(mode, name)
-        mine = os.path.isdir(os.path.join(full, "models"))
-        paths = ([full] if mine and set(os.listdir(full)) == {"models"} else [os.path.join(full, "models")] if mine else []) + ([vers] if os.path.isdir(vers) else [])
-        for path in paths:
+        for path in (models_dir(mode, name), versions_dir(mode, name)):
+            if not os.path.isdir(path):
+                continue
             try:
                 with _VERSION_LOCK:
                     recycle(path)
+                os.rmdir(os.path.dirname(path))  # (the folder of all of them, when it is empty)
             except OSError as err:
-                print("Models: %s: %s" % (name, err))
-        if paths and paths[-1] == vers:
-            try:
-                os.rmdir(os.path.dirname(vers))  # (the folder of all of them, when it is empty)
-            except OSError:
-                pass
+                if os.path.isdir(path):
+                    print("Models: %s: %s" % (name, err))
+        # (what was kept of them in memory goes too)
+        key, prefix = lib_key([mode, name]), models_dir(mode, name) + os.sep
+        _LIBS.pop(key, None)
+        for steps in (_LIB_UNDO, _LIB_REDO):
+            steps[:] = [s for s in steps if s["lib"] != key]
+        for seen in (_LIB_READ, _LIB_BUILT_SEEN):
+            for path in [p for p in seen if p.startswith(prefix)]:
+                seen.pop(path, None)
 
 
 def lib_to_catalog(where, code, over=None, step=None):
@@ -2635,6 +2873,7 @@ def lib_migrate():
     """The models older versions kept inside each mode (singleplayer/assets in 4.3.0) go to the catalog, with the names the projects
     gave them, and each project gets its copies. A folder that cannot be moved now is tried again at the next start."""
     shutil.rmtree(LIB_HIST, ignore_errors=True)
+    migrate_models()
     for lib in lib_all():
         for n in os.listdir(lib.dir) if os.path.isdir(lib.dir) else []:
             if n.startswith(".new-"):  # a model that was being saved when the editor was closed
@@ -2643,7 +2882,8 @@ def lib_migrate():
     places = {}
     for root in roots:
         for n in sorted(os.listdir(root)) if os.path.isdir(root) else []:
-            if LIB_CODE.fullmatch(n) and os.path.isdir(os.path.join(root, n)):
+            # (now the folder of each project is in there: a model of those versions is a folder called by its code, with the files right in it)
+            if LIB_CODE.fullmatch(n) and os.path.isdir(os.path.join(root, n)) and any(e.is_file() for e in os.scandir(os.path.join(root, n))):
                 places.setdefault(n, []).append(os.path.join(root, n))
     if places:
         migrate_projects()
@@ -2922,6 +3162,7 @@ SP_MOVIES = ("Logo.mpg", "GTAtitles.mpg")
 SP_LIVE_SIZE = 0x8000            # LIVE.size of cleoLive.js, and its fields
 SP_LIVE_MAGIC = 0x4C534D53
 SP_LIVE_REV, SP_LIVE_STATE, SP_LIVE_RUN, SP_LIVE_DIR, SP_LIVE_BUSY = 0x04, 0x80, 0x40, 0x7000, 0x118
+SP_LIVE_GO, SP_LIVE_DONE, SP_LIVE_WENT = 0x10, 0x88, 0xA8
 SP_LIVE_DIR_DATA = os.path.join(DATA_DIR, "live")  # the copies of the scripts of the mod that the test starts and replaces (<number>.cs)
 SP_LIVE_NAME_RE = re.compile(r"Local\\SAMapStudio-[0-9a-f]{16}")
 SP_END_SCRIPT = b"\x00\x00\x4e\x00"  # a script that only ends
@@ -3123,20 +3364,112 @@ def sp_live_key(hwnd, vk, scan, extended=0):
     post(hwnd, 0x101, vk, ctypes.c_long(bits | 0xC0000000).value)
 
 
+class SpInput:
+    """The mouse and the keyboard do nothing in the window of the game while the test takes it to a new game by itself: a click, a move over the menu
+    or a key would choose something else. Only while that window is the one in front (Alt+Tab gives both back), and never after release(). The keys of
+    the test itself go as messages to the window (sp_live_key), which do not pass here.
+    The game reads the mouse with a hook of its own (DirectInput), and Windows asks the last one placed first: so these are placed again and again,
+    to stay before the one the game places when it opens and each time it takes the mouse."""
+
+    # Alt, the Windows keys, Print Screen and the sound keys go on; with Alt held also Tab, Esc and F4 (to leave the game or to close it)
+    KEYS = {0x12, 0xA4, 0xA5, 0x5B, 0x5C, 0x2C, 0xAD, 0xAE, 0xAF, 0xB0, 0xB1, 0xB2, 0xB3}
+    WITH_ALT = {0x09, 0x1B, 0x73}
+
+    def __init__(self):
+        self.hwnd, self.thread_id, self.ready, self.over = 0, 0, threading.Event(), False
+        if sys.platform == "win32":
+            threading.Thread(target=self.run, daemon=True).start()
+            self.ready.wait(2)
+
+    def run(self):
+        import ctypes
+        from ctypes import wintypes
+        user, kernel = ctypes.WinDLL("user32"), ctypes.WinDLL("kernel32")
+        kind = ctypes.WINFUNCTYPE(ctypes.c_ssize_t, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM)
+        user.SetWindowsHookExW.argtypes = [ctypes.c_int, kind, wintypes.HMODULE, wintypes.DWORD]
+        user.SetWindowsHookExW.restype = wintypes.HHOOK
+        user.CallNextHookEx.argtypes = [wintypes.HHOOK, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM]
+        user.CallNextHookEx.restype = ctypes.c_ssize_t
+        user.UnhookWindowsHookEx.argtypes = [wintypes.HHOOK]
+        user.GetForegroundWindow.restype = wintypes.HWND
+        user.SetTimer.argtypes = [wintypes.HWND, ctypes.c_size_t, wintypes.UINT, ctypes.c_void_p]
+        kernel.GetModuleHandleW.argtypes, kernel.GetModuleHandleW.restype = [wintypes.LPCWSTR], wintypes.HMODULE
+
+        @kind
+        def mouse(code, what, data):
+            if code == 0 and self.hwnd and user.GetForegroundWindow() == self.hwnd:
+                return 1
+            return user.CallNextHookEx(None, code, what, data)
+
+        @kind
+        def keyboard(code, what, data):
+            # (only the keys that go down: one held since before the game has to be let go)
+            if code == 0 and what in (0x100, 0x104) and self.hwnd and user.GetForegroundWindow() == self.hwnd:
+                key, _scan, flags = ctypes.cast(data, ctypes.POINTER(wintypes.DWORD))[0:3]  # KBDLLHOOKSTRUCT
+                if key not in self.KEYS and not (flags & 0x20 and key in self.WITH_ALT):
+                    return 1
+            return user.CallNextHookEx(None, code, what, data)
+
+        def place():  # WH_MOUSE_LL, WH_KEYBOARD_LL
+            return [user.SetWindowsHookExW(which, each, kernel.GetModuleHandleW(None), 0) for which, each in ((14, mouse), (13, keyboard))]
+
+        hooks = place()
+        msg = wintypes.MSG()
+        user.PeekMessageW(ctypes.byref(msg), None, 0, 0, 0)  # (the thread gets its queue, so release can write to it)
+        user.SetTimer(None, 0, 100, None)
+        self.thread_id = kernel.GetCurrentThreadId()
+        self.ready.set()
+        try:
+            while not self.over and any(hooks) and user.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
+                if msg.message == 0x113 and self.hwnd:  # WM_TIMER
+                    old, new = hooks, place()
+                    hooks = [n or o for n, o in zip(new, old)]
+                    for n, o in zip(new, old):
+                        if n and o:
+                            user.UnhookWindowsHookEx(o)
+        finally:
+            for hook in hooks:
+                if hook:
+                    user.UnhookWindowsHookEx(hook)
+
+    def release(self):
+        self.hwnd, self.over = 0, True  # (over: also when the thread is still starting and has no queue to write to)
+        if self.thread_id:
+            import ctypes
+            ctypes.WinDLL("user32").PostThreadMessageW(self.thread_id, 0x12, 0, 0)  # WM_QUIT
+
+
 def sp_live_watch(proc, mem, skip):
     """Takes the game from its opening videos to a new game (skip), and clears up when it closes."""
-    try:
-        if skip:
-            sp_live_enter(proc, mem)
-    except Exception as err:  # the user goes on by himself from where it is
-        print("Test: %r" % err)
+    if skip:
+        hold = SpInput()
+        try:
+            if sp_live_enter(proc, mem, hold):
+                sp_live_arrive(proc, mem)
+        except Exception as err:  # the user goes on by himself from where it is
+            print("Test: %r" % err)
+        finally:
+            hold.release()
     proc.wait()
     sp_live_gone(proc)
 
 
-def sp_live_enter(proc, mem):
+def sp_live_arrive(proc, mem):
+    """Waits until the player is at the place of the test, with the project in the world (a few seconds after the intro)."""
+    end = time.time() + 12
+    while time.time() < end and proc.poll() is None and not State.stopping:
+        with SpLive.lock:
+            if SpLive.mem is not mem:
+                return
+            go, went, rev, done = (struct.unpack_from("<i", mem, at)[0] for at in (SP_LIVE_GO, SP_LIVE_WENT, SP_LIVE_REV, SP_LIVE_DONE))
+        if go == went and rev == done:
+            return
+        time.sleep(0.2)
+
+
+def sp_live_enter(proc, mem, hold):
     """Passes the videos, chooses Start Game > New Game in the menu and skips the scenes of the intro, looking (only looking) at where the game is.
-    It stops when the player is in the game, or when someone opens another page of the menu."""
+    It stops when the player is in the game (True), or when someone opens another page of the menu. hold: the mouse and the keyboard held in the window of the game."""
     import ctypes
     read = ctypes.WinDLL("kernel32").ReadProcessMemory
     read.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_size_t, ctypes.c_void_p]
@@ -3153,14 +3486,15 @@ def sp_live_enter(proc, mem):
                 return
             script = struct.unpack_from("<i", mem, SP_LIVE_STATE)[0]
             busy = struct.unpack_from("<i", mem, SP_LIVE_BUSY)[0]
+        hold.hwnd = hold.hwnd or sp_live_window(proc)
         game = peek(GAME_STATE)
         if script >= 3:
-            return
+            return True
         if not game:
             continue
         if peek(GAME_US) != 0x94BF:
             return
-        hwnd = sp_live_window(proc)
+        hwnd = hold.hwnd
         if not hwnd:
             continue
         # Enter passes the videos and the scenes of the intro; when the player has his control it would get him in and out of a vehicle (the
@@ -3221,6 +3555,7 @@ def sp_live_request(action, body):
     return sp_live_state(test)
 
 
+_PROJECT_ROWS = {}  # path of a project -> (its time and size, its row in the Projects window): a big project takes a while to read
 _GDI_FONTS = {}
 _GDI_LOCK = threading.Lock()
 
@@ -3281,6 +3616,8 @@ def gdi_font_metrics(face, size, bold):
                     gdi.DeleteDC(hdc)
             except Exception:
                 out = {"ok": False}
+        if len(_GDI_FONTS) > 500:
+            _GDI_FONTS.clear()
         _GDI_FONTS[key] = out
         return out
 
@@ -3552,6 +3889,8 @@ class State:
     stopping = False  # True when the program is closing on purpose
     test_proc = None  # test server running
     test_models = None  # models of the open project waiting for the test server to stop (mirror_test_models)
+    window_full = False     # the window of the app is over the whole monitor (Test in editor)
+    window_was_max = True
     close_ready = False     # projects already saved: the window may close
     closing_started = False  # save before closing in progress
     httpd = None             # the local server (closed by an update from inside the editor)
@@ -3595,6 +3934,46 @@ def watch_browser(httpd, grace=300, timeout=180):
     httpd.shutdown()
 
 
+def samp_collision_chunk(path):
+    """SA-MP (0.3.DL and the clients of open.mp) reads the collision of an AddSimpleModel model from a chunk 0x253F2FF in the extension of the
+    DFF's clump; 0x253F2FA, the one of the game's vehicles (written by the editor before 4.7.0 and by other programs), is not read for them,
+    and the players walked through the model. The copy of a model for a server gets the chunk of SA-MP, with the same size and date (so it
+    is not copied again). Returns True when it changed the file."""
+    try:
+        with open(path, "rb") as f:
+            data = bytearray(f.read())
+    except OSError:
+        return False
+    def kids(start, end):
+        while start + 12 <= end:
+            kind, size = struct.unpack_from("<II", data, start)
+            yield kind, start, min(end, start + 12 + size)
+            start += 12 + size
+    clump = next((c for c in kids(0, len(data)) if c[0] == 0x10), None)
+    if not clump:
+        return False
+    old = None
+    for kind, at, end in kids(clump[1] + 12, clump[2]):
+        if kind != 0x03:
+            continue
+        for k2, a2, _ in kids(at + 12, end):
+            if k2 == 0x253F2FF:
+                return False
+            if k2 == 0x253F2FA and old is None:
+                old = a2
+    if old is None:
+        return False
+    struct.pack_into("<I", data, old, 0x253F2FF)
+    st = os.stat(path)
+    try:
+        with open(path, "r+b") as f:
+            f.write(data)
+        os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns))
+    except OSError:
+        return False
+    return True
+
+
 def write_model_files(folder, models):
     """The files of a project's own models (AddSimpleModel) in a models folder, each model in a folder with its name, with their
     lines in its artconfig.txt (lines of other models already there are kept). Returns their names."""
@@ -3609,6 +3988,8 @@ def write_model_files(folder, models):
             dst = os.path.join(folder, name, name + "." + kind)
             if src and not (os.path.isfile(dst) and _lib_rev(dst) == _lib_rev(src)):
                 shutil.copy2(src, dst)
+            if kind == "dff":
+                samp_collision_chunk(dst)
             if os.path.isfile(os.path.join(folder, name + "." + kind)):  # where older versions wrote it
                 os.remove(os.path.join(folder, name + "." + kind))
         done.append((name, line))
@@ -3732,13 +4113,22 @@ def txd_textures(data):
 def texture_index(entries):
     result = []
     handles = {}
+    last = None  # (a loose file, open only while it is read: there may be thousands)
     try:
         for e in entries:
             img = e.get("img") or ""
+            if last:
+                last.close()
+                last = None
             if img not in handles:
                 full = resolve_ci(State.gta_path, img)
-                handles[img] = open(full, "rb") if full and os.path.isfile(full) else None
-            f = handles[img]
+                f = open(full, "rb") if full and os.path.isfile(full) else None
+                if f and not img.lower().endswith(".img"):
+                    last = f
+                else:
+                    handles[img] = f
+            else:
+                f = handles[img]
             if f is None:
                 continue
             f.seek(int(e.get("offset") or 0))
@@ -3750,7 +4140,7 @@ def texture_index(entries):
             if tex:
                 result.append({"txd": e.get("name"), "tex": tex})
     finally:
-        for f in handles.values():
+        for f in list(handles.values()) + [last]:
             if f:
                 f.close()
     return result
@@ -3791,6 +4181,8 @@ def read_sqlite(data):
 # In-game map test: isolated SA-MP/open.mp server + the editor's gamemode
 # ---------------------------------------------------------------------------
 TEST_PORT = 7777
+# Only for tests: "127.0.0.1" keeps the test server off the network, so Windows asks nothing about each new copy
+TEST_BIND = os.environ.get("SAMAP_TEST_BIND") or ""
 SERVER_EXES = ("omp-server.exe", "samp-server.exe", "omp-server", "samp03svr")
 
 
@@ -3949,7 +4341,7 @@ _SAMP_DLL_ENTRY = {
     0x31DF13: "0.3.7-R1", 0x3195DD: "0.3.7-R2", 0xCC490: "0.3.7-R3", 0xCC4D0: "0.3.7-R3-1",
     0xCBCD0: "0.3.7-R4", 0xCBCB0: "0.3.7-R4", 0xCBC90: "0.3.7-R5", 0xFDB60: "0.3.DL-R1",
 }
-_FILE_KIND_CACHE = {}  # (path, size, mtime) -> version of a samp.dll or kind of a server executable
+_FILE_KIND_CACHE = {}  # (path, size, mtime, what is read) -> version of a samp.dll, kind or version of a server executable
 
 
 def _cached_by_file(path, compute):
@@ -3957,7 +4349,7 @@ def _cached_by_file(path, compute):
         st = os.stat(path)
     except OSError:
         return None
-    key = (os.path.normcase(os.path.abspath(path)), st.st_size, st.st_mtime)
+    key = (os.path.normcase(os.path.abspath(path)), st.st_size, st.st_mtime, compute.__qualname__)
     if key not in _FILE_KIND_CACHE:
         _FILE_KIND_CACHE[key] = compute(path)
     return _FILE_KIND_CACHE[key]
@@ -4425,13 +4817,23 @@ def add_test_client_folder(folder):
     return ""
 
 
-def find_samapstudio_amx():
-    """Locates the samapstudio.amx file in the build sources or the install."""
+# The test gamemode of each server: samapstudio.pwn compiled for open.mp, and again with SAMSP_SAMP=1 for the SA-MP servers (0.3.7
+# and 0.3.DL), which lack some TextDraw functions of open.mp (a gamemode that calls one does not even start there)
+TEST_GAMEMODES = {"omp": "samapstudio", "samp": "samapstudio_samp"}
+
+
+def test_gamemode(exe):
+    """The name of the test gamemode for the server `exe`."""
+    return TEST_GAMEMODES["omp" if server_kind(exe) == "omp" else "samp"]
+
+
+def find_samapstudio_amx(name="samapstudio"):
+    """Locates the .amx of a test gamemode (TEST_GAMEMODES) in the build sources or the install."""
     for cand in (
-        os.path.join(COMPILE_SOURCES_DIR, "samapstudio.amx"),
-        os.path.join(TEST_DIR, "gamemodes", "samapstudio.amx"),
-        os.path.join(APP_DIR, "samapstudio.amx"),
-        os.path.join(BASE_DIR, "samapstudio.amx"),
+        os.path.join(COMPILE_SOURCES_DIR, name + ".amx"),
+        os.path.join(TEST_DIR, "gamemodes", name + ".amx"),
+        os.path.join(APP_DIR, name + ".amx"),
+        os.path.join(BASE_DIR, name + ".amx"),
     ):
         if os.path.isfile(cand):
             return cand
@@ -4441,14 +4843,14 @@ def find_samapstudio_amx():
 _AMX_LOCK = threading.Lock()  # one on-demand compile of the test gamemode at a time
 
 
-def ensure_samapstudio_amx():
-    """Returns (amx path or "", error or None, compiler log). The repository does not carry the compiled test gamemode:
-    running from source, compile-sources/samapstudio.pwn is compiled when its .amx is missing or older than the .pwn,
-    with the compiler, flags and include folder of build.bat. Frozen builds use the packaged .amx."""
+def ensure_samapstudio_amx(name="samapstudio"):
+    """Returns (amx path or "", error or None, compiler log) of a test gamemode (TEST_GAMEMODES). The repository does not carry
+    the compiled test gamemodes: running from source, compile-sources/samapstudio.pwn is compiled when the .amx is missing or
+    older than the .pwn, with the compiler, flags and include folder of build.bat. Frozen builds use the packaged .amx."""
     src = os.path.join(COMPILE_SOURCES_DIR, "samapstudio.pwn")
     if FROZEN or not os.path.isfile(src):
-        return find_samapstudio_amx(), None, ""
-    amx = os.path.join(COMPILE_SOURCES_DIR, "samapstudio.amx")
+        return find_samapstudio_amx(name), None, ""
+    amx = os.path.join(COMPILE_SOURCES_DIR, name + ".amx")
     with _AMX_LOCK:
         try:
             if os.path.isfile(amx) and os.path.getmtime(amx) >= os.path.getmtime(src):
@@ -4457,15 +4859,17 @@ def ensure_samapstudio_amx():
             pass
         pawncc = os.path.join(ROOT_DIR, "omp-server-source", "pawno", "pawncc.exe")
         if not os.path.isfile(pawncc):
-            return find_samapstudio_amx(), None, ""
-        print("[SA Map Studio] Compiling the test gamemode samapstudio.pwn...")
+            return find_samapstudio_amx(name), None, ""
+        print("[SA Map Studio] Compiling the test gamemode %s.amx..." % name)
         try:
             os.remove(amx)
         except OSError:
             pass
         # Same relative paths and flags as build.bat, run from the repository folder (the .amx comes out the same)
-        args = [pawncc, os.path.join("compile-sources", "samapstudio.pwn"), "-o" + os.path.join("compile-sources", "samapstudio.amx"),
+        args = [pawncc, os.path.join("compile-sources", "samapstudio.pwn"), "-o" + os.path.join("compile-sources", name + ".amx"),
                 "-i" + os.path.join("omp-server-source", "pawno", "include"), "-d1", "-Z+"]
+        if name == TEST_GAMEMODES["samp"]:
+            args.append("SAMSP_SAMP=1")
         try:
             r = subprocess.run(args, cwd=ROOT_DIR, capture_output=True, text=True, errors="replace", timeout=300,
                                creationflags=0x08000000 if IS_WINDOWS else 0)
@@ -4486,7 +4890,7 @@ def ensure_samapstudio_amx():
 def test_info():
     cfg = load_config()
     server = cfg.get("server_path") or ""
-    # A server already inside the program folder ("test-server") takes priority
+    # The server the user chose (Browse) is the one tested; without one, a server already inside the program folder ("test-server")
     candidates = [
         TEST_DIR,
         os.path.join(ROOT_DIR, "compiled", "SA Map Studio", "sa-map-studio", "test-server"),
@@ -4494,7 +4898,7 @@ def test_info():
         os.path.join(ROOT_DIR, "omp-server-source"),
         os.path.join(BASE_DIR, "omp-server-source"),
     ]
-    for c in candidates:
+    for c in ([] if server_exe_in(server) else candidates):
         if server_exe_in(c):
             server = c
             break
@@ -4504,7 +4908,7 @@ def test_info():
         if server:
             update_config(server_path=server)
     exe = server_exe_in(server)
-    amx = find_samapstudio_amx()
+    amx = find_samapstudio_amx(test_gamemode(exe)) if exe else find_samapstudio_amx()
     running = State.test_proc is not None and State.test_proc.poll() is None
     clients = test_clients()
     client = chosen_test_client(clients)
@@ -4526,6 +4930,7 @@ def tail_log(lines=30):
         if os.path.isfile(full):
             try:
                 with open(full, "rb") as f:
+                    f.seek(max(0, os.path.getsize(full) - 65536))  # (the log of a long test has many MB)
                     raw = f.readlines()[-lines:]
             except OSError:
                 continue
@@ -4678,8 +5083,33 @@ def copy_if_newer(src, dst):
         pass
 
 
+def udp_ports():
+    """The UDP ports in use on this computer, from the list Windows keeps (None: it could not be read)."""
+    try:
+        import ctypes
+        get = ctypes.WinDLL("iphlpapi").GetUdpTable
+        size = ctypes.c_ulong(0)
+        buf = None
+        for _ in range(5):  # the list may grow between the two calls
+            res = get(buf, ctypes.byref(size), 0)
+            if res != 122:  # ERROR_INSUFFICIENT_BUFFER
+                break
+            size.value += 1024
+            buf = ctypes.create_string_buffer(size.value)
+        if res or not buf:
+            return None
+        count = struct.unpack_from("<I", buf.raw)[0]  # then one row for each: address and port, in network order
+        return {struct.unpack_from(">H", buf.raw, 8 + 8 * i)[0] for i in range(count)}
+    except (OSError, AttributeError, ImportError, struct.error):
+        return None
+
+
 def port_free(port):
-    """True if nobody is using the UDP port on this computer."""
+    """True if nobody is using the UDP port on this computer. On Windows the list of ports in use tells it: opening the port to
+    every network just to try it made the firewall ask about the editor itself."""
+    used = udp_ports() if IS_WINDOWS else None
+    if used is not None:
+        return port not in used
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     try:
         sock.bind(("0.0.0.0", port))
@@ -4758,7 +5188,9 @@ def compile_export(content, ansi=True):
 # The NPCs of the test are the exported NPC code itself, compiled as a side script with the server's own compiler (pawno).
 NPC_NODES_URL = "https://assets.open.mp/npc_nodes/NODES%d.DAT"
 NPC_SCRIPT = "samapnpc"
-GAME_SCRIPT = "samapgame"  # the races and the entrances of the project, as the editor exports them (editor/gameScripts.js)
+GAME_SCRIPT = "samapgame"  # the races, entrances and areas of the project, as the editor exports them (editor/gameScripts.js)
+# Before that script on a SA-MP server: the open.mp includes (which the test server has), then the code takes its <a_samp> way
+SAMP_PROLOGUE = "#define SAMP_COMPAT\n#include <open.mp>\n#undef _INC_open_mp\n"
 
 
 def game_tracks():
@@ -4932,7 +5364,8 @@ def _start_test(body):
     exe = server_exe_in(info["serverPath"])
     if not exe:
         return {"ok": False, "error": "Escolha a pasta de um servidor (onde fica o executável do servidor)."}
-    amx, amx_error, amx_log = ensure_samapstudio_amx()
+    gamemode = test_gamemode(exe)
+    amx, amx_error, amx_log = ensure_samapstudio_amx(gamemode)
     if amx_error:
         return {"ok": False, "error": amx_error, "log": amx_log}
     if not amx or not os.path.isfile(amx):
@@ -4958,14 +5391,21 @@ def _start_test(body):
         if is_omp and os.path.isdir(comps):
             for n in os.listdir(comps):
                 full = os.path.join(comps, n)
-                if os.path.isfile(full):
+                if os.path.isfile(full) and not (TEST_BIND and n.lower().startswith("sampvoice")):
                     copy_if_newer(full, os.path.join(TEST_DIR, "components", n))
         plugs = os.path.join(src, "plugins")
         if os.path.isdir(plugs):
             for n in os.listdir(plugs):
                 full = os.path.join(plugs, n)
-                if os.path.isfile(full):
+                # The streamer stays the editor's own: the test gamemode is built for its version, and an older one
+                # of the user's server left the map out of the test ("Run time error 19")
+                if os.path.isfile(full) and n.lower() != "streamer.dll":
                     copy_if_newer(full, os.path.join(TEST_DIR, "plugins", n))
+    if TEST_BIND:
+        # (tests of the editor only) the voice chat opens a port of its own on every address, which the bind does not reach
+        for n in ("sampvoice.dll", "sampvoice.pdb"):
+            if os.path.isfile(os.path.join(TEST_DIR, "components", n)):
+                os.remove(os.path.join(TEST_DIR, "components", n))
     for d in ("gamemodes", "filterscripts", "scriptfiles/samapstudio", "plugins"):
         os.makedirs(os.path.join(TEST_DIR, d), exist_ok=True)
     # Only the editor's own test-server folder is written: the server the user chose is just where the executable comes from
@@ -4978,6 +5418,7 @@ def _start_test(body):
         os.path.join(TEST_DIR, "plugins", "streamer.dll"),
         os.path.join(APP_DIR, "plugins", "streamer.dll"),
         os.path.join(src, "plugins", "streamer.dll"),
+        os.path.join(ROOT_DIR, "omp-server-source", "plugins", "streamer.dll"),
         os.path.join(ROOT_DIR, "compiled", "SA Map Studio", "sa-map-studio", "test-server", "plugins", "streamer.dll"),
         os.path.join(BASE_DIR, "compiled", "SA Map Studio", "sa-map-studio", "test-server", "plugins", "streamer.dll"),
     ):
@@ -5002,13 +5443,14 @@ def _start_test(body):
         npc_amx, npc_log = compile_npc_script(npc_script)
         if not npc_amx:
             return {"ok": False, "error": "O código dos NPCs não compilou.", "log": npc_log}
-    # Races and entrances: the exported code as a side script too (open.mp server; the names it calls are the open.mp ones)
+    # Races, entrances and areas: the exported code as a side script too. For a SA-MP server it takes its <a_samp> way (SAMP_PROLOGUE):
+    # the open.mp includes still give the functions their SA-MP names, and that way calls none that only open.mp has
     game_script = body.get("gameScript") or ""
     game_amx = None
-    if game_script and is_omp:
-        game_amx, game_log = compile_npc_script(game_script, GAME_SCRIPT)
+    if game_script:
+        game_amx, game_log = compile_npc_script(game_script if is_omp else SAMP_PROLOGUE + game_script, GAME_SCRIPT)
         if not game_amx:
-            return {"ok": False, "error": "O código das corridas e das entradas não compilou.", "log": game_log}
+            return {"ok": False, "error": "O código das corridas, das entradas e das áreas não compilou.", "log": game_log}
     recordings = body.get("recordings") or {}
     for td in target_dirs:
         try:
@@ -5021,7 +5463,7 @@ def _start_test(body):
                 os.remove(os.path.join(td, "scriptfiles", "samapstudio", "mapa.txt"))  # the name used up to 4.3.0
             except OSError:
                 pass
-            dst_amx = os.path.join(td, "gamemodes", "samapstudio.amx")
+            dst_amx = os.path.join(td, "gamemodes", gamemode + ".amx")
             if amx and os.path.isfile(amx) and os.path.normcase(os.path.abspath(amx)) != os.path.normcase(os.path.abspath(dst_amx)):
                 copy_if_newer(amx, dst_amx)
             if streamer_src:
@@ -5055,17 +5497,20 @@ def _start_test(body):
                 plugins_line = "plugins streamer.dll\n" if load_streamer else "plugins\n"
                 with open(os.path.join(td, "server.cfg"), "w", encoding="utf-8", newline="\r\n") as f:
                     f.write("echo Executing Server Config...\nlanmode 1\nrcon_password %s\nmaxplayers 10\nport %d\n"
-                            "hostname SA Map Studio - Testing server\ngamemode0 samapstudio 1\nfilterscripts\nannounce 0\n"
+                            "hostname SA Map Studio - Testing server\ngamemode0 %s 1\nfilterscripts%s\nannounce 0\n"
                             "%s"
                             "query 1\nchatlogging 0\nweburl localhost\nonfoot_rate 40\nincar_rate 40\nweapon_rate 40\n"
-                            "stream_distance 300.0\nstream_rate 1000\nmaxnpc 0\nlogtimeformat [%%H:%%M:%%S]\nlanguage English\n" % (rcon, TEST_PORT, plugins_line))
+                            "stream_distance 300.0\nstream_rate 1000\nmaxnpc 0\nlogtimeformat [%%H:%%M:%%S]\nlanguage English\n"
+                            % (rcon, TEST_PORT, gamemode, " " + GAME_SCRIPT if game_amx else "", plugins_line))
                     if body.get("models"):
                         f.write("useartwork 1\nartpath models\n")
+                    if TEST_BIND:
+                        f.write("bind %s\n" % TEST_BIND)
             cfg = {
                 "name": "SA Map Studio - Testing server", "max_players": 10 + (npc_count if npc_amx else 0),
                 "max_bots": npc_count if npc_amx else 0, "announce": False, "enable_query": True,
-                "network": {"port": TEST_PORT},
-                "pawn": {"main_scripts": ["samapstudio"], "side_scripts": ["filterscripts/" + n for n, a in ((NPC_SCRIPT, npc_amx), (GAME_SCRIPT, game_amx)) if a],
+                "network": {"port": TEST_PORT, **({"bind": TEST_BIND} if TEST_BIND else {})},
+                "pawn": {"main_scripts": [gamemode], "side_scripts": ["filterscripts/" + n for n, a in ((NPC_SCRIPT, npc_amx), (GAME_SCRIPT, game_amx)) if a],
                          "legacy_plugins": ["streamer"] if load_streamer else []},
                 "rcon": {"enable": False, "password": rcon},
                 "game": {"use_entry_exit_markers": False, "use_player_ped_anims": bool(body.get("pedAnims", True)), "use_all_animations": True},
@@ -5536,7 +5981,7 @@ def _silent_wav(seconds=0.4, rate=8000):
 SILENT_WAV = _silent_wav()
 
 
-def _extract_sfx_bank_slot(gta_path, global_bank_id, slot_id):
+def _extract_sfx_bank_slot(gta_path, global_bank_id, slot_id, with_loop=False):
     bank_lkup = resolve_ci(gta_path, "audio/CONFIG/BankLkup.dat")
     pak_files = resolve_ci(gta_path, "audio/CONFIG/PakFiles.dat")
     if not bank_lkup or not pak_files:
@@ -5565,8 +6010,8 @@ def _extract_sfx_bank_slot(gta_path, global_bank_id, slot_id):
             hdr = f.read(400 * 12)
             if len(hdr) < 4800:
                 return None
-            slots = [struct.unpack_from("<IiHH", hdr, s * 12) for s in range(num_sounds)]
-            buf_off, _loop_off, sample_rate, _flags = slots[slot_id]
+            slots = [struct.unpack_from("<IiHh", hdr, s * 12) for s in range(num_sounds)]
+            buf_off, loop_off, sample_rate, quieter = slots[slot_id]
             next_off = slots[slot_id + 1][0] if (slot_id + 1) < num_sounds else size
             pcm_len = max(0, min(next_off - buf_off, 8 * 1024 * 1024))
             if pcm_len <= 0:
@@ -5583,9 +6028,56 @@ def _extract_sfx_bank_slot(gta_path, global_bank_id, slot_id):
             b"fmt ", 16, 1, 1, sr, byte_rate, 2, 16,
             b"data", len(pcm),
         )
+        if with_loop:
+            return wav_hdr + pcm, "audio/wav", (loop_off if 0 <= loop_off < len(pcm) // 2 else -1), quieter / 100
         return wav_hdr + pcm, "audio/wav"
     except Exception:
         return None
+
+
+# The sounds of each vehicle (which bank its engine uses, its horn, its doors...) are a table inside gta_sa.exe, 36 bytes for each model from 400 on. It is
+# found by its first line (the Landstalker), so it works in every edition of the exe that has it.
+_VEH_SOUNDS = {"key": None, "data": None}
+_VEH_SOUNDS_COUNT = 212
+_EVENT_VOLUMES = {"collision": 116, "horn": 95, "bell": 96, "siren": 97, "start": 103, "doorOpen": 78, "doorClose": 84, "windscreen": 91, "step": 54, "land": 58,
+                  "fall": 59, "boom": 129, "splash": 118, "nitro": 102, "light": 92}
+
+
+def vehicle_sounds(gta_path):
+    """{"vehicles": {model: [kind, bank when driven, bank of the others, engine pitch, horn, horn pitch, door, volume]}, "volumes": {what: dB}}: read from
+    the user's own game; "vehicles" is empty when this exe has no such table"""
+    exe = resolve_ci(gta_path, "gta_sa.exe") if gta_path else None
+    key = (exe, os.path.getmtime(exe)) if exe and os.path.isfile(exe) else gta_path
+    if _VEH_SOUNDS["key"] == key and _VEH_SOUNDS["data"]:
+        return _VEH_SOUNDS["data"]
+    out, volumes = {}, {}
+    try:
+        with open(exe, "rb") as f:
+            raw = f.read()
+        at = raw.find(b"\x63\x00\x62\x00")
+        while at >= 0 and not out:
+            lines = []
+            for i in range(_VEH_SOUNDS_COUNT):
+                rec = raw[at - 2 + i * 36:at + 34 + i * 36]
+                if len(rec) < 36:
+                    break
+                kind, driven, others, _bass, _bassf, pitch, horn, hornp, door, vol = struct.unpack("<bxhhbxffb3xfb7xf", rec)
+                if not (0 <= kind <= 10 and -1 <= driven < 710 and -1 <= others < 710 and 0.2 < pitch < 4 and -1 <= horn < 20 and 0.1 < hornp < 4 and -1 <= door < 6 and -60 < vol < 60):
+                    break
+                lines.append([kind, driven, others, round(pitch, 4), horn, round(hornp, 4), door, round(vol, 2)])
+            if len(lines) == _VEH_SOUNDS_COUNT:
+                out = {str(400 + i): v for i, v in enumerate(lines)}
+            at = raw.find(b"\x63\x00\x62\x00", at + 1)
+    except (OSError, TypeError, struct.error):
+        pass
+    try:
+        with open(resolve_ci(gta_path, "audio/CONFIG/EventVol.dat"), "rb") as f:
+            levels = f.read()
+        volumes = {name: struct.unpack_from("<b", levels, n)[0] for name, n in _EVENT_VOLUMES.items()}
+    except (OSError, TypeError, struct.error):
+        pass
+    _VEH_SOUNDS.update(key=key, data={"vehicles": out, "volumes": volumes})
+    return _VEH_SOUNDS["data"]
 
 
 def _extract_stream_track(gta_path, track_id):
@@ -5907,6 +6399,11 @@ def apply_update():
 SESSION_TOKEN = secrets.token_urlsafe(32)  # new on every start; the editor page receives it as a cookie
 
 
+class ClientGone(ConnectionAbortedError):
+    """The page that made the request went away in the middle of it (closed, reloaded): nothing is done with half a body, and nobody
+    waits for the answer (StudioServer.handle_error drops it without a word)."""
+
+
 class Handler(SimpleHTTPRequestHandler):
     server_version = "SAMapStudio/" + VERSION
     protocol_version = "HTTP/1.1"
@@ -5964,6 +6461,8 @@ class Handler(SimpleHTTPRequestHandler):
         return self.do_GET()
 
     def send_error(self, code, message=None, explain=None):
+        if getattr(self, "client_gone", False):  # (see send_json)
+            return
         self.close_connection = True
         cmd = getattr(self, "command", "UNKNOWN")
         path = getattr(self, "path", "UNKNOWN")
@@ -5983,30 +6482,49 @@ class Handler(SimpleHTTPRequestHandler):
         self.end_headers()
 
     def send_json(self, obj, status=200):
+        # A page that went away gets no answer: the one that failed is not sent again as an error (it showed up in the log as
+        # "-> 500" every time a page closed or reloaded in the middle of a request)
+        if getattr(self, "client_gone", False):
+            return
+        self.send_json_text(json.dumps(obj, ensure_ascii=False).encode("utf-8"), status)
+
+    def send_json_text(self, data, status=200):
         self.close_connection = True
-        data = json.dumps(obj, ensure_ascii=False).encode("utf-8")
-        self.send_response(status)
-        self.send_header("Content-Type", "application/json; charset=utf-8")
-        self.send_header("Content-Length", str(len(data)))
-        self.send_header("Connection", "close")
-        self.send_header("Cache-Control", "no-store")
-        self.end_headers()
         try:
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Connection", "close")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
             self.wfile.write(data)
-        except (BrokenPipeError, ConnectionResetError):
-            pass
+        except ConnectionError:
+            self.client_gone = True
 
     def read_body(self):
+        """The body of the request. Cut in the middle (the page went away), it raises ClientGone: a model, an asset or a project is
+        never written from half of its bytes."""
         try:
             n = int(self.headers.get("Content-Length") or 0)
-            return self.rfile.read(n) if n > 0 else b""
-        except Exception:
+        except ValueError:
             return b""
+        if n <= 0:
+            return b""
+        try:
+            data = self.rfile.read(n)
+        except OSError:
+            data = b""
+        if len(data) < n:
+            self.client_gone = True
+            raise ClientGone("the request was cut after %d of %d bytes" % (len(data), n))
+        return data
 
     def read_json(self):
         try:
             b = self.read_body()
             return json.loads(b.decode("utf-8") or "{}") if b else {}
+        except ClientGone:
+            raise
         except Exception:
             return None
 
@@ -6087,6 +6605,27 @@ class Handler(SimpleHTTPRequestHandler):
             except (BrokenPipeError, ConnectionResetError):
                 pass
             return
+        if path.startswith("/api/game-sound/"):
+            # One sound of a bank of the game (audio/SFX): /api/game-sound/<bank>/<sound>, with the sample where its loop starts in X-Loop (-1: it does not loop) and
+            # how much lower than the file the game plays it in X-Quieter (dB)
+            m = re.match(r"^/api/game-sound/(\d{1,4})/(\d{1,3})$", path)
+            res = _extract_sfx_bank_slot(State.gta_path, int(m.group(1)), int(m.group(2)), True) if m else None
+            if not res:
+                return self.send_error(404)
+            self.send_response(200)
+            self.send_header("Content-Type", res[1])
+            self.send_header("Content-Length", str(len(res[0])))
+            self.send_header("Cache-Control", "public, max-age=86400")
+            self.send_header("X-Loop", str(res[2]))
+            self.send_header("X-Quieter", str(res[3]))
+            self.end_headers()
+            try:
+                self.wfile.write(res[0])
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+            return
+        if path == "/api/vehicle-sounds":
+            return self.send_json(vehicle_sounds(State.gta_path))
         if path.startswith("/gta/"):
             return self.get_gta(path[5:])
         if path.startswith("/thumbs/"):
@@ -6235,6 +6774,11 @@ class Handler(SimpleHTTPRequestHandler):
             return self.send_json({"ok": True, "recordings": test_recordings()})
         if path == "/api/game/tracks":
             return self.send_json({"ok": True, "tracks": game_tracks()})
+        if path == "/api/game/has":
+            # Which of these files the game folder has (asking /gta/ for one that is not there leaves an error in the console of the page)
+            asked = parse_qs(urlparse(self.path).query).get("path", [])[:16]
+            has = [p for p in asked if State.gta_path and os.path.isfile(resolve_ci(State.gta_path, p) or "")]
+            return self.send_json({"ok": True, "has": has})
         if path.startswith("/api/npc/nodes/"):
             try:
                 n = int(path.rsplit("/", 1)[1])
@@ -6431,14 +6975,14 @@ class Handler(SimpleHTTPRequestHandler):
             body = self.read_body()
             try:
                 at = 4 + int.from_bytes(body[:4], "little")
-                req = json.loads(body[4:at].decode("utf-8"))
+                req, whole = json.loads(body[4:at].decode("utf-8")), memoryview(body)
                 folder = os.path.join(EXPORTS_DIR, "extracted", safe_name(str(req.get("folder") or "modelo")))
                 for rel, size in req.get("files") or []:
                     parts = [safe_name(p) for p in str(rel).split("/")][-3:]
                     full = os.path.join(folder, *parts)
                     os.makedirs(os.path.dirname(full), exist_ok=True)
                     with open(full, "wb") as f:
-                        f.write(body[at:at + int(size)])
+                        f.write(whole[at:at + int(size)])
                     at += int(size)
             except (ValueError, TypeError, AttributeError) as err:
                 return self.send_json({"ok": False, "error": str(err)}, 400)
@@ -6484,6 +7028,9 @@ class Handler(SimpleHTTPRequestHandler):
                                        "Escolha a pasta do servidor")
                 if not folder:
                     return self.send_json(test_info())
+            elif not folder:
+                update_config(server_path="")  # the field emptied: the server of the program's test-server folder again
+                return self.send_json(test_info())
             if not server_exe_in(folder):
                 info = test_info()
                 info["error"] = "Não achei o executável do servidor nessa pasta."
@@ -6526,6 +7073,9 @@ class Handler(SimpleHTTPRequestHandler):
             with _TEST_LOCK:
                 stop_test()
             return self.send_json(test_info())
+        if path == "/api/window/full":
+            data = self.read_json() or {}
+            return self.send_json(window_full(bool(data.get("on"))))
         if path == "/api/center_mouse":
             data = self.read_json()
             if IS_WINDOWS:
@@ -6595,14 +7145,27 @@ class Handler(SimpleHTTPRequestHandler):
                 if action == "save":
                     body, blobs, at = self.read_body(), {}, 0
                     for kind, size in req.get("files") or []:
-                        if kind in LIB_KINDS and 0 < int(size) <= SP_MAX_ASSET:
+                        if (kind in LIB_KINDS or kind == "original") and 0 < int(size) <= SP_MAX_ASSET:
                             blobs[kind] = body[at:at + int(size)]
                         elif kind == "items" and step:
                             step["items"] = json.loads(body[at:at + int(size)])
                         at += int(size)
                     if at != len(body):
                         raise ValueError("size")
+                    body = None  # (what it had is in blobs)
                     extra["code"] = lib_at(where).save(req, blobs, step)
+                elif action == "relight":
+                    body, blobs, at = self.read_body(), {}, 0
+                    for kind, size in req.get("files") or []:
+                        if kind in ("dff", "txd") and 0 < int(size) <= SP_MAX_ASSET:
+                            blobs[kind] = body[at:at + int(size)]
+                        at += int(size)
+                    if at != len(body) or "dff" not in blobs:
+                        raise ValueError("size")
+                    body = None
+                    info = {k: req[k] for k in ("textures", "flags") if k in req}
+                    extra["copy"] = lib_at(where).relight(req.get("code"), blobs, info, str(req.get("was") or ""), where)
+                    extra["copies"] = OLD_LIGHT_DIR
                 elif action == "trash":
                     if not lib_at(where).remove(req.get("code"), step):
                         raise LookupError("gone")
@@ -6616,6 +7179,8 @@ class Handler(SimpleHTTPRequestHandler):
                     # the project has the models its map uses, and no other when it is opened (tidy); the test server has them too
                     codes = [str(c) for c in req.get("codes") or []]
                     extra["done"] = lib_at(where).adopt(codes)
+                    if isinstance(req.get("names"), dict):
+                        lib_at(where).give_names(req["names"], str(req.get("spare") or "{0}"))
                     if req.get("tidy"):
                         lib_at(where).tidy(codes + version_models(where))
                     if isinstance(req.get("test"), list):
@@ -6623,6 +7188,10 @@ class Handler(SimpleHTTPRequestHandler):
                             mirror_test_models(req["test"])
                         except OSError as err:
                             print("Models of the test server: %s" % err)
+                elif action == "prune":
+                    # models a tool of the editor made that neither the map nor its undo use anymore: the ones no version keeps leave
+                    keep = set(version_models(where))
+                    extra["pruned"] = lib_at(where).prune([str(c) for c in req.get("codes") or [] if str(c) not in keep])
                 elif action == "move":
                     extra["moved"] = lib_move("sp" if req.get("mode") == "sp" else "mp", req.get("from"), req.get("to"), bool(req.get("follow")))
                 else:
@@ -6633,6 +7202,8 @@ class Handler(SimpleHTTPRequestHandler):
             except PermissionError:  # a file of the model is open in another program
                 return self.send_json({"ok": False, "error": "busy"})
             except (OSError, ValueError, TypeError) as e:
+                if not getattr(self, "client_gone", False):
+                    print("Models: %s: %s: %s" % (action, type(e).__name__, e))  # (the cause in the log, not just "-> 500")
                 return self.send_json({"ok": False, "error": str(e)}, 500)
         if path.startswith("/api/sp/"):
             body = self.read_json()
@@ -6661,7 +7232,7 @@ class Handler(SimpleHTTPRequestHandler):
                 if action == "status":
                     return self.send_json(sp_status(name, str(body.get("was") or ""), body.get("id")))
                 if action == "build":
-                    files = dict(body.get("files") or {})
+                    files = dict(body.pop("files", None) or {})
                     files["README.txt"] = base64.b64encode(sp_readme(name, body.get("info")).encode("utf-8")).decode("ascii")
                     meta = body.get("meta") or {}
                     n = sp_write_files(sp_build_dir(name), files, {"name": name, "hash": meta.get("hash"), "id": meta.get("id"), "npcs": meta.get("npcs"), "guards": meta.get("guards"), "enemies": meta.get("enemies"), "races": meta.get("races")})
@@ -6770,6 +7341,7 @@ class Handler(SimpleHTTPRequestHandler):
                 "projectModels": lib_at(body["where"]).dir if body.get("where") else LIB_DIR,
                 "exports": EXPORTS_DIR,
                 "data": DATA_DIR,
+                "oldLight": OLD_LIGHT_DIR,
                 "gta": State.gta_path
             }
             target = folder_map.get(which, LOGS_DIR)
@@ -7005,11 +7577,19 @@ class Handler(SimpleHTTPRequestHandler):
                     counts = {
                         "objects": 0, "vehicles": 0, "actors": 0, "pickups": 0,
                         "labels": 0, "gangZones": 0, "mapIcons": 0, "checkpoints": 0,
-                        "textDraws": 0, "removed": 0
+                        "textDraws": 0, "removed": 0, "areas": 0
                     }
                     mode = "mp"
                     mod_id = ""
                     example = False
+                    try:
+                        st = os.stat(full)
+                        mark = (st.st_mtime_ns, st.st_size)
+                    except OSError:
+                        continue  # (deleted meanwhile)
+                    if _PROJECT_ROWS.get(full, (None,))[0] == mark:
+                        items.append(dict(_PROJECT_ROWS[full][1]))
+                        continue
                     try:
                         with open(full, "r", encoding="utf-8", errors="replace") as pf:
                             pdata = json.load(pf)
@@ -7027,17 +7607,21 @@ class Handler(SimpleHTTPRequestHandler):
                                 counts["checkpoints"] = len(pdata.get("checkpoints") or [])
                                 counts["textDraws"] = len(pdata.get("textDraws") or [])
                                 counts["removed"] = len(pdata.get("removed") or [])
+                                counts["areas"] = len(pdata.get("areas") or [])
                     except Exception:
                         pass
                     items.append({
                         "name": n[:-5],
-                        "modified": os.path.getmtime(full),
-                        "size": os.path.getsize(full),
+                        "modified": st.st_mtime,
+                        "size": st.st_size,
                         "mode": mode,
                         "modId": mod_id,
                         "example": example,
                         "counts": counts
                     })
+                    if len(_PROJECT_ROWS) > 2000:
+                        _PROJECT_ROWS.clear()
+                    _PROJECT_ROWS[full] = (mark, dict(items[-1]))
             items.sort(key=lambda i: -i["modified"])
         self.send_json({"projects": items, "folder": pdir, "example": example_index().get(self.project_mode()) or {}})
 
@@ -7061,7 +7645,7 @@ class Handler(SimpleHTTPRequestHandler):
         try:
             if not _VERSION_ID.match(key):
                 raise ValueError(key)
-            self.send_json(json.loads(version_read(os.path.join(d, key + ".json.gz")).decode("utf-8")))
+            self.send_json_text(version_read(os.path.join(d, key + ".json.gz")))
         except (OSError, ValueError, EOFError):
             self.send_json({"error": "not found"}, 404)
 
@@ -7165,6 +7749,7 @@ class StudioServer(ThreadingHTTPServer):
         except (MemoryError, RuntimeError, OSError) as err:
             print("Warning: request handled without a thread (%s)" % err.__class__.__name__)
             try:
+                request.settimeout(5)  # (a page that sends nothing would stop everything)
                 self.finish_request(request, client_address)
             except Exception:
                 pass
@@ -7289,6 +7874,33 @@ def save_projects_then_close():
         pass
 
 
+def window_full(on):
+    """The window of the app over the whole monitor, or back as it was. ok is False when the editor runs in a browser."""
+    win = State.window
+    if win is None:
+        return {"ok": False}
+    try:
+        if on != State.window_full:
+            if on:
+                State.window_was_max = window_maximized(win)
+            win.toggle_fullscreen()
+            State.window_full = on
+            if not on and State.window_was_max:
+                win.maximize()
+        return {"ok": True, "full": State.window_full}
+    except Exception as err:
+        print("The window did not change to the whole monitor: %s" % err)
+        return {"ok": False}
+
+
+def window_maximized(win):
+    try:
+        import ctypes
+        return bool(ctypes.windll.user32.IsZoomed(int(win.native.Handle.ToInt64())))
+    except Exception:
+        return True
+
+
 APP_USER_MODEL_ID = "samapstudio.pro"
 
 
@@ -7401,12 +8013,13 @@ def open_window(url, httpd):
             webview.settings["ALLOW_DOWNLOADS"] = True
         except (AttributeError, TypeError):
             pass
-        # Limits WebView2 memory use (V8 garbage collection and cache ceiling)
+        # Limits WebView2 memory use (a ceiling for V8 and for the cache; the page asks for the garbage collection itself, js/ui/memory.js)
         if "WEBVIEW2_USER_DATA_FOLDER" not in os.environ and WEBVIEW_DIR:
             os.environ["WEBVIEW2_USER_DATA_FOLDER"] = WEBVIEW_DIR
         if "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS" not in os.environ:
             os.environ["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = (
-                "--js-flags=--max-old-space-size=512 "
+                "--js-flags=--max-old-space-size=512,--expose-gc "
+                "--enable-precise-memory-info "
                 "--disable-features=Translate,MediaRouter,OptimizationHints "
                 "--enable-features=PointerLockOptions "
                 "--disk-cache-size=104857600"
