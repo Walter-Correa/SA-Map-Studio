@@ -52,6 +52,9 @@ export function startNightSky(vp, models, gain) {
     }
   }).catch(() => { });
   mesh.onBeforeRender = () => { mat.uniforms.time.value = performance.now() / 1000 % 1000; };
+  // (editor/stillPicture.js) only the stars change, and only with one of them in front of the camera
+  const ball = new THREE.Sphere();
+  mesh.unseen = (frustum) => !mat.uniforms.light.value.y || !quads.some((q) => q[4] !== 1 && frustum.intersectsSphere(ball.set(ball.center.set(q[0], q[1], q[2]).add(vp.camera.position), q[3] * 1.5)));
   // How much of each one there is at an hour (0 to 24) of a weather
   return (time, weather, inside) => {
     const clear = !inside && !COVERED.has(weather % 23), min = time * 60, away = Math.abs(min - MOON_TOP);

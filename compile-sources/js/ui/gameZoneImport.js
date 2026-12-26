@@ -20,7 +20,7 @@ export const zoneWhy = (why) => ({
 
 const ZONE_NAME = /(^|\/)((info|map)\.zon|cull\.ipl|tunnels\.ipl|audiozon\.ipl|popcycle\.dat|[^/]*_zones\.(ipl|cs))$/i;
 // The mods of the Modloader with zone files: [{ mod, files: [path] }]
-function modsWithZones() {
+export function modsWithZones() {
   const out = [];
   for (const m of modScan()?.mods || []) {
     const files = (m.files || []).map(([rel]) => rel).filter(rel => ZONE_NAME.test(rel.replace(/\\/g, '/')));
@@ -62,21 +62,29 @@ async function take(files, from) {
 }
 
 async function fromComputer(list) {
+  await take(await zoneFilesFrom(list), list.length === 1 ? list[0].name : t('{0} arquivos', list.length));
+}
+// The zone files in files of the computer (a .zip too): [{ name, text or bytes }]
+export async function zoneFilesFrom(list) {
   const files = [];
   for (const f of list) {
     const u8 = new Uint8Array(await f.arrayBuffer());
     if (u8[0] === 0x50 && u8[1] === 0x4b) { for (const e of await unzipEntries(u8, true)) if (ZONE_NAME.test(e.name) || /\.ipl$/i.test(e.name)) files.push(fileOf(e.name, e.bytes)); }
     else files.push(fileOf(f.name, u8));
   }
-  await take(files, list.length === 1 ? list[0].name : t('{0} arquivos', list.length));
+  return files;
 }
 const fileOf = (name, u8) => (/\.cs$/i.test(name) ? { name, bytes: u8 } : { name, text: decodeBytes(u8) });
 
+// The zone files of a mod, read: { files, missing: [path] }
+export async function zoneFilesOf(m) {
+  const files = [], missing = [];
+  for (const path of m.files) try { files.push(fileOf(path, new Uint8Array(await app.gd.fs.raw(path)))); } catch { missing.push(path); }
+  return { files, missing };
+}
 async function fromMod(m) {
-  const files = [];
-  for (const path of m.files) {
-    try { const buf = await app.gd.fs.raw(path); files.push(fileOf(path, new Uint8Array(buf))); } catch { toast(t('Não deu para ler {0}.', path), 'error'); }
-  }
+  const { files, missing } = await zoneFilesOf(m);
+  for (const path of missing) toast(t('Não deu para ler {0}.', path), 'error');
   await take(files, m.mod);
 }
 

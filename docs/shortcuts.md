@@ -45,6 +45,7 @@ but not behind a window (in the TextDraw editor it groups the items).
 | Click (`Shift` or `Ctrl` adds) | Select an object or a map building (a whole group; one piece in the buildings of [Rooms](both-modes/rooms.md)) |
 | `Alt` + click a piece | Select only that piece, without the rest of its group |
 | Left button + drag outside the items | [Free-hand selection loop](both-modes/editing.md#free-hand-selection-loop) (`Shift` or `Ctrl` adds, `Alt` only objects) |
+| `Ctrl` + `Alt` + drag | The loop for the [buildings of the map](both-modes/editing.md#demolish-many-map-buildings-at-once) (`Shift` adds) |
 | `Ctrl+A` | Select every item of the project |
 | `Esc` | Clear the selection |
 | `G` or `1` / `R` or `2` / `T` or `3` | Move / rotate / Texture tool |
@@ -91,8 +92,10 @@ From the catalog or a prefab, until the item is dropped.
 | `Enter` / `Esc` | Video with the [free camera](both-modes/photo-and-video.md#free-camera-around-the-map): start recording / cancel, or stop and save |
 | `P` | Next [turning point](both-modes/editing.md#turning-point) (origin, center, base, picked point); `Esc` cancels picking a point |
 | Drag / `Shift` + drag / `Alt` + mouse wheel / `Esc` | [Object brush](both-modes/build-and-auto-create.md#object-brush): paint / erase / radius / close |
+| Drag / `Shift` + drag / `Ctrl` + click / `Alt` + mouse wheel / `Delete` / `Esc` | [Demolish](both-modes/editing.md#demolish-many-map-buildings-at-once): remove or select / add / take one out / radius / remove the selected ones / close |
 | Click / `Shift` + click / `Alt` + drag / `Delete` / `Ctrl+D` / `F` / `Enter` / `Esc` | [Water](singleplayer/water.md) (`SP`): pick / add / without sticking to corners / delete / duplicate / focus / close the outline / go back |
 | `Enter` / `Backspace` / `Esc` / `Shift` or `Ctrl` + click / double click / `Alt` + click / `Delete` | [Traffic](singleplayer/traffic.md) (`SP`): create the street being marked / remove the last point / clear the points, the selection, or close / add to the selection / select the whole path / new point on a stretch / delete the selection (while creating: the last point). `Esc` also stops **Fit all to the surface** |
+| Click / double click or `Enter` / `Backspace` / `Esc` | [Control by AI](both-modes/ai-control.md#asking-for-something), marking a place: corner / finish the area / take the last corner back / give up |
 | `Esc` | Ends the [texture brush](both-modes/textures-and-materials.md#trying-a-texture-and-the-brush) |
 | `Shift` + click (Build > Mark points) | The new point at the same height as the point before (see [Build panel](both-modes/build-and-auto-create.md#build-panel)) |
 | A key or mouse button (after Press a key) | Becomes the key of a [gate or door](both-modes/moving-objects-and-gates.md#gates-and-doors); `Esc` cancels |

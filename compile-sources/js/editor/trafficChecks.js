@@ -61,7 +61,7 @@ registerCheck('traffic-ground', 'sp', (ctx) => {
   const cols = projectCols(ctx), off = [], none = [];
   for (const p of mine(n)) {
     if (p.type === 'boat') continue;
-    const objs = cols.near(p.x, p.y), zs = objs && ground.surfacesAt(p.x, p.y, p.z + REACH, p.z - REACH, objs);
+    const objs = cols.near(p.x, p.y), zs = objs && ground.surfacesAt(p.x, p.y, p.z + REACH, p.z - REACH, objs, ground.streamer.hiddenOwn);
     if (!zs) continue;
     zs.push(...cols.rays(p.x, p.y, p.z + REACH, p.z - REACH));
     const z = zs.reduce((a, b) => (a === null || Math.abs(b - p.z) < Math.abs(a - p.z) ? b : a), null);

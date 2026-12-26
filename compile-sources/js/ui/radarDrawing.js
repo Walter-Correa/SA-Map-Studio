@@ -363,6 +363,10 @@ function queueRebuild() {
 
 function rebuild() {
   if (!st.open) return;
+  build();
+  place();
+}
+function build() {
   const make = (detail) => {
     const grid = buildGrid(detail);
     return { grid, rects: grid ? gridRects(grid) : [] };
@@ -372,7 +376,6 @@ function rebuild() {
   st.grid = r.grid;
   st.rects = r.rects;
   st.used = r.detail;
-  place();
 }
 
 // Places the rectangles on the map and gives them their colours
@@ -387,6 +390,12 @@ function place() {
     H.redraw();
     return;
   }
+  lay(g);
+  syncPlacementFields();
+  showCount();
+  H.redraw();
+}
+function lay(g) {
   let left, top, cell;
   if (st.source === 'objects' && st.objReal) {
     // where they are, at their size
@@ -408,9 +417,25 @@ function place() {
   const colors = (st.source === 'image' ? g.palette : [null]).map(p => (p ? hexAndAlphaToGzColor(p.map(v => v.toString(16).padStart(2, '0')).join(''), a) : own));
   st.zones = rectsToWorld(st.rects, left, top, cell).map(z => ({ ...z, color: colors[z.c] ?? own }));
   st.bounds = { minx: left, maxx: left + g.cols * cell, maxy: top, miny: top - g.rows * cell };
-  syncPlacementFields();
-  showCount();
-  H.redraw();
+}
+
+// The same drawing without the panel, for js/ai/things.js. img (an image), or text with font, or tris and box (triangles seen from above: [x, y, ...]); at: its
+// middle; width: meters. Gives { zones, cols, rows, cell, used } or null when there is nothing to draw
+export const ART_FONTS = [...Object.keys(FONTS), ...Object.keys(GAME_FONTS)];
+export async function drawArt({ img = null, text = '', font = 'sans', bold = true, tris = null, box = null, at = null, width = 0, color = '#FF3030', alpha = 70, colors = 6, dropBg = true, detail = 0, most = MAX_GANG_ZONES }) {
+  const source = img ? 'image' : tris ? 'objects' : 'text';
+  if (source === 'text' && GAME_FONTS[font] !== undefined && !gtaFontsReady() && !await loadGtaFonts()) throw new Error('fonts');
+  const keep = { ...st, detail: { ...st.detail } };
+  try {
+    Object.assign(st, { source, img, imgName: '', palette: null, paletteKey: '', text, font, bold, tris, box, objReal: !!tris && !width && !at, color, alpha, colors, dropBg, fit: true, budget: most, center: at || (box ? { x: (box.minx + box.maxx) / 2, y: (box.miny + box.maxy) / 2 } : { x: 0, y: 0 }) });
+    if (detail) st.detail = { ...st.detail, [source]: Math.max(LIMITS.min, Math.min(LIMITS[source], detail)) };
+    build();
+    const g = st.grid;
+    if (!g || !st.rects?.length) return null;
+    st.imageWidth = width || 800; st.objWidth = width || (box ? box.maxx - box.minx : 0); if (source === 'text') st.letterH = width ? width / g.cols * st.used : 160;
+    lay(g);
+    return { zones: st.zones, cols: g.cols, rows: g.rows, cell: st.cell, used: st.used };
+  } finally { Object.assign(st, keep); }
 }
 
 function showCount() {

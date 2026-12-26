@@ -8,7 +8,7 @@ const r3 = (v) => Math.round(v * 1e3) / 1e3;
 const fin = (s) => ({ model: wallModel(s), txd: 'all_walls', texture: WALL_STYLES[s][0], color: '0' });
 
 // layout: { unit, ceil, stories: [{ rooms: [{ x0, y0, x1, y1 (units of the grid), type, wallStyle, floorStyle, ceilStyle }], doors: [{ alongX, line, from,
-// len }] (the doorways, see doorCutter), stairs: [{ x, y (the foot, meters), a (the way up, degrees) }] }] }
+// len }] (the doorways, see doorCutter), stairs: [{ x, y (the foot, meters), a (the way up, degrees), w, run }] }] }
 export function planFromGrid(layout) {
   const U = layout.unit;
   let n = 0;
@@ -34,7 +34,7 @@ export function planFromGrid(layout) {
         return true;
       });
     }
-    return { rooms, open, stairs: (st.stairs || []).map(q => ({ x: r3(q.x), y: r3(q.y), a: q.a, w: KIT.STAIR.w, run: KIT.STAIR.run })) };
+    return { rooms, open, stairs: (st.stairs || []).map(q => ({ x: r3(q.x), y: r3(q.y), a: q.a, w: q.w || KIT.STAIR.w, run: q.run || KIT.STAIR.run })) };
   });
   return normalizePlan({ mode: 'kit', ceil: !!layout.ceil, stories });
 }

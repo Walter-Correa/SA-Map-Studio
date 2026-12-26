@@ -10,6 +10,18 @@ const REPO_URL = 'https://github.com/Walter-Correa/SA-Map-Studio';
 // Update History: everything in this dialog is English and never translated (no keys in the language files)
 const CHANGELOG = [
   {
+    version: '4.8.0', date: '26/12/2026', items: [
+      'Control by AI: an AI program of your computer, such as Claude Code or Codex, does what you ask for in a chat inside the editor, with all of its tools: whole places, rooms, terrain, missions, weather, camera and settings. It also plays Test in editor for you. One click connects it. You watch it build, and accept what stays in the project.',
+      'Demolish: removes many buildings and objects of the original map at once, by brush, box or loop, by category, model or IPL file (Singleplayer), showing in red what will go. It keeps the terrain and, in Singleplayer, can take its vegetation too. In Multiplayer, one line with a radius removes all the equal models, and never one that stays.',
+      'Object brush: before the click, the map already shows the exact objects that will be painted, in their final places. In the same way, the eraser shows in red what it will take.',
+      'Performance: with the camera still and nothing moving on the map, the editor almost stops using the processor and the graphics card, and it uses less of them the rest of the time. It also gives back more memory when a project or a window closes. What moves by itself (water, particles, people, lights) looks the same.',
+      'Resource usage: Logs > Watch resource usage shows live, in a small panel over the map, how much memory and processor each part of the editor uses, and Logs > Copy resource usage copies it as text, with no name of projects or folders. When the memory stays above normal with nobody using the editor, a warning is written in the logs.',
+      'Coexisting projects: the map also shows the buildings and the ground vegetation they remove, and not only their items. The AI sees what is of which project, and changes an editable one without opening it.',
+      'Catalog: over 150 objects that were under Miscellaneous or in the wrong category went to theirs (lighting, signs, fences, vegetation, buildings).',
+      'Fixes: many undo steps for one raise, false TextDraw warnings in Diagnosis, gates copied by Repeat opening beside themselves, a test or a game zone (Singleplayer) leaving the view under the ground, angles after moving the whole project, faces pulled apart, Auto Create rooms with no door, particle names, broken .dff files, custom models in world 0.',
+    ]
+  },
+  {
     version: '4.7.0', date: '23/12/2026', items: [
       'Areas: draw circles, cylinders, spheres, rectangles, cuboids and polygons that fire actions when the player enters, leaves, stays or presses a key, with conditions, with or without the Streamer and in the mod. Multiplayer also has world bounds; in Singleplayer, pickups and checkpoints get the new actions too (gate, camera, wanted level).',
       'Sky and weather (Singleplayer): World > Sky and weather edits every weather of the game at its 8 hours (sky, sun, clouds, light, water and fog), on the map, with copies, presets and the original to compare.',

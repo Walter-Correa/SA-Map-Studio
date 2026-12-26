@@ -6,10 +6,12 @@ import * as THREE from 'three';
 import { app, $, $$, esc, plural, store, toast } from './common.js';
 import { t, uiLocale } from './i18n.js';
 import { newGroupId } from '../editor/project.js';
-import { pathCurve, pathPieces, pieceLength, fitDistance, REPEAT_TYPES, repeatDefaults, repeatMatrices, transformItem, MAX_PIECES } from '../editor/builder.js';
-import { streetRoute } from '../editor/npcRoute.js';
+import { pathCurve, pathPieces, fittedPoint, REPEAT_NAMES as TYPE_NAMES, REPEAT_TYPES, repeatDefaults, repeatMatrices, transformItem, MAX_PIECES } from '../editor/builder.js';
+import { streetWay } from '../editor/npcRoute.js';
+import { moveTargets } from '../editor/moveRoute.js';
 import { stopMeasure } from './editTools.js';
 import { closeBrush } from './brush.js';
+import { closeDemolish } from './demolish.js';
 import { closeTraffic } from './trafficPanel.js';
 import { closeWater } from './waterTool.js';
 import { roomSteps, roomsBody, mountRooms, showRooms, hideRooms, setupRoomInput, roomsProjectChanged, roomsProjectEdited } from './roomBuilder.js';
@@ -19,7 +21,6 @@ import { listBox, bindList, drawList, showOnMap } from './builtList.js';
 import { freeName } from '../editor/builtNames.js';
 
 const YAW_ONLY = new Set(['vehicles', 'actors', 'labels', 'pickups', 'checkpoints', 'mapIcons', 'spawns', 'areas', 'bounds']);
-const TYPE_NAMES = { line: 'Linha', grid: 'Grade', ring: 'Anel', stairs: 'Escada', spiral: 'Caracol' };
 const num = (v, d = 2) => Number(v).toLocaleString(uiLocale(), { maximumFractionDigits: d });
 
 let panel = null, tab = 'path';
@@ -125,24 +126,7 @@ async function fitPoint(i, keepZ = false) {
   const target = points[i];
   const opts = await pathOptions();
   if (!opts.models.length || points[i] !== target || points.length < 2) return;      // the points changed meanwhile
-  const lengths = opts.spacing === 'touch' ? opts.models.map(id => pieceLength(opts.boxes.get(id), opts.gap)) : [opts.spacing];
-  const flat = !opts.tilt;
-  const dist = (a, b) => flat ? Math.hypot(b.x - a.x, b.y - a.y) : a.distanceTo(b);
-  const k = i === 0 ? 1 : i - 1;                                    // the neighbor that stays
-  let first = 0;
-  if (opts.spacing === 'touch' && i > 0) for (let j = 1; j < i; j++) first += fitDistance(dist(points[j - 1], points[j]), lengths, first).count;
-  const a = points[k], p = points[i];
-  const dx = p.x - a.x, dy = p.y - a.y, hd = Math.hypot(dx, dy);
-  if (hd < 0.05) return;
-  const want = fitDistance(dist(a, p), lengths, first).dist;
-  let z = p.z, h = want;
-  for (let n = 0; n < 3; n++) {
-    if (!flat) h = Math.sqrt(Math.max(0.0001, want * want - (z - a.z) ** 2));
-    const x = a.x + dx / hd * h, y = a.y + dy / hd * h;
-    if (!keepZ) { const g = surfaceNear(x, y, p.z); z = g === null ? a.z + (p.z - a.z) * h / hd : g; }
-    points[i] = new THREE.Vector3(x, y, z);
-    if (flat) break;
-  }
+  points[i] = fittedPoint(points, i, opts, keepZ ? null : surfaceNear) || target;
 }
 
 // The marked point under the pointer (on the screen, within a few pixels), or -1
@@ -204,13 +188,9 @@ async function curvePoints() {
   const mode = field('bpRoute').value;
   if ((mode === 'roads' || mode === 'walks') && points.length >= 2) {
     if (!routed) {
-      const all = [];
-      for (let i = 1; i < points.length; i++) {
-        const seg = await streetRoute(points[i - 1], points[i], mode === 'roads', 0).catch(() => null);
-        if (!seg?.length) { toast('Não achei um caminho pelas ruas entre esses pontos; usei uma linha reta', 'warn'); all.push(points[i - 1], points[i]); continue; }
-        for (const p of seg) all.push(new THREE.Vector3(p.x, p.y, p.z));
-      }
-      routed = all.filter((p, i) => !i || p.distanceTo(all[i - 1]) > 0.05);
+      const { pts, missed } = await streetWay(points, mode === 'roads');
+      if (missed) toast('Não achei um caminho pelas ruas entre esses pontos; usei uma linha reta', 'warn');
+      routed = pts.map(p => new THREE.Vector3(p.x, p.y, p.z));
     }
     return { pts: routed, smooth: false };
   }
@@ -382,7 +362,7 @@ function updateRepeat() {
   const all = repeatMatrices(type, prm, c, f, center);
   const mats = all.slice(0, Math.max(1, Math.floor(MAX_PIECES / base.length)));         // the limit counts every piece of every copy
   lastRepeat = [];
-  mats.forEach((m, i) => base.forEach((s, k) => lastRepeat.push({ src: k, n: i + 1, kind: s.kind, model: s.item.model, data: s.item, ...transformItem(s.item, m, YAW_ONLY.has(s.kind)) })));
+  mats.forEach((m, i) => base.forEach((s, k) => lastRepeat.push({ src: k, n: i + 1, m, kind: s.kind, model: s.item.model, data: s.item, ...transformItem(s.item, m, YAW_ONLY.has(s.kind)) })));
   showGhosts(lastRepeat.filter(r => r.kind === 'objects'));
   field('brInfo').textContent = t('Cópias: {0}. Itens novos: {1}.', mats.length, lastRepeat.length) + (mats.length < all.length || lastRepeat.length >= MAX_PIECES - 1 ? ' ' + t('(limite de {0})', MAX_PIECES) : '');
 }
@@ -403,6 +383,7 @@ function applyRepeat() {
     for (const k of ['uid', 'origin', 'preComment', 'blankLinesBefore']) delete copy[k];
     const out = { ...copy, kind: r.kind, x: r.x, y: r.y, z: r.z, rz: r.rz };
     if (r.rx !== undefined) { out.rx = r.rx; out.ry = r.ry; }
+    moveTargets(out, r.m, (r.rz - (r.data.rz || 0)));              // (the gate of a copy opens beside it, and not where the first one does)
     if (r.kind === 'objects') out.group = { id, name, gen, src: r.src, n: r.n };
     return out;
   });
@@ -423,6 +404,7 @@ function applyRepeat() {
   if (firstIsMine && uids.length && top !== first && st[st.length - 2] === first) {
     st.pop();
     first.before.push(...top.before); first.after.push(...top.after);
+    first._bytes = undefined;                                       // (weighed again)
   }
   app.editor.syncAll();
   app.editor.select([...baseUids, ...uids]);
@@ -609,7 +591,7 @@ function redoPoint() { const p = undone.pop(); if (!p) return; p.n = nextStep();
 
 // which: the tab; groupId: with "rooms", the construction of the project to change; with "terrain", the terrain
 export function openBuilder(which, groupId) {
-  closeBrush(); closeTraffic(); closeWater();
+  closeBrush(); closeDemolish(); closeTraffic(); closeWater(); app.emit('map-tool', 'builder');
   if (!panel) build();
   panel.hidden = false;
   openScope('builder', { local: { undo: () => steps()?.undo() || 0, redo: () => steps()?.redo() || 0, step: (redo) => steps()?.step(redo) } });

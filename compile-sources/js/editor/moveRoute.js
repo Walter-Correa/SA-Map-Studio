@@ -79,6 +79,15 @@ export function toRoute(o, mode) {
   return normalizeRoute({ stops: st, ...how, ...(o.move?.comment ? { comment: o.move.comment } : {}) });
 }
 
+// What an item points to goes with it when a transform of the map (Matrix4) moves it, turned by `turn` degrees around Z: its stops, and the open place of a gate
+export function moveTargets(o, m, turn = 0) {
+  const at = (q) => { const v = new THREE.Vector3(q.x, q.y, q.z).applyMatrix4(m); return { x: v.x, y: v.y, z: v.z }; }, g = o?.gate;
+  moveRouteBy(o, at, turn);
+  if (!g) return;
+  const p = at({ x: g.ox, y: g.oy, z: g.oz });
+  Object.assign(g, { ox: r4(p.x), oy: r4(p.y), oz: r4(p.z), ...(turn && Number.isFinite(g.orz) ? { orz: r4((((g.orz + turn) % 360) + 360) % 360) } : {}) });
+}
+
 // Every place of a route moved by `at` ({ x, y, z } -> { x, y, z }) and turned by `turn` degrees around Z: the selection moved, a prefab placed,
 // items pasted. The old movement moves its target the same way
 export function moveRouteBy(o, at, turn = 0) {
@@ -251,6 +260,12 @@ export function offsetsFrom(o, x) {
   const p = new THREE.Vector3(x.x - o.x, x.y - o.y, x.z - o.z).applyQuaternion(inv);
   const e = new THREE.Euler().setFromQuaternion(inv.multiply(quatOf(x)), 'ZXY');
   return { ox: r4(p.x), oy: r4(p.y), oz: r4(p.z), rx: r4(e.x * R2D), ry: r4(e.y * R2D), rz: r4(e.z * R2D) };
+}
+// The other way round: the place in the world of what is attached to o with these offsets
+export function placeFrom(o, a) {
+  const q = quatOf(o), p = new THREE.Vector3(+a.ox || 0, +a.oy || 0, +a.oz || 0).applyQuaternion(q), own = quatOf({ rx: +a.rx || 0, ry: +a.ry || 0, rz: +a.rz || 0 });
+  const e = new THREE.Euler().setFromQuaternion(a.type === 'vehicle' || a.syncRot !== 0 ? q.multiply(own) : own, 'ZXY');
+  return { x: r4(o.x + p.x), y: r4(o.y + p.y), z: r4(o.z + p.z), rx: r4(e.x * R2D), ry: r4(e.y * R2D), rz: r4(e.z * R2D) };
 }
 // The objects that go with a route of their group, as attachments: uid -> { to, type, ox, oy, oz, rx, ry, rz, syncRot } (the first route claims an object)
 export function groupAttachments(project) {

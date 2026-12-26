@@ -269,7 +269,7 @@ export function setupLogsDialog() {
   AppLogger.updateBadge();
   AppLogger.syncBackendLogs();
   setInterval(() => {
-    AppLogger.syncBackendLogs();
+    if (!document.hidden) AppLogger.syncBackendLogs();
   }, 10000);
 
   const refreshViewer = async () => {

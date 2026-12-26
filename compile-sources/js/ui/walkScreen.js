@@ -24,6 +24,9 @@ export class WalkScreen {
     this.saved = { fov: vp.camera.fov };
     this.k = [1, 1];                                       // from the pixels of TD_SCREEN to the ones of the canvases
     this.fov = FOV;
+    // (nothing of what is selected, nor the proposal of the AI, is in the test, with the marks of the editor or without them)
+    app.editor.showSelected(false);
+    app.editor.selHeld = true;
     this.marks = store.get('walkMarks', false) ? null : gameOnly(false, TEST_KINDS);
     this.marksAt = 0;
     document.body.classList.add('walk-full');
@@ -130,7 +133,7 @@ export class WalkScreen {
     if (!what) return false;
     if (what === 'size') { store.set('walkScreen', e.target.value); this.fit(); } else if (what === 'marks') {
       store.set('walkMarks', e.target.checked);
-      if (e.target.checked) { this.marks?.restore(); this.marks = null; app.editor.showSelected(false); } else this.marks = gameOnly(false, TEST_KINDS);
+      if (e.target.checked) { this.marks?.restore(); this.marks = null; } else this.marks = gameOnly(false, TEST_KINDS);
     }
     app.vp.requestRender();
     return true;
@@ -153,6 +156,7 @@ export class WalkScreen {
     document.removeEventListener('fullscreenchange', this.onResize);
     this.bars.disconnect(); cancelAnimationFrame(this.later);
     if (this.window) this.toggleFull(); else if (this.ours && document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    app.editor.selHeld = false;
     this.marks?.restore();
     app.editor.showSelected(true);
     document.body.classList.remove('walk-full');

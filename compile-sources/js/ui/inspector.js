@@ -27,6 +27,9 @@ import { openMapIconPickerModal } from './mapiconDialog.js';
 import { editToolsSection, bindEditTools } from './editTools.js';
 import { showSimilarInCatalog } from './catalog.js';
 import { extractButton } from './modelExport.js';
+import { removedToast, selectFile } from './demolish.js';
+import { linesFor } from '../editor/removals.js';
+import { sameModel, sameFile, countCategories, ofCategory } from '../editor/mapArea.js';
 import { makeCheckpoint } from '../editor/project.js';
 import { ATTACH_MAX } from '../formats/cleo.js';
 import { idOf, moveToId, backToFirst } from '../editor/idChange.js';
@@ -972,17 +975,19 @@ function worldInspector(inst) {
   const deg = (r) => fmt(((r * 180 / Math.PI) % 360 + 360) % 360, 2);
   // the other mod that puts it there, or that brings its model
   const gd = app.gd, fromMod = (inst.src?.bin ? gd.entries.get(inst.src.file)?.mod : gd.iplFiles.get(inst.ipl)?.mod) || inst.def.mod || gd.lookOf(inst.id);
+  const veg = patchesToo();
   const lod = inst.lodRef ? `<div class="stat-line"><span>LOD</span><b>${esc(inst.lodRef.def.model)} (${inst.lodRef.id})</b></div>` : '';
   return `${titleBlock(inst.id, `ID ${inst.id} <span class="tag world">Objeto do mapa</span>`)}
-    <button type="button" class="btn danger block" data-act="wremove" style="margin: 8px 0 10px;"><svg><use href="#i-demolish"/></svg>Remover do mapa</button>
+    <button type="button" class="btn danger block" data-act="wremove" style="margin: 8px 0 10px;"><svg><use href="#i-demolish"/></svg>${esc(veg ? t('Remover o objeto e a vegetação') : t('Remover do mapa'))}</button>
     <div class="insp-section">
       <div class="stat-line"><span>Posição</span><b>${fmt(inst.x, 3)}, ${fmt(inst.y, 3)}, ${fmt(inst.z, 3)}</b></div>
       <div class="stat-line"><span>Rotação</span><b>${deg(e.x)}, ${deg(e.y)}, ${deg(e.z)}</b></div>
       <div class="stat-line"><span>Arquivo</span><b>${esc(inst.ipl)}.ipl</b></div>
       ${fromMod ? `<div class="stat-line"><span>Mod</span><b translate="no">${esc(fromMod)}</b></div>` : ''}
       ${inst.interior ? `<div class="stat-line"><span>Interior</span><b>${inst.interior}</b></div>` : ''}
-      ${lod}
+      ${lod}${patchLine(veg)}
     </div>
+    ${worldGroups(inst)}
     ${worldMaterials(inst.id)}
     <button type="button" class="btn primary block" data-act="wadd" title="Cria uma cópia em cima do original, já com o gizmo de mover"><svg><use href="#i-plus"/></svg>Posicionar cópia</button>
     <button type="button" class="btn block" data-act="wconvert"><svg><use href="#i-edit"/></svg>Tornar editável</button>
@@ -993,8 +998,31 @@ function worldInspector(inst) {
     <div class="insp-note">"Tornar editável" remove o original e coloca uma cópia no projeto. "Posicionar cópia" deixa o original e cria a cópia no mesmo lugar.</div>`;
 }
 
+// The vegetation of the ground selected together with the buildings (ui/demolish.js): it goes with them
+const patchesToo = () => new Set(app.editor.vegSelection.map(v => v.triKey)).size;
+const patchLine = (n) => (n ? `<div class="stat-line"><span>${esc(t('Trechos de vegetação'))}</span><b>${fmt(n, 0)}</b></div>` : '');
+
+// The other buildings to select with this one: the ones of its model and, in Singleplayer (where the mod changes the files of the map), of its file
+function worldGroups(inst) {
+  if (inst.isLod) return '';
+  const alike = sameModel(app.editor, inst).length, file = app.project.mode === 'sp' ? sameFile(app.editor, inst.ipl).length : 0;
+  if (alike < 2 && file < 2) return '';
+  return `<div class="insp-section">
+      <div class="insp-label">Selecionar por grupo</div>
+      ${alike > 1 ? `<button type="button" class="btn block veg-group-btn" data-act="wgrp-model"><svg><use href="#i-map"/></svg>${esc(t('Mesmo modelo no mapa todo ({0})', fmt(alike, 0)))}</button>
+      <div class="pair veg-radius wgrp-near">
+        <label>Raio (m)<input type="number" id="worldRadiusInput" min="1" max="6000" step="10" value="${store.get('worldGroupRadius', 100)}"></label>
+        <button type="button" class="btn" data-act="wgrp-near">${esc(t('Mesmo modelo no raio'))}</button>
+      </div>` : ''}
+      ${file > 1 ? `<button type="button" class="btn block veg-group-btn" data-act="wgrp-file"><svg><use href="#i-map"/></svg>${esc(t('Todo o arquivo {0}.ipl ({1})', inst.ipl, fmt(file, 0)))}</button>` : ''}
+    </div>`;
+}
+
+const WORLD_COPIES = 1000;                        // buildings that become objects of the project at once
 function worldMultiInspector(insts) {
-  const models = [...new Set(insts.map(i => i.id))];
+  const cats = countCategories(insts), left = app.editor.worldLeft.length, many = insts.length > WORLD_COPIES, off = many ? ' disabled' : '';
+  const tip = many ? t('Até {0} de uma vez', fmt(WORLD_COPIES, 0)) : '';
+  const models = [...new Set(insts.map(i => i.id))], veg = patchesToo();
   const sub = `${insts.length} objetos selecionados · ${models.length} modelos distintos`;
   return `<div class="insp-title">
       <div class="thumb" style="display:grid; place-items:center; background:rgba(239,68,68,0.15); border:1px solid #ef4444; border-radius:var(--radius-s); color:#ef4444;">
@@ -1005,13 +1033,20 @@ function worldMultiInspector(insts) {
         <div class="insp-sub">${sub}</div>
       </div>
     </div>
-    <button type="button" class="btn danger block" data-act="wremove" style="margin: 8px 0 10px;"><svg><use href="#i-demolish"/></svg>Remover ${insts.length} objetos</button>
+    <button type="button" class="btn danger block" data-act="wremove" style="margin: 8px 0 10px;"><svg><use href="#i-demolish"/></svg>${esc(veg ? t('Remover {0} objetos e a vegetação', insts.length) : t('Remover {0} objetos', insts.length))}</button>
     <div class="insp-section">
       <div class="stat-line"><span>Total selecionado</span><b>${insts.length} objetos</b></div>
       <div class="stat-line"><span>Modelos</span><b>${models.slice(0, 8).join(', ')}${models.length > 8 ? ` +${models.length - 8}` : ''}</b></div>
+      ${patchLine(veg)}
     </div>
-    <button type="button" class="btn primary block" data-act="wadd" title="Cria cópias em cima dos originais, já com o gizmo de mover"><svg><use href="#i-plus"/></svg>Duplicar (${insts.length})</button>
-    <button type="button" class="btn block" data-act="wconvert"><svg><use href="#i-edit"/></svg>Tornar editáveis (${insts.length})</button>
+    ${left ? `<div class="insp-section"><div class="insp-note">${esc(t('As peças do terreno ficaram fora da seleção.'))}</div>
+      <button type="button" class="btn block" data-act="wground"><svg><use href="#i-map"/></svg>${esc(t('Incluir o terreno ({0})', fmt(left, 0)))}</button></div>` : ''}
+    ${cats.length > 1 ? `<div class="insp-section"><div class="insp-label">${esc(t('Categorias'))}</div>
+      <div class="wcats">${cats.map(([c, n]) => `<div class="wcat"><span>${esc(t(c))} <b>${fmt(n, 0)}</b></span>
+        <button type="button" class="btn small" data-act="wcat-only" data-cat="${esc(c)}" title="${esc(t('Deixa selecionados só os objetos desta categoria'))}">${esc(t('Só estes'))}</button>
+        <button type="button" class="btn small" data-act="wcat-out" data-cat="${esc(c)}" title="${esc(t('Tira da seleção os objetos desta categoria'))}">${esc(t('Tirar'))}</button></div>`).join('')}</div></div>` : ''}
+    <button type="button" class="btn primary block" data-act="wadd" title="${esc(tip || t('Cria cópias em cima dos originais, já com o gizmo de mover'))}"${off}><svg><use href="#i-plus"/></svg>Duplicar (${insts.length})</button>
+    <button type="button" class="btn block" data-act="wconvert"${tip && ` title="${esc(tip)}"`}${off}><svg><use href="#i-edit"/></svg>Tornar editáveis (${insts.length})</button>
     <button type="button" class="btn block" data-act="wcopy"><svg><use href="#i-copy"/></svg>Copiar código de todos</button>
     <button type="button" class="btn block" data-act="focus"><svg><use href="#i-focus"/></svg>Focar</button>
     ${extractButton()}
@@ -2057,7 +2092,13 @@ function bindWorld() {
   });
   $$('#inspector [data-act]').forEach(b => b.onclick = async () => {
     const a = b.dataset.act, ed = app.editor;
-    if (a === 'wremove') { ed.removeWorldSelection(); toast('Prédio removido. Para desfazer, use Ctrl+Z.'); }
+    if (a === 'wremove') { const { n, veg } = ed.removeWorldSelection(); removedToast(n, veg); }
+    else if (a === 'wgrp-model') ed.selectWorld(sameModel(ed, inst));
+    else if (a === 'wgrp-near') {
+      const r = Math.max(1, Math.min(6000, parseFloat($('#worldRadiusInput')?.value) || 100)), list = sameModel(ed, inst, r);
+      store.set('worldGroupRadius', r);
+      if (list.length > 1) ed.selectWorld(list); else toast('Não há outro igual neste raio', 'warn');
+    } else if (a === 'wgrp-file') selectFile(inst.ipl);
     else if (a === 'wconvert') { ed.convertWorldSelection(); toast('Agora o prédio é um objeto do projeto'); }
     else if (a === 'wcopy') {
       await copyText(`RemoveBuildingForPlayer(playerid, ${inst.id}, ${inst.x.toFixed(4)}, ${inst.y.toFixed(4)}, ${inst.z.toFixed(4)}, 0.25);`);
@@ -2073,17 +2114,19 @@ function bindWorldMulti() {
   $$('#inspector [data-act]').forEach(b => b.onclick = async () => {
     const a = b.dataset.act, ed = app.editor;
     if (a === 'wremove') {
-      const count = insts.length;
-      ed.removeWorldSelection();
-      toast(`${count} prédios removidos. Para desfazer, use Ctrl+Z.`);
-    } else if (a === 'wconvert') {
+      const { n, veg } = ed.removeWorldSelection();
+      removedToast(n, veg);
+    } else if (a === 'wground') ed.selectWorld([...insts, ...ed.worldLeft], false, [], ed.vegSelection);
+    else if (a === 'wcat-only') ed.selectWorld(ofCategory(insts, b.dataset.cat));
+    else if (a === 'wcat-out') { const out = new Set(ofCategory(insts, b.dataset.cat)); ed.selectWorld(insts.filter(i => !out.has(i)), false, ed.worldLeft, ed.vegSelection); }
+    else if (a === 'wconvert') {
       const count = insts.length;
       ed.convertWorldSelection();
       toast(`${count} prédios convertidos em objetos editáveis`);
     } else if (a === 'wcopy') {
-      const lines = insts.map(i => `RemoveBuildingForPlayer(playerid, ${i.id}, ${i.x.toFixed(4)}, ${i.y.toFixed(4)}, ${i.z.toFixed(4)}, 0.25);`).join('\n');
-      await copyText(lines);
-      toast(`${insts.length} linhas copiadas`);
+      const list = insts.map(i => ({ model: i.id, x: i.x, y: i.y, z: i.z, radius: 0.25 })), lines = app.project.joinRemovals ? linesFor(list) : list;
+      await copyText(lines.map(r => `RemoveBuildingForPlayer(playerid, ${r.model}, ${r.x.toFixed(4)}, ${r.y.toFixed(4)}, ${r.z.toFixed(4)}, ${r.radius.toFixed(2)});`).join('\n'));
+      toast(plural(lines.length, 'linha copiada', 'linhas copiadas'));
     } else if (a === 'wadd') {
       ed.copyWorldSelection();
     } else if (a === 'focus') ed.focusSelection();

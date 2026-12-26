@@ -50,6 +50,21 @@ const OBJECT_RULES = [
   ['Prédios e casas', /(^|_)(build|bldg|bld|blok|block|tower|house|hse|home|shop|store|office|apart|apt|motel|hotel|hospital|church|chapel|garage|warehouse|mall|plaza|condo|villa|mansion|cabin|shack|hut|barn|shed|club|bank|school|police|fire_?st|stadium|arena|temple|cathedral|tenement|terrace|skyscr|corp|hq)(s|_|\d|$)|(_las|_lae|_lan|_law|_sfe|_sfs|_sfn|_sfw|_veg)/],
 ];
 
+// The names the map of the game uses, which join the words (lamppost3, telgrphpole02, dyn_mesh_2, des_bighus01): looked at before the rules above
+const MAP_RULES = [
+  ['Iluminação', /lamp+ost|streetlamp|bollardlight|floodlit|rooflit|chinalamp|bulkheadlight|airportlight|mlight\d|striptlight/],
+  ['Placas e sinalização', /mtraffic|trafficlight|traffic_?cone|roadsign|bussign|parkingsign|roadwarning|billbd|motsig|desertsig|_frway\d?sig|^tag_|neonsign/],
+  ['Barreiras e cercas', /dyn_mesh|dyn_f_|fence|fnce|oldwoodpanel|corpanel|barrierm|dockbarr|crash_?bar|roads?\d*bar/],
+  ['Lixo e sucata', /^bin\d|binnt|^dump\d|cj_dump|blackbag|cardboardbox|_box_pile|portaloo/],
+  ['Industrial', /telgrph|telepole|tlgraph|tlgrph|telewire|petrolpump|gaspump|palette|pallet|scffld|scaffold|scff|refinery|refthinchim|refchim|oiltank|substa_|watertw|noddonk|_oildrum|trailer\d|trailer_large|_con_tube|chem_pip|freightcrane|dockcrate|woodpile|woodenbox/],
+  ['Portas e janelas', /door(ext|int)\d|_door\d/],
+  ['Móveis', /bench\d*$|_bench|parktable|_table\d*_?$/],
+  ['Vegetação', /flwrbd|flwbd|nitree|palm\d|bush(sm|test)|tree\d|treea\d|_copse|h_bale|haybreak|^tree_|grassplant/],
+  ['Ruas e estradas', /newstand|mpostbox|bustop|phonebooth|traincross|roads?\d|_roads|roadsbx|wroad\d|sroad\d|nroad\d|roadssf|railroad|freeway|_frway|rnway|runway|tunnel|bridg|brdg|spagjun|carparkug|vgsn_carpark/],
+  ['Prédios e casas', /hous(?!eplant)|haus\d|bighus|bigburb|_hse|motel\d|roofbit|roofstuff|aircon|nt_securecam|windmill|chimny|portakabin|warewin|_aldea|_ruin/],
+  ['Terreno', /landbit|wland|northland|southland|gro?u?nd(?!w)|_bit_\d|sea(bed|floor)|_rockgp|[nsw]edge\d|coast\d/],
+];
+
 import { isPickupModel } from './pickups.js';
 import { ROAD_CATEGORY, isRoadModel } from './roadPieces.js';
 
@@ -74,11 +89,11 @@ export function objectCategory(def) {
   if (/^lod|lod\d|_lod|lod_/.test(n)) return 'LOD (vistos de longe)';
   if (s.includes('vegepart') || s.includes('procobj')) return 'Vegetação';
   if (s.includes('barriers')) return 'Barreiras e cercas';
+  for (const [cat, re] of MAP_RULES) if (re.test(n)) return cat;
   for (const [cat, re] of OBJECT_RULES) if (re.test(n)) return cat;
   if (s.includes('props') || s.includes('furnit')) return 'Móveis';
   if (s.includes('/interior/')) return 'Interiores';
-  if (s.includes('/country/')) return 'Terreno';
-  if ((s.includes('/la/') || s.includes('/sf/') || s.includes('/vegas/')) && def.drawDist >= 150) return 'Prédios e casas';
+  if (/\/(la|sf|vegas|country)\//.test(s) && def.drawDist >= 150) return 'Prédios e casas';
   return 'Diversos';
 }
 

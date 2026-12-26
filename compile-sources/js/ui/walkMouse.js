@@ -12,7 +12,7 @@ export class WalkMouse {
   // changed(held): it was taken or given back
   constructor(layer, changed) {
     this.layer = layer; this.changed = changed;
-    this.held = false; this.soft = false; this.freedAt = -1e9; this.fresh = false;
+    this.held = false; this.soft = false; this.freedAt = -1e9; this.fresh = false; this.quiet = false;       // (quiet: started by the AI, it waits for a click of the user)
     this.onLock = () => {
       // (given back before the browser answered: it does not keep it)
       if (document.pointerLockElement === layer) { if (this.held) { this.soft = false; this.fresh = true; } else document.exitPointerLock(); } else if (this.held && !this.soft) this.set(false);
@@ -33,7 +33,7 @@ export class WalkMouse {
     this.changed?.(on);
   }
   grab() {
-    if (this.held || this.gone || !this.wanted || !this.layer.isConnected) return;
+    if (this.held || this.gone || this.quiet || !this.wanted || !this.layer.isConnected) return;
     const rest = this.freedAt + AGAIN - performance.now();
     this.soft = true;
     this.set(true);

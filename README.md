@@ -53,8 +53,9 @@ where a feature exists: `MP` (Multiplayer), `SP` (Singleplayer), `open.mp only` 
 ### Both modes
 * **[🗺️ Map, camera and view](docs/both-modes/map-and-camera.md)** — the whole of San Andreas in 3D with streaming, LOD, water and interiors, a free camera, teleport to any place or coordinate and reference images to build over.
 * **[📦 Catalog](docs/both-modes/catalog.md)** — every object of the game and of SA-MP by category, source and size, with search, favorites and sharp thumbnails.
-* **[✋ Editing objects](docs/both-modes/editing.md)** — gizmo, grid, magnetic and track snapping, free-hand selection, turning point, following the ground, copy and paste between projects, Ctrl+D in series, align and distribute, removing map buildings, a tape measure and reference points.
+* **[✋ Editing objects](docs/both-modes/editing.md)** — gizmo, grid, magnetic and track snapping, free-hand selection, turning point, following the ground, copy and paste between projects, Ctrl+D in series, align and distribute, removing map buildings (one or many at once), a tape measure and reference points.
 * **[🧱 Build and Auto Create](docs/both-modes/build-and-auto-create.md)** — pieces along a path, copies in patterns, a brush for trees and rocks, and furnished interiors, houses, mazes and round or square maps built by the editor.
+* **[✨ Control by AI](docs/both-modes/ai-control.md)** — an AI program of your computer, such as Claude Code or Codex, does on the map what you ask for in a chat, with all the tools of the editor, as a proposal that you accept, change or refuse.
 * **[🏠 Rooms](docs/both-modes/rooms.md)** — buildings drawn room by room, with floors, stairs, doors and windows, built with SA-MP pieces or as one custom model and furnished by room type.
 * **[⛰️ Terrain](docs/both-modes/terrain.md)** — islands, hills and valleys as custom models, shaped with brushes and up to four textures, with collision and, in Singleplayer, LODs.
 * **[🧩 Groups and prefabs](docs/both-modes/groups-and-prefabs.md)** — groups and prefabs kept for every project, also made from Pawn code.
@@ -106,6 +107,7 @@ where a feature exists: `MP` (Multiplayer), `SP` (Singleplayer), `open.mp only` 
 * **[🏗️ Building the program](docs/development/building.md)** — `build.bat`, `build-clean.bat` and the checks of the build.
 * **[▶️ Running from source](docs/development/running-from-source.md)** — `start.bat` and `serve.py`.
 * **[🧭 Code structure](docs/development/code-structure.md)** — the folders and files of the repository.
+* **[📈 Memory and CPU use](docs/development/resource-usage.md)** — the limits of what the editor keeps, and the meter `resource_check.py`.
 * **[🌐 Languages](docs/development/languages.md)** — translating the interface.
 * **[✍️ Writing the docs](docs/development/documentation.md)** — the template and `docs_check.py`.
 
@@ -115,6 +117,16 @@ where a feature exists: `MP` (Multiplayer), `SP` (Singleplayer), `open.mp only` 
 
 <details>
 <summary>Show the version history</summary>
+
+### 4.8.0 — 26/12/2026
+- Control by AI: an AI program of your computer, such as Claude Code or Codex, does what you ask for in a chat inside the editor, with all of its tools: whole places, rooms, terrain, missions, weather, camera and settings. It also plays Test in editor for you. One click connects it. You watch it build, and accept what stays in the project.
+- Demolish: removes many buildings and objects of the original map at once, by brush, box or loop, by category, model or IPL file (Singleplayer), showing in red what will go. It keeps the terrain and, in Singleplayer, can take its vegetation too. In Multiplayer, one line with a radius removes all the equal models, and never one that stays.
+- Object brush: before the click, the map already shows the exact objects that will be painted, in their final places. In the same way, the eraser shows in red what it will take.
+- Performance: with the camera still and nothing moving on the map, the editor almost stops using the processor and the graphics card, and it uses less of them the rest of the time. It also gives back more memory when a project or a window closes. What moves by itself (water, particles, people, lights) looks the same.
+- Resource usage: Logs > Watch resource usage shows live, in a small panel over the map, how much memory and processor each part of the editor uses, and Logs > Copy resource usage copies it as text, with no name of projects or folders. When the memory stays above normal with nobody using the editor, a warning is written in the logs.
+- Coexisting projects: the map also shows the buildings and the ground vegetation they remove, and not only their items. The AI sees what is of which project, and changes an editable one without opening it.
+- Catalog: over 150 objects that were under Miscellaneous or in the wrong category went to theirs (lighting, signs, fences, vegetation, buildings).
+- Fixes: many undo steps for one raise, false TextDraw warnings in Diagnosis, gates copied by Repeat opening beside themselves, a test or a game zone (Singleplayer) leaving the view under the ground, angles after moving the whole project, faces pulled apart, Auto Create rooms with no door, particle names, broken .dff files, custom models in world 0.
 
 ### 4.7.0 — 23/12/2026
 - Areas: draw circles, cylinders, spheres, rectangles, cuboids and polygons that fire actions when the player enters, leaves, stays or presses a key, with conditions, with or without the Streamer and in the mod. Multiplayer also has world bounds; in Singleplayer, pickups and checkpoints get the new actions too (gate, camera, wanted level).

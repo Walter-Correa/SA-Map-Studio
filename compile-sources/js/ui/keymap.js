@@ -5,7 +5,7 @@
 // A key is written "Ctrl+Alt+Shift+K": letters follow the keyboard layout (the letter printed on the key), digits and
 // the camera keys follow the place of the key, a symbol ("?") ignores Shift. The camera keys are held, not pressed:
 // they go to the fly camera as key codes (editor/viewport.js setCameraKeys).
-import { app, $, esc, store, toast } from './common.js';
+import { $, esc, store, toast } from './common.js';
 import { t, onLanguageChange } from './i18n.js';
 import { isTyping, setCameraKeys } from '../editor/viewport.js';
 
@@ -73,11 +73,12 @@ const FIXED = [
   { group: 'Câmera', keys: 'Duplo clique', label: 'Focar na seleção' },
   { group: 'Seleção e edição', keys: 'Clique', label: 'Selecionar (Shift ou Ctrl soma, Alt: só a peça do grupo)' },
   { group: 'Seleção e edição', keys: 'Arrastar fora dos itens', label: 'Laço: seleciona os itens cercados (Shift ou Ctrl soma, Alt pega só objetos)' },
+  { group: 'Seleção e edição', keys: 'Ctrl + Alt + arrastar', label: 'Laço: seleciona os prédios e objetos do mapa cercados (Shift soma)' },
   { group: 'Seleção e edição', keys: 'Ferramenta Textura + clique', label: 'Escolher o índice de material (Ctrl: somar ou tirar outro índice, Shift: somar outro objeto)' },
   { group: 'Seleção e edição', keys: 'Setas', label: 'Nas janelas de edição: mover o item selecionado (Shift: passo fino)' },
   { group: 'Ao posicionar', keys: 'Shift + clique', label: 'Soltar e continuar posicionando' },
   { group: 'Ao posicionar', keys: 'Botão direito', label: 'Cancelar inserção' },
-  { group: 'Ferramentas', keys: 'Alt + roda do mouse', label: 'Pincel de objetos: mudar o raio' },
+  { group: 'Ferramentas', keys: 'Alt + roda do mouse', label: 'Pincel de objetos e Demolir: mudar o raio' },
   { group: 'Ferramentas', keys: 'Shift + arrastar', label: 'Pincel de objetos: apagar os da mistura' },
   { group: 'Ferramentas', keys: 'Esc', label: 'Terminar a trena, a escolha de um ponto ou o pincel de textura' },
   { group: 'Projeto e interface', keys: 'Esc', label: 'Fechar um menu aberto' },
@@ -330,6 +331,21 @@ function onCaptureKey(e) {
   apply(combo);
 }
 
+// The shortcuts for the control by AI: what there is, and new keys for one ([]: none, null: the ones it came with). Returns the labels of the actions that
+// have one of these keys already, and then nothing changes, unless replace takes the key from them
+export const shortcutList = () => ACTIONS.map(a => ({ id: a.id, label: a.label, group: a.group, keys: keysOf(a.id), own: !!custom[a.id] }));
+export function setShortcut(id, keys, replace = false) {
+  const a = BY_ID.get(id), clean = keys ? sanitize(id, keys) : a?.keys;
+  if (!a || !clean || (keys && clean.length !== keys.length) || (a.ctx !== 'camera' && clean.some(k => !parse(k).key))) return null;
+  const others = clean.map(k => [k, conflictsOf(id, k)]);
+  if (!replace && others.some(o => o[1].length)) return others.flatMap(([k, list]) => list.map(o => `${k}: ${o.id}`));
+  for (const [k, list] of others) for (const o of list) setKeys(o.id, keysOf(o.id).filter(x => !clash(a, k, o, x)));
+  setKeys(id, [...clean]);
+  save();
+  if ($('#dlgHelp')?.open) render();
+  return [];
+}
+
 function apply(combo, takeFrom = []) {
   const { id, index } = capture;
   const a = BY_ID.get(id);
@@ -354,13 +370,15 @@ function exportSet() {
   setTimeout(() => URL.revokeObjectURL(link.href), 4000);
 }
 
-async function importSet(file) {
+// quiet: for js/ai/desk.js. Gives how many actions took keys
+export async function importSet(file, quiet = false) {
+  const tell = quiet ? () => {} : toast;
   let data;
-  try { data = JSON.parse(await file.text()); } catch { toast('O arquivo não é um conjunto de atalhos', 'warn'); return; }
+  try { data = JSON.parse(await file.text()); } catch { tell('O arquivo não é um conjunto de atalhos', 'warn'); return 0; }
   const keys = data?.keys && typeof data.keys === 'object' ? data.keys : null;
-  if (!keys) { toast('O arquivo não é um conjunto de atalhos', 'warn'); return; }
+  if (!keys) { tell('O arquivo não é um conjunto de atalhos', 'warn'); return 0; }
   // (a file with no action of the editor changes nothing)
-  if (!Object.entries(keys).some(([id, list]) => sanitize(id, list))) { toast('O arquivo não é um conjunto de atalhos', 'warn'); return; }
+  if (!Object.entries(keys).some(([id, list]) => sanitize(id, list))) { tell('O arquivo não é um conjunto de atalhos', 'warn'); return 0; }
   let n = 0;
   custom = {};
   for (const [id, list] of Object.entries(keys)) {
@@ -371,7 +389,8 @@ async function importSet(file) {
   }
   save();
   render();
-  toast(n === 1 ? 'Atalhos importados: 1 ação' : t('Atalhos importados: {0} ações', n));
+  tell(n === 1 ? 'Atalhos importados: 1 ação' : t('Atalhos importados: {0} ações', n));
+  return n;
 }
 
 export function openShortcuts() {

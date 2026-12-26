@@ -72,11 +72,12 @@ export class WalkCars {
   }
   box(rec) { let b = this.boxes.get(rec.item.model); if (!b && rec.node.children[0]?.userData.dummies) this.boxes.set(rec.item.model, b = boxOf(rec.node)); return b || null; }
 
-  // The vehicle a person at that place can get into (the nearest one), or null
-  near(x, y, z) {
+  // The vehicle a person at that place can get into (the nearest one, or only this one), or null
+  near(x, y, z, only = null) {
     let best = null, bd = REACH;
     const v = new THREE.Vector3();
     for (const rec of this.list()) {
+      if (only && rec.uid !== only) continue;
       if (Math.hypot(rec.node.position.x - x, rec.node.position.y - y) > 30 || !canDrive(rec.item.model)) continue;
       const box = this.box(rec);
       if (!box) continue;

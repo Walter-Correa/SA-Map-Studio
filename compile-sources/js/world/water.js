@@ -12,6 +12,7 @@
 import * as THREE from 'three';
 import { parseWater, resolveWater } from '../editor/waterModel.js';
 import { readTimecyc } from './timecyc.js';
+import { watchSight } from './inSight.js';
 
 const NEAR = 48;            // m around the camera where the water has waves (the rest of it is flat, as in the game)
 const FADE = 16;            // m at the end of those where the waves go down to nothing
@@ -27,6 +28,7 @@ const INSIDE = 500;
 // The hours of the rows of timecyc.dat and the wind of each weather of the game (the waves grow with it)
 const HOURS = [0, 5, 6, 7, 12, 19, 20, 22];
 const WIND = [0, 0.25, 0, 0.2, 0.7, 0.25, 0, 0.7, 1, 0, 0.2, 0, 0.4, 0, 0.3, 0.7, 1, 0, 0.3, 1.5, 0, 0, 0];
+const SWELL = 1.18 * 1.18;                             // the most the shader below raises a wave
 // The color of timecyc.dat on the screen (the game takes 0.577 of it and multiplies it by the picture), how much each layer covers
 // what is below it (both together, 0.94: the alpha 240 of timecyc.dat) and the circle the pictures go round (measured in the game: one
 // turn in about 4 s, clockwise seen from above, 0.9 m of radius for each 1 of the waviness of the weather)
@@ -34,12 +36,13 @@ const GAIN = 0.577 / 255;
 const COVER = [0.8, 0.7];
 const TURN = 4100;
 const ROUND = 0.9;
+const STEPS = 8, LEAST = 0.5;                          // of that turn, how many places are looked at to know if a point of the far water changes, and the smallest change that counts (of the 255 steps of a color)
 
 // A piece of water (editor/waterModel.js) as it is drawn here: v = its corners, c = the ones of a rectangle in order ((x0, y0), (x1, y0),
-// (x0, y1), (x1, y1)), its box and its middle level
+// (x0, y1), (x1, y1)), its box, its middle level and the heights it is between, with its waves
 function polyOf({ v }) {
-  const xs = v.map(p => p.x), ys = v.map(p => p.y);
-  return { v, c: v.length === 4 ? v : null, x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys), z: v.reduce((t, q) => t + q.z, 0) / v.length };
+  const xs = v.map(p => p.x), ys = v.map(p => p.y), zs = v.map(p => p.z), swell = 1 + SWELL * Math.max(...v.map(p => (p.big || 0) * 2 + (p.small || 0) * 1.5));
+  return { v, c: v.length === 4 ? v : null, x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys), z: v.reduce((t, q) => t + q.z, 0) / v.length, z0: Math.min(...zs) - swell, z1: Math.max(...zs) + swell };
 }
 
 // The water colors of timecyc.dat: for each weather, the 8 rows of the day with red, green, blue and alpha
@@ -113,6 +116,40 @@ const FRAG = /* glsl */`
     gl_FragColor = vec4(c, a);
     ${THREE.ShaderChunk.fog_fragment}
   }`;
+
+// Only the points of the water whose color changes while the pictures go round (world/inSight.js). From far away, or in the fog, a point of the
+// screen takes in more water than the pictures move, and the sea there stands still: it is not drawn again and again for nothing
+const CHANGES = /* glsl */`
+  uniform sampler2D map;
+  uniform vec3 color;
+  uniform vec2 cover;
+  uniform vec4 shift;
+  uniform vec4 hole;
+  uniform float wavy;
+  varying vec2 vXY;
+  ${THREE.ShaderChunk.fog_pars_fragment}
+  vec2 at(vec4 s) { return vec2(texture2D(map, vXY / 25.0 + s.xy).g, texture2D(map, vXY / 12.5 + s.zw).g); }
+  void main() {
+    if (all(greaterThan(vXY, hole.xy + 1.5)) && all(lessThan(vXY, hole.zw - 1.5))) discard;
+    vec2 now = at(shift), layers = vec2(cover.x * (1.0 - cover.y), cover.y);
+    float most = 0.0, seen = max(color.r, max(color.g, color.b)) * 255.0;
+    for (int i = 0; i < ${STEPS}; i++) {
+      float a = 6.2831853 * float(i) / ${STEPS.toFixed(1)};
+      vec2 p = vec2(cos(a), sin(a)) * ${ROUND} * wavy;
+      most = max(most, abs(dot(at(vec4(p / 25.0, p / 12.5)) - now, layers)));
+    }
+    #ifdef USE_FOG
+      seen *= 1.0 - smoothstep(fogNear, fogFar, vFogDepth);
+    #endif
+    if (most * seen < ${LEAST.toFixed(2)}) discard;
+    gl_FragColor = vec4(1.0);
+  }`;
+function changesOf(m) {
+  const u = { ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog) };
+  for (const k of ['map', 'color', 'cover', 'shift', 'wavy', 'hole']) u[k] = m.uniforms[k];
+  // (it adds nothing to the picture; with its color turned off the card would not run the shader, and would count every point)
+  return new THREE.ShaderMaterial({ uniforms: u, vertexShader: VERT, fragmentShader: CHANGES, fog: true, depthWrite: false, side: THREE.DoubleSide, transparent: true, blending: THREE.CustomBlending, blendSrc: THREE.ZeroFactor, blendDst: THREE.OneFactor });
+}
 
 function material(waves, shared) {
   const m = new THREE.ShaderMaterial({
@@ -190,7 +227,7 @@ const inside = (p, x, y) => {
   const [A, B, C] = p.v, s = (P, Q) => (Q.x - P.x) * (y - P.y) - (Q.y - P.y) * (x - P.x), a = s(A, B), b = s(B, C), c = s(C, A);
   return (a >= 0 && b >= 0 && c >= 0) || (a <= 0 && b <= 0 && c <= 0);
 };
-const AT = [0, 0, 0];
+const AT = [0, 0, 0], SPAN = new THREE.Box3(), SPAN_A = new THREE.Vector3(), SPAN_B = new THREE.Vector3();
 
 function flatGeo(list) {
   const pos = [];
@@ -241,6 +278,20 @@ export class GameWater extends THREE.Mesh {
     // the water of the interiors, shown only near them (each in order with the see-through things by its own middle)
     this.reach = 500;
     this.rooms = [];
+    // (editor/stillPicture.js) with no water in front of the camera, or only past the fog, or so far that its colors do not change, its waves change
+    // nothing in the picture. The answer about the colors is of the water as it was then
+    const ahead = (frustum) => this.polys.some(p => !p.room && frustum.intersectsBox(SPAN.set(SPAN_A.set(p.x0, p.y0, p.z0), SPAN_B.set(p.x1, p.y1, p.z1))));
+    const aheadOut = (frustum) => ring.some(([a, b, c, d]) => frustum.intersectsBox(SPAN.set(SPAN_A.set(a, b, -5), SPAN_B.set(c, d, 5))));
+    for (const [m, any, probe] of [[this, ahead, changesOf(this.material)], [this.near, ahead], [this.outside, aheadOut, changesOf(this.outside.material)]]) {
+      const hidden = watchSight(m, probe);
+      let was = '';
+      m.unseen = (frustum, clear) => {
+        const { color, cover, wavy, map } = this.material.uniforms, c = color.value, now = probe ? [c.r, c.g, c.b, ...cover.value, wavy.value, map.value?.id, m.geometry.id].join() : '';
+        const same = now === was;
+        was = now;
+        return (hidden() && same) || !any(clear);
+      };
+    }
     this.outside.frustumCulled = false;
     this.setWaters([]);
     this.setEnvironment(10, 10, 0);

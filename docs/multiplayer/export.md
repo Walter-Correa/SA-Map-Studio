@@ -49,7 +49,7 @@ before it is copied or saved.
 | Export as filterscript | A complete filterscript (see [Export as filterscript](#export-as-filterscript)) | |
 | Export as include | A `.inc` file for the gamemode that hooks into the callbacks by itself (see [Export as include](#export-as-include)) | |
 | **Include** | | |
-| Removed objects | The `RemoveBuildingForPlayer` lines | On |
+| Removed objects | The `RemoveBuildingForPlayer` lines ([equal models by radius, in one line](../both-modes/editing.md#demolish-many-map-buildings-at-once), unless the project says otherwise) | On |
 | Vehicles | The vehicles | On |
 | Cameras (points and movements) | The code of the [cameras](cameras.md), without warnings | On |
 | Coordinates as an array | The simple objects go in a `Float:` array (Model, X, Y, Z, RX, RY, RZ) created by a loop; objects with materials, movement, attachment, gate, NPC use, a world, an interior or their own stream/draw distance stay one call each | Off |

@@ -2,12 +2,11 @@
 // The right panel of the areas and the world bounds (editor/areas.js): the shape, the look, what it is attached to, the Multiplayer options and
 // the triggers with their conditions and actions (one list of actions with the checkpoints and pickups: ui/spInspector.js). The list of the
 // areas, when the Areas tool is open and nothing is selected, is here too. Every change is one step of the undo history.
-import * as THREE from 'three';
 import { app, $, $$, esc, toast, fmt, showConfirm, plural } from './common.js';
 import { t, translateText } from './i18n.js';
 import { numStep, bindNumSteps } from './numStep.js';
 import { AREA_SHAPES, AREA_WHEN, AREA_COLORS, makeArea, makeBound, makeTrigger, makeAction } from '../editor/project.js';
-import { heightless, round, boxy, quarterOf, areaCrosses, templatesFor, templateTriggers, localCorners, turn } from '../editor/areas.js';
+import { heightless, round, boxy, quarterOf, areaCrosses, templatesFor, templateTriggers, reshape } from '../editor/areas.js';
 import { actionTypes, areaActionHtml, bindAreaAction, actionName } from './spInspector.js';
 import { GATE_MP_KEYS, SP_NAMES } from '../editor/gates.js';
 
@@ -15,7 +14,6 @@ export const SHAPE_NAMES = { circle: 'Círculo', cylinder: 'Cilindro', sphere: '
 export const WHEN_NAMES = { enter: 'Ao entrar', leave: 'Ao sair', stay: 'Ao ficar dentro um tempo', key: 'Ao apertar uma tecla dentro', while: 'Enquanto estiver dentro (repete)' };
 const isMp = () => app.project?.mode !== 'sp';
 const ctx = () => ({ mode: isMp() ? 'mp' : 'sp' });
-const r2 = (v) => Math.round(v * 100) / 100;
 const openTrig = new Map(), openAct = new Map();          // what is open in the panel of each area: the trigger, and the action "k:j"
 
 const num = (id, label, value, attrs = {}) => `<label class="field">${label}${numStep(`<input type="number" id="${id}" value="${fmt(value, 3)}" ${Object.entries(attrs).map(([k, v]) => `${k}="${v}"`).join(' ')}>`)}</label>`;
@@ -179,25 +177,6 @@ export function bindActionList(P, { actions, open, c, change, setOpen, rerender 
   bindNumSteps($('#' + P + '_edit'));
 }
 
-// What a change of shape keeps: the size, the place and the heights as near as they can be
-function reshape(a, to) {
-  const o = { ...a, shape: to };
-  const pts = localCorners(a), far = round(a) ? a.r : Math.max(...pts.map(([x, y]) => Math.hypot(x, y)));
-  const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
-  if (to === 'circle' || to === 'cylinder' || to === 'sphere') o.r = round(a) ? a.r : r2(Math.max(0.5, far * 0.85));
-  if (to === 'rectangle' || to === 'cuboid') {
-    if (round(a)) { o.sx = o.sy = r2(a.r * 2); }
-    else if (a.shape === 'polygon') {
-      const cx = (Math.min(...xs) + Math.max(...xs)) / 2, cy = (Math.min(...ys) + Math.max(...ys)) / 2, [tx, ty] = turn(cx, cy, a.rz);
-      o.sx = r2(Math.max(...xs) - Math.min(...xs)); o.sy = r2(Math.max(...ys) - Math.min(...ys)); o.x = r2(a.x + tx); o.y = r2(a.y + ty);
-    }
-  }
-  if (to === 'polygon') { o.points = round(a) ? Array.from({ length: 12 }, (_, k) => [r2(a.r * Math.cos(k / 6 * Math.PI)), r2(a.r * Math.sin(k / 6 * Math.PI))]) : pts; o.limited = !heightless(a); }
-  if (to === 'sphere' && a.shape !== 'sphere') o.z = heightless(a) ? a.z + 1 : r2(a.z + Math.min(a.h / 2, o.r));
-  if (a.shape === 'sphere' && to !== 'sphere') { o.z = r2(a.z - a.r); o.h = r2(a.r * 2); }
-  return o;
-}
-
 export function bindAreaInspector(a, rerender) {
   const p = app.project, uid = a.uid, root = $('#areaPanel');
   if (!root) return;
@@ -277,7 +256,7 @@ function bindTriggers(a, save, rerender) {
     const x = templatesFor(ctx().mode).find(z => z.id === tpl.value);
     if (!x) return;
     if (a.triggers.length && !await showConfirm(t('Trocar os gatilhos desta área pelos do modelo "{0}"?', t(x.name)), { confirmText: 'Trocar' })) { tpl.value = ''; return; }
-    const tr = templateTriggers(x, ctx().mode).map(z => ({ ...z, actions: z.actions.map(ac => ({ ...ac, text: ac.text ? t(ac.text) : ac.text })) }));
+    const tr = templateTriggers(x, ctx().mode, t);
     save('Aplicar modelo de área', (o) => { o.triggers = tr; o.color = x.color; if (o.name.replace(/ \d+$/, '') === t('Área')) o.name = t(x.name); });
     openTrig.set(uid, 0); openAct.delete(uid);
     rerender();

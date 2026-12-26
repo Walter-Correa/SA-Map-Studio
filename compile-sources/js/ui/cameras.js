@@ -44,7 +44,8 @@ export function setupCameras() {
   app.on('cameras-tab', () => { if (autoOpenSingle()) { render(); drawHelper(); } });
   // undoing or redoing may bring other cameras back (a change of the cameras is a step; so is an import that brought some)
   app.on('project-change', (ch) => {
-    if (mine || !['undo', 'redo', 'cameras', 'clear'].includes(ch?.type)) return;   // ('cameras': the whole project moved, or everything deleted)
+    // ('cameras': the whole project moved, or everything deleted; states: a proposal of the AI that was accepted changed settings)
+    if (mine || (!['undo', 'redo', 'cameras', 'clear'].includes(ch?.type) && !ch?.states)) return;
     if (openPath === null && reopenPath && cams().paths.some(p => p.id === reopenPath)) openPath = reopenPath;   // (its points on the map again)
     render(); drawHelper();
   });
@@ -255,7 +256,7 @@ function sampleMove(p, perSeg) {
 // ---------------------------------------------------------------- preview
 const ease = (t) => 0.5 - Math.cos(Math.PI * t) / 2;  // approximation of CAMERA_MOVE
 
-function startPreview(path) {
+export function startPreview(path) {
   if (path.keys.length < 2) return;
   stopPreview();
   const cam = app.vp.camera;

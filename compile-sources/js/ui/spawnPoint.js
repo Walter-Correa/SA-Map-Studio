@@ -3,6 +3,7 @@
 // copied into the undo history and deleted with the editor's own tools. This only creates it and takes the camera to it.
 import { app } from './common.js';
 import { frontView, groundAhead, groundUnder, roomAt } from '../world/spawn.js';
+import { sharedGround } from '../world/groundCol.js';
 
 const r2 = (v) => Math.round(v * 100) / 100;
 const heading = (dir) => ((Math.atan2(-dir.x, dir.y) * 180 / Math.PI) % 360 + 360) % 360;
@@ -27,6 +28,26 @@ function interiorAt(x, y, z) {
   return [...votes].sort((a, b) => b[1] - a[1])[0]?.[0] || 0;
 }
 
+// Seen from far, the ground on the screen is the far model of the map, up to some meters off its collision: a test that begins there would leave the
+// player inside the ground. far(s): may it be so? feetOver(s): the height where his feet go (null while the collision there is being read)
+const FAR = 100, OVER = 3, LEVEL = 0.3, BODY = 1.8; // m from the camera; how far up the ground is looked for; what is the same ground; the room he takes
+const far = (s) => Math.hypot(...['x', 'y', 'z'].map(k => app.vp.camera.position[k] - s[k])) > FAR;
+export const markFar = (s) => (s && far(s) ? { ...s, far: true } : s);
+export function feetOver(s) {
+  const zs = sharedGround(app.gd, app.streamer).surfacesAt(s.x, s.y, s.z + OVER, s.z - LEVEL);
+  if (!zs) return null;
+  if (!zs.length || zs.some(z => z < s.z + LEVEL)) return s.z;
+  return zs.sort((a, b) => a - b).reduce((at, z) => (z - at < BODY ? z : at));                // (a step or a slab over the ground: on top of it)
+}
+// The start of a test in the game, with the feet on the ground. up: how much over the feet its z is
+export async function onGround(s, up = 0) {
+  if (!s?.far) return s;
+  const { far: _, ...at } = s, feet = { ...at, z: at.z - up };
+  let z = null;
+  for (const end = performance.now() + 4000; (z = feetOver(feet)) === null && performance.now() < end;) await new Promise(r => setTimeout(r, 50));
+  return { ...at, z: (z ?? feet.z) + up };
+}
+
 // Where the camera looks, on the ground; where the player would be inside something, some steps back toward the camera
 export function cameraStart() {
   const s = cameraSpot(), a = s.rz * Math.PI / 180;
@@ -38,7 +59,7 @@ export function cameraStart() {
     best = { x, y, z, rz: s.rz };
     break;
   }
-  return { ...best, interior: interiorAt(best.x, best.y, best.z) };
+  return markFar({ ...best, interior: interiorAt(best.x, best.y, best.z) });
 }
 
 // On top of what is selected (an item of the project or an object of the game); null with nothing selected
@@ -48,7 +69,7 @@ export function selectionStart() {
   const node = s ? ed.nodes.get(s.uid) : app.streamer.shown.get(o.index), box = node && ed.boxOfNode(node);
   const top = box && !box.isEmpty() ? box.max.z + 0.3 : o.z + 1;
   const z = groundUnder(ed, o.x, o.y, top) ?? o.z;
-  return { x: o.x, y: o.y, z, rz: cameraSpot().rz, interior: o.interior > 0 && o.interior !== 13 ? o.interior : interiorAt(o.x, o.y, z) };
+  return markFar({ x: o.x, y: o.y, z, rz: cameraSpot().rz, interior: o.interior > 0 && o.interior !== 13 ? o.interior : interiorAt(o.x, o.y, z) });
 }
 
 export function createSpawn() {

@@ -10,7 +10,7 @@ import { numStep, bindNumSteps } from './numStep.js';
 import { renderInspector } from './inspector.js';
 import { zonesBase, zonesBaseNow, zonesNow, projectZones, changeZones, lightZones, lightZonesAgain } from './gameZoneState.js';
 import { GameZoneOverlay, KIND_COLORS, POP_COLORS, outlineOf, middleOf, heightsOf } from '../editor/gameZoneView.js';
-import { setZone, addZone, removeZone, restoreZone, nameOf, setText, navAt, freeLabel, popOf, gamePop, setPop, resetPop, zoneCounts, goneZones, zonesCount,
+import { setZone, removeZone, restoreZone, nameOf, setText, navAt, popOf, gamePop, setPop, resetPop, zoneCounts, goneZones, zonesCount, newZone, noRoomFor, placeZone, ownName, zoneSoundName, cullShape, cullVectors,
   knownEffects, otherBits } from '../editor/gameZones.js';
 import { EFFECTS, POP_TYPES, GANGS, GAME_LANGS, LIMITS, TUNNEL_BITS, lightRow, inCull, boxOf } from '../formats/gameZones.js';
 import { openSkyAt } from './skyPanel.js';
@@ -181,13 +181,7 @@ export function gzUp(e) {
   createZone(draftOf(d), d.z);
   return true;
 }
-function draftOf(d) {
-  const x1 = Math.round(Math.min(d.x0, d.x1)), x2 = Math.round(Math.max(d.x0, d.x1)), y1 = Math.round(Math.min(d.y0, d.y1)), y2 = Math.round(Math.max(d.y0, d.y1)), z = Math.round(d.z);
-  if (d.kind === 'cull') return { kind: 'cull', cx: (x1 + x2) / 2, cy: (y1 + y2) / 2, cz: z + 10, ax: (x2 - x1) / 2, ay: 0, bx: 0, by: (y2 - y1) / 2, z1: z - 5, z2: z + 30, flags: 0x0008 };
-  if (d.kind === 'auzo') return { kind: 'auzo', name: 'zone', sound: 0, on: true, sphere: false, x1, y1, z1: z - 5, x2, y2, z2: z + 40 };
-  if (d.kind === 'tcyc') return { kind: 'tcyc', x1, y1, z1: z - 10, x2, y2, z2: z + 60, farClip: 0, extra: 0, strength: 100, falloff: 100, lod: 1 };
-  return { kind: 'zone', x1, y1, z1: Math.min(-50, z - 50), x2, y2, z2: Math.max(900, z + 200), type: 0, level: 0, name: '', label: '' };
-}
+const draftOf = (d) => newZone(d.kind, d.x0, d.y0, d.x1, d.y1, d.z);
 export function gzKey(e) {
   if (!open || e.key !== 'Escape' || !(drawKind || drag)) return false;
   drag = null; setDraw(null); lightUp();
@@ -195,24 +189,12 @@ export function gzKey(e) {
 }
 
 function createZone(d, z) {
-  const b = zonesBaseNow(), all = zonesNow(), counts = zoneCounts(all);
-  const full = d.kind === 'zone' ? counts.nav >= LIMITS.nav || counts.info >= LIMITS.info : d.kind === 'cull' ? counts.attr >= LIMITS.attr
-    : d.kind === 'tcyc' ? counts.tcyc >= LIMITS.tcyc : counts.audioBox >= LIMITS.audioBox;
+  const all = zonesNow(), full = noRoomFor(d.kind, all);
   if (full) { toast(t('O jogo não tem lugar para mais uma zona desse tipo. Apague uma zona do jogo que não use para abrir lugar.'), 'warn', 7000); setDraw(null); lightUp(); return; }
-  if (d.kind === 'zone') {
-    const label = freeLabel(all, projectZones(), modTag(app.project).str);
-    if (!label) { toast(t('Não há mais nomes livres para zonas novas.'), 'warn'); return; }
-    const near = navAt(all, (d.x1 + d.x2) / 2, (d.y1 + d.y2) / 2, z);
-    Object.assign(d, { name: label, label, level: near?.level ?? 0 });
-  }
-  let id = null;
-  changeZones((cur) => {
-    let r = addZone(cur, d);
-    id = r.uid;
-    if (d.kind === 'zone') r = { z: setText(r.z, d.label, 'en', t('Nova zona')) };
-    return r.z;
-  }, t('Criar zona do jogo'));
-  chosen = id;
+  const made = placeZone(projectZones(), all, d, z, modTag(app.project).str, t('Nova zona'));
+  if (!made) { toast(t('Não há mais nomes livres para zonas novas.'), 'warn'); return; }
+  changeZones(() => made.z, t('Criar zona do jogo'));
+  chosen = made.uid;
   setDraw(null);
   drawZones(true);
   renderInspector();
@@ -306,10 +288,14 @@ export function chooseGameZone(id, focus = true) {
   chosen = id;
   const e = findZone(id);
   if (e && focus) {
-    const o = outlineOf(e), zz = zOf(e), box = new THREE.Box3();
-    for (const [x, y] of o) box.expandByPoint(new THREE.Vector3(x, y, zz));
-    box.expandByScalar(5);
-    app.editor.focusBox(box);
+    // (asked again when the map there has loaded: only then the height of its ground is known. Taken as 0, the camera went under the map)
+    app.editor.frameOn(() => {
+      const [mx, my] = middleOf(e), g = app.editor.getSurfaceZAt(mx, my), box = new THREE.Box3();
+      if (g !== null) heights.set(`${Math.round(mx)},${Math.round(my)}`, g);
+      const zz = zOf(e);
+      for (const [x, y] of outlineOf(e)) box.expandByPoint(new THREE.Vector3(x, y, zz));
+      return { box: box.expandByScalar(5) };
+    });
   }
   lightUp(); renderInspector();
 }
@@ -362,7 +348,7 @@ function zoneHtml(b, e) {
 }
 function placeHtml(e) {
   if (e.kind === 'cull') {
-    const w = 2 * Math.hypot(e.ax, e.ay), l = 2 * Math.hypot(e.bx, e.by), rot = Math.atan2(e.ay, e.ax) * 180 / Math.PI;
+    const { w, l, rot } = cullShape(e);
     return `<div class="pair">${num('cx', t('Centro X'), e.cx, { step: 1 })}${num('cy', t('Centro Y'), e.cy, { step: 1 })}</div>
       <div class="pair">${num('w', t('Largura (m)'), w, { step: 1, min: 1 })}${num('l', t('Comprimento (m)'), l, { step: 1, min: 1 })}</div>
       <div class="pair">${num('rot', t('Giro (graus)'), r2(rot), { step: 5 })}${num('cz', t('Centro Z'), e.cz, { step: 1 })}</div>
@@ -458,11 +444,9 @@ function onClick(ev, b) {
       chosen = null; drawZones(true); renderInspector();
     });
   } else if (act === 'own-name' && e) {
-    const label = freeLabel(zonesNow(), projectZones(), modTag(app.project).str);
-    if (!label) { toast(t('Não há mais nomes livres para zonas novas.'), 'warn'); return; }
-    const texts = {};
-    for (const { key: l } of GAME_LANGS) { const s = nameOf(b, projectZones(), e.label, l); if (s) texts[l] = s; }
-    changeZones(z => { let out = setZone(z, e, { label }); for (const [l, s] of Object.entries(texts)) out = setText(out, label, l, s); return out; }, t('Nome só desta zona'));
+    const own = ownName(b, projectZones(), zonesNow(), e, modTag(app.project).str);
+    if (!own) { toast(t('Não há mais nomes livres para zonas novas.'), 'warn'); return; }
+    changeZones(() => own, t('Nome só desta zona'));
     renderInspector();
   } else if (act === 'pop-reset' && e) { changeZones(z => resetPop(z, e.name), t('Voltar a população ao original')); drawZones(true); renderInspector(); }
   else if (act === 'sky') { const btn = ev.target.closest('[data-gz-act]'); closePopCycle(); openSkyAt(+btn.dataset.w, +btn.dataset.h); openWorldTab('sky'); }
@@ -487,23 +471,14 @@ function onChange(ev, b) {
   } else if (el.dataset.gz) {
     const k = el.dataset.gz;
     if (typeof v === 'number' && !Number.isFinite(v)) return;
-    let values = { [k]: k === 'name' ? String(v).replace(/[^\w]/g, '').slice(0, 7) || e.name : v };
-    if (e.kind === 'cull' && ['w', 'l', 'rot', 'cx', 'cy'].includes(k)) values = cullFrom(e, k, v);
+    let values = { [k]: k === 'name' ? zoneSoundName(v) || e.name : v };
+    if (e.kind === 'cull' && ['w', 'l', 'rot'].includes(k)) values = cullVectors({ ...cullShape(e), [k]: v });
     if (k === 'strength') values.strength = Math.max(0, Math.min(100, v));
     changeZones(z => setZone(z, e, values), t('Mudar zona do jogo'));
   } else return;
   drawZones(true);
   renderInspector();
 }
-// The vectors of an attribute zone from its width, length and turn (a parallelogram that was not a rectangle becomes one)
-function cullFrom(e, k, v) {
-  const cur = { cx: e.cx, cy: e.cy, w: 2 * Math.hypot(e.ax, e.ay), l: 2 * Math.hypot(e.bx, e.by), rot: Math.atan2(e.ay, e.ax) * 180 / Math.PI };
-  cur[k] = v;
-  if (k === 'cx' || k === 'cy') return { [k]: v };
-  const a = cur.rot * Math.PI / 180, w = Math.max(1, cur.w) / 2, l = Math.max(1, cur.l) / 2;
-  return { ax: r2(w * Math.cos(a)), ay: r2(w * Math.sin(a)), bx: r2(-l * Math.sin(a)), by: r2(l * Math.cos(a)) };
-}
-
 export function setupGameZoneTool() {
   app.on('project-change', () => { lightZones(); if (open) { drawZones(); lightUp(); } });
   app.on('game-data', () => { noGround.clear(); lightZonesAgain(); });

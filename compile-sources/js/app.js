@@ -51,6 +51,9 @@ import { setupRefImages } from './ui/refImages.js';
 import { setupMedia, quickPhoto } from './ui/media.js';
 import { setupKeymap, openShortcuts, matches as keyIs, withKey } from './ui/keymap.js';
 import { setupBrush } from './ui/brush.js';
+import { setupDemolish } from './ui/demolish.js';
+import { setupAi } from './ui/aiPanel.js';
+import { setRemovalMap } from './editor/removals.js';
 import { setupTraffic, trafficFileStep, trafficFileSteps } from './ui/trafficPanel.js';
 import { setupTimePickers } from './ui/timePick.js';
 import { setupTestCommon, walkHere } from './ui/testCommon.js';
@@ -70,6 +73,7 @@ import './editor/modChecks.js';
 import './editor/skyChecks.js';
 import './editor/zoneChecks.js';
 import './editor/roomChecks.js';
+import './editor/removalChecks.js';
 import './editor/routeChecks.js';
 import './editor/radarChecks.js';
 import { openTopbarLayout } from './ui/topbarLayout.js';
@@ -98,6 +102,8 @@ import { setupModelExport } from './ui/modelExport.js';
 import { startLibrary } from './ui/customModels.js';
 import { MapWeather } from './ui/mapWeather.js';
 import { setupMemory } from './ui/memory.js';
+import { setupResourceUse } from './ui/resourceUse.js';
+import { setupResourcePanel } from './ui/resourcePanel.js';
 import { t, translateText, initI18n, setLanguage, getLanguage, getLanguages, onLanguageChange, uiLocale } from './ui/i18n.js';
 
 // Theme (dark by default): applied before the interface appears
@@ -262,6 +268,7 @@ async function start(cfg) {
   const vp = new Viewport($('#viewport'));
   const models = new ModelCache(gd, vp.renderer);
   const streamer = new WorldStreamer(gd, models, vp.scene);
+  setRemovalMap(streamer);
   const vegetation = new ProceduralVegetation(gd, models, streamer, vp.scene);
   const thumbs = new Thumbnails(vp.renderer, models);
   thumbs.isIdle = () => !(vp.fly.looking || vp.fly.panning || vp.fly.keys.size > 0);
@@ -415,6 +422,8 @@ function setupToolbar(cfg) {
   setupEditTools();
   setupBuilder();
   setupBrush();
+  setupDemolish();
+  setupAi();
   setupTimePickers();
   setupWaterTool();
   setupAreaTool();
@@ -445,6 +454,8 @@ function setupToolbar(cfg) {
   };
   vp.onFrame(updateCrosshair);
   setupMemory(app);
+  setupResourceUse();
+  setupResourcePanel();
   const mapWeather = app.mapWeather = new MapWeather();
   vp.onFrame((dt) => mapWeather.tick(dt));                                                          // the rain, the lightning and the sand of the weather
   vp.onFrame(() => tickParticles(clockNow() / 1000, vp.renderer.domElement.height));          // the clouds of the effect markers
@@ -533,7 +544,7 @@ function setupToolbar(cfg) {
       // the SA-MP client (also used by open.mp) turns the game's ground vegetation off, so it is drawn only in Singleplayer
       const vegOn = v.vegetation && app.project?.mode === 'sp';
       app.vegetation.setEnabled(vegOn);
-      if (!vegOn && ed.vegSelection?.length) ed.clearSelection();
+      if (!vegOn && ed.vegSelection?.length && !ed.worldSelection.length) ed.clearSelection();
     }
     ed.removeLodToo = v.removeLod;
     ed.gizmoToCamera = v.gizmoToCamera;
@@ -980,8 +991,9 @@ function teleport({ x, y, z, interior, water: onWater = false, done = null }) {
     app.streamer.invalidate();
     if (done) done(zz); else toast(`Teleportado para ${fmt(x, 2)}, ${fmt(y, 2)}, ${fmt(zz, 2)}`);
   };
-  if (z !== null && z !== undefined) { finish(z); return; }
+  if (z !== null && z !== undefined) { fly.onHand?.(); finish(z); return; }
   // No z: goes above the point, waits for the map to load and drops to the ground
+  fly.onHand?.();
   fly.setPose(new THREE.Vector3(x, y, 150), fly.yaw, -0.6);
   app.streamer.update(app.vp.camera, true);
   let tries = 0;

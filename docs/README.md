@@ -17,8 +17,9 @@ Each feature is described once, with the path to it in the interface, its shortc
 
 * **[🗺️ Map, camera and view](both-modes/map-and-camera.md)** — the whole of San Andreas with LOD and interiors, the free camera with its cinematic movement, the region sign, Go to (`Ctrl+G`) with the reference points, the View menu, the reference images and the click coordinates.
 * **[📦 Catalog](both-modes/catalog.md)** — categories, sources, sizes, search (`txd:` / `tex:`), favorites, recent items, thumbnails and the hover preview.
-* **[✋ Editing objects](both-modes/editing.md)** — placing, the gizmo, grid / magnetic / track snapping, following the ground, copy and paste between projects, the selection loop, the turning point, Ctrl+D in series, align, distribute and push, map buildings, faces on the same plane and the tape measure.
+* **[✋ Editing objects](both-modes/editing.md)** — placing, the gizmo, grid / magnetic / track snapping, following the ground, copy and paste between projects, the selection loop, the turning point, Ctrl+D in series, align, distribute and push, map buildings (one or many at once, with Demolish), faces on the same plane and the tape measure.
 * **[🧱 Build and Auto Create](both-modes/build-and-auto-create.md)** — pieces along a path, copies in a line, grid, ring, stairs or spiral, the object brush for trees and rocks, and furnished interiors, houses, mazes and round or square maps built by the editor.
+* **[✨ Control by AI](both-modes/ai-control.md)** — an AI program of your computer, such as Claude Code, does on the map what you ask for, with all the tools of the editor, as a proposal that you accept, change or refuse.
 * **[🏠 Rooms](both-modes/rooms.md)** — buildings drawn as a plan on the map: rooms with shared walls, doors, windows, passages, floors and stairs, a finish for each face, SA-MP pieces fitted without gaps or one custom model, changed later from the plan and furnished by room type.
 * **[⛰️ Terrain](both-modes/terrain.md)** — islands, hills and valleys as custom models: a flat grid or a heightmap, brushes to raise, lower, smooth, flatten and make ramps, up to four blended textures with the ground of each, an edge fitted to the game's ground, pieces with collision and, in Singleplayer, LODs, changed later from the terrain.
 * **[🧩 Groups and prefabs](both-modes/groups-and-prefabs.md)** — groups selected with one click and prefabs kept for every project, also made from Pawn code.
@@ -73,6 +74,7 @@ Each feature is described once, with the path to it in the interface, its shortc
 * **[🏗️ Building the program](development/building.md)** — requirements to keep developing, `build.bat` / `build-clean.bat` and the checks of the build.
 * **[▶️ Running from source](development/running-from-source.md)** — `start.bat`, `serve.py` and its options.
 * **[🧭 Code structure](development/code-structure.md)** — the folders and files of the repository.
+* **[📈 Memory and CPU use](development/resource-usage.md)** — what the editor keeps in memory, its limits, what uses the processor, where to look when a number goes up, and the meter `resource_check.py`.
 * **[🌐 Languages](development/languages.md)** — the translation files, plural forms and the translation tools.
 * **[✍️ Writing the docs](development/documentation.md)** — where a feature goes, the template, the paths and `docs_check.py`.
 
@@ -84,7 +86,7 @@ The tools of the top bar in each mode:
 
 | Tool | Multiplayer | Singleplayer |
 |---|---|---|
-| Projects, Move / Rotate / Texture, Axis, Snap, Go to, View, Diagnosis, Versions, Measure, Build, Brush, Auto Create, Entrances, Races, Checkpoints, MapIcons, Areas, Models, Import | ✓ | ✓ |
+| Projects, Move / Rotate / Texture, Axis, Snap, Go to, View, Diagnosis, Versions, Measure, Build, Brush, Demolish, Auto Create, AI, Entrances, Races, Checkpoints, MapIcons, Areas, Models, Import | ✓ | ✓ |
 | GangZones, TextDraws, 3DTexts, Sounds, Colors, Cameras tab | ✓ | |
 | Water, Traffic, World, Data, Mods | | ✓ |
 | Export | Pawn, IPL, Texture Studio and MTA | The Modloader mod |

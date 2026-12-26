@@ -1986,6 +1986,14 @@ export const INTERIOR_PLACES = [
 // Backward compatibility with earlier code
 export const PLACES = WORLD_PLACES;
 
+// Where the inside side of an entrance goes in an interior of the game: on the game's own exit marker (p.exit, on the floor) or, in an interior without it, the
+// point where the game puts the player coming in (its z is the height of SetPlayerPos, one metre above the feet); the player comes in facing the way the game
+// makes him face
+export function interiorSide(p) {
+  const [x, y, z] = Array.isArray(p.exit) ? p.exit : [p.x, p.y, p.z - 1], r = (v) => Math.round(v * 100) / 100;
+  return { x: r(x), y: r(y), z: r(z), rot: r(+p.angle || 0) };
+}
+
 // Approximate region for the camera sign
 export function regionOf(x, y, z) {
   if (z > 900 || z < -80) return 'Interior';

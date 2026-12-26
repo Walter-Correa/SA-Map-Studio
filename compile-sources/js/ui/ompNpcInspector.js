@@ -510,10 +510,8 @@ async function onAction(a, act, rerender) {
     inp.type = 'file'; inp.accept = '.rec';
     inp.onchange = async () => {
       const f = inp.files?.[0]; if (!f) return;
-      const buf = new Uint8Array(await f.arrayBuffer());
-      let bin = ''; for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode(...buf.subarray(i, i + 0x8000));
-      const name = f.name.replace(/\.rec$/i, '').replace(/[^0-9A-Za-z_\-.]/g, '_').slice(0, 31) || 'gravacao';
-      app.project.recordings[name] = btoa(bin);
+      const name = recordingName(f.name);
+      app.project.recordings[name] = await fileText(f);
       app.project.touch('recordings');
       edit(uid, 'Gravação do NPC', (x) => { x.rec = name; }, rerender);
     };
@@ -531,4 +529,12 @@ async function onAction(a, act, rerender) {
     app.project.touch('recordings');
     edit(uid, 'Gravação do NPC', (x) => { x.rec = ''; }, rerender);
   }
+}
+
+// A recording from a file: its name in the project, and its bytes as the project keeps them (base64)
+export const recordingName = (file) => file.replace(/\.rec$/i, '').replace(/[^0-9A-Za-z_\-.]/g, '_').slice(0, 31) || 'gravacao';
+export async function fileText(f) {
+  const buf = new Uint8Array(await f.arrayBuffer());
+  let bin = ''; for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode(...buf.subarray(i, i + 0x8000));
+  return btoa(bin);
 }

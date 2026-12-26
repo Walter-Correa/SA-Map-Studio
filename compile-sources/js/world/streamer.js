@@ -34,7 +34,8 @@ export class WorldStreamer {
     this._frustum = new THREE.Frustum();
     this._m = new THREE.Matrix4();
     this._sphere = new THREE.Sphere();
-    this.hidden = new Set();    // hidden instances (the project's RemoveBuilding)
+    this.hidden = new Set();    // hidden instances (the RemoveBuilding of the projects on the map)
+    this.hiddenOwn = this.hidden;    // the ones the open project hides by itself
     this.gone = null;           // the ones struck out of their place in "Test in editor" (ui/walkStreet.js)
     this.hold = null;           // a camera that alone moves the loading for a while (ui/radarPhoto.js)
     this.hiddenIpls = new Set(); // map files turned off in the editor only (ui/gameMods.js)
@@ -52,7 +53,8 @@ export class WorldStreamer {
     const gamedata = this.gd, instances = gamedata.instances;
     this.root.clear();
     this.shown.clear();
-    this.grid.clear();
+    this.grid = new Map();                       // (a new one: what was kept about the old map is found by it)
+    this.byModel = null;                         // model id -> its instances (ofModel)
     this.pendingOrder = [];
     this.dirty = true;
     for (const inst of instances) {
@@ -75,7 +77,7 @@ export class WorldStreamer {
 
   key(x, y) { return Math.floor(x / CELL) + ',' + Math.floor(y / CELL); }
 
-  setHidden(set) { this.hidden = set; this.dirty = true; }
+  setHidden(set, own = set) { this.hidden = set; this.hiddenOwn = own; this.dirty = true; }
   invalidate() { this.dirty = true; }
   // hour: the hour of the map (Vision menu), whole hours as the clock of the game
   setHour(hour) {
@@ -230,20 +232,34 @@ export class WorldStreamer {
   // List of world objects visible for clicking (raycast)
   pickables() { return this.root.children; }
 
+  // Runs fn for each instance of the squares of the grid that reach within `radius` m of x, y (not yet by its own distance)
+  eachNear(x, y, radius, fn) {
+    const x1 = Math.floor((x + radius) / CELL), y1 = Math.floor((y + radius) / CELL);
+    for (let gx = Math.floor((x - radius) / CELL); gx <= x1; gx++) for (let gy = Math.floor((y - radius) / CELL); gy <= y1; gy++) {
+      const cell = this.grid.get(gx + ',' + gy);
+      if (cell) for (const inst of cell) fn(inst);
+    }
+  }
+
+  // Every instance of a model
+  ofModel(id) {
+    if (!this.byModel) {
+      this.byModel = new Map();
+      for (const inst of this.gd.instances) { const l = this.byModel.get(inst.id); if (l) l.push(inst); else this.byModel.set(inst.id, [inst]); }
+    }
+    return this.byModel.get(id) || [];
+  }
+
   // Instances near a point (to remove buildings)
   instancesNear(x, y, z, radius, id = -1) {
     const out = [];
-    const r = Math.ceil(radius / CELL) + 1;
-    const cx = Math.floor(x / CELL), cy = Math.floor(y / CELL);
-    for (let gx = cx - r; gx <= cx + r; gx++) for (let gy = cy - r; gy <= cy + r; gy++) {
-      const cell = this.grid.get(gx + ',' + gy);
-      if (!cell) continue;
-      for (const inst of cell) {
-        if (id !== -1 && inst.id !== id) continue;
-        const dx = inst.x - x, dy = inst.y - y, dz = inst.z - z;
-        if (dx * dx + dy * dy + dz * dz <= radius * radius) out.push(inst);
-      }
-    }
+    const take = (inst) => {
+      if (id !== -1 && inst.id !== id) return;
+      const dx = inst.x - x, dy = inst.y - y, dz = inst.z - z;
+      if (dx * dx + dy * dy + dz * dz <= radius * radius) out.push(inst);
+    };
+    if (id !== -1 && radius > CELL) this.ofModel(id).forEach(take);
+    else this.eachNear(x, y, radius, take);
     return out;
   }
 }

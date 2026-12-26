@@ -4,8 +4,8 @@ import { app, $, esc, fmt, plural } from './common.js';
 import { t } from './i18n.js';
 import { numStep, bindNumSteps } from './numStep.js';
 import { LIMITS, EXTENDED, WAVES, SHALLOW_DEPTH, rectOf, writeWater, overLimits } from '../editor/waterModel.js';
-import { isLake, isSloped, levelOf, ringOf, cornerAt, boxOfLake, moveUnits, moveCorner, setLevel, setFlat, setCornerLevel, setCorners, setFlags } from '../editor/waterEdit.js';
-import { waterState, changeWater, deleteWater, duplicateWater, restoreWater, refillLake, splitLake, selectConnected, focusWater, boxOfUnits } from './waterTool.js';
+import { isLake, isSloped, levelOf, ringOf, cornerAt, boxOfLake, moveUnits, moveCorner, setLevel, setFlat, setCornerLevel, setCorners, setFlags, boxOfUnits } from '../editor/waterEdit.js';
+import { waterState, changeWater, deleteWater, duplicateWater, restoreWater, refillLake, splitLake, selectConnected, focusWater } from './waterTool.js';
 
 const WAVE_MAX = 5, FORCE_MAX = 1.9;
 const R2D = 180 / Math.PI;

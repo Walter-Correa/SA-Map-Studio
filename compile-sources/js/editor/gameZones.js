@@ -20,6 +20,7 @@ const VALUES = {
 export const valuesOf = (kind) => VALUES[kind] || [];
 const STRINGS = new Set(['name', 'label']);
 const BOOLS = new Set(['on', 'sphere']);
+const r2 = (v) => Math.round(v * 100) / 100;
 const LABEL_RE = /^[A-Za-z0-9_]{1,7}$/;
 const clean = (k, v) => (STRINGS.has(k) ? String(v ?? '').slice(0, 7) : BOOLS.has(k) ? !!v : Number.isFinite(+v) ? +v : 0);
 const sameV = (k, a, b) => (STRINGS.has(k) ? String(a) === String(b) : BOOLS.has(k) ? !!a === !!b : Math.abs((+a || 0) - (+b || 0)) < 1e-4);
@@ -260,5 +261,47 @@ export const overLimits = (counts) => Object.keys(LIMITS).filter(k => counts[k] 
 // The effects a zone has that the editor edits, and the other bits (kept as they are)
 export const knownEffects = EFFECTS.filter(e => e.ok);
 export const otherBits = (flags) => (flags & 0xFFFF) & ~knownEffects.reduce((m, e) => m | e.bit, 0);
+
+// ---------------------------------------------------------------------------  new zones and their boxes
+// A new zone over a rectangle of the map at height z, with what a zone of its kind starts with
+export function newZone(kind, xa, ya, xb, yb, z) {
+  const x1 = Math.round(Math.min(xa, xb)), x2 = Math.round(Math.max(xa, xb)), y1 = Math.round(Math.min(ya, yb)), y2 = Math.round(Math.max(ya, yb));
+  z = Math.round(z);
+  if (kind === 'cull') return { kind, cx: (x1 + x2) / 2, cy: (y1 + y2) / 2, cz: z + 10, ax: (x2 - x1) / 2, ay: 0, bx: 0, by: (y2 - y1) / 2, z1: z - 5, z2: z + 30, flags: 0x0008 };
+  if (kind === 'auzo') return { kind, name: 'zone', sound: 0, on: true, sphere: false, x1, y1, z1: z - 5, x2, y2, z2: z + 40 };
+  if (kind === 'tcyc') return { kind, x1, y1, z1: z - 10, x2, y2, z2: z + 60, farClip: 0, extra: 0, strength: 100, falloff: 100, lod: 1 };
+  return { kind: 'zone', x1, y1, z1: Math.min(-50, z - 50), x2, y2, z2: Math.max(900, z + 200), type: 0, level: 0, name: '', label: '' };
+}
+// The game has no room for one more zone of this kind
+export function noRoomFor(kind, zones) {
+  const c = zoneCounts(zones);
+  return kind === 'zone' ? c.nav >= LIMITS.nav || c.info >= LIMITS.info : kind === 'cull' ? c.attr >= LIMITS.attr : kind === 'tcyc' ? c.tcyc >= LIMITS.tcyc : c.audioBox >= LIMITS.audioBox;
+}
+// The new zone into the changes z: a navigation one takes a label of its own, the level of the zone it is in and a name. zones: the ones there are;
+// tag: of the mod. { z, uid }, or null when there is no free label
+export function placeZone(z, zones, d, at, tag, name) {
+  if (d.kind !== 'zone') return addZone(z, d);
+  const label = freeLabel(zones, z, tag);
+  if (!label) return null;
+  const near = navAt(zones, (d.x1 + d.x2) / 2, (d.y1 + d.y2) / 2, at), r = addZone(z, { ...d, name: label, label, level: near?.level ?? 0 });
+  return { z: setText(r.z, label, 'en', name), uid: r.uid };
+}
+// A zone that shares its name with others gets one of its own, with the same texts to begin with; null when there is no free label
+export function ownName(base, z, zones, zone, tag) {
+  const label = freeLabel(zones, z, tag);
+  if (!label) return null;
+  const texts = GAME_LANGS.map(({ key: l }) => [l, nameOf(base, z, zone.label, l)]);
+  let out = setZone(z, zone, { label });
+  for (const [l, s] of texts) if (s) out = setText(out, label, l, s);
+  return out;
+}
+export const zoneSoundName = (s) => String(s).replace(/[^\w]/g, '').slice(0, 7);
+// The box of an effects zone: its middle, width, length and turn (degrees), and the vectors the file keeps from them (a parallelogram that was not a
+// rectangle becomes one)
+export const cullShape = (e) => ({ cx: e.cx, cy: e.cy, w: 2 * Math.hypot(e.ax, e.ay), l: 2 * Math.hypot(e.bx, e.by), rot: Math.atan2(e.ay, e.ax) * 180 / Math.PI });
+export function cullVectors({ w, l, rot }) {
+  const a = rot * Math.PI / 180, x = Math.max(1, w) / 2, y = Math.max(1, l) / 2;
+  return { ax: r2(x * Math.cos(a)), ay: r2(x * Math.sin(a)), bx: r2(-y * Math.sin(a)), by: r2(y * Math.cos(a)) };
+}
 
 export { boxOf };

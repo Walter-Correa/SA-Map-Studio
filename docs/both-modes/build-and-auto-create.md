@@ -132,7 +132,7 @@ place again.
 
 | Option | What it does | Default |
 |---|---|---|
-| Paint / Delete | What dragging does | Paint |
+| Paint / Delete | What dragging does. With **Paint**, the objects a click would paint are already on the map where the mouse is, with a faint color over them (since 4.8.0). With **Delete**, or with `Shift` held, the objects the brush would take there are in red (since 4.8.0) | Paint |
 | What to erase | **Only what was painted with the brush**, whatever the mix is now, or **All the objects of the models of the mix**, also the ones placed by hand. Hidden, locked and attached items stay | Only what was painted |
 | Erase everything that was painted | Takes away at once everything the brush painted in the project, with its count | |
 | Mix | Mixes ready to use (pines, woods, palms, bushes and flowers, tall grass, desert, rocks, dry logs and branches) and the ones you saved. A click on an object of the catalog adds it to the mix; the number is its proportion (2 appears twice as much as 1) | Empty |
@@ -149,6 +149,7 @@ place again.
 | Only on the texture where the stroke starts | Start on the grass, and the street and the sidewalk are not painted | Off |
 
 **Notes:**
+- The click paints the very same objects of the preview, in the same places and with the same turn. After each stroke the brush draws other ones.
 - `Shift` erases while it is held; `Esc` closes the brush. Each stroke is one step of undo, with up to 1000 objects.
 - A stroke started on land does not paint the water, and the other way around.
 - The line at the bottom counts the objects: `MP` how many are near that place, against how many the Streamer plugin shows a

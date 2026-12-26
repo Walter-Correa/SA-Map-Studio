@@ -508,8 +508,46 @@ def mutex_exists(name):
     return False
 
 
-def processes_in(folder):
-    """Processes whose executable is inside the folder (old editor, test server)."""
+def ai_link(pid):
+    """Is this process the link of an AI program (sa-map-studio.exe --ai, ai_link.py)? It is the program of the editor, but not an open editor."""
+    return mutex_exists("Local\\SAMapStudio.AiLink.%d" % pid)
+
+
+def close_ai_links(target_dir):
+    """Asks the links of the AI programs to close, so that the update can change the program. True when none is left."""
+    if not IS_WINDOWS:
+        return True
+    try:
+        import ctypes
+        import hashlib
+        k = ctypes.windll.kernel32
+        k.CreateEventW.restype = ctypes.c_void_p
+        place = hashlib.md5(os.path.normcase(os.path.abspath(target_dir)).encode("utf-8")).hexdigest()[:12]
+        event = close_ai_links.event = k.CreateEventW(None, True, False, "Local\\SAMapStudio.AiLink.Close." + place)
+        k.SetEvent(ctypes.c_void_p(event))
+        # (the event stays until the editor opens: a link that an AI program opens again in the middle of the update closes at once)
+        for _ in range(50):
+            if not processes_in(target_dir, links=True):
+                return True
+            time.sleep(0.1)
+    except Exception:
+        pass
+    return False
+
+
+def allow_ai_links():
+    """The links of the AI programs may open again. This program stays open as long as the editor, so the event does not end by itself."""
+    event = getattr(close_ai_links, "event", None)
+    if event:
+        import ctypes
+        k = ctypes.windll.kernel32
+        k.ResetEvent(ctypes.c_void_p(event))
+        k.CloseHandle(ctypes.c_void_p(event))
+        close_ai_links.event = None
+
+
+def processes_in(folder, links=False):
+    """Processes whose executable is inside the folder (old editor, test server), without the links of the AI programs; links: only these."""
     if not IS_WINDOWS or not os.path.isdir(folder):
         return []
     out = []
@@ -535,7 +573,7 @@ def processes_in(folder):
                 buf = ctypes.create_unicode_buffer(32768)
                 size = wintypes.DWORD(32768)
                 if k.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(size)):
-                    if os.path.normcase(buf.value).startswith(base):
+                    if os.path.normcase(buf.value).startswith(base) and ai_link(pid) == links:
                         out.append(os.path.basename(buf.value))
             finally:
                 k.CloseHandle(h)
@@ -1012,6 +1050,7 @@ def run_with_progress(subtitle, exe_dir, work):
 
 def launch(target_exe, exe_dir):
     try:
+        allow_ai_links()
         env = dict(os.environ)
         if getattr(sys, "frozen", False):
             env["SAMAP_LAUNCHER"] = os.path.abspath(sys.executable)  # the editor can then update itself (serve.py)
@@ -1134,6 +1173,7 @@ def main():
     version = new_manifest.get("version") or ""
     if not wait_until_closed(target_dir, version):
         sys.exit(0)
+    close_ai_links(target_dir)
 
     # Space: the package is fully extracted before the swap
     need_bytes = int((new_manifest.get("size") or 0) * 1.1) + 64 * 1024 * 1024

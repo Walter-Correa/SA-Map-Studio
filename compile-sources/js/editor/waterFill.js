@@ -23,12 +23,13 @@ const HEAD = 4;                                   // m over the water where a su
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
 // The surfaces that look up in each square of 1 m around (cx, cy), from the map (without what the project removes) and the objects of the project
-// (up to LAYERS, the lowest). levelAt(g, ref) then gives each square its height for a water near ref. objects: [{ model, matrix }]. stop() ends it
-export async function readGround(app, cx, cy, objects = [], stop = () => false) {
+// (up to LAYERS, the lowest). levelAt(g, ref) then gives each square its height for a water near ref. objects: [{ model, matrix }]. stop() ends it.
+// hidden: the pieces of the map that are not there
+export async function readGround(app, cx, cy, objects = [], stop = () => false, hidden = app.streamer.hidden) {
   const col = sharedGround(app.gd, app.streamer), st = app.streamer, n = 2 * FILL_REACH / STEP, x0 = even(cx) - FILL_REACH, y0 = even(cy) - FILL_REACH;
   const low = new Float32Array(n * n).fill(Infinity), zs = new Float32Array(n * n * LAYERS), count = new Uint8Array(n * n), reach = FILL_REACH + COL_REACH, list = [];
   for (const cell of st.grid.values()) for (const inst of cell) {
-    if (inst.isLod || st.hidden.has(inst.index) || Math.abs(inst.x - cx) > reach || Math.abs(inst.y - cy) > reach || inst.z > 900) continue;
+    if (inst.isLod || hidden.has(inst.index) || Math.abs(inst.x - cx) > reach || Math.abs(inst.y - cy) > reach || inst.z > 900) continue;
     list.push({ model: inst.def.model, inst });
   }
   for (const o of objects) list.push(o);
@@ -176,22 +177,24 @@ function pop(h) {
 
 // The ground as it is drawn, for the shore of a lake: the highest surface of each part of a square (fine: parts to a side) that is not over `top`, of the map and of the objects of
 // the project (nodes), or -Infinity where nothing is drawn (or only the low models of far away). Read from the triangles: thousands of rays take
-// seconds. box: [i0, j0, i1, j1] of the squares of 1 m to read. The leaves and the wires do not count (what has no collision), nor what is not shown
-export async function readDrawn(app, g, [i0, j0, i1, j1], top, nodes = [], stop = () => false) {
+// seconds. box: [i0, j0, i1, j1] of the squares of 1 m to read. The leaves and the wires do not count (what has no collision), nor what is not shown.
+// land: the pieces of the map ([[drawing, instance]]), instead of the ones on the screen
+export async function readDrawn(app, g, [i0, j0, i1, j1], top, nodes = [], stop = () => false, land = null) {
   const size = (i1 - i0 + 1) * (j1 - j0 + 1), fine = FINE.find(n => size * n * n <= PARTS) || FINE.at(-1);
   const w = (i1 - i0 + 1) * fine, h = (j1 - j0 + 1) * fine, z = new Float32Array(w * h).fill(-Infinity), X = g.x0 + i0, Y = g.y0 + j0, D = 1 / fine;
   const box = new THREE.Box3(), a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), list = [];
   const ghost = (def) => sharedGround(app.gd, app.streamer).col(def.model) === null;
-  const take = (root) => root.traverseVisible(o => {
+  const take = (root, of) => root.traverseVisible(o => {
     if (!o.isMesh || o.isSkinnedMesh || o.isInstancedMesh || o.userData.noPick || !o.geometry?.attributes.position) return;
-    const inst = o.userData.instance;
+    const inst = of || o.userData.instance;
     if (inst?.isLod) return;
     if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
     o.updateWorldMatrix(true, false);
     box.copy(o.geometry.boundingBox).applyMatrix4(o.matrixWorld);
     if (box.min.x < X + w * D && box.max.x > X && box.min.y < Y + h * D && box.max.y > Y && box.min.z < top) list.push([o, inst]);
   });
-  for (const o of app.streamer.pickables()) if (o.visible) take(o);
+  if (land) for (const [o, inst] of land) take(o, inst);
+  else for (const o of app.streamer.pickables()) if (o.visible) take(o);
   for (const o of nodes) if (o.visible) take(o);
   let t = performance.now();
   for (const [o, inst] of list) {
@@ -303,6 +306,37 @@ export function fillBasin(g, start, level, drawn = null) {
     rects.push([X(r.i0), Y(r.j0), X(r.i1 + 1), Y(r.j1 + 1)]);
   }
   return rects.length ? { rects, area: count / parts, depth: level - f.deep, out: out / parts, dry: dry / parts } : null;
+}
+
+const LOWER = 10, FAULT = 0.03;                   // steps of 5 cm a full basin may be lowered, and m2 of it dry or of water outside that nobody sees
+// The lake of a place at height `at`: { rects, z, seed, depth, floor, top (the highest level it takes), over (the level asked was higher than that) }, or { why }: 'ground'
+// (it could not be read), 'open' (the water would run out), 'low' (the level is under the ground there), 'stopped'. level: null = by the depth at
+// the place, or by the brim. objects, hidden: as in readGround; nodes(), land(g, box): as in readDrawn, asked once they are needed
+export async function findBasin(app, x, y, at, { level = null, depth = 3, brim = false, objects = [], hidden, nodes = () => [], land = null, stop = () => false }) {
+  const g = await readGround(app, x, y, objects, stop, hidden);
+  if (stop()) return { why: 'stopped' };
+  const basin = g ? basinOf(g, x, y, at) : null, floor = basin?.floor, start = basin?.start;
+  if (!basin || !Number.isFinite(floor)) return { why: 'ground' };
+  // (the brim: as high as the water stays inside, under the land around it by as much as its waves need to not be seen over it)
+  const top = Math.floor((basin.spill - HIDDEN) * 10) / 10;
+  if (top - floor < 0.3) return { why: 'open', floor, top };
+  const asked = level ?? (brim ? top : Math.round((floor + depth) * 10) / 10), over = asked > top;
+  let z = over ? top : asked;
+  const flood = floodOf(g, start, z), around = flood && aroundOf(g, flood.box), pieces = around && land ? await land(g, around) : null;
+  const drawn = flood && !stop() && await readDrawn(app, g, around, z + 2, nodes(), stop, pieces);
+  if (stop()) return { why: 'stopped' };
+  // (at the brim: a little lower while some of the shore stays dry or the water is seen outside, where the ground beyond the rim is as low as it)
+  let f = flood && fillBasin(g, start, z, drawn);
+  const fault = (o) => o.out + o.dry * 2;
+  // (a lake that already took all the rectangles there are has its dry parts for that: lowering it would not help. The editor breathes between two tries)
+  if (f && level === null && brim) for (let i = 1; i <= LOWER && fault(f) > FAULT && f.rects.length < RECTS; i++) {
+    await sleep(0);
+    if (stop()) return { why: 'stopped' };
+    const lower = Math.round((top - i / 20) * 100) / 100, o = lower - floor >= 0.3 ? fillBasin(g, start, lower, drawn) : null;
+    if (o && fault(o) < fault(f) - 0.02) { f = o; z = lower; }
+  }
+  if (!f) return { why: 'low', floor, top };
+  return { rects: f.rects, z, seed: [even(x), even(y), Math.round(floor * 100) / 100], depth: f.depth, floor, top, over };
 }
 
 // The rectangle that covers the most of what is still to be covered, with the least land under it

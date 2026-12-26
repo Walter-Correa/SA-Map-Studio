@@ -2,6 +2,7 @@
 // Singleplayer game data of the mod: vehicle handling (merged into handling.cfg by the modloader), the view distance of single models
 // and the textures replaced in the whole map. The mod only carries what was changed.
 import { app, $, esc, toast } from './common.js';
+import { readHandling, readWeapons, handlingValue, weaponValue, weaponFields, weaponLevels, setLine, takesDrawDist, DRAW_DIST, putRetex } from '../editor/gameTables.js';
 
 const FIELDS = [
   ['Massa (kg)', 'number'], ['Massa de giro', 'number'], ['Arrasto', 'number'],
@@ -17,38 +18,17 @@ const FIELDS = [
   ['Luz da frente', 'number'], ['Luz de trás', 'number'], ['Grupo de animação', 'number'],
 ];
 
-const INTEGERS = new Set([6, 10, 18, 29, 34]); // submersion, gears, ABS, value, animation group
-// weapon.dat: key ("$|PISTOL|1": prefix, name, skill level) -> the values of the line (without the prefix), as the game has them
+// weapon.dat: the lines of the game (editor/gameTables.js), and the names of the fields the window changes, by their place in the line
 let weaponLines = null;
-const WEAPON_FIELDS = { gun: [[2, 'Alcance do alvo', 'f'], [3, 'Alcance da arma', 'f'], [8, 'Balas por pente', 'i'], [9, 'Dano', 'i'], [14, 'Nível de stat exigido', 'i'], [15, 'Precisão', 'f'], [16, 'Velocidade de movimento', 'f']],
-  melee: [[2, 'Alcance do alvo', 'f'], [3, 'Alcance da arma', 'f']] };
+const WEAPON_LABELS = { 2: 'Alcance do alvo', 3: 'Alcance da arma', 8: 'Balas por pente', 9: 'Dano', 14: 'Nível de stat exigido', 15: 'Precisão', 16: 'Velocidade de movimento' };
 let wpCurrent = '';
 
-async function loadWeapons() {
-  if (weaponLines) return weaponLines;
-  weaponLines = new Map();
-  try {
-    const r = await fetch('/gta/data/weapon.dat');
-    if (!r.ok) throw new Error('weapon');
-    const bytes = new Uint8Array(await r.arrayBuffer());
-    let text = '';
-    for (let i = 0; i < bytes.length; i += 8192) text += String.fromCharCode(...bytes.subarray(i, i + 8192));
-    for (const raw of text.split(/\r?\n/)) {
-      const t = raw.trim();
-      if (!t || t[0] === '#') continue;
-      const parts = t.slice(1).trim().split(/\s+/);
-      const gun = t[0] === '$';
-      if (parts.length < 10 || (gun && parts.length < 25)) continue;
-      weaponLines.set(`${t[0]}|${parts[0]}|${gun ? parts[13] : '0'}`, parts);
-    }
-  } catch (_) { weaponLines = null; }
-  return weaponLines;
-}
+const loadWeapons = async () => (weaponLines = await readWeapons());
 
 const SKILLS = ['Iniciante', 'Padrão', 'Profissional', 'Policial'];
 const wstore = () => app.project.weapons || (app.project.weapons = {});
 // The lines the edit applies to: the weapon at the selected level, or at every level when "all levels" is on
-const wpKeys = () => ($('#wpAll').checked ? [...weaponLines.keys()].filter(k => k.split('|').slice(0, 2).join('|') === wpCurrent.split('|').slice(0, 2).join('|')) : [wpCurrent]);
+const wpKeys = () => ($('#wpAll').checked ? weaponLevels(weaponLines, wpCurrent) : [wpCurrent]);
 
 function weaponNames() {
   const names = new Map();
@@ -71,12 +51,11 @@ function renderWeapons() {
   const box = $('#wpFields');
   box.replaceChildren();
   if (!parts) return;
-  const defs = WEAPON_FIELDS[wpCurrent.startsWith('$') ? 'gun' : 'melee'];
-  for (const [i, label] of defs) {
+  for (const [i] of weaponFields(wpCurrent)) {
     const l = document.createElement('label');
     l.classList.add('door-num');
     const s = document.createElement('span');
-    s.textContent = label;
+    s.textContent = WEAPON_LABELS[i];
     const input = document.createElement('input');
     input.type = 'number'; input.step = 'any'; input.value = parts[i]; input.dataset.wpIndex = i;
     l.append(s, input);
@@ -99,21 +78,7 @@ function renderWeapons() {
 let original = null; // handling name -> its 35 values, as the game has them
 let current = '';
 
-async function loadOriginal() {
-  if (original) return original;
-  original = new Map();
-  try {
-    const r = await fetch('/gta/data/handling.cfg');
-    if (!r.ok) throw new Error('handling');
-    for (const raw of (await r.text()).split(/\r?\n/)) {
-      const line = raw.trim();
-      if (!line || '*;%$!^#'.includes(line[0])) continue;
-      const parts = line.split(/\s+/);
-      if (parts.length === 36) original.set(parts[0].toUpperCase(), parts.slice(1));
-    }
-  } catch (_) { original = null; }
-  return original;
-}
+const loadOriginal = async () => (original = await readHandling());
 
 const store = () => app.project.handling || (app.project.handling = {});
 const dists = () => app.project.drawDist || (app.project.drawDist = {});
@@ -193,9 +158,7 @@ export function renderRetex() {
 
 // A texture replaced for every object that uses it: the texture of the model slot -> the chosen library texture
 export function addRetex(txd, name, srcTxd, srcName) {
-  const list = retex();
-  const same = list.find(r => r.txd === txd && r.name === name);
-  if (same) { same.srcTxd = srcTxd; same.srcName = srcName; } else list.push({ txd, name, srcTxd, srcName });
+  putRetex(retex(), txd, name, srcTxd, srcName);
   app.project.touch('retex');
   renderRetex();
 }
@@ -218,18 +181,13 @@ export function initDataDialog() {
   $('#wpFields').addEventListener('change', (e) => {
     const i = e.target.dataset.wpIndex;
     if (i === undefined || !wpCurrent) return;
-    const def = WEAPON_FIELDS[wpCurrent.startsWith('$') ? 'gun' : 'melee'].find(d => d[0] === +i);
+    const def = weaponFields(wpCurrent).find(d => d[0] === +i);
     const num = parseFloat(e.target.value);
-    const parts = (wstore()[wpCurrent] || weaponLines.get(wpCurrent)).slice();
+    const parts = wstore()[wpCurrent] || weaponLines.get(wpCurrent);
     if (!Number.isFinite(num)) { toast('Valor inválido para este campo', 'warn'); e.target.value = parts[i]; return; }
-    parts[i] = def[2] === 'i' ? String(Math.round(num)) : (Number.isInteger(num) ? num.toFixed(1) : String(num));
-    e.target.value = parts[i];
+    e.target.value = weaponValue(def[1], num);
     // The player's skill level changes with the game (and an NPC has its own): by default the value goes to every level of the weapon
-    for (const key of wpKeys()) {
-      const row = (wstore()[key] || weaponLines.get(key)).slice();
-      row[i] = parts[i];
-      if (row.every((v, k) => v === weaponLines.get(key)[k])) delete wstore()[key]; else wstore()[key] = row;
-    }
+    for (const key of wpKeys()) setLine(wstore(), weaponLines, key, { [i]: e.target.value });
     app.project.touch('weapons');
     renderWeapons();
   });
@@ -253,20 +211,10 @@ export function initDataDialog() {
   $('#hdFields').addEventListener('change', (e) => {
     const i = e.target.dataset.hdIndex;
     if (i === undefined || !current) return;
-    const values = (store()[current] || original.get(current)).slice();
-    // The game reads some fields as whole numbers, letters or hexadecimal: anything else would shift the line and crash the game
-    const raw = e.target.value.trim();
-    let v = raw;
-    if (INTEGERS.has(+i)) v = Number.isFinite(parseFloat(raw)) ? String(Math.round(parseFloat(raw))) : '';
-    else if (+i === 14) v = /^[FR4]$/i.test(raw) ? raw.toUpperCase() : '';
-    else if (+i === 15) v = /^[PDE]$/i.test(raw) ? raw.toUpperCase() : '';
-    else if (+i === 30 || +i === 31) v = /^[0-9a-f]{1,8}$/i.test(raw) ? raw.toUpperCase() : '';
-    else v = Number.isFinite(Number(raw)) && raw !== '' ? raw : '';
+    const was = (store()[current] || original.get(current))[i], v = handlingValue(+i, e.target.value);
     if (!v) toast('Valor inválido para este campo', 'warn');
-    values[i] = v || (store()[current] || original.get(current))[i];
-    e.target.value = values[i];
-    // Back to the game's values: nothing to put in the mod
-    if (values.every((v, k) => v === original.get(current)[k])) delete store()[current]; else store()[current] = values;
+    e.target.value = v || was;
+    setLine(store(), original, current, { [i]: e.target.value });
     app.project.touch('handling');
     renderChanged();
     $('#hdReset').disabled = !store()[current];
@@ -291,9 +239,9 @@ export function initDataDialog() {
     const dist = parseFloat($('#ddDist').value);
     const def = app.gd.models.get(id);
     if (!sel.length || !def) { toast('Selecione um objeto do projeto primeiro', 'warn'); return; }
-    if (def.type !== 'objs') { toast('Só modelos de objeto comuns têm a distância alterada', 'warn'); return; }
-    if (!(dist >= 20)) { toast('A distância mínima é 20 m', 'warn'); return; }
-    dists()[id] = Math.min(3000, Math.round(dist));
+    if (!takesDrawDist(def)) { toast('Só modelos de objeto comuns têm a distância alterada', 'warn'); return; }
+    if (!(dist >= DRAW_DIST.lo)) { toast('A distância mínima é 20 m', 'warn'); return; }
+    dists()[id] = Math.min(DRAW_DIST.hi, Math.round(dist));
     app.project.touch('drawDist');
     renderDist();
   };

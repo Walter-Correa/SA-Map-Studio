@@ -41,3 +41,28 @@ export function lodPose(o, quat) {
 
 // How far the object that takes the place of a building is drawn in a server
 export const mpFar = (inst) => (inst.lodRef ? Math.min(MP_FAR, Math.max(300, inst.lodRef.def.drawDist || 0)) : 0);
+
+const r4 = (v) => Math.round(v * 1e4) / 1e4, deg = (rad) => { const v = r4((rad * 180 / Math.PI % 360 + 360) % 360); return v >= 360 ? 0 : v; };
+// A building of the map as the data of an object in its place
+export function worldItem(inst) {
+  const e = new THREE.Euler().setFromQuaternion(worldQuat(inst), 'ZXY');
+  return {
+    kind: 'objects', model: inst.id, x: r4(inst.x), y: r4(inst.y), z: r4(inst.z), rx: deg(e.x), ry: deg(e.y), rz: deg(e.z),
+    interior: inst.interior > 0 && inst.interior !== 13 ? inst.interior : -1,
+  };
+}
+// Buildings of the map as objects of the project that take their places, each with its far version. removed: what the project already takes away;
+// lodToo: the option of the View menu. shared: how many others that stay have the same far version (0: none)
+export function editableOf(list, removed, lodToo, mp) {
+  const taken = new Set(list), withLod = new Set();
+  let shared = 0;
+  const items = list.map(inst => {
+    // the far version goes with the building (one of them, when the LOD is of several), unless others that stay need it
+    const lod = lodToo ? inst.lodRef : null, others = lod ? othersOfLod(inst, taken, removed) : [], carries = lod && !others.length && !withLod.has(lod);
+    if (carries) withLod.add(lod);
+    shared = Math.max(shared, others.length);
+    const far = mp && lod && !others.length ? mpFar(inst) : 0;
+    return { ...worldItem(inst), origin: inst.src ? { file: inst.src.file, idx: inst.src.idx, x: inst.x, y: inst.y, z: inst.z } : null, lod: carries ? lodFrom(inst) : null, drawDist: far, streamDist: far };
+  });
+  return { items, shared };
+}

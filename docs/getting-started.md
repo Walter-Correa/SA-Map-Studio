@@ -104,7 +104,7 @@ SA Map Studio\
     │                          models of each one in models\ and its versions in versions\) and the catalog of own models (models\)
     ├── exported\              exported maps (.pwn, .inc, .ipl, .db, .map) and the files of their own models (models\)
     ├── singleplayer\          Singleplayer mods built by the editor
-    ├── data\                  settings, prefabs, texture cache, thumbnails and logs
+    ├── data\                  settings, prefabs, texture cache, thumbnails, logs and what the AI has not finished (ai-drafts\)
     ├── test-server\           server used by "Test on server"
     └── system\                internal program files
 ```

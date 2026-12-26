@@ -41,13 +41,18 @@ function loopPoints(buf) {
   return [zero(start * step) / sr, zero(end * step) / sr];
 }
 
+// With nothing playing for a while the sound of the computer is let go of: open, it uses the CPU all the time
+let quiet = 0;
+function hush() { clearTimeout(quiet); quiet = setTimeout(() => { if (!sounds.length) ctx?.suspend().catch(() => {}); }, 3000); }
+
 export function playSound(id, loop) {
   try { ctx = ctx || new (window.AudioContext || window.webkitAudioContext)(); } catch { return null; }
-  if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+  clearTimeout(quiet);
+  ctx.resume().catch(() => {});                           // (always: its state still says it is on while it is being let go of)
   const entry = { src: null, stopped: false };
   sounds.push(entry);
   loadBuffer(id).then(buf => {
-    if (!buf || entry.stopped) return;
+    if (!buf || entry.stopped) { sounds = sounds.filter(e => e !== entry); hush(); return; }
     const src = ctx.createBufferSource(), gain = ctx.createGain();
     src.buffer = buf;
     gain.gain.value = 0.85;
@@ -57,7 +62,7 @@ export function playSound(id, loop) {
       if (pts) [src.loopStart, src.loopEnd] = pts;
     }
     src.connect(gain).connect(ctx.destination);
-    src.onended = () => { sounds = sounds.filter(e => e !== entry); src.onended = null; src.disconnect(); gain.disconnect(); };
+    src.onended = () => { sounds = sounds.filter(e => e !== entry); src.onended = null; src.disconnect(); gain.disconnect(); hush(); };
     src.start();
     entry.src = src;
   });
@@ -69,6 +74,7 @@ export function stopSound(entry) {
   entry.stopped = true;
   try { entry.src?.stop(); } catch {}
   sounds = sounds.filter(e => e !== entry);
+  hush();
 }
 export function stopSounds() {
   for (const e of sounds) { e.stopped = true; try { e.src?.stop(); } catch {} }

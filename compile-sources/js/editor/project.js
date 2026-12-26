@@ -1428,6 +1428,7 @@ const EXTRA_LABELS = {
 // again at every emit) and compared at its touch
 const STATES = {
   cameras: { label: 'Alterar câmeras', get: (p) => copyData(p.cameras), set: (p, v) => { p.cameras = normalizeCameras(v); } },
+  joinRemovals: { label: 'Alterar as linhas de remoção', get: (p) => p.joinRemovals, set: (p, v) => { p.joinRemovals = v !== false; } },
   server: { label: 'Alterar o servidor', get: (p) => p.server, set: (p, v) => { p.server = v === 'samp' ? 'samp' : 'omp'; } },
   list: { label: 'Alterar a lista do mapa', get: (p) => p.list.toJSON(), set: (p, v) => { p.list = new ListState(v); } },
   recordings: { label: 'Alterar gravações dos NPCs', get: (p) => ({ ...p.recordings }), set: (p, v) => { p.recordings = { ...v }; } },
@@ -1435,6 +1436,11 @@ const STATES = {
   refImages: { label: 'Alterar as imagens de referência', get: (p) => copyData(p.refImages), set: (p, v) => { p.refImages = makeRefImages(v); } },
   media: { label: 'Alterar os caminhos do vídeo', get: (p) => copyData(p.media), set: (p, v) => { p.media = normalizeMedia(v); } },
 };
+// All that is not an item of the lists, by its name: the settings of the game (EXTRAS) and the STATES. The draft of the AI has its own copy of them (ai/draft.js)
+export const SETTINGS = [...EXTRAS, ...Object.keys(STATES)];
+export const settingLabel = (k) => EXTRA_LABELS[k] || STATES[k]?.label || k;
+export const settingOf = (p, k) => (STATES[k] ? STATES[k].get(p) : copyData(p[k]));
+export const isExtra = (k) => EXTRAS.includes(k);
 const KINDS = ['objects', 'vehicles', 'actors', 'removed', 'vegRemoved', 'labels', 'pickups', 'gangZones', 'textDraws', 'checkpoints', 'mapIcons', 'spawns', 'races', 'waters', 'areas', 'bounds', 'sequences'];
 const MAKERS = {
   objects: makeObject,
@@ -1462,6 +1468,7 @@ export class Project {
   constructor(name = 'Meu mapa') {
     this.name = name;
     this.mode = Project.defaultMode;
+    this.joinRemovals = true;  // Multiplayer: the removed buildings of the same model in one line, with a radius (editor/removals.js)
     this.server = 'omp'; // Multiplayer: 'omp' (open.mp) or 'samp' (SA-MP); the open.mp NPCs need open.mp
     this.recordings = {}; // open.mp NPC recordings (.rec), name -> file in base64
     this.objects = [];
@@ -1522,6 +1529,7 @@ export class Project {
     p.ownModels = ownModels;
     p.mode = data.mode === 'sp' ? 'sp' : 'mp';
     p.server = data.server === 'samp' ? 'samp' : 'omp';
+    p.joinRemovals = data.joinRemovals !== false;
     p.recordings = {};
     for (const [k, v] of Object.entries(data.recordings || {})) if (/^[\w\-.]{1,31}$/.test(k) && typeof v === 'string') p.recordings[k] = v;
     p.doors = (data.doors || []).map(makeDoor);
@@ -1640,6 +1648,7 @@ export class Project {
       list: this.list.toJSON(this._index ? new Set(this._index().keys()) : null),
       ...(Object.keys(this.modModels).length ? { modModels: this.modModels } : {}),
       ...(Object.keys(this.diag.off).length || Object.keys(this.diag.ok).length ? { diag: this.diag } : {}),
+      ...(this.joinRemovals ? {} : { joinRemovals: false }),
       ...(this.refImages.length ? { refImages: this.refImages, refPics: refPicsOf(this.refImages) } : {}),
       ...(this.media.paths.length ? { media: this.media } : {})
     };
@@ -1652,6 +1661,13 @@ export class Project {
     if (EXTRAS.includes(what)) this.recordExtras(what, label);
     else if (STATES[what]) this.recordState(what);
     this.emit({ type: what, uids: [] });
+  }
+
+  // Puts these settings (EXTRAS and STATES) in the project, without a step in the history
+  applySettings(values) {
+    const extras = Object.fromEntries(Object.entries(values).filter(([k]) => EXTRAS.includes(k)));
+    for (const [k, v] of Object.entries(values)) if (STATES[k]) STATES[k].set(this, copyData(v));
+    if (Object.keys(extras).length) this.applyExtras(JSON.stringify(extras));
   }
 
   // The states with these keys, as they are now

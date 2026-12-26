@@ -2,10 +2,11 @@
 // Visual, interactive TextDraw editor (TextDrawCreate / CreatePlayerTextDraw)
 // SA-MP 640x448 screen shown at 16:9; texts drawn with the game's own fonts (tdrender.js),
 // interactive dragging, fonts 0-5 (including Font 5 model previews), boxes, alignment, RGBA colors and Pawn export.
-import { makeTextDraw, textDrawNative, progressBarPawn, progressBarVar, textDrawVar, PB_LIMITS, pbMinSize, fitPbBorder, maxPbBorder, clampPbBlinkInterval, clampPbBlinkDuration, clampPbStyle, clampPbSegments, clampPbSegmentScale, clampPbAutoFillMax, pbAutoFillValue, textDrawPawn, pbMinOf, pbCurrentColour, pbLerpValue, clampPbLerpMs, pbLabelTextDraw, clampPbLabelText, PB_INCLUDE, makeTdLayout } from '../editor/project.js';
+import { makeTextDraw, textDrawNative, progressBarPawn, progressBarVar, textDrawVar, PB_LIMITS, pbMinSize, fitPbBorder, maxPbBorder, clampPbBlinkInterval, clampPbBlinkDuration, clampPbSegments, clampPbSegmentScale, clampPbAutoFillMax, pbAutoFillValue, textDrawPawn, pbMinOf, pbCurrentColour, pbLerpValue, clampPbLerpMs, pbLabelTextDraw, clampPbLabelText, PB_INCLUDE, makeTdLayout } from '../editor/project.js';
+import { LETTER_RATIO, copyUnder, exact, fitBoxToText, getTdAlign, getTextDrawBounds, isBoxOnly, isPlayerLayer, isTextFont, lineWidthOf, newBarName, newTdGroupId, orderTds, setLineWidth, setPbStyle, setTdAlign, setTdEffect, shiftTd, sizeFollowsX, syncLinkedFx, usableLineWidth } from '../editor/tdSets.js';
 import { RULER, SNAP_PX, ZOOM_MAX, ASPECTS, DEFAULT_ASPECT, unitStretch, HUD_ZONES, drawRuler, snapTargets, bestSnap, edgesOf, unionBounds } from './tdLayout.js';
-import { TDFX_EFFECTS, TDFX_BY_ID, TDFX_INCLUDE, tdfxActive, tdfxInCode, tdfxAllowed, tdfxParams, tdfxFrame, tdfxLength, makeFx, newFx, letterboxBar, letterboxTopSize, letterboxBottomSize } from '../editor/tdfx.js';
-import { TD_SCREEN, TD_WIDTH, TD_HEIGHT, loadGtaFonts, drawTextDraw, textDrawRect, textDrawTextWidth, drawProgressBar, layoutTextDraw } from '../editor/tdrender.js';
+import { TDFX_EFFECTS, TDFX_BY_ID, TDFX_INCLUDE, tdfxActive, tdfxInCode, tdfxAllowed, tdfxParams, tdfxFrame, tdfxLength, makeFx } from '../editor/tdfx.js';
+import { TD_SCREEN, TD_WIDTH, TD_HEIGHT, loadGtaFonts, drawTextDraw, drawProgressBar, layoutTextDraw } from '../editor/tdrender.js';
 import { toast, arrowStep, themeVar, esc, wrapSelect, withFieldDone, copyText, plural, watchSize } from './common.js';
 import { scheduleSave } from './projects.js';
 import { matches as keyIs } from './keymap.js';
@@ -345,7 +346,7 @@ export function initTextDrawEditor(app) {
   dialogEl = document.getElementById('dlgTextDraw');
   if (!dialogEl) return;
   // another project was opened: the history of the one before goes with it
-  app.on('project', () => { if (tdUndoProject !== app.project) { tdUndoProject = null; tdUndoStack = []; tdRedoStack = []; tdBase = null; } });
+  app.on('project', () => { modelImgCache.clear(); if (tdUndoProject !== app.project) { tdUndoProject = null; tdUndoStack = []; tdRedoStack = []; tdBase = null; } });
   // the pictures of the own models changed (a picture added or removed): drawn again
   window.addEventListener('samsp-custom-sprites', () => {
     for (const k of [...spriteImageCache.keys()]) if (k.startsWith('mdl-')) spriteImageCache.delete(k);
@@ -389,13 +390,13 @@ function canvasPoint(e) {
 
 // Drawing in 640x448 units (background, grid, sprites, models and selection)
 function useLogicalUnits() {
-  const [kx, ky] = paint?.scale || ONE;
-  ctx.setTransform(TD_SCREEN.w / TD_WIDTH * kx, 0, 0, TD_SCREEN.h / TD_HEIGHT * ky, 0, 0);
+  const [kx, ky, x = 0, y = 0] = paint?.scale || ONE;
+  ctx.setTransform(TD_SCREEN.w / TD_WIDTH * kx, 0, 0, TD_SCREEN.h / TD_HEIGHT * ky, -x, -y);
 }
 // The pixels of the reference screen (TD_SCREEN): in this window its own canvas has that size; the test in the editor draws them at the size it has
 function useScreenUnits() {
-  const [kx, ky] = paint?.scale || ONE;
-  ctx.setTransform(kx, 0, 0, ky, 0, 0);
+  const [kx, ky, x = 0, y = 0] = paint?.scale || ONE;
+  ctx.setTransform(kx, 0, 0, ky, -x, -y);
 }
 
 function setupDialogEvents() {
@@ -669,6 +670,20 @@ function setupLayoutControls() {
 }
 
 const roundGuide = (v) => Math.round(v * 100) / 100;
+// The helps to draw, seen and changed from outside the window (the AI): { x, y (guides), margin, magnet, rulers, margins, screen }
+export function drawHelps(app, set = null) {
+  const p = app.project, l = (p.tdLayout ||= makeTdLayout()), open = !!dialogEl?.open, KEYS = { magnet: 'magnet', rulers: 'rulers', margins: 'safe', screen: 'aspect' };
+  if (set) {
+    if (open) tdPushUndo();
+    for (const k of ['x', 'y']) if (set[k]) l[k] = set[k].map(roundGuide);
+    if (set.margin !== undefined) l.margin = set.margin;
+    if (set.x || set.y || set.margin !== undefined) p.modified = true;
+    for (const [k, own] of Object.entries(KEYS)) if (set[k] !== undefined) viewPrefs[own] = set[k];
+    saveViewPrefs();
+    if (dialogEl) { setupLayoutControls(); layoutCanvas(); renderGuideList(); redrawCanvas(); }
+  }
+  return { x: [...l.x], y: [...l.y], margin: l.margin, ...Object.fromEntries(Object.entries(KEYS).map(([k, own]) => [k, viewPrefs[own]])) };
+}
 function addGuide(axis, v) {
   const max = axis === 'x' ? TD_WIDTH : TD_HEIGHT;
   if (!Number.isFinite(v)) return;
@@ -942,7 +957,6 @@ function drawRulers() {
 }
 
 // ---------- Groups and locking ----------
-const newTdGroupId = () => 'tg' + Date.now().toString(36) + Math.floor(Math.random() * 1296).toString(36);
 // Every item of the groups of these items
 function withGroups(list) {
   const tds = appRef.project?.textDraws || [];
@@ -1238,15 +1252,7 @@ function bindFieldInputs() {
     const td = getSelectedTd();
     if (!td || td.type !== 'progress') return;
     tdPushUndo();
-    const before = td.pbStyle | 0;
-    td.pbStyle = clampPbStyle(styleSel.value);
-    if (before === 0 && td.pbStyle !== 0 && td.pbHeight < td.pbWidth * 0.6) { td.pbWidth = 40; td.pbHeight = 50; }
-    if (td.pbStyle === 0 && before !== 0 && td.pbHeight > td.pbWidth * 0.6) { td.pbWidth = 120; td.pbHeight = 12; }
-    if (!td.pbSegments) td.pbSegments = 24;
-    // Each style has its own minimum size in the include
-    const pbMin = pbMinSize(td.pbStyle);
-    td.pbWidth = Math.max(pbMin.w, Number(td.pbWidth) || 0);
-    td.pbHeight = Math.max(pbMin.h, Number(td.pbHeight) || 0);
+    setPbStyle(td, styleSel.value);
     appRef.project.modified = true;
     updateSidebarFields();
     updateSidebarList();
@@ -1320,8 +1326,7 @@ function bindFieldInputs() {
         // From a picture back to letters: its width and height in TextSize would break the text, so the box fits the
         // text and a text without a box goes to the edge of the screen
         if (td.useBox) {
-          const textW = Math.ceil(textDrawTextWidth(td));
-          if (getTdAlign(td) === 2) td.textSizeY = textW; else td.textSizeX = Math.round(td.x + textW);
+          fitBoxToText(td);
         } else setLineWidth(td, TD_WIDTH);
       }
       updateSidebarFields();
@@ -1355,21 +1360,9 @@ function bindFieldInputs() {
       const td = getSelectedTd();
       if (!td) return;
       tdPushUndo();
-      const prevAlign = getTdAlign(td);
       const newAlign = +selAlign.value;
-      // Without a box, TextSize still says where the game breaks the lines: the new alignment gets the same line width,
-      // so the text keeps its lines (a new text is centred with TextSize X 0, which on the left broke every word)
-      const keepLine = prevAlign !== newAlign && !td.useBox && isTextFont(td) ? usableLineWidth(td) : null;
-      if (prevAlign !== newAlign && td.useBox && td.font !== 4 && td.font !== 5) {
-        // The right box does not use TextSize in the game; in the other alignments it wraps the text again
-        const textW = Math.ceil(textDrawTextWidth(td));
-        if (newAlign === 2) td.textSizeY = textW;
-        else if (newAlign === 1) td.textSizeX = Math.round(td.x + textW);
-        else toast(RIGHT_BOX_HINT, 'warn', 6000);
-      }
-      td.align = newAlign;
-      td.alignment = newAlign;
-      if (keepLine !== null) setLineWidth(td, keepLine);
+      if (newAlign === 3 && getTdAlign(td) !== 3 && td.useBox && isTextFont(td)) toast(RIGHT_BOX_HINT, 'warn', 6000);
+      setTdAlign(td, newAlign);
       appRef.project.modified = true;
       updateSidebarFields();
       redrawCanvas();
@@ -1384,11 +1377,8 @@ function bindFieldInputs() {
       tdPushUndo();
       td.useBox = chkBox.checked ? 1 : 0;
       if (td.useBox && td.font !== 4 && td.font !== 5) {
-        const align = getTdAlign(td);
-        const textW = Math.ceil(textDrawTextWidth(td));
-        if (align === 2) td.textSizeY = textW;
-        else if (align === 3) toast(RIGHT_BOX_HINT, 'warn', 6000);
-        else td.textSizeX = Math.round(td.x + textW);
+        if (getTdAlign(td) === 3) toast(RIGHT_BOX_HINT, 'warn', 6000);
+        fitBoxToText(td);
       }
       appRef.project.modified = true;
       updateSidebarFields();
@@ -1428,12 +1418,9 @@ function bindFieldInputs() {
     const td = getSelectedTd();
     if (!td || td.type === 'progress') return;
     tdPushUndo();
-    // The old effect leaves completely: the cinema bars made for a text go away with it (the new effect goes to that text)
-    const target = removeFillSet(removeLetterbox(td));
-    target.fx = fxSel.value ? newFx(fxSel.value, target) : null;
-    selectedIdx = appRef.project.textDraws.indexOf(target);
-    if (target.fx?.type === 'letterbox') setupLetterbox(target);
-    else if (target.fx?.type === 'fill' && !isBoxOnly(target)) setupFill(target);
+    const tds = appRef.project.textDraws, chosen = setTdEffect(tds, td, fxSel.value);
+    normalizeTdOrder();
+    selectedIdx = tds.indexOf(chosen);
     appRef.project.modified = true;
     updateSidebarFields();
     updateSidebarList();
@@ -1646,42 +1633,7 @@ function moveSnap(drag, dx, dy, off) {
 
 // ---------- Resizing by the sides and corners ----------
 const UNIT_X = TD_SCREEN.w / TD_WIDTH, UNIT_Y = TD_SCREEN.h / TD_HEIGHT;   // reference pixels per unit
-const isTextFont = (td) => td.type !== 'progress' && td.font !== 4 && td.font !== 5;
-// "Keep proportions": the letters keep the standard shape, Y four times X (open.mp's advice; the game halves the
-// TextDraw Y, so on screen it is the 1:2 of the game's own HUD texts)
-const LETTER_RATIO = 4;
 const LETTER_MIN = 0.05;
-const exact = (v) => Math.round(v * 100) / 100;
-// TextSize X is the absolute end of the line (and of the box) of a left-aligned text, so it goes along when the text moves
-const sizeFollowsX = (td) => isTextFont(td) && (getTdAlign(td) === 1 || (Boolean(td.useBox) && getTdAlign(td) === 3));
-
-// Width at which the game breaks the lines of a text, with or without a box (CFont wrap): TextSize X minus x on the left,
-// TextSize Y in the centre and x on the right (SA-MP sets no right wrap)
-function lineWidthOf(td) {
-  const a = getTdAlign(td), x = Number(td.x) || 0;
-  return a === 2 ? Number(td.textSizeY) || 0 : a === 3 ? x : (Number(td.textSizeX) || 0) - x;
-}
-function setLineWidth(td, w) {
-  const a = getTdAlign(td), x = Number(td.x) || 0;
-  // wider than the screen only as far as the text itself goes
-  const fit = (v, max, textEnd) => Math.ceil((v > max ? Math.min(v, Math.max(max, Math.ceil(textEnd))) : v) * 100) / 100;
-  if (a === 2) td.textSizeY = fit(w, TD_WIDTH, textDrawTextWidth(td));
-  else if (a === 1) td.textSizeX = fit(x + w, TD_WIDTH, x + textDrawTextWidth(td));
-}
-// Line width of a text without a box, where a width of 0 or less (every word on its own line) counts as the whole screen
-function usableLineWidth(td) {
-  const w = lineWidthOf(td);
-  if (w > 0) return w;
-  return getTdAlign(td) === 2 ? TD_WIDTH : Math.max(TD_WIDTH - (Number(td.x) || 0), textDrawTextWidth(td));
-}
-
-function shiftTd(td, mx, my) {
-  if (mx) {
-    if (sizeFollowsX(td)) td.textSizeX = exact((Number(td.textSizeX) || 0) + mx);
-    td.x = exact((Number(td.x) || 0) + mx);
-  }
-  if (my) td.y = exact((Number(td.y) || 0) + my);
-}
 function textRectUnits(td) {
   const r = layoutTextDraw(td).textRect;
   return { x: r.left / UNIT_X, y: r.top / UNIT_Y, w: (r.right - r.left) / UNIT_X, h: (r.bottom - r.top) / UNIT_Y };
@@ -2028,26 +1980,7 @@ function setupCanvasEvents() {
   });
 }
 
-function getTdAlign(td) {
-  return td.align !== undefined ? td.align : (td.alignment !== undefined ? td.alignment : 1);
-}
-
 const BOX_PAD_X = 4 * TD_WIDTH / TD_SCREEN.w;   // 4 px margin of the CFont box
-
-function isBoxOnly(td) {
-  return td.isBox || td.text === '_' || !td.text || String(td.text).trim() === '';
-}
-
-// Occupied rectangle in 640x448 units
-function getTextDrawBounds(td) {
-  if (td.type === 'progress') return textDrawRect(td);
-  if (td.font === 4 || td.font === 5) {
-    const w = td.textSizeX > 0 ? td.textSizeX : 80;
-    const h = td.textSizeY > 0 ? td.textSizeY : 80;
-    return { x: td.x, y: td.y, w, h };
-  }
-  return textDrawRect(td);
-}
 
 function getSelectedTd() {
   const tds = appRef.project?.textDraws || [];
@@ -2055,16 +1988,12 @@ function getSelectedTd() {
 }
 
 // ---------- TextDraw order (layers) ----------
-// SA-MP draws in ID order: what is created first sits underneath. Player TextDraws
-// (and the bars, which are player ones) come after all the global ones, so they are always on top of them.
-// The list keeps this order: globals first, then player ones, each group in creation order.
 let dragTdIdx = -1;
-const isPlayerLayer = (td) => Boolean(td?.isPlayer) || td?.type === 'progress';
 
 function normalizeTdOrder() {
   const tds = appRef?.project?.textDraws;
   if (!tds || tds.length < 2) return;
-  const ordered = [...tds.filter(t => !isPlayerLayer(t)), ...tds.filter(t => isPlayerLayer(t))];
+  const ordered = orderTds(tds);
   if (ordered.every((t, i) => t === tds[i])) return;
   const sel = tds[selectedIdx];
   tds.splice(0, tds.length, ...ordered);
@@ -2284,7 +2213,7 @@ function syncFxFields(td) {
       input = document.createElement('input');
       input.type = 'checkbox';
       input.checked = Boolean(td.fx[p.k]);
-      input.onchange = () => { tdPushUndo(); td.fx[p.k] = input.checked; syncLinkedFx(td, p.k); changed(); };
+      input.onchange = () => { tdPushUndo(); td.fx[p.k] = input.checked; syncLinkedFx(appRef.project.textDraws, td, p.k); changed(); };
       wrap.append(input, ' ' + t(p.label));
       box.appendChild(wrap);
       continue;
@@ -2327,7 +2256,7 @@ function syncFxFields(td) {
         }
       }
       input.value = String(td.fx[p.k] ?? '');
-      input.onchange = () => { tdPushUndo(); td.fx[p.k] = p.type === 'td' ? input.value : Number(input.value) | 0; syncLinkedFx(td, p.k); changed(); };
+      input.onchange = () => { tdPushUndo(); td.fx[p.k] = p.type === 'td' ? input.value : Number(input.value) | 0; syncLinkedFx(appRef.project.textDraws, td, p.k); changed(); };
     } else if (p.type === 'text' || p.type === 'tag') {
       input = document.createElement('input');
       input.type = 'text';
@@ -2350,13 +2279,7 @@ function syncFxFields(td) {
         const typed = Number(String(input.value).replace(',', '.'));
         if (!fix && (input.value === '' || !Number.isFinite(typed) || fx[p.k] !== typed)) return;
         td.fx[p.k] = fx[p.k];
-        syncLinkedFx(td, p.k);
-        if (e.id === 'letterbox' && p.k === 'barHeight') {
-          // The height of the bars comes from their letter size
-          td.letterSizeY = letterboxTopSize(fx.barHeight);
-          const bottom = (appRef.project.textDraws || []).find(o => o.uid === td.fx.bottomBarTD);
-          if (bottom) bottom.letterSizeY = letterboxBottomSize(fx.barHeight);
-        }
+        syncLinkedFx(appRef.project.textDraws, td, p.k);
         if (fix) input.value = fx[p.k];
         changed();
       };
@@ -2414,7 +2337,7 @@ function syncPbBorderLimit(td) {
 }
 let blinkStart = 0, blinkTimer = null;
 function blinkPhaseOf(td) {
-  if (!td?.pbBlink || !(paint || dialogEl?.open)) return false;
+  if (!td?.pbBlink || paint?.still || !(paint || dialogEl?.open)) return false;
   const interval = clampPbBlinkInterval(td.pbBlinkInterval);
   const duration = clampPbBlinkDuration(td.pbBlinkDuration);
   let t = performance.now() - blinkStart;
@@ -2436,10 +2359,9 @@ function fxElapsed(td) {
 // Frames of this moment: uid -> { view, extras } of every TextDraw with an effect, and the positions an effect gives
 // to another TextDraw (the bottom bar of the letterbox)
 let fxFrames = new Map(), fxMoved = new Map();
-function computeFxFrames() {
+function computeFxFrames(tds = appRef.project?.textDraws || []) {
   fxFrames = new Map(); fxMoved = new Map();
-  if (!paint && !dialogEl?.open) return;
-  const tds = appRef.project?.textDraws || [];
+  if (paint ? paint.still : !dialogEl?.open) return;
   for (const td of tds) {
     if (!tdfxActive(td)) continue;
     const fr = tdfxFrame(td, textDrawNative(td).text, fxElapsed(td), (uid) => tds.find(o => o.uid === uid && o.type !== 'progress') || null);
@@ -2449,6 +2371,7 @@ function computeFxFrames() {
 }
 // Bars: the value of this moment (auto fill or the smooth change when it appears)
 function barPreviewValue(td) {
+  if (paint?.still) return Math.max(pbMinOf(td), Math.min(Number(td.pbMax) || 0, Number(td.pbValue) || 0));
   if (td.pbAutoFill) return paint ? pbAutoFillValue(td, performance.now() - blinkStart) : autoFillPreviewValue(td);
   if (td.pbLerp) {
     const ms = clampPbLerpMs(td.pbLerpMs);
@@ -2593,19 +2516,27 @@ const ONE = [1, 1];
 let paint = null;
 let pictureCame = null;                 // called when a picture that was still loading arrives
 export function paintTextDraws(target, since, onPicture, scale = ONE) {
-  const kept = [ctx, fxFrames, fxMoved, blinkStart];
-  ctx = target; blinkStart = since; paint = { onPicture, scale }; pictureCame = onPicture;
-  try {
-    useScreenUnits();
-    ctx.clearRect(0, 0, TD_SCREEN.w, TD_SCREEN.h);
-    useLogicalUnits();
-    computeFxFrames();
-    for (const td of appRef.project?.textDraws || []) renderTextDraw(td, false);
-  } finally {
-    [ctx, fxFrames, fxMoved, blinkStart] = kept;
-    paint = null;
-  }
+  pictureCame = onPicture;
+  target.setTransform(1, 0, 0, 1, 0, 0);
+  target.clearRect(0, 0, target.canvas.width, target.canvas.height);
+  paintTds(target, appRef.project?.textDraws || [], { since, scale });
 }
+// These TextDraws, over what the canvas has. scale: canvas pixels per pixel of TD_SCREEN, across and down, and the canvas pixel its corner is at; still: as they are
+// made, without their effects. Gives { waiting: pictures that are still loading (paint it again), missing: the ones that do not exist }
+export function paintTds(target, tds, { since = 0, scale = ONE, still = false } = {}) {
+  const kept = [ctx, fxFrames, fxMoved, blinkStart, paint], now = { scale, still, waiting: 0, missing: [] };
+  ctx = target; blinkStart = since; paint = now;
+  try {
+    useLogicalUnits();
+    computeFxFrames(tds);
+    for (const td of tds) renderTextDraw(td, false);
+  } finally {
+    [ctx, fxFrames, fxMoved, blinkStart, paint] = kept;
+  }
+  return now;
+}
+// The screen of the game, to paint over it
+export function gameScreen() { loadGameBg(); return gameBgImg; }
 export const stopPainting = () => { pictureCame = null; };
 
 function renderTextDraw(real, isSelected) {
@@ -2714,7 +2645,9 @@ function renderSpriteTextDraw(td, bounds) {
         ctx.drawImage(img, bounds.x, bounds.y, bounds.w, bounds.h);
       }
     }
-  } else if (!paint) {
+  } else if (paint) {
+    if (img && !img.complete) paint.waiting++; else paint.missing.push(sprite);
+  } else {
     // Fallback vector / placeholder while the image loads
     const spLower = sprite.toLowerCase();
     ctx.fillStyle = col.css;
@@ -2759,7 +2692,7 @@ function renderModelPreview(td, bounds, isSelected = false) {
   if (img) {
     ctx.drawImage(img, bounds.x, bounds.y, bounds.w, bounds.h);
   } else if (paint) {
-    return;
+    if (img === null) paint.waiting++; else paint.missing.push(modelId);
   } else if (img === null) {
     ctx.font = 'bold 11px Inter, sans-serif';
     ctx.fillStyle = 'rgba(101,181,255,0.8)';
@@ -3035,111 +2968,6 @@ function createNewTextDraw(defaultText = tGame('NOVO TEXTO', true)) {
   redrawCanvas();
 }
 
-// Cinema bars like the demo: two new black full-width boxes (the top one runs LetterboxPlayerTextDraw and moves the
-// bottom one) right before the chosen TextDraw in the list, and the chosen one fades in (FadeIn, the same time as the
-// bars). Only a TextDraw that already is a full-width bar (an imported one) becomes the top bar itself.
-const isLetterboxBar = (o) => Boolean(o && o.type !== 'progress' && o.useBox && o.text === '_' && !(Number(o.letterSizeX) > 0) && Number(o.x) === 0 && Number(o.textSizeX) >= 640);
-function setupLetterbox(td) {
-  const tds = appRef.project.textDraws;
-  let top = td;
-  if (!isLetterboxBar(td)) {
-    const fx = td.fx;
-    td.fx = makeFx({ type: 'fadeIn', duration: fx.duration, fadeBox: true, targetAlpha: 255 }, td);
-    top = makeTextDraw({ tdv: 2, isPlayer: Boolean(td.isPlayer) });
-    top.fx = { ...fx, bottomBarTD: '' };
-    tds.splice(tds.indexOf(td), 0, top);
-  }
-  letterboxBar(top, true, top.fx.barHeight);
-  let bottom = tds.find(o => o.uid === top.fx.bottomBarTD && o !== top && o.type !== 'progress');
-  if (!bottom) {
-    bottom = makeTextDraw({ tdv: 2, isPlayer: Boolean(top.isPlayer) });
-    tds.splice(tds.indexOf(top) + 1, 0, bottom);
-    top.fx.bottomBarTD = bottom.uid;
-  }
-  letterboxBar(bottom, false, top.fx.barHeight);
-  normalizeTdOrder();
-  selectedIdx = tds.indexOf(top);
-}
-// The cinema set of a TextDraw: top bar (letterbox), bottom bar and the text that fades in right after them
-function letterboxSet(td) {
-  const tds = appRef.project.textDraws;
-  let i = tds.indexOf(td);
-  if (td.fx?.type === 'fadeIn') i -= 2;
-  else if (td.fx?.type !== 'letterbox') return null;
-  const top = tds[i];
-  if (!top || top.fx?.type !== 'letterbox') return null;
-  const bottom = tds.find(o => o.uid === top.fx.bottomBarTD && o !== top) || null;
-  const next = tds[i + (bottom && tds[i + 1] === bottom ? 2 : 1)];
-  const text = next && next.fx?.type === 'fadeIn' && !isLetterboxBar(next) ? next : null;
-  if (td.fx?.type === 'fadeIn' && text !== td) return null;
-  return { top, bottom, text };
-}
-// Takes the cinema bars out when the effect of their set changes; returns the TextDraw that gets the new effect
-function removeLetterbox(td) {
-  const set = letterboxSet(td);
-  if (!set) return td;
-  const tds = appRef.project.textDraws;
-  const drop = (o) => { const k = o ? tds.indexOf(o) : -1; if (k >= 0) tds.splice(k, 1); };
-  const shared = (o) => tds.some(x => x !== set.top && x.fx?.type === 'letterbox' && x.fx.bottomBarTD === o.uid);
-  if (set.bottom && isLetterboxBar(set.bottom) && !set.bottom.fx && !shared(set.bottom)) drop(set.bottom);
-  if (set.text) {
-    // Bars made for a text: both go and the text loses the fade that came with them
-    drop(set.top);
-    set.text.fx = null;
-    return set.text;
-  }
-  set.top.fx = null;
-  return set.top;
-}
-// Box fill like the demo: the include resizes the box of the TextDraw it runs on, and on a text that box size is also
-// where the text breaks into lines, so the demo fills a bar of its own ("_", aligned left, letter size X 0) under the
-// text and counts 0 to 100 % on the text (CountPlayerTextDrawNumber) with the same time and curve.
-const isFillBar = (o) => Boolean(o && o.type !== 'progress' && o.useBox && o.text === '_' && !(Number(o.letterSizeX) > 0) && (o.align ?? o.alignment ?? 1) !== 2);
-function setupFill(text) {
-  const tds = appRef.project.textDraws;
-  const fx = text.fx;
-  const r = textDrawRect({ ...text, text: `${text.text} (100%)`, fx: null });
-  const left = Math.round(r.x * 100) / 100, right = Math.round((r.x + Math.max(20, r.w)) * 100) / 100;
-  const bar = makeTextDraw({
-    tdv: 2, isPlayer: Boolean(text.isPlayer), text: '_', x: left, y: Math.round((r.y + r.h + 3) * 100) / 100, font: 1, letterSizeX: 0,
-    letterSizeY: Math.max(0.25, Math.round((Number(text.letterSizeY) || 1.4) * 0.5 * 100) / 100), textSizeX: left, textSizeY: 0,
-    color: 0x2ECC7100, useBox: 1, boxColor: 0x2ECC71EE, align: 1, alignment: 1, shadow: 0, outline: 0, proportional: 1,
-  });
-  bar.fx = makeFx({ type: 'fill', startWidth: left, targetWidth: right, duration: fx.duration, easing: fx.easing, lineHeight: 0, loop: fx.loop }, bar);
-  text.fx = makeFx({ type: 'count', startValue: 0, targetValue: 100, duration: fx.duration, prefix: `${text.text} (`, suffix: '%)', easing: fx.easing, loop: fx.loop }, text);
-  tds.splice(tds.indexOf(text), 0, bar);
-  normalizeTdOrder();
-  selectedIdx = tds.indexOf(bar);
-}
-// The fill set (the bar made for a text and the count on the text right after it) leaves when either effect changes
-function removeFillSet(td) {
-  const tds = appRef.project.textDraws;
-  const i = tds.indexOf(td);
-  const bar = td.fx?.type === 'fill' ? td : td.fx?.type === 'count' ? tds[i - 1] : null;
-  const text = bar && tds[tds.indexOf(bar) + 1];
-  if (!bar || !isFillBar(bar) || bar.fx?.type !== 'fill' || !text || text.fx?.type !== 'count' || isBoxOnly(text)) return td;
-  tds.splice(tds.indexOf(bar), 1);
-  text.fx = null;
-  return text;
-}
-
-// The two TextDraws of a set made like the demo (fill bar + count text, cinema top bar + fading text) run together:
-// time, curve and Repeat changed on one go to the other too
-function linkedFx(td) {
-  const tds = appRef.project.textDraws, i = tds.indexOf(td);
-  if (td.fx?.type === 'fill' && isFillBar(td)) { const n = tds[i + 1]; if (n?.fx?.type === 'count' && !isBoxOnly(n)) return n; }
-  if (td.fx?.type === 'count') { const b = tds[i - 1]; if (b?.fx?.type === 'fill' && isFillBar(b)) return b; }
-  const set = (td.fx?.type === 'letterbox' || td.fx?.type === 'fadeIn') ? letterboxSet(td) : null;
-  if (set?.text) return td === set.top ? set.text : set.top;
-  return null;
-}
-function syncLinkedFx(td, key) {
-  if (!['duration', 'easing', 'loop'].includes(key)) return;
-  const other = linkedFx(td);
-  if (!other || !(key in other.fx)) return;
-  other.fx = makeFx({ ...other.fx, [key]: td.fx[key] }, other);
-}
-
 function createNewBox() {
   tdPushUndo();
   if (!appRef.project.textDraws) appRef.project.textDraws = [];
@@ -3166,14 +2994,10 @@ function createNewBox() {
 function createNewProgressBar() {
   tdPushUndo();
   if (!appRef.project.textDraws) appRef.project.textDraws = [];
-  const used = new Set(appRef.project.textDraws.filter(t => t.type === 'progress').map(t => t.name));
-  let n = 1;
-  n = 0;
-  while (used.has(`progress_${n}`)) n++;
   const td = makeTextDraw({
     tdv: 2,
     type: 'progress',
-    name: `progress_${n}`,
+    name: newBarName(appRef.project.textDraws),
     text: 'Barra de progresso',
     x: 260,
     y: 300,
@@ -3265,13 +3089,7 @@ function duplicateSelectedTextDraw() {
   const td = getSelectedTd();
   if (!td || isMulti()) return;
   tdPushUndo();
-  // The copy sits outside the original, against the bottom edge (or the top, if it does not fit on screen)
-  // and in the same column (same X), as in the game the TextDraw occupies the textDrawRect rectangle
-  const r = textDrawRect(td), gap = 2;
-  let dy = r.h + gap;
-  if (r.y + r.h + gap + r.h > TD_HEIGHT && r.y - gap - r.h >= 0) dy = -(r.h + gap);
-  const round = (v) => Math.round(v * 100) / 100;
-  const copy = makeTextDraw({ ...td, uid: null, x: td.x, y: round(td.y + dy), locked: false, group: '' });
+  const copy = copyUnder(td);
   appRef.project.textDraws.push(copy);
   appRef.project.modified = true;
   selectedIdx = appRef.project.textDraws.length - 1;

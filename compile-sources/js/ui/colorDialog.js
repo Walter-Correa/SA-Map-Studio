@@ -37,8 +37,8 @@ export function parseColorText(text) {
   return null;
 }
 
-function hsl() {
-  const r = col.r / 255, g = col.g / 255, b = col.b / 255;
+export function hslOf(c) {
+  const r = c.r / 255, g = c.g / 255, b = c.b / 255;
   const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn;
   const l = (mx + mn) / 2;
   const s = d === 0 ? 0 : d / (1 - Math.abs(2 * l - 1));
@@ -52,7 +52,7 @@ function hsl() {
   return `hsl(${Math.round(h)}, ${Math.round(s * 100)}%, ${Math.round(l * 100)}%)`;
 }
 
-function nearest(list) {
+function nearest(list, col) {
   let best = 0, bd = Infinity;
   list.forEach(([r, g, b], i) => {
     const d = (r - col.r) ** 2 + (g - col.g) ** 2 + (b - col.b) ** 2;
@@ -61,13 +61,17 @@ function nearest(list) {
   return best;
 }
 
+// The code of a TextDraw and the color of a vehicle that are nearest to a color
+export function nearColors(c) {
+  const tags = Object.keys(TAG_COLORS).filter(k => k !== 's'), tag = tags[nearest(tags.map(k => TAG_COLORS[k]), c)], car = nearest(CAR_COLORS, c);
+  return { tag, car, tagColor: TAG_COLORS[tag], carColor: CAR_COLORS[car] };
+}
+
 function formats() {
   const rgba = rgbHex() + h2(col.a);
   const argb = h2(col.a) + rgbHex();
   const dec = ((col.r << 24) | (col.g << 16) | (col.b << 8) | col.a) | 0;
-  const tags = Object.keys(TAG_COLORS).filter(k => k !== 's');
-  const tag = tags[nearest(tags.map(k => TAG_COLORS[k]))];
-  const car = nearest(CAR_COLORS);
+  const { tag, car } = nearColors(col);
   return {
     main: [
       ['RGBA', `0x${rgba}`, 'SetPlayerColor, SendClientMessage, TextDrawColor'],
@@ -76,7 +80,7 @@ function formats() {
       ['Decimal (int)', String(dec), 'RGBA'],
       ['HTML / CSS', col.a === 255 ? `#${rgbHex()}` : `#${rgbHex()}${h2(col.a)}`, '#RRGGBB'],
       ['R, G, B, A', `${col.r}, ${col.g}, ${col.b}, ${col.a}`, '0 - 255'],
-      ['HSL', hsl(), ''],
+      ['HSL', hslOf(col), ''],
     ],
     code: [
       ['SetPlayerColor', `SetPlayerColor(playerid, 0x${rgba});`],

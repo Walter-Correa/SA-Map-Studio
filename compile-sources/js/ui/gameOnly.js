@@ -13,6 +13,8 @@ export const TEST_KINDS = new Set([...GAME_KINDS, 'doors']);
 // appeared since (a video); restore() shows everything as it was
 // (a photo taken during the test puts back only what it hid: the one of the test goes over everything again)
 const live = new Set();
+// (something else showed them again: the picture of the AI, ai/picture.js)
+export const hideAgain = () => { for (const it of live) it.pass(); };
 export function gameOnly(withMarks, kinds = GAME_KINDS) {
   const hidden = new Set(), ed = app.editor;
   const hide = (o) => { if (o?.visible) { o.visible = false; hidden.add(o); } };     // (again when the editor showed it again: the manipulator)

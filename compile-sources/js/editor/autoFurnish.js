@@ -263,7 +263,8 @@ export async function furnishRoom(space, params, env, rng, place) {
   const { poly, core } = space;
   let count = 0;
   const lots = params.furniture >= 2;
-  const idsOf = (pool) => (POOLS[pool] || []).filter(id => env.gd.models.has(id));
+  // (env.game: only what the game itself has, because in the Singleplayer each model of the SA-MP counts as a new one)
+  const idsOf = (pool) => (POOLS[pool] || []).filter(id => env.gd.models.has(id) && !(env.game && id > 18630));
   const plan = (FURNITURE[space.type] || []).concat(lots ? (EXTRA[space.type] || []) : []);
   const { walls } = wallsOf(space);
   const put = [];                          // the pieces on the floor: { box, h, front (the place in front of it) }

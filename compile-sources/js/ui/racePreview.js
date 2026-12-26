@@ -119,14 +119,19 @@ const angleTo = (a, b) => { let d = a - b; while (d > Math.PI) d -= Math.PI * 2;
 
 // ---------------------------------------------------------------------------  the bar
 // The cameras of the vehicle preview (the one in use is kept)
-const CAMS = [['chase', 'Atrás'], ['hood', 'Capô'], ['side', 'Lateral'], ['top', 'De cima'], ['cinema', 'Cinema']];
+export const CAMS = [['chase', 'Atrás'], ['hood', 'Capô'], ['side', 'Lateral'], ['top', 'De cima'], ['cinema', 'Cinema']];
 let camMode = null;
 const camNow = () => (camMode ??= CAMS.some(c => c[0] === store.get('raceCam')) ? store.get('raceCam') : 'chase');
 
 // The speed of the preview: times the speed it picks by itself (the one in use is kept)
-const SPEEDS = [0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4];
+export const SPEEDS = [0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4];
 let speedIdx = null;
 const speedNow = () => SPEEDS[speedIdx ??= Math.max(0, SPEEDS.indexOf(store.get('racePreviewSpeed', 1)))] ?? 1;
+// (for js/ai/playback.js)
+export function racePreviewAs({ camera, speed }) {
+  if (camera) store.set('raceCam', camMode = camera);
+  if (speed) { speedIdx = SPEEDS.indexOf(speed); store.set('racePreviewSpeed', speed); }
+}
 function changeSpeed(dir) {
   speedIdx = Math.max(0, Math.min(SPEEDS.length - 1, SPEEDS.indexOf(speedNow()) + dir));
   store.set('racePreviewSpeed', SPEEDS[speedIdx]);

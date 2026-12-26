@@ -27,8 +27,8 @@ const panelOpen = () => { const p = $('#popDiagnosis'); return !!p && !p.hidden;
 
 // What the checks look at: the server chosen in the Export window (the kind of the test server for a test), the objects of the export
 // (or of the test) and the ANSI option
-function ctxFor(purpose = 'live', only = 'all') {
-  const p = app.project, ex = store.get('export', {});
+function ctxFor(purpose = 'live', only = 'all', p = app.project) {
+  const ex = store.get('export', {});
   let streamer = (ex.fn || 'CreateDynamicObject') !== 'CreateObject', ansi = ex.ansi ?? true, server = p.server === 'samp' ? 'samp' : 'omp';
   if (purpose === 'export' && $('#dlgExport')?.open) {
     streamer = $('input[name="exFn"]:checked')?.value !== 'CreateObject';
@@ -74,17 +74,26 @@ function changeDiag(fn) {
   merge();
   refreshSummaries();
 }
-function markOk(is, uids = is.uids) {
-  changeDiag((d) => {
-    const e = d.ok[is.kind] ||= { uids: [], sig: '', text: '' };
-    e.text = is.text;
-    if (is.uids.length) e.uids = [...new Set([...e.uids.filter(u => app.project.find(u)), ...uids])];
-    else e.sig = sigOf(is);
-  });
+const markOk = (is, uids = is.uids) => changeDiag(() => putOk(app.project, is, uids));
+// Marks an issue, or some of its items, as ok in a project (the AI does it in its draft)
+export function putOk(p, is, uids = is.uids) {
+  p.diag ||= { off: {}, ok: {} };
+  const e = p.diag.ok[is.kind] ||= { uids: [], sig: '', text: '' };
+  e.text = is.text;
+  if (is.uids.length) e.uids = [...new Set([...e.uids.filter(u => p.find(u)), ...uids])];
+  else e.sig = sigOf(is);
+}
+// The kinds turned off in this computer, in every project: { kind: its text }; text null: on again
+export const offAlways = () => ({ ...kindsOff() });
+export function setOffAlways(kind, text) {
+  const all = kindsOff();
+  if (text === null) delete all[kind]; else all[kind] = text;
+  store.set('diagKindsOff', { ...all });
+  merge(); refreshSummaries();
 }
 function turnOff(kind, text, always) {
   asking = '';
-  if (always) { store.set('diagKindsOff', { ...kindsOff(), [kind]: text }); merge(); refreshSummaries(); }
+  if (always) setOffAlways(kind, text);
   else changeDiag((d) => { d.off[kind] = text; });
 }
 
@@ -99,10 +108,16 @@ function runFast() { clearTimeout(fastTimer); if (!app.project) return; fast = r
 function runSlow() {
   clearTimeout(slowTimer);
   if (!app.project) return;
-  slow = runChecks(ctxFor('live', 'slow'));
+  let more = false;                                        // (a check with too much to look at goes on a moment later)
+  slow = runChecks({ ...ctxFor('live', 'slow'), again: () => { more = true; } });
+  if (more) slowTimer = setTimeout(runSlow, 600);
   lastCam = app.vp?.camera.position.clone() || null;
   merge();
 }
+
+// The issues of a project now, of every kind, without the ones the user turned off. scene: where its items are, when it is not the one on the map
+// (the draft of the AI: js/ai/scene.js)
+export const issuesOf = (p, scene = app.editor) => visibleIssues(runChecks({ ...ctxFor('live', 'all', p), editor: scene }));
 
 // Runs again a moment after the project changes (the slow checks a bit later)
 export function requestDiagnosis() {
@@ -227,6 +242,8 @@ function goTo(is, uids = is.uids) {
     return;
   }
   if (uids.some(u => p.kindOf(u) === 'textDraws')) { openTextDrawEditor(); return; }
+  const removed = uids.map(u => p.find(u)).filter(o => o && p.kindOf(o.uid) === 'removed');
+  if (removed.length) { ed.focusBox(new THREE.Box3().setFromPoints(removed.slice(0, 1).map(r => new THREE.Vector3(r.x, r.y, r.z))).expandByScalar(25)); return; }
   const water = uids.find(u => p.kindOf(u) === 'waters');
   if (water) { app.emit('water-select', water); return; }
   if (is.node) { showTrafficPoint(is.node).then(ok => { if (!ok && is.at) ed.focusBox(new THREE.Box3().setFromCenterAndSize(new THREE.Vector3(is.at.x, is.at.y, is.at.z), new THREE.Vector3(6, 6, 4))); }); return; }
@@ -346,7 +363,7 @@ export function setupDiagnosis() {
     if (b.dataset.offHere !== undefined || b.dataset.offAlways !== undefined) { turnOff(is.kind, is.text, b.dataset.offAlways !== undefined); return; }
     if (b.hasAttribute('data-off-cancel')) { asking = ''; render(); return; }
     if (b.hasAttribute('data-hidden-toggle')) { hiddenOpen = !hiddenOpen; render(); return; }
-    if (b.dataset.onAlways) { const all = kindsOff(); delete all[b.dataset.onAlways]; store.set('diagKindsOff', all); merge(); refreshSummaries(); return; }
+    if (b.dataset.onAlways) { setOffAlways(b.dataset.onAlways, null); return; }
     if (b.dataset.onHere) { const k = b.dataset.onHere; changeDiag((d) => { delete d.off[k]; }); return; }
     if (b.dataset.show) { const k = b.dataset.show; changeDiag((d) => { delete d.ok[k]; }); return; }
     if (b.dataset.go !== undefined) goTo(issues[+b.dataset.go]);

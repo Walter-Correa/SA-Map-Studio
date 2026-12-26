@@ -74,8 +74,37 @@ export class PivotMarker {
 
 // ------------------------------------------------------------------------------------------------ coplanar faces
 
-// The six faces of a node's box in the world: { n (normal), d (n . point), center, axes [u, v], half [hu, hv] }
+// How much of each side of its box a model really has, 0 to 1: [+x, -x, +y, -y, +z, -z]. A table has almost nothing at the bottom, only its feet; a floor has it all.
+// After them, how much there is that lies flat along each axis, at any depth ([x, y, z]): a fence is flat in y, a rock in none. Kept with the geometry, and gone with it
+const SIDES = new WeakMap(), ON_SIDE = 0.005;
+export function sidesOf(node) {
+  if (node.userData?.sides) return node.userData.sides;
+  const meshes = [];
+  node.traverse(c => { if (c.isMesh && c.geometry?.attributes?.position) meshes.push(c.geometry); });
+  if (!meshes.length) return null;
+  const was = SIDES.get(meshes[0]);
+  if (was) return was;
+  const b = getLocalBox(node), size = b.getSize(new THREE.Vector3()), lo = b.min.toArray(), hi = b.max.toArray(), sum = [0, 0, 0, 0, 0, 0, 0, 0, 0], p = [0, 1, 2].map(() => new THREE.Vector3()), u = new THREE.Vector3(), v = new THREE.Vector3();
+  for (const g of meshes) {
+    const pos = g.attributes.position, ix = g.index, n = ix ? ix.count : pos.count;
+    for (let i = 0; i + 2 < n; i += 3) {
+      for (let k = 0; k < 3; k++) p[k].fromBufferAttribute(pos, ix ? ix.getX(i + k) : i + k);
+      const big = u.subVectors(p[1], p[0]).cross(v.subVectors(p[2], p[0])).length();
+      for (let a = 0; a < 3; a++) {
+        if (Math.abs(u.getComponent(a)) > big * 0.99) sum[6 + a] += big / 2;
+        for (let s = 0; s < 2; s++) if (p.every(q => Math.abs(q.getComponent(a) - (s ? lo[a] : hi[a])) < ON_SIDE)) sum[a * 2 + s] += big / 2;
+      }
+    }
+  }
+  const area = [size.y * size.z, size.x * size.z, size.x * size.y], out = sum.map((k, i) => Math.min(1, k / (area[i < 6 ? i >> 1 : i - 6] || Infinity)));
+  SIDES.set(meshes[0], out);
+  return out;
+}
+
+// The faces of a node's box in the world: { n (normal), d (n . point), center, axes [u, v], half [hu, hv] }. The one that looks down is only there when the model has
+// it: what stands on the ground beside another thing (a table, a pot, a chair) has its feet at the same height, and nothing of it flickers
 export function facesOf(node) {
+  if (isEffect(node)) return [];
   const lb = getLocalBox(node);
   const m = node.matrixWorld;
   const rot = new THREE.Matrix3().setFromMatrix4(m);
@@ -83,26 +112,39 @@ export function facesOf(node) {
   const c = lb.getCenter(new THREE.Vector3()).applyMatrix4(m);
   const h = lb.getSize(new THREE.Vector3()).multiplyScalar(0.5);
   const half = [h.x, h.y, h.z];
-  const faces = [];
+  const faces = [], sides = sidesOf(node), turn = new THREE.Quaternion().setFromRotationMatrix(m), model = node.userData?.model;
   for (let i = 0; i < 3; i++) {
     const j = (i + 1) % 3, k = (i + 2) % 3;
     for (const sgn of [1, -1]) {
       const n = ax[i].clone().multiplyScalar(sgn);
+      const share = sides ? sides[i * 2 + (sgn < 0 ? 1 : 0)] : 1;
+      if ((n.z < -0.9 && share < 0.15) || (share < 0.02 && sides[6 + i] < 0.1)) continue;
       const center = c.clone().addScaledVector(n, half[i]);
-      faces.push({ n, d: n.dot(center), center, axes: [ax[j], ax[k]], half: [half[j], half[k]] });
+      faces.push({ n, d: n.dot(center), center, axes: [ax[j], ax[k]], half: [half[j], half[k]], bare: share < 0.02, turn, model });
     }
   }
   return faces;
 }
 
+// An effect of the game (fire, smoke, water): it has no faces, only the mark the editor shows in its place
+const isEffect = (node) => !!(node.userData?.noSize || node.children?.[0]?.userData?.noSize);
+
+// Are two faces on the same plane, facing the same way, and one over the other? A bare one has nothing of the model on it (a fence, inside its box): it only counts between two
+// of the same model turned the same way, whose real faces are together when their boxes are
+export function facesMeet(a, b, tolerance = 0.003) {
+  if (a.n.dot(b.n) <= 0.9999 || Math.abs(a.d - b.d) > tolerance) return false;
+  if ((a.bare || b.bare) && !(a.model !== undefined && a.model === b.model && Math.abs(a.turn.dot(b.turn)) > 0.99999)) return false;
+  return facesOverlap(a, b, a.bare || b.bare ? 0.05 : 0.01);             // (the ends of two pieces of a fence, one over the other by a finger, are not seen)
+}
+
 // Do two faces on the same plane overlap? (each one tested against the other's rectangle, in the plane)
-export function facesOverlap(a, b) {
+export function facesOverlap(a, b, least = 0.01) {
   const sepAxes = [...a.axes, ...b.axes];
   for (const axis of sepAxes) {
     const ra = Math.abs(a.axes[0].dot(axis)) * a.half[0] + Math.abs(a.axes[1].dot(axis)) * a.half[1];
     const rb = Math.abs(b.axes[0].dot(axis)) * b.half[0] + Math.abs(b.axes[1].dot(axis)) * b.half[1];
     const dist = Math.abs(a.center.clone().sub(b.center).dot(axis));
-    if (dist >= ra + rb - 0.01) return false;
+    if (dist >= ra + rb - least) return false;
   }
   return true;
 }
@@ -126,7 +168,6 @@ export function findCoplanar(ed, items, tolerance = 0.003) {
     const sphere = new THREE.Sphere();
     selectionBox(ed, [s]).getBoundingSphere(sphere);
     const dir = new THREE.Vector3(), mates = new Set();
-    let first = null;                                                   // two equal boxes on the same spot: the faces cancel out, the first one decides
     for (const o of others) {
       if (o.uid === s.uid) continue;
       const pos = o.node.getWorldPosition(new THREE.Vector3());
@@ -135,13 +176,14 @@ export function findCoplanar(ed, items, tolerance = 0.003) {
       o.node.updateMatrixWorld(true);
       for (const fb of facesOf(o.node)) {
         for (const fa of mine) {
-          if (fa.n.dot(fb.n) < 0.9999 || Math.abs(fa.d - fb.d) > tolerance) continue;
-          if (facesOverlap(fa, fb)) { dir.add(fa.n); first = first || fa.n; mates.add(o.uid); }
+          if (!facesMeet(fa, fb, tolerance)) continue;
+          mates.add(o.uid);
+          // one way for each plane: two opposite sides (the front and the back of a wall) would cancel out, and the other planes would stay as they are
+          if (Math.abs(dir.dot(fa.n)) < 0.35) dir.add(fa.n);
         }
       }
     }
-    if (dir.lengthSq() > 1e-6) out.push({ uid: s.uid, dir: dir.normalize(), with: mates });
-    else if (first) out.push({ uid: s.uid, dir: first.clone(), with: mates });
+    if (mates.size) out.push({ uid: s.uid, dir: dir.normalize(), with: mates });
   }
   return out;
 }
@@ -179,7 +221,7 @@ export function separateCoplanar(ed, step = 0.01) {
 // ------------------------------------------------------------------------------------------------ lasso
 
 // Is the point inside the polygon (screen points)? Even-odd rule.
-function inPolygon(x, y, poly) {
+export function inPolygon(x, y, poly) {
   let inside = false;
   for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
     const [xi, yi] = poly[i], [xj, yj] = poly[j];

@@ -73,8 +73,20 @@ export function startObjectLights(vp, models, streamer, ed) {
 
   // more: lights of this frame that no object of the map has, { x, y, z, r, g, b (0 to 1, with how strong it is), size } (the vehicles of the test in the editor)
   const state = { on: true, hour: 10, viewH: 0, more: [] };
-  let near = [], nextLook = 0;
-  const cam = new THREE.Vector3(), p = new THREE.Vector3();
+  let near = [], nextLook = 0, wrote = false, top = 0;       // top: the most lights there ever were (what is after it was never written)
+  // One light in the buffers, which go to the card again only when something in them changed
+  const set = (a, i, x, y, z) => {
+    const l = a.array, k = i * 3;
+    if (l[k] === Math.fround(x) && l[k + 1] === Math.fround(y) && l[k + 2] === Math.fround(z)) return;
+    l[k] = x; l[k + 1] = y; l[k + 2] = z; wrote = true;
+  };
+  const put = (i, x, y, z, r, g, b, s) => { set(at, i, x, y, z); set(tint, i, r, g, b); if (size.array[i] !== Math.fround(s)) { size.array[i] = s; wrote = true; } };
+  // (editor/stillPicture.js) with no light in front of the camera, the ones that blink change nothing in the picture
+  points.unseen = (frustum) => {
+    for (let i = 0; i < geo.drawRange.count; i++) if (frustum.intersectsSphere(ball.set(p.fromBufferAttribute(at, i), size.array[i] * 3 + 1))) return false;
+    return true;
+  };
+  const cam = new THREE.Vector3(), p = new THREE.Vector3(), ball = new THREE.Sphere();
 
   // By night from 21:00 to 6:00, with an hour of change on each side
   const nightNow = () => { const h = state.hour; return h >= 21 || h < 6 ? 1 : h < 7 ? 7 - h : h >= 20 ? h - 20 : 0; };
@@ -135,15 +147,14 @@ export function startObjectLights(vp, models, streamer, ed) {
       if (l.flags & FAR_ONLY) k *= Math.min(1, Math.max(0, (d - 35) / 15));
       k *= blink(l.flash, t, l.i, seed, e, l.color) * power;
       if (k <= 0.004) continue;
-      at.setXYZ(n, p.x, p.y, p.z);
-      tint.setXYZ(n, l.color[0] / 255 * k, l.color[1] / 255 * k, l.color[2] / 255 * k);
-      size.setX(n, big);
-      n++;
+      put(n++, p.x, p.y, p.z, l.color[0] / 255 * k, l.color[1] / 255 * k, l.color[2] / 255 * k, big);
     }
-    for (const c of state.more) { if (n >= MAX) break; at.setXYZ(n, c.x, c.y, c.z); tint.setXYZ(n, c.r, c.g, c.b); size.setX(n, c.size); n++; }
+    for (const c of state.more) { if (n >= MAX) break; put(n++, c.x, c.y, c.z, c.r, c.g, c.b, c.size); }
     geo.setDrawRange(0, n);
     if (!n) { points.visible = false; return; }
-    for (const a of [at, tint, size]) { a.clearUpdateRanges(); a.addUpdateRange(0, n * a.itemSize); a.needsUpdate = true; }
+    top = Math.max(top, n);
+    if (wrote) for (const a of [at, tint, size]) { a.clearUpdateRanges(); a.addUpdateRange(0, top * a.itemSize); a.needsUpdate = true; }
+    wrote = false;
     // A glow is 2.8 times its size, in metres
     // (state.viewH: the height of a photo bigger than the screen, ui/media.js)
     mat.uniforms.scale.value = 2.8 * (state.viewH || vp.renderer.domElement.height) / 2 * vp.camera.projectionMatrix.elements[5];

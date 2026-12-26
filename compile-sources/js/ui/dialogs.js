@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 // Export, import (any format) and in-game map test dialogs.
 import * as THREE from 'three';
+import { removalLines } from '../editor/removals.js';
 import { exportPwn, exportIpl, sanitizeIdent, projectCenter, parsePwn, sampLosses } from '../editor/pwn.js';
 import { textureStudioTables, textureStudioPreview, exportMta, formatLosses } from '../editor/mapFormats.js';
 import { codeEditor } from './codeEditor.js';
@@ -36,6 +37,7 @@ import { readRadarFiles } from './radarImport.js';
 import { keepPicture } from './radarState.js';
 import { makeRefImages, takeRefPics } from '../editor/refImages.js';
 import { walkFrom, testSkin, showTestSkin } from './testCommon.js';
+import { markFar, onGround } from './spawnPoint.js';
 
 // =====================================================================  exportar
 export function setupExport() {
@@ -463,6 +465,8 @@ function skyNotes(parsed) {
   return out;
 }
 
+// The window at work without the user (ai/desk.js). read(file, how): what it found in the file ({ ok, said }), and with how ('add', 'replace' or 'new') it is brought in
+export const importWindow = { read: null };
 export function setupImport() {
   const dlg = $('#dlgImport');
   let parsed = null, fileBytes = null, fileName = '';
@@ -605,6 +609,17 @@ export function setupImport() {
     show(); if (!dlg.open) dlg.showModal();
   };
   $('#btnImport').onclick = () => { open(); $('#importText').focus(); };
+  importWindow.read = async (file, how = '') => {
+    open();
+    try {
+      await takeFile(file);
+      const said = summary.innerText.trim();
+      if ($('#importGo').disabled || !how) return { ok: !$('#importGo').disabled, said };
+      $('#importReplace').checked = how === 'replace'; $('#importMerge').checked = how === 'add';
+      await $('#importGo').onclick();
+      return { ok: !dlg.open, said };
+    } finally { if (dlg.open) dlg.close(); }
+  };
   // Replace and merge do not work together: checking one unchecks the other
   const optReplace = $('#importReplace'), optMerge = $('#importMerge');
   if (optReplace && optMerge) {
@@ -788,7 +803,7 @@ export function mapLines(project, spawn, env, center, useStreamer = false, serve
       else if (moving.has(o)) lines.push(...routeTestLines(o, objIdx, 'mp'));    // (in the order of areaPawn.js testRoutes)
       objIdx++;
     }
-    for (const r of p.removed || []) lines.push(`R|${r.model}|${r.x.toFixed(4)}|${r.y.toFixed(4)}|${r.z.toFixed(4)}|${(r.radius ?? 0.25).toFixed(2)}`);
+    for (const r of removalLines(p)) lines.push(`R|${r.model}|${r.x.toFixed(4)}|${r.y.toFixed(4)}|${r.z.toFixed(4)}|${(r.radius ?? 0.25).toFixed(2)}`);
     for (const v of p.vehicles || []) {
       vehUidToIdx.set(v.uid, vehIdx);
       lines.push(`V|${v.model}|${v.x.toFixed(4)}|${v.y.toFixed(4)}|${v.z.toFixed(4)}|${trainAngle(v).toFixed(2)}|${v.color1}|${v.color2}`);
@@ -916,7 +931,8 @@ export function testSpawn() {
   const kind = document.querySelector('input[name="testSpawn"]:checked')?.value || 'camera';
   try { return { ...spawnPoint(kind), interior: Math.max(0, +($('#testInterior')?.value) | 0) }; } catch { return null; }
 }
-export function spawnPoint(kind) {
+export const spawnPoint = (kind) => markFar(startAt(kind));
+function startAt(kind) {
   const ed = app.editor, cam = app.vp.camera;
   const yaw = app.vp.fly.yaw;
   // SA-MP angle: 0 = north (+Y), increases counterclockwise
@@ -1070,7 +1086,7 @@ export function setupTest() {
     const kind = document.querySelector('input[name="testSpawn"]:checked')?.value || 'camera';
     store.set('test', { ...store.get('test', {}), spawn: kind });
     const s = spawnPoint(kind);
-    walkFrom(s && { x: s.x, y: s.y, z: s.z - 1, rz: s.a });
+    walkFrom(s && { x: s.x, y: s.y, z: s.z - 1, rz: s.a, far: s.far });
   };
   $('#testBrowse').onclick = async () => showInfo(await send('/api/test/server', { browse: true }));
   $('#testServer').addEventListener('change', async () => showInfo(await send('/api/test/server', { path: $('#testServer').value })));
@@ -1102,13 +1118,13 @@ export function setupTest() {
       weather,
       time: timeVal
     });
-    const sp = spawnPoint(kind);
+    $('#testGo').disabled = true;
+    const sp = await onGround(spawnPoint(kind), 1);
     const spawn = { ...sp, interior: Math.max(0, +$('#testInterior').value | 0), world: Math.max(0, +$('#testWorld').value | 0), fly: $('#testFly').checked, god: Boolean($('#testGod')?.checked), skin: testSkin() };
     const pedAnims = $('#testPedAnims') ? $('#testPedAnims').checked : true;
     const env = { weather, hour, minute, pedAnims };
     const center = projectCenter(app.project);
 
-    $('#testGo').disabled = true;
     $('#testStatus').textContent = 'Preparando o servidor de teste';
     try {
       await refreshNpcStreets([app.project, ...(app.editor?.extraProjects ? [...app.editor.extraProjects.values()].map(e => e.project) : [])]);

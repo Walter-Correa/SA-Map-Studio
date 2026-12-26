@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { TransformControls } from 'three/addons/TransformControls.js';
 import { isTyping, isShown } from './viewport.js';
 import { GroundDrag, MouseHold, leanMark, startOf, groundUnder, slopeAt, leanOf, anglesOf, leanOnGround, notOf, isGhostly } from './groundFollow.js';
-import { lodFrom, othersOfLod, mpFar } from './lodLink.js';
+import { editableOf, worldItem } from './lodLink.js';
 import { categoryOf } from './mapList.js';
 import { normalizeMaterial, isText, keepsTexture, parseColor, MAX_MATERIAL_INDEX } from './materials.js';
 import { CAR_COLORS } from '../world/vehicleMods.js';
@@ -18,18 +18,23 @@ import { autoKind, hasWater } from './raceAuto.js';
 import { createMapIconNode, getNextMapIconName } from '../world/mapicons.js';
 import { createSpawnNode, frontView, INSIDE_VIEW, stickToSurface } from '../world/spawn.js';
 import { frameView, clearBetween } from './framing.js';
+import { redOver, cutFor, vegMarks, RedMarks, MAX_RED } from './redMarks.js';
+import { boxLines } from './mapArea.js';
 import { createAreaNode, createBoundNode, markAreaSelected } from './areaView.js';
 import { roadSnap, warmRoad, isRoadSnappable } from './roadSnap.js';
 import { isRoadModel } from '../world/roadPieces.js';
 import { isRailModel, railPose } from './trains.js';
 import { gatePose } from './gates.js';
-import { Project, makeObject, makeVegRemoved, relinkItems, movePlaces } from './project.js';
+import { Project, makeObject, makeRemoved, relinkItems } from './project.js';
+import { moveRest, restOf } from './wholeMove.js';
+import { removalOfPlants } from './vegRemovals.js';
 import { nameCopies } from './builtNames.js';
 import { keepPlans, looseGroup, furnitureOf, takeParts, backParts } from './groupKeep.js';
 import { LockMarks } from './lockMarks.js';
+import { undoScope } from './undoScope.js';
 import { planRepeat, recordChain, repeatSettings } from './dupRepeat.js';
 import { writingGhost } from '../world/models.js';
-import { makePed, loadPedAnims, pedAnimsReady, pedLook, overlayMesh } from '../world/pedAnim.js';
+import { makePed, loadPedAnims, pedAnimsReady, pedLook } from '../world/pedAnim.js';
 import { isWritingObject } from '../world/categories.js';
 import { isBoat, boatFloat } from '../world/vehicleNames.js';
 
@@ -64,7 +69,7 @@ export const isGround = ({ object: o }) => {
   const u = o.userData || {};
   return !(u.noPick || o.isSprite || u.isLabel || u.isPickup || u.isCheckpoint || u.isMapIcon || MARKER_KINDS.has(u.kind));
 };
-function disposeNode(node) {
+export function disposeNode(node) {
   if (!node) return;
   const free = (root, textures) => root.traverse(c => {
     if (!c.isSprite) c.geometry?.dispose?.();   // (every THREE.Sprite shares one geometry: freeing it would break the others)
@@ -122,6 +127,7 @@ export class Editor extends EventTarget {
     this.writingNodes = new Set();   // uids of clean writing planes, drawn see-through blue while not selected
     this.selection = [];             // project uids
     this.worldSelection = [];        // selected map instances
+    this.worldLeft = [];             // the pieces of terrain the last selection of an area left out (ui/demolish.js)
     this.clickFollowers = new Set(); // (event, hit): the panels that follow a click made with no tool (true: the click was theirs)
     this.vegSelection = [];          // selected procedural vegetation items (procobj / grass patches)
     this.vegOverlayLineMat = new THREE.LineBasicMaterial({ color: 0xff5555, depthTest: false });
@@ -182,6 +188,7 @@ export class Editor extends EventTarget {
     // Destaques
     this.selBoxes = new THREE.Group();
     viewport.scene.add(this.selBoxes);
+    this.redMarks = new RedMarks(this);   // what a brush would take where the mouse is
     this.hoverBox = new THREE.Box3Helper(new THREE.Box3(), 0xf0a630);
     this.hoverBox.visible = false;
     viewport.scene.add(this.hoverBox);
@@ -335,10 +342,7 @@ export class Editor extends EventTarget {
   }
 
   // ------------------------------------------------------------------ the whole project moved
-  // "Mover todo o projeto" selects every item drawn on the map; what has a place on the map without being one of them goes with them:
-  // the doors (the inside too when it is among the objects of the project, not in an interior of the game), the camera points, the
-  // gang zones, where the gates open to and the moving objects go to, the points of the NPC paths with the places in their actions, the ones
-  // in the actions of areas, checkpoints and pickups (where they take the player only when it is among the objects) and the sequences.
+  // "Mover todo o projeto" selects every item drawn on the map; what has a place on the map without being one of them goes with them (wholeMove.js).
   // The move is read from one item of the selection (where it is now against where it was), so every way of moving the selection
   // (manipulator, mouse, fields, keys) carries them, and it goes into the same undo step as the items. It is a move of the whole project
   // only when the other items went the same way: what changes each item by itself (align, to the ground, turn each one) carries nothing
@@ -349,33 +353,14 @@ export class Editor extends EventTarget {
     const node = uid && this.nodes.get(uid);
     if (!node) return null;
     node.updateMatrixWorld(true);
-    const objs = p.objects.filter(o => !o.attach?.to);
-    const near = (q) => objs.some(o => Math.hypot(o.x - q.x, o.y - q.y) < 30 && Math.abs(o.z - q.z) < 30);
-    const clone = (v) => JSON.parse(JSON.stringify(v));
     const rest = this.selection.filter(u => u !== uid && this.nodes.has(u) && !p.find(u)?.attach?.to), every = Math.max(1, Math.floor(rest.length / 8));
     return this.carry = {
       p, uid, version: p.version,
       check: rest.filter((u, i) => i % every === 0).map(u => ({ uid: u, at: this.nodes.get(u).position.clone() })),
-      targets: p.objects.filter(o => (o.move || o.gate) && this.selection.includes(o.uid)).map(o => ({ uid: o.uid, move: clone(o.move), gate: clone(o.gate) })),
       start: node.matrixWorld.clone(), inv: node.matrixWorld.clone().invert(), last: node.matrixWorld.clone(),
-      doors: clone(p.doors).map(d => ({ ...d, moveIn: !!d.in && near(d.in) })), // (a side still to be set is null)
-      cameras: clone(p.cameras),
-      zones: (p.gangZones || []).map(z => ({ uid: z.uid, minx: z.minx, miny: z.miny, maxx: z.maxx, maxy: z.maxy, snap: p.snapshot(z.uid) })),
-      npcs: (p.actors || []).filter(a => a.npc?.points?.length && this.selection.includes(a.uid)).map(a => ({ uid: a.uid, points: clone(a.npc.points) })),
-      places: this.placesOf(p, near),
+      ...restOf(p, this.selection),
       extras: p.snapshotExtras(), meta: p.metaFields(),
     };
-  }
-  // The items with places of their own besides where they are (movePlaces), as they are now, and the world bounds (their sides swap in a quarter of
-  // a turn). far: the places the player is taken to that are away from the project, which stay
-  placesOf(p, near) {
-    const out = [], stay = new Set(), clone = (v) => JSON.parse(JSON.stringify(v));
-    for (const k of ['areas', 'sequences', 'checkpoints', 'pickups']) for (const o of p[k] || []) {
-      let some = false;
-      movePlaces(o, (q, far) => { some = true; if (far && !near(q)) stay.add(`${q.x} ${q.y} ${q.z}`); return null; });
-      if (some) out.push({ uid: o.uid, was: clone(o), snap: p.snapshot(o.uid) });
-    }
-    return { list: out, stay, bounds: (p.bounds || []).map(b => ({ uid: b.uid, sx: b.sx, sy: b.sy })) };
   }
   // Every frame while the whole project is selected: follows its move (true when something changed). A change of the project that
   // did not come from a move of the selection (undo, redo, a door edited) only takes the new state as the start; force: a move being
@@ -396,65 +381,7 @@ export class Editor extends EventTarget {
     c.last.copy(node.matrixWorld);
     const T = node.matrixWorld.clone().multiply(c.inv), was = new THREE.Vector3();
     if (c.check.some(k => { const n = this.nodes.get(k.uid); return n && was.copy(k.at).applyMatrix4(T).distanceTo(n.position) > 0.1; })) return false;
-    const yaw = new THREE.Euler().setFromQuaternion(new THREE.Quaternion().setFromRotationMatrix(T), 'ZXY').z * R2D;
-    const at = (q) => { const v = new THREE.Vector3(q.x, q.y, q.z).applyMatrix4(T); return { x: round(v.x), y: round(v.y), z: round(v.z) }; };
-    const turn = (deg) => round(((deg + yaw) % 360 + 360) % 360);
-    const p = c.p;
-    p.doors.forEach((d, i) => {
-      const b = c.doors.find(x => x.uid === d.uid);
-      if (!b) return;
-      p.doors[i] = { ...d, out: b.out ? { ...at(b.out), rot: turn(b.out.rot) } : null, in: b.moveIn ? { ...at(b.in), rot: turn(b.in.rot) } : d.in };
-    });
-    const cam = (k) => ({ ...k, pos: at(k.pos), look: at(k.look) });
-    p.cameras = { shots: c.cameras.shots.map(cam), paths: c.cameras.paths.map(path => ({ ...path, keys: path.keys.map(cam) })) };
-    const quarter = Math.abs(Math.sin(yaw * D2R)) > 0.7071;           // turned near 90 or 270 degrees: the zone (always along the axes) swaps its sides
-    for (const b of c.zones) {
-      const z = p.find(b.uid);
-      if (!z) continue;
-      const m = at({ x: (b.minx + b.maxx) / 2, y: (b.miny + b.maxy) / 2, z: 0 });
-      const hw = (quarter ? b.maxy - b.miny : b.maxx - b.minx) / 2, hh = (quarter ? b.maxx - b.minx : b.maxy - b.miny) / 2;
-      z.minx = round(m.x - hw); z.maxx = round(m.x + hw); z.miny = round(m.y - hh); z.maxy = round(m.y + hh);
-    }
-    for (const b of c.places.bounds) { const o = p.find(b.uid); if (o) [o.sx, o.sy] = quarter ? [b.sy, b.sx] : [b.sx, b.sy]; }
-    for (const b of c.places.list) {
-      const o = p.find(b.uid);
-      if (!o) continue;
-      const n = movePlaces(JSON.parse(JSON.stringify(b.was)), (q, far) => (far && c.places.stay.has(`${q.x} ${q.y} ${q.z}`) ? null : { ...at(q), turn: yaw }));
-      for (const k of ['triggers', 'action', 'menu', 'steps', 'start', 'prize']) if (b.was[k]) o[k] = n[k];
-    }
-    for (const b of c.npcs) {
-      const a = p.find(b.uid);
-      if (a?.npc?.points?.length !== b.points.length) continue;
-      a.npc.points.forEach((q, i) => {
-        Object.assign(q, at(b.points[i]));
-        (q.acts || []).forEach((act, k) => {
-          const old = b.points[i].acts?.[k];
-          if (old?.t !== act.t) return;
-          if (['lookAt', 'aim', 'shoot', 'teleport'].includes(act.t)) Object.assign(act, at(old));
-          else if (act.t === 'face') act.angle = turn(old.angle);
-        });
-      });
-    }
-    for (const b of c.targets) {
-      const o = p.find(b.uid);
-      if (o?.move?.stops && b.move?.stops?.length === o.move.stops.length) {
-        // the stops of an object that moves by stages go with it (the first one is the object itself)
-        o.move.stops.forEach((q, i) => {
-          if (!i) return;
-          Object.assign(q, at(b.move.stops[i]));
-          if (yaw) q.rz = turn(b.move.stops[i].rz);
-        });
-      } else if (o?.move && b.move && !b.move.stops) {
-        const m = at({ x: b.move.targetX, y: b.move.targetY, z: b.move.targetZ });
-        Object.assign(o.move, { targetX: m.x, targetY: m.y, targetZ: m.z });
-        if (yaw && Number.isFinite(b.move.targetRz) && b.move.targetRz !== -1000) o.move.targetRz = turn(b.move.targetRz);
-      }
-      if (o?.gate && b.gate) {
-        const g = at({ x: b.gate.ox, y: b.gate.oy, z: b.gate.oz });
-        Object.assign(o.gate, { ox: g.x, oy: g.y, oz: g.z });
-        if (yaw && Number.isFinite(b.gate.orz)) o.gate.orz = turn(b.gate.orz);
-      }
-    }
+    moveRest(c.p, c, T);
     this.emit('carry');
     return true;
   }
@@ -615,6 +542,7 @@ export class Editor extends EventTarget {
       entry.readonly = readonly;
       this.syncAll();
       this.clearSelection();
+      if (!readonly) this.emit('extra-opened', entry.project);
       return;
     }
     if (proj === this.project) return;
@@ -628,12 +556,14 @@ export class Editor extends EventTarget {
     });
     this.extraProjects.set(proj.name, { project: proj, unsub, readonly });
     this.syncAll();
+    if (!readonly) this.emit('extra-opened', proj);
   }
 
   removeExtraProject(name) {
     if (!this.extraProjects) return;
     const entry = this.extraProjects.get(name);
     if (!entry) return;
+    this.emit('extra-closing', entry.project);
     entry.unsub?.();
     this.extraProjects.delete(name);
     // Its items leave the selection too (they stayed selected, with the manipulator on nothing)
@@ -816,6 +746,13 @@ export class Editor extends EventTarget {
     }, 30);
   }
 
+  // The node of an item that is not in the project, in its place (the proposal of the AI): who asks for it frees it, with disposeNode
+  previewNode(o, kind) {
+    const node = this.createNode(o, kind);
+    node.position.set(o.x, o.y, o.z);
+    node.rotation.copy(eulerFromItem(o, kind));
+    return node;
+  }
   createNode(o, kind) {
     if (kind === 'labels') {
       const node = createLabelNode(o);
@@ -1216,15 +1153,19 @@ export class Editor extends EventTarget {
     if (this.selection.includes(uid)) this.refreshSelectionBoxes();
   }
 
-  // Hides from the map the buildings and procedural vegetation removed in the project
+  // The projects on the map: the open one and the ones that coexist with it
+  shownProjects() { return [this.project, ...(this.extraProjects ? [...this.extraProjects.values()].map(e => e.project) : [])]; }
+  // Hides from the map the buildings and procedural vegetation removed in the projects on it
   updateHiddenWorld() {
-    const hidden = new Set();
-    for (const r of this.project.removed) {
-      for (const inst of this.streamer.instancesNear(r.x, r.y, r.z, Math.max(r.radius, 0.01), r.model)) hidden.add(inst.index);
+    const all = this.shownProjects(), own = new Set();
+    let hidden = own;
+    for (const p of all) {
+      if (p !== this.project && hidden === own) hidden = new Set(own);
+      for (const r of p.removed || []) for (const inst of this.streamer.instancesNear(r.x, r.y, r.z, Math.max(r.radius, 0.01), r.model)) hidden.add(inst.index);
     }
-    this.streamer.setHidden(hidden);
+    this.streamer.setHidden(hidden, own);
     if (this.vegetation) {
-      this.vegetation.setCleared(this.vegRemovable() ? this.project.vegRemoved : []);
+      this.vegetation.setCleared(this.vegRemovable() ? all.flatMap(p => p.vegRemoved || []) : []);
       if (this.vegSelection.length) {
         const prev = this.vegSelection.length;
         this.vegSelection = this.vegSelection.filter(v => !this.vegetation.clearedKeys.has(v.triKey));
@@ -1263,19 +1204,18 @@ export class Editor extends EventTarget {
     this.emit('selection');
   }
 
-  selectWorld(insts, additive = false) {
+  // left: the pieces of terrain that were there too and stayed out (the inspector offers them); veg: the vegetation of the ground that goes with them
+  // (ui/demolish.js). A building put in or taken out of the selection leaves the vegetation as it was
+  selectWorld(insts, additive = false, left = [], veg = null) {
     this.selection = [];
+    this.worldLeft = left;
     this.wholeProject = false;
-    this.vegSelection = [];
+    this.vegSelection = veg || (additive && this.worldSelection.length ? this.vegSelection : []);
     insts = Array.isArray(insts) ? insts : [insts];
     if (additive) {
-      const cur = [...this.worldSelection];
-      for (const inst of insts) {
-        const idx = cur.findIndex(i => i.index === inst.index);
-        if (idx >= 0) cur.splice(idx, 1);
-        else cur.push(inst);
-      }
-      this.worldSelection = cur;
+      const cur = new Map(this.worldSelection.map(i => [i.index, i]));
+      for (const inst of insts) if (!cur.delete(inst.index)) cur.set(inst.index, inst);
+      this.worldSelection = [...cur.values()];
     } else {
       this.worldSelection = [...insts];
     }
@@ -1500,12 +1440,22 @@ export class Editor extends EventTarget {
   // snap: goes straight to the place (after the gizmo is attached again), instead of sliding there
   followCameraGizmo(snap = false) {
     if (this.dragging || this.externalGizmo) return;
+    // with nothing moved since it got there it stays (looked at again now and then: a model that just loaded has another box)
+    const view = this.vp.camera, was = this._aimed ||= { at: -1e9, cam: new THREE.Vector3(), turn: new THREE.Quaternion(), place: new THREE.Vector3() }, now = performance.now();
+    const what = `${this.project?.version}|${this.mode}|${this.gizmoToCamera}|${this.gizmo.visible}|${!!this.placing}|${this.tc.object === this.pivot}`;
+    // (what is selected may move by itself: a movement or a gate being tested)
+    let here = 0;
+    if (this.selection.length <= 200) for (const u of this.selection) { const n = this.nodes.get(u); if (n) here = here * 1.0001 + n.position.x + n.position.y * 3 + n.position.z * 7 + n.quaternion.x * 11 + n.quaternion.y * 13 + n.quaternion.z * 17 + n.quaternion.w * 19; }
+    if (!snap && was.still && was.items === here && now - was.at < 500 && was.what === what && was.list === this.selection && was.cam.equals(view.position) && was.turn.equals(view.quaternion) && was.place.equals(this.pivot.position)) return;
+    const settled = (still) => { was.still = still; was.items = here; was.at = now; was.what = what; was.list = this.selection; was.cam.copy(view.position); was.turn.copy(view.quaternion); was.place.copy(this.pivot.position); };
+    was.still = false;
     const items = this.selection.length && !this.placing && this.gizmo.visible && this.tc.object === this.pivot ? this.selectedItems() : [];
     // pickups are left out: the gizmo stays at the middle of the selection. To rotate around a chosen turning point
     // (centre, base or a picked point), the gizmo stays on that point, so its rings show what the selection turns around
     const onPivot = this.mode === 'rotate' && items.length && this.pivotOverride?.(items);
     if (!this.gizmoToCamera || !items.length || onPivot || items.some(s => s.kind === 'pickups') || (this.mode !== 'translate' && this.mode !== 'rotate')) {
       if (this._camShifted) { this._camShifted = false; this._gizmoSize = 0.9; this.tc.setSize(0.9); this.attachGizmo(); }
+      settled(true);
       return;
     }
     const cam = this.vp.camera.position;
@@ -1540,7 +1490,8 @@ export class Editor extends EventTarget {
     if (!target) return;
     // never nearer than the minimum (the camera inside the object, or touching it): the point goes forward along the line of sight
     if (cam.distanceTo(target) < GIZMO_MIN_DIST) target = cam.clone().addScaledVector(dir, GIZMO_MIN_DIST);
-    if (snap) this.pivot.position.copy(target); else this.pivot.position.lerp(target, 0.4);
+    const there = snap || this.pivot.position.distanceToSquared(target) < 1e-6;
+    if (there) this.pivot.position.copy(target); else this.pivot.position.lerp(target, 0.4);
     this.pivot.updateMatrixWorld(true);
     this._camShifted = true;
     // the size is the normal one (the manipulator keeps its size on the screen as the camera moves, as it does when it does not follow the camera); only
@@ -1548,6 +1499,7 @@ export class Editor extends EventTarget {
     const dist = cam.distanceTo(this.pivot.position);
     const size = 0.9 * Math.max(GIZMO_MIN_SIZE, Math.min(1, dist / GIZMO_FULL_DIST));
     if (this._gizmoSize === undefined || Math.abs(size - this._gizmoSize) > 0.01) { this._gizmoSize = size; this.tc.setSize(size); }
+    settled(there);
   }
 
   beginDrag() {
@@ -2033,8 +1985,10 @@ export class Editor extends EventTarget {
   }
 
   // The signs of what is selected, off while a photo or a video is made (the selection itself stays)
+  // selHeld: a test in the editor is on, and nothing of the selection comes back before its end
   showSelected(on) {
-    for (const o of [...(this.selOverlays || []), ...(this.slotOverlays || []), this.selBoxes]) if (o) o.visible = on;
+    if (on && this.selHeld) return;
+    for (const o of [...(this.selOverlays || []), ...(this.slotOverlays || []), this.selBoxes, ...this.redMarks.drawn(), ...(this.moreMarks?.(on) || [])]) if (o) o.visible = on;     // (moreMarks: the proposal of the AI, ui/aiPanel.js)
     if (this._selShown === on) return;
     this._selShown = on;
     for (const n of this._areaSel || []) markAreaSelected(n, on);
@@ -2061,19 +2015,7 @@ export class Editor extends EventTarget {
     }
     this.selOverlays = [];
 
-    const addHighlightOverlay = (rootObj) => {
-      if (!rootObj) return;
-      rootObj.traverse(mesh => {
-        if (!mesh.isMesh || !mesh.geometry || mesh.userData.selOverlay || mesh.userData.slotOverlay) return;
-        const ov = overlayMesh(mesh, this.selOverlayMat);               // (a person: bent by the same skeleton)
-        ov.userData.noPick = true;
-        ov.userData.selOverlay = true;
-        ov.raycast = () => {};
-        ov.renderOrder = 1000;            // after everything else, so that a surface that is transparent (a road) does not cover the red
-        mesh.add(ov);
-        this.selOverlays.push(ov);
-      });
-    };
+    const addHighlightOverlay = (rootObj) => { this.selOverlays.push(...redOver(rootObj, this.selOverlayMat, cutFor(this.selection.length + this.worldSelection.length))); };
 
     const add = (obj, color) => {
       if (this.showSelectionBox) {
@@ -2091,11 +2033,14 @@ export class Editor extends EventTarget {
     const attachedTo = this.selection.length ? this.attachedMap() : new Map();
     // A very big selection (thousands of objects): one box around all of it instead of a box and a copy of the mesh for each one (that doubled and tripled
     // what the screen draws every frame and made the editor stutter)
-    if (this.selection.length > 2500) {
+    // (the same for what was selected before a proposal of the AI came to the map: the red would be over what the user is to look at)
+    const plain = this.plainSelection?.();
+    if (plain || this.selection.length > 2500) {
       const all = new THREE.Box3();
       for (const u of this.selection) { const n = this.nodes.get(u); if (n) all.expandByObject(n); }
-      if (!all.isEmpty() && this.showSelectionBox !== false) { const h = new THREE.Box3Helper(all, 0xff5555); h.userData.noPick = true; this.selBoxes.add(h); }
-      for (const inst of this.worldSelection) { const obj = this.streamer.shown.get(inst.index); if (obj) add(obj, 0xff5555); }
+      if (plain) for (const inst of this.worldSelection) { const obj = this.streamer.shown.get(inst.index); if (obj) all.expandByObject(obj); }
+      if (!all.isEmpty() && (plain || this.showSelectionBox !== false)) { const h = new THREE.Box3Helper(all, 0xff5555); h.userData.noPick = true; this.selBoxes.add(h); }
+      if (!plain) for (const inst of this.worldSelection) { const obj = this.streamer.shown.get(inst.index); if (obj) add(obj, 0xff5555); }
       return;
     }
     // an area or world bounds shows its own selection (brighter): a box around a big see-through volume says nothing
@@ -2116,51 +2061,18 @@ export class Editor extends EventTarget {
         for (const otherNode of attachedTo.get(u) || []) add(otherNode, 0xff5555);
       }
     }
-    for (const inst of this.worldSelection) {
-      const obj = this.streamer.shown.get(inst.index);
-      if (obj) add(obj, 0xff5555);
+    // buildings of the map: the red over the nearest ones, and only the box of the others and of the ones too far away to be drawn
+    if (this.worldSelection.length) {
+      const eye = this.vp.camera.position, st = this.streamer, red = this.worldSelection.filter(i => st.shown.has(i.index));
+      if (red.length > MAX_RED) red.sort((a, b) => eye.distanceToSquared(a) - eye.distanceToSquared(b)).length = MAX_RED;
+      for (const inst of red) add(st.shown.get(inst.index), 0xff5555);
+      const done = new Set(red), rest = this.worldSelection.filter(i => !done.has(i));
+      if (rest.length) this.selBoxes.add(boxLines(this, rest));
     }
     if (this.vegSelection.length) {
-      const drawnTris = new Set();
-      const triPos = [];
-      const linePos = [];
-      for (const v of this.vegSelection) {
-        if (v.kind === 'procobj' && this.vegetation) {
-          const obj = this.vegetation.findLiveProcNode(v.selId);
-          if (obj) add(obj, 0xff5555);
-        }
-        if (v.triVerts && !drawnTris.has(v.triKey)) {
-          drawnTris.add(v.triKey);
-          const tv = v.triVerts;
-          for (let i = 0; i + 8 < tv.length; i += 9) {             // the triangle of each placed copy of the model
-            const ax = tv[i], ay = tv[i + 1], az = tv[i + 2] + 0.05;
-            const bx = tv[i + 3], by = tv[i + 4], bz = tv[i + 5] + 0.05;
-            const cx = tv[i + 6], cy = tv[i + 7], cz = tv[i + 8] + 0.05;
-            triPos.push(ax, ay, az, bx, by, bz, cx, cy, cz);
-            linePos.push(ax, ay, az, bx, by, bz, bx, by, bz, cx, cy, cz, cx, cy, cz, ax, ay, az);
-          }
-        }
-      }
-      if (triPos.length) {
-        // Batch all selected terrain triangles into 1 mesh + 1 LineSegments for 60fps even on full COL files
-        const triGeo = new THREE.BufferGeometry();
-        triGeo.setAttribute('position', new THREE.Float32BufferAttribute(triPos, 3));
-        const triMesh = new THREE.Mesh(triGeo, this.selOverlayMat);
-        triMesh.userData.noPick = true;
-        triMesh.userData.ownsGeo = true;
-        triMesh.raycast = () => {};
-        triMesh.renderOrder = 999;
-        this.selBoxes.add(triMesh);
-
-        const lineGeo = new THREE.BufferGeometry();
-        lineGeo.setAttribute('position', new THREE.Float32BufferAttribute(linePos, 3));
-        const segs = new THREE.LineSegments(lineGeo, this.vegOverlayLineMat);
-        segs.userData.noPick = true;
-        segs.userData.ownsGeo = true;
-        segs.raycast = () => {};
-        segs.renderOrder = 1001;
-        this.selBoxes.add(segs);
-      }
+      for (const v of this.vegSelection) if (v.kind === 'procobj' && this.vegetation) { const obj = this.vegetation.findLiveProcNode(v.selId); if (obj) add(obj, 0xff5555); }
+      const marks = vegMarks(this.vegSelection, this.selOverlayMat, this.vegOverlayLineMat);
+      if (marks.length) this.selBoxes.add(...marks);
     }
   }
 
@@ -2199,7 +2111,9 @@ export class Editor extends EventTarget {
         // (Shift/Ctrl add to the selection). The manipulator (gizmo) area has priority: direct
         // dragging only applies when clicking the item outside it. During a direct drag the manipulator stays still.
         // A tool that takes the clicks on the map (tape measure, points of a path) takes them all: no item is dragged
-        if (!this.tc.dragging && !this.placing && !this.clickHook && !this.holdGizmo && this.mode === 'translate' && !this.gizmoUnderPointer(e, true)) {
+        // (nor with Ctrl + Alt: that is the loop over the buildings of the map, which may start anywhere)
+        const world = (e.ctrlKey || e.metaKey) && e.altKey;
+        if (!world && !this.tc.dragging && !this.placing && !this.clickHook && !this.holdGizmo && this.mode === 'translate' && !this.gizmoUnderPointer(e, true)) {
           // (the middle of the manipulator is the same as the item under it)
           const middle = this.gizmoUnderPointer(e), hit = middle ? null : this.vp.raycast(this.vp.ndc(e), this.pickTargets(), undefined, this.pickFilter);
           const hitUid = middle ? this.selection[0] : hit?.object?.userData?.uid;
@@ -2220,7 +2134,7 @@ export class Editor extends EventTarget {
         lasso = null;
         if (!directDrag && this.lassoHook && !this.tc.dragging && !this.placing && !this.clickHook && this.mode !== 'texture' && !this.gizmoUnderPointer(e)) {
           const hit = this.vp.raycast(this.vp.ndc(e), this.pickTargets(), undefined, this.pickFilter);
-          if (!hit?.object?.userData?.uid) lasso = { x: e.clientX, y: e.clientY, active: false };
+          if (world || !hit?.object?.userData?.uid) lasso = { x: e.clientX, y: e.clientY, active: false };
         }
       }
     }, true);
@@ -2410,7 +2324,7 @@ export class Editor extends EventTarget {
   // The ground vegetation is picked only in Singleplayer. The grass lies over the ground: it is picked (instead of the terrain) only
   // with Alt or while vegetation is selected
   pickTargetsWithVeg(e) {
-    const veg = this.vegRemovable() && this.vegetation?.pickables(!!e?.altKey || this.vegSelection.length > 0);
+    const veg = this.vegRemovable() && this.vegetation?.pickables(!!e?.altKey || (this.vegSelection.length > 0 && !this.worldSelection.length));
     return veg && veg.length ? [this.root, ...this.streamer.pickables(), ...veg] : this.pickTargets();
   }
 
@@ -2561,16 +2475,7 @@ export class Editor extends EventTarget {
         ghost.add(m);
         const box = m.userData.box || this.models.ready.get(model)?.userData.box;
         // it shows the red of a selected item while it follows the pointer; the gizmo comes when it is put down
-        const meshes = [];
-        m.traverse(mesh => { if (mesh.isMesh && mesh.geometry && !mesh.userData.selOverlay && !mesh.userData.slotOverlay) meshes.push(mesh); });
-        for (const mesh of meshes) {
-          const ov = new THREE.Mesh(mesh.geometry, this.selOverlayMat);
-          ov.userData.noPick = true;
-          ov.userData.selOverlay = true;
-          ov.raycast = () => {};
-          ov.renderOrder = 1000;
-          mesh.add(ov);
-        }
+        redOver(m, this.selOverlayMat);
         if (this.showSelectionBox && box && !box.isEmpty()) {
           const h = new THREE.Box3Helper(box.clone(), 0xff5555);
           h.userData.noPick = true;
@@ -2813,21 +2718,11 @@ export class Editor extends EventTarget {
     return createdUids;
   }
 
-  // A building of the map as the data of an object in its place
-  worldItem(inst) {
-    const e = new THREE.Euler().setFromQuaternion(new THREE.Quaternion(-inst.qx, -inst.qy, -inst.qz, inst.qw), 'ZXY');
-    return {
-      kind: 'objects', model: inst.id, x: round(inst.x), y: round(inst.y), z: round(inst.z),
-      rx: normDeg(e.x * R2D), ry: normDeg(e.y * R2D), rz: normDeg(e.z * R2D),
-      interior: inst.interior > 0 && inst.interior !== 13 ? inst.interior : -1,
-    };
-  }
-
   // Copy of map buildings in the same place (the originals stay there)
   copyWorldSelection() {
     const list = this.worldSelection;
     if (!list.length) return;
-    const items = list.map(inst => this.worldItem(inst));
+    const items = list.map(worldItem);
     const label = items.length > 1 ? `Posicionar ${items.length} objetos iguais` : 'Posicionar outro igual';
     const uids = this.project.addItems(label, items);
     this.mode = 'translate';
@@ -2860,7 +2755,8 @@ export class Editor extends EventTarget {
     this.clearSelection();
   }
 
-  nudge(dx, dy, dz) {
+  // held: by the key. While it is held down, or pressed again at once, the moves are one step of undo (one for each repeat of the key wiped the history)
+  nudge(dx, dy, dz, held = false) {
     if (!this.selection.length) return;
     const byProject = new Map();
     for (const u of this.selection) {
@@ -2868,9 +2764,21 @@ export class Editor extends EventTarget {
       if (!byProject.has(p)) byProject.set(p, []);
       byProject.get(p).push(u);
     }
+    const now = performance.now(), going = held && now - (this._nudged?.at ?? -1e9) < 900 ? this._nudged.steps : new Map(), steps = new Map();
     for (const [p, uids] of byProject.entries()) {
+      const stack = p.undoStack, last = stack[stack.length - 1];
       p.updateItems('Mover', uids, (o) => { o.x = round(o.x + dx); o.y = round(o.y + dy); o.z = round(o.z + dz); this.keepAttached(o); });
+      const step = stack[stack.length - 1];
+      if (!step || step === last) continue;
+      const plain = (s) => !s.extras && !s.meta && !s.states;
+      const same = last && going.get(p) === last && plain(last) && plain(step) && last._seq > (undoScope()?.from ?? 0)
+        && last.before.length === step.before.length && last.before.every((s, i) => s.uid === step.before[i].uid);
+      if (same) { last.after = step.after; last._seq = step._seq; last._bytes = undefined; stack.pop(); }
+      // (up and then down again: everything is where it was, and there is nothing to undo)
+      if (same && last.before.every((s, i) => JSON.stringify(s) === JSON.stringify(last.after[i]))) { stack.pop(); p.emit({ type: 'transact', label: 'Mover', uids }); continue; }
+      steps.set(p, same ? last : step);
     }
+    this._nudged = held ? { at: now, steps } : null;
   }
 
   rotateSelection(axis, deg) {
@@ -2957,7 +2865,7 @@ export class Editor extends EventTarget {
     const only = this.selection.length === 1 && this.kindOf(this.selection[0]) === 'spawns' ? this.findProjectOf(this.selection[0])?.find(this.selection[0]) : null;
     if (only) for (const inside of [false, true]) {
       const v = frontView(only.x, only.y, only.z, only.rz, ...(inside ? [INSIDE_VIEW.dist, INSIDE_VIEW.up] : []));
-      if (clearBetween(this.pickTargets(), this.vp.camera, v.pos, v.at)) { this.vp.fly.goTo(v.pos, v.at); this.streamer.invalidate(); return; }
+      if (clearBetween(this.pickTargets(), this.vp.camera, v.pos, v.at)) { this.vp.fly.onHand?.(); this.vp.fly.goTo(v.pos, v.at); this.streamer.invalidate(); return; }
     }
     // (an item that is not drawn in the 3D, such as a GangZone chosen in the map list, has no place to go to)
     if (this.selection.length) { const uids = [...this.selection]; this.frameOn(() => ({ nodes: uids.map(u => this.nodes.get(u)).filter(Boolean) })); return; }
@@ -2978,16 +2886,17 @@ export class Editor extends EventTarget {
   }
 
   // what(): { nodes } or { box }, asked again once the map around it has loaded (a place that was far away): only then its walls and
-  // the real size of the item are known. The second look is given up as soon as the camera is moved
-  frameOn(what) {
+  // the real size of the item are known. The second look is given up as soon as the camera is moved. seconds: it flies there in this time
+  frameOn(what, seconds = 0) {
     const { camera, fly } = this.vp, go = () => {
       const view = frameView(this.vp, this.pickTargets(), what());
       if (!view) return false;
-      fly.goTo(view.pos, view.at);
+      if (seconds) fly.travel(view.pos, view.at, seconds); else fly.goTo(view.pos, view.at);
       this.streamer.invalidate();
       return true;
     };
     clearTimeout(this._frameAgain);
+    if (!seconds) fly.onHand?.();                      // (the user goes somewhere: only the AI flies there little by little)
     if (!go()) return;
     const pose = () => { const g = fly.goal(); return [g.pos.x, g.pos.y, g.pos.z, Math.cos(g.yaw), Math.sin(g.yaw), g.pitch].map(v => v.toFixed(3)).join(); };
     const mine = pose(), started = performance.now();
@@ -3002,6 +2911,9 @@ export class Editor extends EventTarget {
     this._frameAgain = setTimeout(look, 200);
   }
 
+  // The camera stays where it is: a flight and a second look are given up
+  stayHere() { clearTimeout(this._frameAgain); this.vp.fly.still(); }
+
   focusBox(box) { if (!box.isEmpty()) { const b = box.clone(); this.frameOn(() => ({ box: b })); } }
 
   // Takes the camera to the edit arrows (selection center), keeping the current view direction
@@ -3010,69 +2922,59 @@ export class Editor extends EventTarget {
     const center = this.pivot.getWorldPosition(new THREE.Vector3());
     const pos = center.clone().addScaledVector(this.vp.fly.direction(), -distance);
     pos.z = Math.max(pos.z, center.z + distance * 0.3);
+    this.vp.fly.onHand?.();
     this.vp.fly.goTo(pos, center);
     this.streamer.invalidate();
   }
 
   goTo(x, y, z, yaw) {
+    this.vp.fly.onHand?.();
     this.vp.fly.setPose(new THREE.Vector3(x, y, z), yaw ?? this.vp.fly.yaw, -0.25);
     this.streamer.invalidate();
   }
 
-  // Removes the selected map buildings (and optionally their LOD)
+  // Removes the selected map buildings (and optionally their LOD), and the vegetation selected with them. Returns how many of each
   removeWorldSelection() {
-    const list = this.worldSelection;
-    if (!list.length) return;
-    const items = [];
-    const isNearby = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z) < 0.3;
-    for (const inst of list) {
-      items.push({ kind: 'removed', model: inst.id, x: inst.x, y: inst.y, z: inst.z, radius: 0.25, name: inst.def.model });
-      if (this.removeLodToo && inst.lodRef) {
-        const l = inst.lodRef;
-        const inProj = this.project.removed.some(r => r.model === l.id && isNearby(r, l));
-        const inBatch = items.some(r => r.model === l.id && isNearby(r, l));
-        if (!inProj && !inBatch) items.push({ kind: 'removed', model: l.id, x: l.x, y: l.y, z: l.z, radius: 0.25, name: l.def.model });
-      }
-    }
-    const label = items.length > 1 ? `Remover ${items.length} prédios` : 'Remover prédio';
-    this.project.addItems(label, items);
+    const list = this.worldSelection, veg = this.vegRemovable() ? this.vegSelection : [];
+    if (!list.length) return { n: 0, veg: veg.length ? this.removeVegSelection() : 0 };
     this.worldSelection = [];
+    this.vegSelection = [];
+    const faces = this.removeWorld(list, veg);
     this.refreshSelectionBoxes();
     this.emit('selection');
+    return { n: list.length, veg: faces };
+  }
+
+  // Removes buildings of the map in one step of undo, however many they are, with patches of vegetation of the ground. Returns how many of these
+  removeWorld(list, veg = []) {
+    const items = this.removalsOf(list), label = !list.length ? 'Remover vegetação' : list.length > 1 ? `Remover ${list.length} prédios` : 'Remover prédio';
+    if (veg.length && this.vegRemovable()) return this.addVegRemovals(label, veg, items).faces;
+    if (items.length) this.project.addItems(label, items);
+    return 0;
+  }
+
+  // The items of the project that take these buildings away, with their LODs when the option of the View menu says so. What the project
+  // already takes away is not there twice (what a project beside it takes away does not count: each one is exported by itself)
+  removalsOf(list) {
+    const items = [], taken = new Set(this.streamer.hiddenOwn);
+    const put = (inst) => {
+      if (taken.has(inst.index)) return;
+      taken.add(inst.index);
+      items.push({ kind: 'removed', model: inst.id, x: inst.x, y: inst.y, z: inst.z, radius: 0.25, name: inst.def.model });
+    };
+    for (const inst of list) {
+      put(inst);
+      if (this.removeLodToo && inst.lodRef) put(inst.lodRef);
+    }
+    return items;
   }
 
   // Turns map buildings into editable objects (removes the originals and creates copies)
   convertWorldSelection() {
     const list = this.worldSelection;
     if (!list.length) return;
-    const items = [];
-    const isNearby = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z) < 0.3;
-    const taken = new Set(list), withLod = new Set(), mp = this.project.mode !== 'sp';
-    let shared = 0;
-    for (const inst of list) {
-      // the far version goes with the building (one of them, when the LOD is of several), unless others that stay need it
-      const lod = this.removeLodToo ? inst.lodRef : null, others = lod ? othersOfLod(inst, taken, this.project.removed) : [];
-      const carries = lod && !others.length && !withLod.has(lod);
-      if (carries) withLod.add(lod);
-      if (others.length) shared = Math.max(shared, others.length);
-      const far = mp && lod && !others.length ? mpFar(inst) : 0;
-      const q = new THREE.Quaternion(-inst.qx, -inst.qy, -inst.qz, inst.qw);
-      const e = new THREE.Euler().setFromQuaternion(q, 'ZXY');
-      items.push({ kind: 'removed', model: inst.id, x: inst.x, y: inst.y, z: inst.z, radius: 0.25, name: inst.def.model });
-      items.push({
-        kind: 'objects', model: inst.id, x: round(inst.x), y: round(inst.y), z: round(inst.z),
-        rx: normDeg(e.x * R2D), ry: normDeg(e.y * R2D), rz: normDeg(e.z * R2D),
-        interior: inst.interior > 0 && inst.interior !== 13 ? inst.interior : -1,
-        origin: inst.src ? { file: inst.src.file, idx: inst.src.idx, x: inst.x, y: inst.y, z: inst.z } : null,
-        lod: carries ? lodFrom(inst) : null, drawDist: far, streamDist: far,
-      });
-      if (this.removeLodToo && inst.lodRef) {
-        const l = inst.lodRef;
-        const inProj = this.project.removed.some(r => r.model === l.id && isNearby(r, l));
-        const inBatch = items.some(r => r.model === l.id && isNearby(r, l));
-        if (!inProj && !inBatch) items.push({ kind: 'removed', model: l.id, x: l.x, y: l.y, z: l.z, radius: 0.25, name: l.def.model });
-      }
-    }
+    const { items: made, shared } = editableOf(list, this.project.removed, this.removeLodToo, this.project.mode !== 'sp');
+    const items = [...this.removalsOf(list), ...made];
     const label = list.length > 1 ? `Tornar ${list.length} prédios editáveis` : 'Tornar editável';
     const uids = this.project.addItems(label, items);
     this.worldSelection = [];
@@ -3098,35 +3000,16 @@ export class Editor extends EventTarget {
   // game's collision files)
   vegRemovable() { return this.project.mode === 'sp'; }
 
-  // Removes the vegetation of these faces in one undo step, together with the new objects in `extra`. Each terrain model keeps one
+  // Removes the vegetation of these faces in one undo step, together with the new objects and removals in `extra`. Each terrain model keeps one
   // entry with all its faces. Returns how many faces were added and the uids of the new items.
   addVegRemovals(label, tris, extra = []) {
     if (!this.vegRemovable()) return { faces: 0, uids: [] };
-    const list = this.project.vegRemoved;
-    const keyOf = (model, colFile) => model + '|' + colFile;
-    const have = new Map(list.map(r => [keyOf(r.model, r.colFile), r]));
-    const add = new Map();
-    let faces = 0;
-    for (const t of tris) {
-      const key = keyOf(String(t.modelName).toLowerCase(), String(t.colFile || '').toLowerCase());
-      if (have.get(key)?.faces.includes(t.faceIndex)) continue;
-      if (!add.has(key)) add.set(key, { entry: have.get(key), t, faces: new Set() });
-      const before = add.get(key).faces.size;
-      if (add.get(key).faces.add(t.faceIndex).size > before) faces++;
-    }
+    const plan = removalOfPlants(this.project.vegRemoved, tris), { faces } = plan;
     if (!faces && !extra.length) return { faces: 0, uids: [] };
-    const touched = [...add.values()].filter(a => a.entry).map(a => a.entry.uid);
-    const uids = [];
-    this.project.transact(label, touched, () => {
-      for (const { entry, t, faces: f } of add.values()) {
-        if (entry) entry.faces = [...new Set([...entry.faces, ...f])].sort((a, b) => a - b);
-        else {
-          const r = makeVegRemoved({ colFile: t.colFile, model: t.modelName, faces: [...f], x: t.x, y: t.y, z: t.z });
-          list.push(r);
-          uids.push(r.uid);
-        }
-      }
-      for (const it of extra) { const o = makeObject(it); this.project.objects.push(o); uids.push(o.uid); }
+    let uids = [];
+    this.project.transact(label, plan.touched, () => {
+      uids = plan.make();
+      for (const it of extra) { const out = it.kind === 'removed', o = (out ? makeRemoved : makeObject)(it); this.project[out ? 'removed' : 'objects'].push(o); uids.push(o.uid); }
       return uids;
     });
     return { faces, uids };
@@ -3390,7 +3273,7 @@ export class Editor extends EventTarget {
     if (is('sel.turn90', e) && this.selection.length) { this.rotateSelection('z', 90); return true; }
     if (this.selection.length && !this.vp.fly.looking && (is('sel.raise', e) || is('sel.lower', e))) {
       const s = e.shiftKey ? 0.05 : (this.snap.enabled ? this.snap.move : 0.25);
-      this.nudge(0, 0, is('sel.raise', e) ? s : -s); return true;
+      this.nudge(0, 0, is('sel.raise', e) ? s : -s, true); return true;
     }
     return false;
   }
@@ -3406,8 +3289,14 @@ export class Editor extends EventTarget {
         }
       }
     }
-    if (this.worldSelection.length && !this._lastWorldBoxOk) { this.refreshSelectionBoxes(); }
-    this._lastWorldBoxOk = !this.worldSelection.length || this.worldSelection.every(w => this.streamer.shown.has(w.index));
+    // the selected buildings of the map that came to the screen or left it since the last frame
+    let there = 0;
+    for (const w of this.worldSelection) there = (Math.imul(there, 31) + (this.streamer.shown.get(w.index)?.id ?? 0)) | 0;
+    // (with many of them, at most twice in a second: the map loads a few at a time)
+    if (there !== this._worldThere && (this.worldSelection.length < MAX_RED || performance.now() - (this._worldAt || 0) > 500)) {
+      this._worldThere = there; this._worldAt = performance.now();
+      if (this.worldSelection.length) this.refreshSelectionBoxes();
+    }
 
     // The arrows on the rings of the rotation manipulator: only while the selection is being rotated
     if (this.rotArrows) {
@@ -3540,11 +3429,13 @@ function findMagneticSnap(sourceObj, candidateNodes, maxDist = 0.8) {
   let minDistSq = maxDist * maxDist;
   const srcPos = new THREE.Vector3(), tgtPos = new THREE.Vector3();
   sourceObj.getWorldPosition(srcPos);
+  const reach = new THREE.Box3().setFromPoints(srcPts).expandByScalar(maxDist), box = new THREE.Box3();
 
   for (const target of candidateNodes) {
     if (!target || target === sourceObj) continue;
     target.getWorldPosition(tgtPos);
     if (srcPos.distanceTo(tgtPos) > 40) continue;
+    if (!reach.intersectsBox(box.copy(getLocalBox(target)).applyMatrix4(target.matrixWorld))) continue;      // (every point of it is too far)
 
     const tgtPts = getAlignmentPoints(target);
     for (const sp of srcPts) {

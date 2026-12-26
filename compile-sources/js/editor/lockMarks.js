@@ -78,8 +78,9 @@ export class LockMarks {
       }
     }
     this.items = items;
-    const arr = new Float32Array(items.length * 3);
+    const arr = new Float32Array(items.length * 3), was = this.geo.getAttribute('position')?.array;
     items.forEach((it, i) => it.pos.toArray(arr, i * 3));
+    if (was && was.length === arr.length && arr.every((v, i) => v === was[i])) return;      // (measured again, and nothing moved)
     this.geo.setAttribute('position', new THREE.BufferAttribute(arr, 3));
     this.geo.computeBoundingSphere();
     this.points.visible = items.length > 0;

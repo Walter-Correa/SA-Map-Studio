@@ -55,6 +55,7 @@ export async function modelCol(gd, def) {
   if (def.source === 'samsp-custom') {
     const m = modelLibrary.models.find(x => x.id === def.id);
     if (!m?.col) return null;
+    if (m.files) return firstBlock(m.files.col.slice().buffer);           // (of a draft of the AI: its files are in memory)
     const r = await fetch(`/gta/__sp/${m.asset}/${encodeURIComponent(m.col)}`);
     return r.ok ? firstBlock(await r.arrayBuffer()) : null;
   }

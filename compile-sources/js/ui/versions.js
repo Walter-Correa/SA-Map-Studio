@@ -22,7 +22,7 @@ const KIND = {
 };
 const SETTING = {
   world: () => t('Mundo: clima, hora e regras'), retex: () => t('Texturas trocadas no mapa inteiro'), handling: () => t('Handling dos veículos'), weapons: () => t('Dados das armas'),
-  drawDist: () => t('Distância de visão dos modelos'), traffic: () => t('Trânsito e pedestres'), cameras: () => t('Câmeras salvas'), server: () => t('Servidor da exportação'),
+  drawDist: () => t('Distância de visão dos modelos'), traffic: () => t('Trânsito e pedestres'), cameras: () => t('Câmeras salvas'), server: () => t('Servidor da exportação'), joinRemovals: () => t('Linhas de remoção'),
   recordings: () => t('Gravações dos NPCs'), timecyc: () => t('Céu e clima'), gameZones: () => t('Zonas do jogo'), radar: () => t('Radar e mapa'),
   refImages: () => t('Imagens de referência'), media: () => t('Caminhos do vídeo'),
 };
@@ -179,6 +179,17 @@ async function load() {
   if (open()) { renderList(); renderDiff(); }
 }
 
+// The project as it was in a version
+async function readVersion(id, hooks) {
+  const p = app.project, res = await fetch(url(id));
+  if (!res.ok) throw new Error('HTTP ' + res.status);
+  const data = await res.json();
+  // the models a tool made (terrains, buildings) that the version does not keep are made again from it, away from the window
+  await remakeModels(data, [sp() ? 'sp' : 'mp', p.name], hooks)
+    .catch((err) => { if (err?.message === 'cancel' || !hooks.live()) throw err; console.warn('Versions:', err); toast(t('Não consegui refazer os modelos desta versão'), 'warn'); });
+  return hooks.live() ? projectFromData(data, p.name) : null;
+}
+
 async function choose(id) {
   if (id === chosen) { forget(); renderList(); renderDiff(); return; }
   const p = app.project;
@@ -186,18 +197,11 @@ async function choose(id) {
   chosen = id; show = 'all'; shown = ROWS;
   renderList(); renderDiff();
   try {
-    const res = await fetch(url(id));
-    if (!res.ok) throw new Error('HTTP ' + res.status);
-    const data = await res.json();
-    // the models a tool made (terrains, buildings) that the version does not keep are made again from it, away from the window
     const run = remaking = { job: null, stop: false }, mine = () => !run.stop && p === app.project && chosen === id;
-    await remakeModels(data, [sp() ? 'sp' : 'mp', p.name], {
-      live: mine, onProgress: (f) => { if (mine()) busy(f); }, setRun: (j) => { run.job = j; if (j && !mine()) j.cancel(); },
-    }).catch((err) => { if (err?.message === 'cancel' || !mine()) throw err; console.warn('Versions:', err); toast(t('Não consegui refazer os modelos desta versão'), 'warn'); });
+    const past = await readVersion(id, { live: mine, onProgress: (f) => { if (mine()) busy(f); }, setRun: (j) => { run.job = j; if (j && !mine()) j.cancel(); } });
     if (!mine()) return;
     remaking = null;
     busy(null);
-    const past = await projectFromData(data, p.name);
     if (p !== app.project || chosen !== id) return;
     then = past;
     compare();
@@ -208,8 +212,8 @@ async function choose(id) {
   }
 }
 
-async function keepNow() {
-  const note = (await showPrompt({ title: 'Guardar versão', desc: 'Nome desta versão do projeto:', value: '', placeholder: 'Ex: Antes de refazer a praça' }))?.trim();
+async function keepNow(name = '') {
+  const note = name || (await showPrompt({ title: 'Guardar versão', desc: 'Nome desta versão do projeto:', value: '', placeholder: 'Ex: Antes de refazer a praça' }))?.trim();
   if (!note) return;
   // (the version is a copy of the file: one that was not saved would keep another map)
   if (!await saveProject(app.project, { ask: true })) { toast('Não consegui guardar a versão', 'error'); return; }
@@ -245,8 +249,10 @@ async function remove(v) {
 }
 
 function back(list, one = false) {
-  const p = app.project, ed = app.editor, v = versions.find(x => x.id === chosen);
-  if (!list.length || !then) return;
+  if (list.length && then) goBack(then, list, rows, versions.find(x => x.id === chosen), one);
+}
+function goBack(then, list, rows, v, one) {
+  const p = app.project, ed = app.editor;
   if (ed.isProjectReadonly(p)) { toast('Esse projeto está como não editável', 'warn'); return; }
   ed.cancelPlacing();
   ed.clearSelection();
@@ -268,10 +274,9 @@ function look(r) {
   if (r.type !== 'chg' && node) ed.frameOn(() => ({ nodes: [ed.nodes.get(r.uid) || node] })); else ed.focusBox(b);
 }
 
-async function asProject() {
-  const v = versions.find(x => x.id === chosen);
+async function asProject(v = versions.find(x => x.id === chosen)) {
   try {
-    const name = await openAsNew(await (await fetch(url(chosen))).json(), `${app.project.name} (${v.note || when(v.at).replace(/[/:]/g, '-')})`);
+    const name = await openAsNew(await (await fetch(url(v.id))).json(), `${app.project.name} (${v.note || when(v.at).replace(/[/:]/g, '-')})`);
     toast(t('Versão aberta como o projeto "{0}"', name));
   } catch (e) { toast(`Não consegui abrir: ${e.message}`, 'error'); }
 }
@@ -339,6 +344,19 @@ export function closeVersions() {
   forget();
   $('#btnVersions').setAttribute('aria-pressed', 'false');
 }
+
+// For the control by AI: the same as the panel, without it. list() -> { versions: [{ id, at, note, items }], auto }; read(id, live) -> { rows: [{ row, type, text }], then }
+export const versionsNow = {
+  list: async () => { const r = await (await fetch(url(), { cache: 'no-store' })).json(); return { versions: r.versions || [], auto: r.auto !== false }; },
+  read: async (id, live) => {
+    const past = await readVersion(id, { live });
+    return past && { then: past, rows: compareProjects(app.project, past).map(row => ({ row, type: row.type, text: [nameOf(row), row.type === 'chg' && row.kind !== 'setting' ? changes(row) : ''].filter(Boolean).join(': ') })) };
+  },
+  keep: (note) => keepNow(note),
+  back: (then, list, all, v) => goBack(then, list, all, v, false),
+  asProject,
+  change: async (body) => { const r = await postJSON(url(), body); if (open()) load(); return r; },
+};
 
 export function setupVersions() {
   $('#btnVersions').addEventListener('click', () => (open() ? closeVersions() : openVersions()));

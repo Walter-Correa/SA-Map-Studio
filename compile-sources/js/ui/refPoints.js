@@ -103,8 +103,8 @@ async function create(p) {
   if (v === null || v === undefined) return null;
   return add(String(v).trim() || t('Ponto {0}', n), p);
 }
-function add(name, p) {
-  const r = clean({ id: newId(), name, x: p.x, y: p.y, z: p.z, color: COLORS[points.length % COLORS.length] });
+export function add(name, p, color = '') {
+  const r = clean({ id: newId(), name, x: p.x, y: p.y, z: p.z, color: HEX.test(color) ? color : COLORS[points.length % COLORS.length] });
   const before = snap();
   points.push(r);
   record('Criar ponto de referência', before);
@@ -119,12 +119,20 @@ function moveTo(r, p, before = snap()) {
 }
 async function remove(r) {
   const ok = await showConfirm(t('Apagar o ponto de referência "{0}"?', r.name), { confirmText: 'Apagar', danger: true });
-  if (!ok || !refPoint(r.id)) return;
+  if (ok && refPoint(r.id)) takeOff(r);
+}
+export function takeOff(r) {
   const before = snap();
   points = points.filter(x => x.id !== r.id);
   if (form?.id === r.id) form = null;
   record('Apagar ponto de referência', before);
   toast(t('Ponto "{0}" apagado', r.name));
+}
+// Another name, color or place, shown or hidden: one step for all that changes at once
+export function changeRef(r, set) {
+  const before = snap();
+  Object.assign(r, clean({ ...r, ...set, id: r.id }));
+  record('Mudar o ponto de referência', before);
 }
 // Hidden from the 3D map by the button of its tag (it shows again from the list of Go to > Reference points)
 function hideRef(r) {

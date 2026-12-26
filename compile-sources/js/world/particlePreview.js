@@ -249,7 +249,7 @@ export function particleExtras(def, fx) {
     line.raycast = () => {};
     g.add(line);
   }
-  g.add(nameTag(def?.model || fx?.name || ''));
+  g.add(nameTag(def?.label || def?.model || fx?.name || ''));                // (label: the name the user gave to an own model)
   const plain = cloud(kind);
   plain.userData.plainCloud = String(fx?.name || '').toLowerCase();    // hidden in the map where objectEffects.js shows the effect itself
   g.add(plain);

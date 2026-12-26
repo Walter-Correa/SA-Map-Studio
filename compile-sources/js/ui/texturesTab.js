@@ -107,18 +107,7 @@ export function setupTexturesTab() {
         value: cur,
         placeholder: 'Ex: Concreto escuro calçada'
       });
-      if (val !== null) {
-        if (val) {
-          aliases[item.key] = val;
-          const favs = new Set(store.get('texFavs', []));
-          favs.add(item.key);
-          store.set('texFavs', [...favs]);
-        } else {
-          delete aliases[item.key];
-        }
-        store.set('texFavAliases', aliases);
-        renderTexRows();
-      }
+      if (val !== null) nameTexture(item.key, val);
       return;
     }
     if (e.target.closest('.fav')) { toggleFav(item.key); return; }
@@ -174,7 +163,14 @@ function renderStatus() {
   else text.textContent = 'Para trocar texturas, o editor lista as texturas do jogo e guarda miniaturas no disco. Roda em segundo plano e só é preciso fazer uma vez.';
 }
 
-function toggleFav(key) {
+// The nickname of a texture ('': none): one with a nickname is a favorite too
+export function nameTexture(key, name) {
+  const aliases = store.get('texFavAliases', {});
+  if (name) aliases[key] = name; else delete aliases[key];
+  store.set('texFavAliases', aliases);
+  if (name && !store.get('texFavs', []).includes(key)) toggleFav(key); else renderTexRows();
+}
+export function toggleFav(key) {
   const favs = new Set(store.get('texFavs', []));
   favs.has(key) ? favs.delete(key) : favs.add(key);
   store.set('texFavs', [...favs]);

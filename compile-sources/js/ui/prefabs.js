@@ -219,14 +219,31 @@ function newItemsFor(pf, world) {
   return { items, found: !!pl };
 }
 
+// What some items ([{ uid, kind, item }]) are in a prefab, with what goes with them: { sel, world (where they are on the map), items (around their middle) }
+function setOf(chosen) {
+  const sel = withLinked(chosen), world = sel.map(s => ({ ...s.item, kind: s.kind }));
+  takeParts(app.project, world);                      // (only some pieces of a construction: they go as loose items)
+  return { sel, world, items: relative(world) };
+}
+
+// The prefabs without windows, for the AI (js/ai/library.js). The items are the ones of the open project
+export const setsNow = {
+  sameFile: (a, b) => fileKey(a) === fileKey(b),
+  // what the saved items of some uids would be; empty when none of them has a place on the map
+  of: (uids) => setOf(uids.map(uid => ({ uid, kind: app.project.kindOf(uid), item: app.project.find(uid) })).filter(s => s.item && POS_KINDS.has(s.kind))),
+  save: (name, set, old = null) => storePrefab(old, name, set.items, app.project.customModels),
+  // the items the prefab does not have yet go into it. Gives { n, found: was a copy of it on the map? }
+  async add(pf, set) { const { items, found } = newItemsFor(pf, set.world); if (items.length) { const all = joinItems(pf, items); await storePrefab(null, pf.name, all.items, all.models); } return { n: items.length, found }; },
+  keep: (pf, items, name = pf.name) => storePrefab(pf.name, name, items, pf.models),
+  async code(name, code) { const items = await codeItems(code); if (items.length) await savePrefab(name, relative(items)); return items.length; },
+  remove: eraseSet, itemText,
+};
+
 // The selection as a new prefab, or added to (or in place of) one that already exists
 export async function saveSelectionAsPrefab() {
   const chosen = app.editor.selectedItems().filter(s => POS_KINDS.has(s.kind));
   if (!chosen.length) { toast('Selecione os itens que vão formar o conjunto', 'warn'); return; }
-  const sel = withLinked(chosen);
-  const world = sel.map(s => ({ ...s.item, kind: s.kind }));
-  takeParts(app.project, world);                      // (only some pieces of a construction: they go as loose items)
-  const items = relative(world);
+  const { sel, world, items } = setOf(chosen);
   const list = [...await listPrefabs(true)];
   // The prefab most of the selected items were placed from goes first in the list
   const from = new Map();
@@ -318,19 +335,23 @@ function saveBox(items, list, addPlan) {
   });
 }
 
+// The items of some Pawn code
+async function codeItems(code) {
+  let res;
+  try { res = await importAny(new TextEncoder().encode(code), { filename: 'prefab.pwn', gd: app.gd }); } catch { res = null; }
+  return res ? prepareImportItems([...POS_KINDS].flatMap(k => (res[k] || []).map(o => ({ ...o, kind: k })))) : [];
+}
 // A prefab from Pawn code (CreateObject, CreateDynamicObject, materials, vehicles...)
 export async function prefabFromPawn() {
   const code = await pawnBox();
   if (!code) return;
-  let res;
-  try { res = await importAny(new TextEncoder().encode(code), { filename: 'prefab.pwn', gd: app.gd }); } catch { res = null; }
-  const items = res ? prepareImportItems([...POS_KINDS].flatMap(k => (res[k] || []).map(o => ({ ...o, kind: k })))) : [];
+  const items = await codeItems(code);
   if (!items.length) { toast('Não achei itens nesse código', 'warn'); return; }
   const name = (await showPrompt({ title: 'Nome do conjunto', desc: plural(items.length, 'item lido do código.', 'itens lidos do código.'), value: '', placeholder: 'Ex: Posto de gasolina' }))?.trim();
   if (!name) return;
   const list = await listPrefabs();
   if (list.some(p => fileKey(p.name) === fileKey(name)) && !(await showConfirm(t('Já existe um conjunto "{0}". Substituir?', name)))) return;
-  try { await savePrefab(name, relative(items.map(it => ({ ...it, kind: it.kind || 'objects' })))); toast(t('Conjunto "{0}" salvo', name)); }
+  try { await savePrefab(name, relative(items)); toast(t('Conjunto "{0}" salvo', name)); }
   catch { toast('Não foi possível salvar o conjunto', 'warn'); }
 }
 
@@ -418,8 +439,7 @@ export async function placeSet(pf, { ownGroups = false, here = false, keepOut = 
   if (ed.isProjectReadonly(project)) { toast('Esse projeto está como não editável', 'warn'); return; }
   stopPlacingPrefab();
   ed.cancelPlacing();
-  const sp = project.mode === 'sp';
-  const kept = JSON.parse(JSON.stringify(pf.items)).filter(it => !(sp && (it.kind === 'labels' || it.kind === 'bounds')) && !(it.kind === 'spawns' && (!sp || project.spawns?.length)));   // (a project has one spawn point)
+  const kept = fitting(pf, project);
   if (!kept.length) { toast(t('Nenhum item do conjunto "{0}" existe neste modo.', pf.name), 'warn'); return; }   // nothing was placed
   adoptModels(pf.models, kept);                                 // its own models take the ids they have here
   const token = {};
@@ -515,16 +535,12 @@ function onKey(e) {
   e.preventDefault(); e.stopImmediatePropagation();
 }
 
-// Drops the set where the ghost is: a group of its own each time, turned like the ghost
-function dropPrefab(keep) {
-  const pl = placing, ed = app.editor, project = app.project;
-  if (!pl?.ghost) return;
-  if (ed.isProjectReadonly(project)) { toast('Esse projeto está como não editável', 'warn'); stopPlacingPrefab(); return; }
+// The items of a set ({ pf, kept, ownGroups, keepOut }) turned and taken to d, ready for the project: a group of their own each time
+function itemsAt(pl, rz, d, project) {
   const id = newGroupId();
   const kept = keptGroups(pl.kept);                   // (a construction keeps its own group: its plan stays editable)
-  const d = { x: pl.at.x, y: pl.at.y, z: pl.at.z + pl.lift };
   const items = relinkItems(pl.kept.map(it => {
-    const o = moveItem(JSON.parse(JSON.stringify(it)), pl.rz, d);
+    const o = moveItem(JSON.parse(JSON.stringify(it)), rz, d);
     if (!pl.ownGroups && (o.kind || 'objects') === 'objects' && !kept.has(o.group?.id)) o.group = { id, name: pl.pf.name };
     return o;
   }));
@@ -532,6 +548,24 @@ function dropPrefab(keep) {
   const mine = new Set(items.map(o => o.uid));
   if (!pl.ownGroups) for (const o of items) dropLostCameras(o, project);          // (the cameras of the project the set was saved in)
   for (const o of items) relink(o, (u) => (mine.has(u) ? u : null), (u) => mine.has(u) || !!pl.keepOut?.(u));   // (an item taken out of the set leaves nothing pointing to it)
+  return items;
+}
+// The items of a set that exist in this mode, without its own links to files
+const fitting = (pf, project) => JSON.parse(JSON.stringify(pf.items)).filter(it => !(project.mode === 'sp' && (it.kind === 'labels' || it.kind === 'bounds')) && !(it.kind === 'spawns' && (project.mode !== 'sp' || project.spawns?.length)));   // (a project has one spawn point)
+// A prefab standing at d ({ x, y, z }: the ground there), as items for the project (the control by AI)
+export async function prefabItems(pf, rz, d, project) {
+  const kept = fitting(pf, project);
+  adoptModels(pf.models, kept);
+  const bottom = await setBottom(kept);
+  return itemsAt({ pf, kept }, rz, { x: d.x, y: d.y, z: d.z - (bottom ?? 0) }, project);
+}
+
+// Drops the set where the ghost is: a group of its own each time, turned like the ghost
+function dropPrefab(keep) {
+  const pl = placing, ed = app.editor, project = app.project;
+  if (!pl?.ghost) return;
+  if (ed.isProjectReadonly(project)) { toast('Esse projeto está como não editável', 'warn'); stopPlacingPrefab(); return; }
+  const items = itemsAt(pl, pl.rz, { x: pl.at.x, y: pl.at.y, z: pl.at.z + pl.lift }, project);
   const uids = project.addItems(pl.ownGroups ? 'Colar' : setName(pl), items);
   const { pf, left } = pl;
   if (!keep) { stopPlacingPrefab(); ed.select(uids); }
@@ -540,7 +574,9 @@ function dropPrefab(keep) {
 }
 
 export async function deletePrefab(name) {
-  if (!(await showConfirm(t('Apagar o conjunto "{0}"? Os projetos que já usam as peças não mudam.', name)))) return;
+  if (await showConfirm(t('Apagar o conjunto "{0}"? Os projetos que já usam as peças não mudam.', name))) await eraseSet(name);
+}
+async function eraseSet(name) {
   await fetch('/api/prefabs/' + encodeURIComponent(name), { method: 'DELETE' }).catch(() => {});
   cache = null;
   app.emit('prefabs');

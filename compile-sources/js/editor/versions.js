@@ -6,7 +6,7 @@ import { areaLinks } from './project.js';
 
 export const ITEM_KINDS = ['objects', 'vehicles', 'actors', 'removed', 'vegRemoved', 'labels', 'pickups', 'gangZones', 'textDraws', 'checkpoints', 'mapIcons', 'spawns', 'races', 'waters', 'areas', 'bounds', 'sequences'];
 const EXTRA_KEYS = ['world', 'retex', 'handling', 'weapons', 'drawDist', 'traffic', 'timecyc', 'gameZones', 'radar'];      // settings compared as a whole (the entrances go one by one)
-const STATE_KEYS = ['cameras', 'server', 'recordings', 'refImages', 'media'];
+const STATE_KEYS = ['cameras', 'server', 'joinRemovals', 'recordings', 'refImages', 'media'];
 const SKIP = new Set(['uid', 'projectId', 'raw', 'nextx', 'nexty', 'nextz', 'hasNext', 'airAuto', 'waterAuto', 'lean', 'brush']);       // (worked out by the editor)
 const EMPTY = (v) => v === undefined || v === null || v === '' || v === false || (Array.isArray(v) && !v.length) || (typeof v === 'object' && !Array.isArray(v) && !Object.keys(v).length);
 

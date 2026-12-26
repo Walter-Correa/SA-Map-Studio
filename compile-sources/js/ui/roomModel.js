@@ -107,10 +107,10 @@ async function planFiles(plan, { yaw = 0, job = null, onProgress = null } = {}) 
   };
 }
 
-// The model of a plan saved in the open project: { id, key (its code), center, stats, shaded }
+// The model of a plan saved in the open project (or by how.save: holdModel, for a draft): { id, key (its code), center, stats, shaded }
 export async function modelForPlan(plan, name, how = {}) {
   const m = await planFiles(plan, how);
-  const made = await saveBuiltModel(name || t('Construção'), m.files, m.opts);
+  const made = await (how.save || saveBuiltModel)(name || t('Construção'), m.files, m.opts);
   if (!made.id) throw new Error(t('Não há mais ids livres para modelos'));
   return { id: made.id, key: made.code, center: m.center, stats: m.stats, shaded: m.shaded };
 }

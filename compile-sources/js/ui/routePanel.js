@@ -251,6 +251,10 @@ function togglePlay(uid) {
   showTime();
 }
 
+// The movement of an item played or stopped from outside the panel
+export function playRoute(uid) { if (look?.uid !== uid || !look.playing) togglePlay(uid); return !!look?.playing; }
+export const stopRoute = () => stopLook();
+
 // A ready-made route (and the areas that call it), as one step of the undo history
 function applyTemplate(uid, id) {
   const p = app.project, o = p.find(uid);

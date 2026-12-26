@@ -123,18 +123,7 @@ export function setupCatalog() {
         value: cur,
         placeholder: 'Ex: Minha parede preferida'
       });
-      if (val !== null) {
-        if (val) {
-          aliases[id] = val;
-          const favs = new Set(store.get('favs', []));
-          favs.add(id);
-          store.set('favs', [...favs]);
-        } else {
-          delete aliases[id];
-        }
-        store.set('favAliases', aliases);
-        renderCatalogRows();
-      }
+      if (val !== null) nameModel(id, val);
       return;
     }
     if (e.target.closest('[data-extract]')) return;                // (ui/modelExport.js)
@@ -163,6 +152,9 @@ export function setupCatalog() {
       inUse = new Set(app.project.objects.map(o => o.model));
       for (const idx of app.streamer.shown.keys()) inUse.add(app.gd.instances[idx]?.id);
       for (const id2 of app.streamer.queue) inUse.add(id2);
+      // (people, vehicles, pickups, other projects and what a tool shows: freed while on the map, they would go back to the card with nothing to free them)
+      for (const id2 of app.models.held) inUse.add(id2);
+      for (const id2 of app.models.shownNow().ids) inUse.add(id2);
       inUseAt = performance.now();
     }
     return !inUse.has(id) && app.editor.placing?.model !== id;
@@ -193,7 +185,14 @@ function setupHoverPreview(list) {
   });
 }
 
-function toggleFav(id) {
+// The nickname of a model ('': none): one with a nickname is a favorite too
+export function nameModel(id, name) {
+  const aliases = store.get('favAliases', {});
+  if (name) aliases[id] = name; else delete aliases[id];
+  store.set('favAliases', aliases);
+  if (name && !store.get('favs', []).includes(id)) toggleFav(id); else renderCatalogRows();
+}
+export function toggleFav(id) {
   const favs = new Set(store.get('favs', []));
   favs.has(id) ? favs.delete(id) : favs.add(id);
   store.set('favs', [...favs]);

@@ -269,7 +269,18 @@ export class TextureLibrary extends EventTarget {
     });
   }
 
+  // The worker keeps the last archives it read: with nothing asked for a while it ends, and the next picture starts another one
+  restThumbWorker() {
+    clearTimeout(this.restTimer);
+    this.restTimer = setTimeout(() => {
+      if (this.thumbPending?.size || this.largePending?.size || this.thumbQueue.length || this.bg?.running) { this.restThumbWorker(); return; }
+      this.thumbWorker?.terminate();
+      this.thumbWorker = null;
+    }, 45000);
+  }
+
   ensureThumbWorker() {
+    this.restThumbWorker();
     if (!this.thumbWorker) {
       this.thumbWorker = new Worker(new URL('../world/textures.worker.js', import.meta.url), { type: 'module' });
       this.thumbPending = new Map();

@@ -34,6 +34,7 @@ import { signAgain } from './modelBuild.js';
 import { dffWithoutCollision } from '../formats/rwbuild.js';
 import { initDataDialog } from './dataDialog.js';
 import { startSpWords } from './spWords.js';
+import { onGround } from './spawnPoint.js';
 import { liveBase, startLive, stopLive, liveOptions, setupLive, openLiveDialog, liveStatus } from './spLive.js';
 import { actionName, gameText } from './spInspector.js';
 import { ATTACH_MAX, usesMenuOrAction, vehiclesScript, pickupsScript, actorsScript, checkpointsScript, blipsScript, taskGuardScript, worldScript, chunkByVars, ACTORS_BUDGET, npcVars, npcTravels, npcHealth, npcSkinOk, npcAnimOk, modSlots, tagSlots, giveVehicleOk, setModNumber, LIVE_CATEGORIES } from '../formats/cleo.js';
@@ -63,9 +64,19 @@ const BURIED_Z = -5000;
 const NOT_OBJECTS = new Set(['cars', 'peds', 'weap', 'hier']);
 
 // ---------------------------------------------------------------------------  mode choice at startup
+// (the page loaded again to go to the other mode: ai/desk.js. Once)
+const NEXT = 'samap.nextMode';
+export async function goToMode(mode) {
+  if (!await saveToLeave()) return false;
+  sessionStorage.setItem(NEXT, mode);
+  setTimeout(() => location.reload(), 900);          // (the answer to the AI goes first)
+  return true;
+}
 export function chooseMode() {
   const box = $('#modeSelect');
-  const last = store.get('lastMode', 'mp');
+  const last = store.get('lastMode', 'mp'), next = sessionStorage.getItem(NEXT);
+  sessionStorage.removeItem(NEXT);
+  if (next === 'mp' || next === 'sp') { store.set('lastMode', next); return Promise.resolve(next); }
   box.hidden = false;
   return new Promise((resolve) => {
     const done = (mode) => {
@@ -315,7 +326,7 @@ export function projectHash(project) {
 // before it is the fingerprint of the project
 const hashPart = (h) => String(h || '').split('+')[0];
 // The folder name the server gives to a mod (same rule as its safe_name)
-const modFolder = (name) => (String(name).replace(/[^\p{L}\p{N}_\-. ()]+/gu, '_').replace(/^[ .]+|[ .]+$/g, '').slice(0, 80) || 'sem_nome');
+export const modFolder = (name) => (String(name).replace(/[^\p{L}\p{N}_\-. ()]+/gu, '_').replace(/^[ .]+|[ .]+$/g, '').slice(0, 80) || 'sem_nome');
 
 // clones: object uid -> { id, name } of the textured copy of its model
 // own: the own models of the mod (mod.custom: the id of the project -> { id, name }), for the ones that are the far version of a piece
@@ -1678,6 +1689,7 @@ function setupSingleplayer() {
       + stat('Veículos parados', p.vehicles.filter(v => app.gd.models.get(v.model)?.type === 'cars').length) + stat('Entradas e saídas', (p.doors || []).length)
       + (p.actors?.length ? stat('NPCs fixos', p.actors.length) : '') + (p.pickups?.length ? stat('Pickups', p.pickups.length) : '')
       + (p.mapIcons?.length ? stat('Ícones no radar', p.mapIcons.length) : '') + (p.checkpoints?.length ? stat('Checkpoints', p.checkpoints.length) : '')
+      + (p.races?.length ? stat('Corridas', p.races.length) : '') + (p.sequences?.length ? stat('Sequências', p.sequences.length) : '')
       + (p.retex?.length ? stat('Texturas trocadas no mapa', p.retex.length) : '') + (Object.keys(p.handling || {}).length ? stat('Handlings alterados', Object.keys(p.handling).length) : '') + (Object.keys(p.drawDist || {}).length ? stat('Distâncias de visão', Object.keys(p.drawDist).length) : '') + (Object.keys(p.weapons || {}).length ? stat('Armas alteradas', Object.keys(p.weapons).length) : '')
       + (p.objects.filter(isMover).length ? stat('Objetos em movimento', p.objects.filter(isMover).length) : '')
       + (p.objects.some(o => o.attach?.to) ? stat('Objetos acoplados', p.objects.filter(o => o.attach?.to).length) : '') + stat('Modelos com textura nova', texturedGroups(p).size) + stat('Objetos originais movidos', moved) + stat('Objetos originais removidos', total) + stat('Arquivos IPL alterados', byFile.size)
@@ -1688,8 +1700,11 @@ function setupSingleplayer() {
     try { st = await postJSON('/api/sp/status', { name: name(), was: app.project.installedAs || '', id: app.project.modId }); } catch { st = null; }
     $('#spOpen').disabled = !st?.built;
     $('#spInstall').disabled = busy;
-    renderMods();
-    if (!showStatus) return;
+    const list = renderMods();
+    if (showStatus) tell(st);
+    await list;
+  };
+  const tell = (st) => {
     if (!st?.ok) return say('Não consegui falar com o servidor.', 'bad');
     if (st.gameRunning) say('O jogo já está em execução. Feche-o antes de testar.', 'warn');
     else if (st.installed && st.renamed) say('Mod instalado com o nome antigo do projeto. Instale de novo para atualizar (a pasta antiga será removida).', 'warn');
@@ -1742,7 +1757,7 @@ function setupSingleplayer() {
   initWorldDialog();
   initCustomModels();
   initDataDialog();
-  $('#btnExport').onclick = () => { $('#spFiles').innerHTML = ''; dlg.showModal(); refresh(); };
+  $('#btnExport').onclick = () => { $('#spFiles').innerHTML = ''; dlg.showModal(); return refresh(); };
   $('#spClose').onclick = () => dlg.close();
   $('#spBuild').onclick = () => run(build);
   $('#spOpen').onclick = () => postJSON('/api/sp/open', { name: name() });
@@ -1836,7 +1851,7 @@ function setupSingleplayer() {
   // Test in the game (the Test window): the mod is installed and the game opens, linked to the editor (spLive.js). Without CLEO in the game, it only opens
   const test = async (what) => {
     if (busy) return;
-    busy = true;
+    busy = true; $('#spTestGo').disabled = true;          // (the control by AI waits for it: ai/desk.js)
     try {
       const st = await postJSON('/api/sp/status', { name: name(), was: app.project.installedAs || '', id: app.project.modId });
       if (await warnMissing(st, usesCleo(app.project), usesCleoPlus(app.project))) return;
@@ -1844,7 +1859,7 @@ function setupSingleplayer() {
       await what(st);
     } catch (err) {
       toast(String(err.message || err), 'error', 7000);
-    } finally { busy = false; }
+    } finally { busy = false; $('#spTestGo').disabled = false; }
   };
   const play = async (st, options) => {
     if (await npcsOver() || await modelsOver(st)) return;
@@ -1866,7 +1881,7 @@ function setupSingleplayer() {
     try { st = await postJSON('/api/sp/status', { name: name(), was: app.project.installedAs || '', id: app.project.modId }); } catch { /* the server did not answer: the window says no CLEO */ }
     liveStatus(st || {});
   };
-  setupLive({ go: (options) => test(st => play(st, options)), again: () => test(st => play(st, liveOptions() || { start: null, env: false, skip: true })) });
+  setupLive({ go: (options) => test(async (st) => play(st, { ...options, start: await onGround(options.start) })), again: () => test(st => play(st, liveOptions() || { start: null, env: false, skip: true })) });
   $('#spMods').addEventListener('click', (e) => {
     const b = e.target.closest('[data-sp-un]');
     if (!b) return;
@@ -1879,7 +1894,8 @@ function setupSingleplayer() {
       if (!await showConfirm(t('Desinstalar o mod "{0}" do jogo?', folder) + note, { confirmText: 'Desinstalar', danger: true })) return;
       const r = await postJSON('/api/sp/uninstall', { name: folder });
       if (!r.ok) throw new Error(r.error || 'erro');
-      if (app.project.installedAs === folder) { app.project.installedAs = ''; app.project.touch('installed'); }
+      if (app.project.installedAs && modFolder(app.project.installedAs) === folder) { app.project.installedAs = ''; app.project.touch('installed'); }
+      say('');                                                  // (it said that the mod was installed)
       readEditorMods();
       toast('Mod removido do jogo', 'ok', 4000);
     });

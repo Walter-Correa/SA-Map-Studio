@@ -8,6 +8,7 @@ import { colIndex } from './colIndex.js';
 import { listColBlocks, colFaces, colShadow } from '../formats/rwwrite.js';
 import { colParts } from './collision.js';
 import { iplQuaternion } from './models.js';
+import { forgetGround } from './groundModels.js';
 
 // How far the collision of a model reaches from the place of its instance: the largest pieces of land of the map are a bit less
 // than 250 m from their center to a corner
@@ -52,8 +53,8 @@ function slab(o, d, mn, mx, len) {
   return [t0, t1];
 }
 
-// Every place the segment crosses a collision (faces and boxes), as distances from its start
-function crossings(col, o, d, len, out) {
+// Every place the segment crosses a collision (faces and boxes), as distances from its start. of: also the number of the surface of each one
+function crossings(col, o, d, len, out, of = null) {
   const b = col.bounds;
   if (!b) return;
   if (!slab(o, d, [b[0] - 0.01, b[1] - 0.01, b[2] - 0.01], [b[3] + 0.01, b[4] + 0.01, b[5] + 0.01], len)) return;
@@ -75,13 +76,13 @@ function crossings(col, o, d, len, out) {
       const w = (d[0] * qx + d[1] * qy + d[2] * qz) * inv;
       if (w < 0 || u + w > 1) continue;
       const t = (e2x * qx + e2y * qy + e2z * qz) * inv;
-      if (t >= 0 && t <= len) out.push(t);
+      if (t >= 0 && t <= len) { out.push(t); of?.push(col.surf?.[i / 3] ?? 0); }
     }
   }
   if (boxes) for (let i = 0; i < boxes.length; i += 6) {
     const hit = slab(o, d, [boxes[i], boxes[i + 1], boxes[i + 2]], [boxes[i + 3], boxes[i + 4], boxes[i + 5]], len);
     // (a ray that starts inside the box does not cross its top: the place is inside something solid, a wall, a step)
-    if (hit) { if (hit[0] > 1e-6) out.push(hit[0]); out.push(hit[1]); }
+    if (hit) { const s = col.boxSurf?.[i / 6] ?? 0; if (hit[0] > 1e-6) { out.push(hit[0]); of?.push(s); } out.push(hit[1]); of?.push(s); }
   }
 }
 
@@ -91,12 +92,13 @@ export class GroundCol {
     this.index = null; this.indexing = null;
     this.cols = new Map();    // lowercase model name -> { verts, faces, boxes, bounds } (the last three null when it only has spheres) | null (no collision)
     this.files = new Set();   // archives asked for
+    this.failed = new Map();  // archive -> how many times its reading failed
     this.pending = 0;
     this._q = new THREE.Quaternion(); this._v = new THREE.Vector3(); this._d = new THREE.Vector3();
   }
 
   // The files of the game are other ones now (the mods of the Modloader that are shown changed)
-  reset() { this.index = this.indexing = null; this.cols.clear(); this.files.clear(); this.fine = null; }
+  reset() { this.index = this.indexing = null; this.cols.clear(); this.files.clear(); this.failed.clear(); this.fine = null; forgetGround(); }
 
   // The instances whose collision may reach the square of FINE m of (x, y), once every collision near it is read (else null). Each cell of
   // the streamer is put in the index when all of its collisions are read; the index starts again when the streamer's grid changes
@@ -162,6 +164,7 @@ export class GroundCol {
     this.files.add(file);
     this.pending++;
     const index = this.index;
+    let again = false;
     try {
       const buf = await this.gd.readEntry(file);
       if (buf && index === this.index) for (const block of listColBlocks(buf)) {
@@ -176,49 +179,70 @@ export class GroundCol {
           sphSurf: Uint8Array.from(parts.spheres, s => s[4]),
         } : null);
       }
-    } catch { /* an archive that cannot be read is skipped */ }
+    } catch {                                             // (the reading may have failed only now: it is tried again up to twice, then the archive is skipped)
+      const n = (this.failed.get(file) || 0) + 1;
+      this.failed.set(file, n);
+      again = n < 3;
+      if (again) this.files.delete(file);
+    }
     // the models of an archive that did not come are taken as without collision, so nothing waits for them forever
-    if (index === this.index) for (const [name, ref] of index) if (ref.file === file && !this.cols.has(name)) this.cols.set(name, null);
+    if (!again && index === this.index) for (const [name, ref] of index) if (ref.file === file && !this.cols.has(name)) this.cols.set(name, null);
     if (--this.pending === 0) this.onReady?.();
+  }
+
+  // Adds to zs the heights where a vertical line at x, y crosses the collision of one instance, from zTop down for `len` m (of: and their surfaces)
+  through(inst, col, x, y, zTop, len, zs, of = null) {
+    const qi = iplQuaternion(inst, this._q).invert(), o = [0, 0, 0], d = [0, 0, 0], hits = [];
+    this._v.set(x - inst.x, y - inst.y, zTop - inst.z).applyQuaternion(qi).toArray(o);
+    this._d.set(0, 0, -1).applyQuaternion(qi).toArray(d);
+    crossings(col, o, d, len, hits, of);
+    for (const t of hits) zs.push(zTop - t);
+  }
+  // The same of one instance alone, from its top to its bottom ([] while its collision is not read)
+  heightsOf(inst, x, y) {
+    const col = this.col(inst.def.model), zs = [], b = col?.bounds;
+    if (b) { const far = Math.hypot(...[0, 1, 2].map(k => Math.max(Math.abs(b[k]), Math.abs(b[k + 3])))) + 1; this.through(inst, col, x, y, inst.z + far, far * 2, zs); }
+    return zs;
+  }
+  // Where a place of a model is in the map
+  placeOf(inst, x, y, z) {
+    const v = this._v.set(x, y, z).applyQuaternion(iplQuaternion(inst, this._q));
+    return { x: v.x + inst.x, y: v.y + inst.y, z: v.z + inst.z };
   }
 
   // Heights of the surfaces a vertical line at x, y crosses from zTop down to zBottom: the map's models (without the instances the
   // project removes) and `extra` ({ col, inverse: Matrix4 of the item } of the project's objects). null while a collision there is
-  // still being read.
-  surfacesAt(x, y, zTop, zBottom, extra = []) {
+  // still being read. hidden: the instances that do not count (streamer.hiddenOwn: only what the open project removes, for what is said of it alone)
+  surfacesAt(x, y, zTop, zBottom, extra = [], hidden = this.streamer.hidden) {
     const st = this.streamer, len = zTop - zBottom, zs = [];
     let waiting = false;
-    const r = Math.ceil(COL_REACH / CELL) + 1, cx = Math.floor(x / CELL), cy = Math.floor(y / CELL), hits = [];
-    const o = [0, 0, 0], d = [0, 0, 0], near = this.near(x, y);
+    const r = Math.ceil(COL_REACH / CELL) + 1, cx = Math.floor(x / CELL), cy = Math.floor(y / CELL);
+    const near = this.near(x, y);
     // (with the index, only the instances that may reach the place; while it is not ready there, every one around)
     for (let gx = near ? 0 : cx - r; gx <= (near ? 0 : cx + r); gx++) for (let gy = near ? 0 : cy - r; gy <= (near ? 0 : cy + r); gy++) {
       for (const inst of near || st.grid.get(gx + ',' + gy) || NONE) {
-        if (inst.isLod || st.hidden.has(inst.index)) continue;
+        if (inst.isLod || hidden.has(inst.index)) continue;
         const dx = inst.x - x, dy = inst.y - y;
         if (dx * dx + dy * dy > COL_REACH * COL_REACH) continue;
         const col = this.col(inst.def.model);
         if (col === undefined) { waiting = true; continue; }
         if (!col) continue;
-        const qi = iplQuaternion(inst, this._q).invert();
-        this._v.set(x - inst.x, y - inst.y, zTop - inst.z).applyQuaternion(qi);
-        this._d.set(0, 0, -1).applyQuaternion(qi);
-        o[0] = this._v.x; o[1] = this._v.y; o[2] = this._v.z; d[0] = this._d.x; d[1] = this._d.y; d[2] = this._d.z;
-        hits.length = 0;
-        crossings(col, o, d, len, hits);
-        for (const t of hits) zs.push(zTop - t);
+        this.through(inst, col, x, y, zTop, len, zs);
       }
     }
-    for (const e of extra) {
-      this._v.set(x, y, zTop).applyMatrix4(e.inverse);
-      this._d.set(x, y, zTop - 1).applyMatrix4(e.inverse).sub(this._v);   // one meter down, in the item's space (it may be scaled)
-      const k = this._d.length();
-      if (!k) continue;
-      o[0] = this._v.x; o[1] = this._v.y; o[2] = this._v.z; d[0] = this._d.x / k; d[1] = this._d.y / k; d[2] = this._d.z / k;
-      hits.length = 0;
-      crossings(e.col, o, d, len * k, hits);
-      for (const t of hits) zs.push(zTop - t / k);
-    }
+    for (const e of extra) this.throughItem(e, x, y, zTop, len, zs);
     return waiting ? null : zs;
+  }
+
+  // The same as through, of an item of the project: { col, inverse: Matrix4 of the item }
+  throughItem(e, x, y, zTop, len, zs, of = null) {
+    this._v.set(x, y, zTop).applyMatrix4(e.inverse);
+    this._d.set(x, y, zTop - 1).applyMatrix4(e.inverse).sub(this._v);     // one meter down, in the item's space (it may be scaled)
+    const k = this._d.length();
+    if (!k) return;
+    const hits = [];
+    crossings(e.col, this._v.toArray(), this._d.divideScalar(k).toArray(), len * k, hits, of);
+    for (const t of hits) zs.push(zTop - t / k);
   }
 }
 

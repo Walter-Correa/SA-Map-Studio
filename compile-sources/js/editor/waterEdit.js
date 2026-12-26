@@ -3,7 +3,7 @@
 // change is worked out on copies of their data. A side that is moved takes with it the sides of the other pieces on the same line that touch it,
 // since the game only has water where the pieces meet to the meter. Nothing here touches the project: the functions return the new data by unit,
 // for the preview while dragging and for the step of the undo history when it is done.
-import { GRID, EDGE, even, rectOf, rectPts, outlineOk, outlineArea, orderCorners, corner, lakeShape, splitOutline, meanZ } from './waterModel.js';
+import { GRID, EDGE, even, rectOf, rectPts, outlineOk, outlineArea, orderCorners, corner, lakeShape, splitOutline, meanZ, waterBox, makeWaterItem, resolveWater } from './waterModel.js';
 import { bestRect } from './waterFill.js';
 
 const MIN = GRID;                                 // the smallest side of a piece
@@ -346,6 +346,21 @@ export function levelIn(d, x, y) {
   return a.z + (b.z - a.z) * s + (c.z - a.z) * r;
 }
 
+// The level of the water at a place that is at z or under it, of the file with these waters of a project: fn(x, y, z) -> its height, or null
+export function waterLevels(file, waters) {
+  const list = resolveWater(file, waters).pieces.map(p => ({ v: orderCorners(p.v), x0: Math.min(...p.v.map(c => c.x)), y0: Math.min(...p.v.map(c => c.y)), x1: Math.max(...p.v.map(c => c.x)), y1: Math.max(...p.v.map(c => c.y)) }));
+  const in3 = ([a, b, c], x, y) => { const s = (p, q) => Math.sign((q.x - p.x) * (y - p.y) - (q.y - p.y) * (x - p.x)), n = [s(a, b), s(b, c), s(c, a)]; return !(n.includes(1) && n.includes(-1)); };
+  return (x, y, z) => {
+    let best = null;
+    for (const p of list) {
+      if (x < p.x0 || x > p.x1 || y < p.y0 || y > p.y1 || (p.v.length === 3 && !in3(p.v, x, y))) continue;
+      const at = levelIn(p, x, y);
+      if (at <= z && (best === null || at > best)) best = at;
+    }
+    return best ?? (z >= 0 && Math.max(Math.abs(x), Math.abs(y)) > EDGE ? 0 : null);
+  };
+}
+
 // The level of units: each one goes to z by its middle (a sloped piece keeps its slope)
 export function setLevel(units, ids, z, joined) {
   return change(units, (byId, take) => {
@@ -511,4 +526,45 @@ function valuesIn(d, x, y) {
 export function withChanges(waters, changes) {
   const ids = new Set(waters.map(w => w.uid));
   return [...waters.filter(w => changes.get(w.uid) !== null).map(w => (changes.has(w.uid) ? { ...changes.get(w.uid), uid: w.uid } : w)), ...[...changes].filter(([id]) => !ids.has(id)).map(([id, d]) => ({ ...d, uid: id }))];
+}
+
+// ------------------------------------------------------------------------------------------------ into the project
+
+const alike = (a, b) => a.length === b.length && a.every((p, i) => ['x', 'y', 'z', 'big', 'small', 'fx', 'fy'].every(k => Math.abs(p[k] - b[i][k]) < 1e-4));
+// Puts changes into the waters of a project. changes: new data by unit (null = the item goes away); made: the data of new items; make(data): an item of
+// it. A piece of the game back as it is in the file is no change. Returns { fresh: the uids made, now: Map(unit -> its new id) }
+export function putWater(p, file, changes, made, make = (d) => makeWaterItem(d, d.uid)) {
+  const now = new Map(), fresh = [], game = new Map(file.pieces.map(g => [g.key, g]));
+  const plain = (d) => { const g = !d.gone && d.of && game.get(d.of); return g && alike(d.v, g.v) && d.visible === g.visible && d.shallow === g.shallow ? g : null; };
+  const add = (d) => { const w = make({ ...d, uid: '' }); p.waters.push(w); fresh.push(w.uid); return w.uid; };
+  for (const [id, d] of changes) {
+    const i = p.waters.findIndex(w => w.uid === id), g = d && plain(d);
+    if (g) now.set(id, 'g' + g.line);
+    if (i < 0) { if (d && !g) now.set(id, add(d)); } else if (!d || g) p.waters.splice(i, 1); else p.waters[i] = make({ ...d, uid: id });
+  }
+  made.forEach(add);
+  return { fresh, now };
+}
+
+export const NEW_WATER = { big: 0.05, small: 0.1, fx: 0, fy: 0, visible: true, shallow: false };
+// Taken away: a piece of the game is marked, water of the project goes
+export const withoutUnits = (list) => new Map(list.map(u => [u.id, u.data.of ? { ...u.data, gone: true } : null]));
+export function boxOfUnits(list) {
+  const b = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity, z: 0 };
+  for (const u of list) { const w = waterBox(u.data); b.x0 = Math.min(b.x0, w.x0); b.y0 = Math.min(b.y0, w.y0); b.x1 = Math.max(b.x1, w.x1); b.y1 = Math.max(b.y1, w.y1); b.z += w.z / list.length; }
+  return b;
+}
+// Copies of units, beside them unless a distance is given (over the original a copy would not be seen)
+export function copiesOf(list, dx = null, dy = null) {
+  const b = boxOfUnits(list), by = even(Math.min(60, Math.max(10, (b.x1 - b.x0) * 0.15))), X = dx ?? by, Y = dy ?? by;
+  return list.map(u => {
+    const { uid, seed, ...d } = copy(u.data);
+    if (!isLake(d)) return { ...d, of: '', v: d.v.map(p => corner({ ...p, x: p.x + X, y: p.y + Y })) };
+    return d.rects ? { ...d, rects: d.rects.map(r => [r[0] + X, r[1] + Y, r[2] + X, r[3] + Y]) } : { ...d, pts: d.pts.map(q => [q[0] + X, q[1] + Y]) };
+  });
+}
+// A lake of several pieces as separate ones, each with its corners
+export function splitUp(data) {
+  const { uid, rects, pts, seed, ...rest } = copy(data);
+  return lakeShape(data).map(s => ({ ...rest, pts: s.length === 4 ? rectPts([Math.min(...s.map(p => p[0])), Math.min(...s.map(p => p[1])), Math.max(...s.map(p => p[0])), Math.max(...s.map(p => p[1]))]) : s }));
 }

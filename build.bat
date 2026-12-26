@@ -104,6 +104,7 @@ echo Building the system engine...
 set "ARGS=--noconfirm --clean --onedir --windowed --noupx"
 set "ARGS=%ARGS% --name "sa-map-studio" --icon "%ICONFILE%""
 if exist "%VERFILE%" set "ARGS=%ARGS% --version-file "%VERFILE%""
+set "ARGS=%ARGS% --paths "%SRC%compile-sources""
 set "ARGS=%ARGS% --distpath "%SRC%build\engine" --workpath "%SRC%build\tmp_engine" --specpath "%SRC%build""
 set "ARGS=%ARGS% --add-data "%SRC%index.html;." --add-data "%SRC%favicon.svg;.""
 set "ARGS=%ARGS% --add-data "%SRC%compile-sources\css;css""

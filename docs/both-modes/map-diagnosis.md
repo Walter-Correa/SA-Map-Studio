@@ -27,8 +27,8 @@ when there are only warnings.
 |---|---|
 | Errors / Warnings / Hints | Show or hide each level in the list; the number is how many problems of that level there are |
 | Check again | Runs every check now |
-| Click a problem | Selects its items and moves the camera to them; a TextDraw problem opens the TextDraw editor, and a traffic point problem opens the Traffic tool with the point selected and the camera near it |
-| Show the items / Hide the items | The names of the items the problem is about; a click on a name selects that item |
+| Click a problem | Selects its items and moves the camera to them; a removed building only moves the camera to its place, a TextDraw problem opens the TextDraw editor, and a traffic point problem opens the Traffic tool with the point selected and the camera near it |
+| Show the items / Hide the items | The names of the items the problem is about; a click on a name selects that item (or goes to the place of a removed building) |
 | Fix button | Fixes the problem in one undo step (only on the problems with a safe fix) |
 | Mark as OK | Takes the current items of the problem off the list; when all of them are marked, the problem leaves the list. A new item with the same problem brings it back, with only the new items |
 | ✓ beside an item name | Marks only that item as OK |
@@ -126,6 +126,8 @@ Each check confirms a limit or a behavior of the game, of the server or of the m
 | Entrances where the player lands inside the marker of another one, in the same interior and world (they may be taken again) | Warning | `MP` | |
 | Entrances with a 3D text with letters the game does not show (the text comes out empty) | Warning | `MP` | |
 | [Areas](areas.md) attached to an item that was deleted (in the game they stay still) | Warning | `MP` | Detach the areas |
+| More `RemoveBuildingForPlayer` lines than a player accepts (1000), even [put together](editing.md#demolish-many-map-buildings-at-once): the buildings past that stay on the map | Error | `MP` | |
+| Removed buildings that took the ground away: there is nothing under the place, and the player falls out of the map | Warning | `MP` `SP` | |
 | Items shown only inside areas that were deleted (in the game they show everywhere) | Warning | `MP` | Remove the deleted areas |
 | Actions of areas, pickups and checkpoints without what they change (a gate, items or world bounds deleted or not chosen) | Warning | `MP` `SP` | |
 | Teleports of areas, pickups and checkpoints into a wall or under the ground | Warning | `MP` `SP` | |

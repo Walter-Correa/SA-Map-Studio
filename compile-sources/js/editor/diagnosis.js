@@ -24,8 +24,10 @@ import { racePointName } from '../ui/raceDialog.js';
 import { gridGroundZ } from './raceAuto.js';
 import { MAP_KINDS, categoryOf } from './mapList.js';
 import { backToFirst } from './idChange.js';
-import { facesOf, facesOverlap, separateCoplanar } from './editTools.js';
+import { facesMeet, facesOf, separateCoplanar } from './editTools.js';
 import { getLocalBox } from './editor.js';
+import { tdName } from './tdSets.js';
+import { TDFX_BY_ID, tdfxInCode } from './tdfx.js';
 import { COL_REACH } from '../world/groundCol.js';
 import { particleKind } from '../world/particlePreview.js';
 
@@ -71,7 +73,7 @@ export function mpLimits(server) {
 export const STREAMER = { objectsVisible: 500, objectStream: 300, objectDraw: 300 };
 
 // ---------------------------------------------------------------------------------------------- helpers
-const KIND_NAMES = { objects: 'Objeto', vehicles: 'Veículo', actors: 'Actor', pickups: 'Pickup', labels: 'Texto 3D', checkpoints: 'Checkpoint', mapIcons: 'MapIcon', textDraws: 'TextDraw', gangZones: 'GangZone', areas: 'Área', sequences: 'Sequência' };
+const KIND_NAMES = { objects: 'Objeto', vehicles: 'Veículo', actors: 'Actor', pickups: 'Pickup', labels: 'Texto 3D', checkpoints: 'Checkpoint', mapIcons: 'MapIcon', textDraws: 'TextDraw', gangZones: 'GangZone', areas: 'Área', sequences: 'Sequência', removed: 'Objeto removido' };
 const posKinds = ['objects', 'vehicles', 'actors', 'pickups', 'labels', 'checkpoints', 'mapIcons', 'areas'];
 const near = (a, b, e) => Math.abs(a - b) <= e;
 // the items a fix takes: all of them, or only those still on the list (the others were marked as ok)
@@ -89,7 +91,7 @@ export function itemLabel(project, uid, gd) {
   if (!o) return uid;
   const name = t(KIND_NAMES[kind] || kind);
   const id = kind === 'actors' ? o.skin : o.model;
-  const what = o.comment ? o.comment : kind === 'labels' ? String(o.text || '').slice(0, 30) : kind === 'textDraws' ? (o.name || '') : kind === 'checkpoints' ? (racePointName(o) || '') : (id !== undefined ? `${modelName(gd, id)} (${id})` : '');
+  const what = o.comment ? o.comment : kind === 'labels' ? String(o.text || '').slice(0, 30) : kind === 'textDraws' ? tdName(o).slice(0, 30) : kind === 'checkpoints' ? (racePointName(o) || '') : (id !== undefined ? `${modelName(gd, id)} (${id})` : '');
   return what ? `${name}: ${what}` : name;
 }
 
@@ -369,7 +371,7 @@ registerCheck('coplanar', 'both', (ctx) => {
         if (a.room && a.room === b.room) continue;
         a.faces ||= facesOf(a.node); b.faces ||= facesOf(b.node);
         let hit = false;
-        for (const fa of a.faces) { for (const fb of b.faces) if (fa.n.dot(fb.n) > 0.9999 && Math.abs(fa.d - fb.d) <= 0.003 && facesOverlap(fa, fb)) { hit = true; break; } if (hit) break; }
+        for (const fa of a.faces) { for (const fb of b.faces) if (facesMeet(fa, fb)) { hit = true; break; } if (hit) break; }
         if (hit) { flagged.add(a.uid); flagged.add(b.uid); }
       }
     }
@@ -456,7 +458,7 @@ registerCheck('buried', 'both', (ctx) => {
   const cols = projectCols(ctx), buried = [];
   for (const o of list) {
     const objs = cols.near(o.x, o.y), top = Math.max(o.z, 0) + BURIED_TOP, bottom = Math.min(o.z, 0) + BURIED_BOTTOM;
-    const zs = objs && ground.surfacesAt(o.x, o.y, top, bottom, objs);
+    const zs = objs && ground.surfacesAt(o.x, o.y, top, bottom, objs, ground.streamer.hiddenOwn);
     if (!zs) continue;
     zs.push(...cols.rays(o.x, o.y, top, bottom));
     const above = zs.filter(z => z > o.z + 0.3);
@@ -587,10 +589,13 @@ registerCheck('door-unset', 'both', (ctx) => {
 });
 
 // TextDraws out of the 640 x 448 screen of the game: only the ones no part of which can reach it (text: from x to the right with
-// alignment 1, to the left with 3; always down from y. Sprites, model previews and bars: the box from x, y)
+// alignment 1, to the left with 3; always down from y. Sprites, model previews and bars: the box from x, y). One that an effect moves
+// may come from outside (slide, the two bars of the cinema): it is left out where the effect runs
 registerCheck('td-offscreen', 'mp', (ctx) => {
-  const W = 640, H = 448;
-  const off = (ctx.project.textDraws || []).filter(o => {
+  const W = 640, H = 448, all = ctx.project.textDraws || [];
+  const moved = new Set(all.filter(o => tdfxInCode(o, ctx.server) && TDFX_BY_ID[o.fx.type].motion).flatMap(o => [o.uid, o.fx.bottomBarTD]));
+  const off = all.filter(o => {
+    if (moved.has(o.uid)) return false;
     const x = +o.x, y = +o.y;
     if (!Number.isFinite(x) || !Number.isFinite(y)) return false;
     if (y >= H) return true;

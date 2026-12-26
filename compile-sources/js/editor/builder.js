@@ -101,6 +101,28 @@ export function fitDistance(dist, lengths, first = 0) {
   return { dist: best, count };
 }
 
+// Auto fit of the point i of a way: at the distance from its neighbor (the previous one; for the first, the next) that makes the pieces end right on it.
+// opts as in pathPieces; surface: fn(x, y, z) -> z | null, or null to keep the height. Returns the place, or null when it stays
+export function fittedPoint(points, i, opts, surface) {
+  const touch = opts.spacing === 'touch', lengths = touch ? opts.models.map(id => pieceLength(opts.boxes.get(id), opts.gap)) : [opts.spacing], flat = !opts.tilt;
+  const dist = (a, b) => flat ? Math.hypot(b.x - a.x, b.y - a.y) : a.distanceTo(b);
+  const k = i === 0 ? 1 : i - 1;                                    // the neighbor that stays
+  let first = 0;
+  if (touch && i > 0) for (let j = 1; j < i; j++) first += fitDistance(dist(points[j - 1], points[j]), lengths, first).count;
+  const a = points[k], p = points[i], dx = p.x - a.x, dy = p.y - a.y, hd = Math.hypot(dx, dy);
+  if (hd < 0.05) return null;
+  const want = fitDistance(dist(a, p), lengths, first).dist;
+  let z = p.z, h = want, out = null;
+  for (let n = 0; n < 3; n++) {
+    if (!flat) h = Math.sqrt(Math.max(0.0001, want * want - (z - a.z) ** 2));
+    const x = a.x + dx / hd * h, y = a.y + dy / hd * h;
+    if (surface) z = surface(x, y, p.z) ?? a.z + (p.z - a.z) * h / hd;
+    out = new THREE.Vector3(x, y, z);
+    if (flat) break;
+  }
+  return out;
+}
+
 // Pieces along the curve. o: { models: [ids], boxes: Map(id -> Box3, the model's own box), spacing: 'touch' | meters, yaw (extra
 // degrees), follow (turn with the path), tilt (lean with the slope), side (meters to the side), both (the two sides),
 // ground (fn(x, y, z) -> z | null: the surface at x, y near the height z; the bottom of the piece sits on it, like the Surface
@@ -162,6 +184,7 @@ export function pathPieces(curve, o) {
 // ------------------------------------------------------------------------------------------------ repetition
 
 export const REPEAT_TYPES = ['line', 'grid', 'ring', 'stairs', 'spiral'];
+export const REPEAT_NAMES = { line: 'Linha', grid: 'Grade', ring: 'Anel', stairs: 'Escada', spiral: 'Caracol' };       // (keys of the translations)
 
 // Defaults for a base whose box (world axes) has the size sz
 export function repeatDefaults(sz) {

@@ -71,7 +71,7 @@ export function parseIfp(buf) {
   return out;
 }
 
-const ONE = new THREE.Vector3(1, 1, 1), pos = new THREE.Vector3(), quat = new THREE.Quaternion();
+const ONE = new THREE.Vector3(1, 1, 1), pos = new THREE.Vector3(), quat = new THREE.Quaternion(), MOVED = new THREE.Matrix4(), BALL = new THREE.Sphere();
 
 // The animation of one model, over the frames of its DFF
 export class ObjectClip {
@@ -132,6 +132,13 @@ export class ObjectClip {
       if (!objectAnims.on) return;
       this.matrixWorld.multiplyMatrices(this.parent.matrixWorld, clip.matrix(frame));
       for (const c of this.children) c.matrixWorld.multiplyMatrices(this.matrixWorld, c.matrix);   // the red of the selection
+    };
+    // (editor/stillPicture.js) out of sight, it changes nothing in the picture; with the animations off it stands still, in the place it has in the model
+    Object.defineProperty(mesh, 'steady', { get: () => !objectAnims.on });
+    mesh.unseen = function (frustum) {
+      if (!this.geometry.boundingSphere) this.geometry.computeBoundingSphere();
+      const place = objectAnims.on ? MOVED.multiplyMatrices(this.parent.matrixWorld, clip.matrix(frame)) : this.matrixWorld;
+      return !frustum.intersectsSphere(BALL.copy(this.geometry.boundingSphere).applyMatrix4(place));
     };
   }
 }

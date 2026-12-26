@@ -21,7 +21,11 @@ const niceName = (def) => (isOwn(def) ? String(def.name) : def.model);
 function selectedItems() {
   const ed = app.editor;
   if (ed.worldSelection.length) return ed.worldSelection.map(inst => ({ def: inst.def, inst, node: app.streamer.shown.get(inst.index) || null }));
-  return ed.selection.map((uid) => {
+  return itemsOf(ed.selection);
+}
+export function itemsOf(uids) {
+  const ed = app.editor;
+  return uids.map((uid) => {
     const item = ed.project.find(uid), kind = ed.project.kindOf(uid);
     const def = item && KINDS.includes(kind) && app.gd.models.get(kind === 'actors' ? item.skin : item.model);
     const lod = item?.lod && item.lod.of === item.model ? app.gd.models.get(item.lod.model) : null;
@@ -172,7 +176,7 @@ async function freshNode(def) {
   return app.models.instantiate(def.id, true);
 }
 
-async function run(items, opts, say) {
+export async function run(items, opts, say) {
   // (the files of the far versions of the pieces go too)
   const defs = [...new Map([...items.map(i => [i.def.id, i.def]), ...items.filter(i => i.lod).map(i => [i.lod.id, i.lod])]).values()], many = items.length > 1;
   const folder = asFile(many ? t('{0} e mais {1}', niceName(items[0].def), items.length - 1) : niceName(items[0].def));
@@ -184,31 +188,38 @@ async function run(items, opts, say) {
   }
   if (opts.glb) {
     say(t('Montando o .glb'));
-    const list = [], q = new THREE.Quaternion(), p = new THREE.Vector3(), s = new THREE.Vector3(), places = [];
-    for (const it of items) {
-      const fresh = !it.node || it.kind === 'actors', node = fresh ? await freshNode(it.def) : it.node;
-      if (!node) continue;
-      const e = { name: niceName(it.def), node, extras: { model: it.def.id } };
-      if (many) {
-        if (it.inst && fresh) { p.set(it.inst.x, it.inst.y, it.inst.z); iplQuaternion(it.inst, q); s.set(1, 1, 1); } else (it.node || node).matrixWorld.decompose(p, q, s);
-        if (fresh && it.kind === 'actors') q.multiply(node.quaternion);
-        Object.assign(e, { position: p.toArray(), quaternion: q.toArray(), scale: s.toArray() });
-        places.push(e.position);
-        e.extras.position = e.position.map(v => +v.toFixed(4));
-      } else if (fresh) e.quaternion = node.quaternion.toArray();
-      list.push(e);
-    }
-    // the scene around the origin: far from it, the programs lose precision and the camera does not find the models
-    if (places.length && !opts.keep) {
-      const mid = [0, 1].map(k => Math.round((Math.min(...places.map(v => v[k])) + Math.max(...places.map(v => v[k]))) / 2)).concat(Math.floor(Math.min(...places.map(v => v[2]))));
-      for (const e of list) e.position = e.position.map((v, k) => v - mid[k]);
-    }
-    const glb = await sceneGlb(list, { light: opts.light, copyright: items.every(i => isOwn(i.def)) ? '' : 'Rockstar Games (Grand Theft Auto: San Andreas)' });
+    const { glb } = await glbOf(items, opts);
     if (glb) { path = await send(folder, [[folder + '.glb', glb]]); sent++; }
   }
   if (!sent) throw new Error('empty');
-  await send(folder, [], true);
+  if (opts.open !== false) await send(folder, [], true);              // (the folder opens in the Explorer, but not over what the user does while an AI works)
   return { path, sent };
+}
+
+// The items in one .glb, where they are among themselves. Gives { glb (null: there is nothing in it), mid: the place of the map its middle has (opts.keep: 0, 0, 0) }
+export async function glbOf(items, opts) {
+  const many = items.length > 1;
+  let mid = [0, 0, 0];
+  const list = [], q = new THREE.Quaternion(), p = new THREE.Vector3(), s = new THREE.Vector3(), places = [];
+  for (const it of items) {
+    const fresh = !it.node || it.kind === 'actors', node = fresh ? await freshNode(it.def) : it.node;
+    if (!node) continue;
+    const e = { name: niceName(it.def), node, extras: { model: it.def.id } };
+    if (many) {
+      if (it.inst && fresh) { p.set(it.inst.x, it.inst.y, it.inst.z); iplQuaternion(it.inst, q); s.set(1, 1, 1); } else (it.node || node).matrixWorld.decompose(p, q, s);
+      if (fresh && it.kind === 'actors') q.multiply(node.quaternion);
+      Object.assign(e, { position: p.toArray(), quaternion: q.toArray(), scale: s.toArray() });
+      places.push(e.position);
+      e.extras.position = e.position.map(v => +v.toFixed(4));
+    } else if (fresh) e.quaternion = node.quaternion.toArray();
+    list.push(e);
+  }
+  // the scene around the origin: far from it, the programs lose precision and the camera does not find the models
+  if (places.length && !opts.keep) {
+    mid = [0, 1].map(k => Math.round((Math.min(...places.map(v => v[k])) + Math.max(...places.map(v => v[k]))) / 2)).concat(Math.floor(Math.min(...places.map(v => v[2]))));
+    for (const e of list) e.position = e.position.map((v, k) => v - mid[k]);
+  }
+  return { glb: await sceneGlb(list, { light: opts.light, copyright: items.every(i => isOwn(i.def)) ? '' : 'Rockstar Games (Grand Theft Auto: San Andreas)' }), mid };
 }
 
 // ---------------------------------------------------------------------------------------------- the window

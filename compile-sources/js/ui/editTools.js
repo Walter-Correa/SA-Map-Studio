@@ -12,6 +12,7 @@ import { constructionFor, furnitureOf } from '../editor/groupKeep.js';
 import { saveSelectionAsPrefab } from './prefabs.js';
 import { openBuilder, stopPathPicking } from './builder.js';
 import { brushOpen, closeBrush } from './brush.js';
+import { demolishOpen, demolishEsc, closeDemolish, selectMapArea } from './demolish.js';
 import { closeTraffic } from './trafficPanel.js';
 import { closeWater } from './waterTool.js';
 import { alignSection, bindAlign, setupAlign, repeatSection, bindRepeat, loadRepeatSettings } from './align.js';
@@ -57,7 +58,7 @@ function pickPivotPoint() {
   const ed = app.editor;
   stopMeasure();
   stopPathPicking();
-  closeBrush(); closeTraffic(); closeWater();
+  closeBrush(); closeDemolish(); closeTraffic(); closeWater();
   cancelPick?.();
   const prev = ed.clickHook;
   toast('Clique no mapa para escolher o ponto de giro', 'ok', 3500);
@@ -119,31 +120,37 @@ function cyclePivot() {
 
 // ------------------------------------------------------------------------------------------------ lasso
 
+// The line of a selection loop over the map view: its points in px, or null to take it away
+let loopSvg = null;
+export function screenLoop(points) {
+  if (!loopSvg) {
+    loopSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    loopSvg.classList.add('lasso-layer');
+    loopSvg.setAttribute('aria-hidden', 'true');
+    loopSvg.appendChild(document.createElementNS('http://www.w3.org/2000/svg', 'polygon'));
+    app.editor.vp.renderer.domElement.parentElement.appendChild(loopSvg);
+  }
+  loopSvg.style.display = points ? '' : 'none';          // an svg element has no hidden property
+  loopSvg.firstChild.setAttribute('points', (points || []).map(p => p.join(',')).join(' '));
+}
+
 function installLasso() {
   const ed = app.editor;
-  const host = ed.vp.renderer.domElement.parentElement;
-  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  svg.classList.add('lasso-layer');
-  svg.setAttribute('aria-hidden', 'true');
-  const path = document.createElementNS('http://www.w3.org/2000/svg', 'polygon');
-  svg.appendChild(path);
-  svg.style.display = 'none';                          // an svg element has no hidden property
-  host.appendChild(svg);
   let pts = [];
   const local = (x, y) => { const r = ed.vp.renderer.domElement.getBoundingClientRect(); return [x - r.left, y - r.top]; };
-  const draw = () => path.setAttribute('points', pts.map(p => p.join(',')).join(' '));
   ed.lassoHook = {
-    begin(x, y) { pts = [local(x, y)]; svg.style.display = ''; draw(); },
+    begin(x, y) { pts = [local(x, y)]; screenLoop(pts); },
     move(e) {
       const p = local(e.clientX, e.clientY);
       const last = pts[pts.length - 1];
-      if (Math.hypot(p[0] - last[0], p[1] - last[1]) >= 3) { pts.push(p); draw(); }
+      if (Math.hypot(p[0] - last[0], p[1] - last[1]) >= 3) { pts.push(p); screenLoop(pts); }
     },
-    cancel() { pts = []; svg.style.display = 'none'; path.setAttribute('points', ''); },
+    cancel() { pts = []; screenLoop(null); },
     end(e) {
       const poly = pts;
       this.cancel();
       if (poly.length < 3) return;
+      if ((e.ctrlKey || e.metaKey) && e.altKey) { selectMapArea(poly, e.shiftKey); return; }      // the buildings of the map, not the items of the project
       const uids = itemsInLasso(ed, poly, e.altKey);
       const add = e.shiftKey || e.ctrlKey;
       if (!uids.length) { if (!add) ed.clearSelection(); return; }
@@ -304,7 +311,7 @@ function startMeasure() {
   ensureMeasureUi();
   if (measuring) return;
   stopPathPicking();
-  closeBrush(); closeTraffic(); closeWater();
+  closeBrush(); closeDemolish(); closeTraffic(); closeWater();
   measuring = true;
   prevHook = ed.clickHook;
   const hook = ownHook = (pt, e) => {
@@ -488,6 +495,7 @@ export function setupEditTools() {
     if (measuring && esc) { stopMeasure(); return true; }
     if (cancelPick && esc) { cancelPick(); return true; }
     if (brushOpen() && esc) { closeBrush(); return true; }
+    if (demolishOpen() && esc) { demolishEsc(); return true; }
     if (measuring && is('tool.measureUndo', e)) { undoMeasure(); return true; }
     if (is('tool.measure', e)) { measuring ? stopMeasure() : startMeasure(); return true; }
     if (is('tool.pivot', e) && !ed.placing) { cyclePivot(); return true; }

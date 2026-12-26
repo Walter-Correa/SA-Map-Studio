@@ -42,7 +42,7 @@ export function linkModels(refs, lost = [], here = modelLibrary.models) {
   for (const ref of refs || []) {
     if (!/^[0-9a-f]{8,32}$/.test(String(ref?.asset || ''))) continue;
     const label = String(ref.label || '').toLowerCase(), kind = ref.kind === 'picture' ? 'picture' : 'model';
-    let own = [...here, ...gone].find(m => m.asset === ref.asset) || here.find(m => m.kind === kind && m.label.toLowerCase() === label);
+    let own = [...here, ...gone].find(m => m.asset === ref.asset) || here.find(m => m.place !== 'h' && m.kind === kind && m.label.toLowerCase() === label);      // (h: of a draft of the AI)
     if (!own) {
       own = makeCustomModel({ ...ref, uid: ref.asset, dff: '', txd: '', col: '', missing: true });
       if (!own.id || taken.has(own.id)) own.id = modelLibrary.freeId(taken);

@@ -264,7 +264,7 @@ function computeRamp(root) {
   if (hi.z - lo.z < 0.4) return false;
   return { lo, hi, width: lmax - lmin, slope: Math.atan2(hi.z - lo.z, h0.t - l0.t) * R2D };
 }
-const rampOf = (id) => ramps.get(id) || null;
+export const rampOf = (id) => ramps.get(id) || null;
 
 // The places of a ramp p that goes on the highest edge of the ramp q (continuing the slope up) or on its lowest edge (continuing it down): the rotation of q
 function rampCandidates(p, q, out) {
@@ -300,6 +300,11 @@ export function warmRoad(models, ids) {
     const read = kind === 'tube' ? computeTubeSockets : (root) => computeEnds(root, kind, null, TUNNELS.includes(id));
     Promise.resolve(models.getModel(id)).then((obj) => sockets.set(id, obj ? read(obj) : false)).catch(() => sockets.set(id, false));
   }
+}
+// The same, and waits until the ends of all of them are known
+export async function readRoad(models, ids) {
+  warmRoad(models, ids);
+  while (ids.some(id => sockets.get(id) === null || ramps.get(id) === null)) await new Promise(r => setTimeout(r, 20));
 }
 export const roadSockets = (id) => (isTubeModel(id) ? tubeSockets(id) : isMRoad(id) ? mroadSockets(id) : sockets.get(id)) || null;
 

@@ -5,14 +5,15 @@ import * as THREE from 'three';
 import { app, $, $$, esc, plural, store, toast, showConfirm, postJSON } from './common.js';
 import { t, uiLocale } from './i18n.js';
 import { numStep, bindNumSteps } from './numStep.js';
-import { loadNet, trafficCount, emptyTraffic, halfWidth, footOn, keyOf, MAX_LANES, MAX_WAYS, TrafficNet } from '../editor/trafficNet.js';
+import { loadNet, trafficCount, emptyTraffic, keyOf, MAX_WAYS, TrafficNet } from '../editor/trafficNet.js';
+import { STREET as DEFAULTS, tooFull, walkAtOf, lanesOf, nearGround, fitHeight, fitTo, settle, orient, pointsOf, streetsOf, joinEnds, makeStreet, withoutWalks, putWalks, takeAway, joinPoints, mergePoints, sameBothWays, turnRound, setLanes, bringBack, setLight, POLES, polesNear, polePlaces } from '../editor/trafficEdit.js';
 import { TrafficView, COLORS, NODE_COLORS } from '../editor/trafficView.js';
-import { wayOf, wayOfPieces, groundFit, surfaceNear } from '../editor/trafficWay.js';
+import { wayOf, wayOfPieces, groundFit } from '../editor/trafficWay.js';
 import { gridGroundZ, pointBase } from '../editor/raceAuto.js';
 import { TrafficPreview } from '../world/trafficPreview.js';
 import { zoneDensity, zonesBase } from './gameZoneState.js';
 import { groundAt, groundUnder } from '../editor/groundFollow.js';
-import { MAX_LANE_RECORDS, AREAS, parsePathNodes, areaAt } from '../formats/pathNodes.js';
+import { AREAS, parsePathNodes, areaAt } from '../formats/pathNodes.js';
 import { parseGpsNodes, gpsToFiles, writeGpsNodes } from '../formats/gpsNodes.js';
 import { stopMeasure } from './editTools.js';
 import { closeBuilder } from './builder.js';
@@ -20,7 +21,6 @@ import { closeBrush } from './brush.js';
 import { closeWater } from './waterTool.js';
 import { openScope, closeScope, scopeChanged, DRAFT } from '../editor/undoScope.js';
 
-const DEFAULTS = { type: 'car', go: 1, back: 1, mid: 0, curve: true, walk: true, highway: false, parking: false, police: false, amount: 15, cross: true };
 const SHOWN = { car: true, ped: true, boat: true };
 const num = (v, d = 1) => Number(v).toLocaleString(uiLocale(), { maximumFractionDigits: d });
 
@@ -82,23 +82,11 @@ async function groundReady(fn, g = null) {
   }
   return false;
 }
-// The height of the surface under a point, when it is near it (m), else null. Under a roof, a porch or a bridge the surface is the one just
-// under the point, not the one over it
-const nearGround = (g, n, reach = 3) => {
-  if (n.type === 'boat') return null;
-  // (a point on a surface already stays on it, even with a step or a kerb a little over it: the ones of the game are up to 0.17 under theirs)
-  const on = g(n.x, n.y, n.z - 2.7);
-  if (on !== null && Math.abs(n.z - on) < 0.3) return on;
-  const low = surfaceNear(g, n.x, n.y, n.z), z = low !== null && n.z - low < reach ? low : g(n.x, n.y, n.z);
-  return z !== null && Math.abs(z - n.z) < reach ? z : null;
-};
-
 // Fit to the surface, for the stretches of keys, in one undo step: the points off the surface go onto it (the game keeps its points on the
 // collision, rounded down to 1/8 m), and a point goes wherever the stretch between two goes into the surface or over it. The collision is
 // read part by part, near places first, so a whole map can be done; fitting says how far it went (and stop ends it)
 let fitting = null;
 const FIT_PART = 600;                                // stretches read at a time
-const FIT_OFF = 0.25, FIT_OFF_NEW = 0.15;            // m off the surface that makes a point move (the ones of the game are up to 0.17 under it)
 const FIT_WAIT = 20000;                              // ms without reading any more stretch: the ones left are not fitted (said at the end)
 async function fitStreets(list) {
   if (fitting) return;
@@ -111,12 +99,7 @@ async function fitStreets(list) {
   if (keys.length > FIT_PART) render(); else toast(t('Lendo o terreno em volta…'));
   const g = keptGround(), unread = new Set();
   // (where a point goes, so that the stretches are read already as they will be once their points are on the surface)
-  const target = (n) => {
-    const z = nearGround(g, n);
-    if (z === null) return n.z;
-    const to = Math.floor(z * 8) / 8;
-    return Math.abs(to - n.z) > (net.isNew(n.id) ? FIT_OFF_NEW : FIT_OFF) ? to : n.z;
-  };
+  const target = (n) => fitHeight(net, n, g);
   try {
     // (a little at a time, so the screen goes on; a stretch whose collision is still being read is read again a moment later)
     const big = keys.length > FIT_PART, show = () => { fitting.done = Math.min(keys.length, fitting.done); if (big) { blockScreen(true); const el = $('[data-fitting]', panel); if (el) el.textContent = fitText(); } };
@@ -149,26 +132,7 @@ async function fitStreets(list) {
     await new Promise(r => setTimeout(r, 0));
     let moved = 0, added = 0;
     const done = unread.size ? keys.filter(k => !unread.has(k)) : keys;
-    const ok = change('Ajustar à superfície', () => {
-      for (const id of new Set(done.flatMap(k => [net.link(k).a, net.link(k).b]))) {
-        const n = net.node(id), to = target(n);
-        if (to !== n.z) { net.patchNode(id, { z: to, fit: true }); moved++; }
-      }
-      for (const key of done) {
-        const l = net.link(key);
-        if (!l) continue;
-        const [a, b] = ends(key);
-        let cur = key;
-        for (const p of groundFit(a, b, g)) {
-          const id = net.split(cur, { x: p.x, y: p.y, z: Math.floor(p.z * 8) / 8 });
-          if (!id) break;
-          net.patchNode(id, { fit: true });
-          added++;
-          cur = keyOf(id, l.b);
-        }
-      }
-      return moved + added > 0;
-    });
+    const ok = change('Ajustar à superfície', () => { ({ moved, added } = fitTo(net, done, g)); return moved + added > 0; });
     if (ok) { toast(t('Caminho ajustado à superfície. Pontos novos: {0}. Pontos levados à superfície: {1}.', added, moved), 'ok', 6000); refresh(); }
     else if (!moved && !added) toast('O caminho já segue a superfície', 'ok');
     if (unread.size) toast(t('{0} trechos ficaram como estavam: o terreno deles não foi lido a tempo. Ajuste de novo para fazê-los.', unread.size), 'warn', 8000);
@@ -225,7 +189,7 @@ function change(label, fn) {
   if (!p.traffic.base) p.traffic.base = net.print;
   if (fn() === false) return back();
   if (!trafficCount(p.traffic)) p.traffic.base = '';
-  if (net.laneCounts().some((n, a) => n > MAX_LANE_RECORDS && n > net.files[a].lanes.length)) {
+  if (tooFull(net)) {
     toast('Não cabe: esta região do mapa já tem o máximo de trechos de rua que o jogo aceita. Use menos pontos ou tire ruas daqui', 'err', 6000);
     return back();
   }
@@ -260,35 +224,9 @@ function redraw() {
 // ---------------------------------------------------------------------------  selection
 
 // The selected stretches, all looked at in the same way along each street: Map(key -> the point it comes from)
-function oriented() {
-  const out = new Map();
-  for (const key of sel.links) {
-    if (out.has(key) || !net.link(key)) continue;
-    const todo = [[key, net.link(key).a]];
-    while (todo.length) {
-      const [k, from] = todo.pop();
-      if (out.has(k)) continue;
-      out.set(k, from);
-      const l = net.link(k), to = l.a === from ? l.b : l.a;
-      for (const [id, ahead] of [[to, true], [from, false]]) {
-        const next = net.linksOf(id).filter(x => x.key !== k && sel.links.has(x.key));
-        if (next.length !== 1 || out.has(next[0].key)) continue;
-        todo.push([next[0].key, ahead ? id : next[0].a === id ? next[0].b : next[0].a]);
-      }
-    }
-  }
-  return out;
-}
-// The points the properties go to: the selected ones, and the ones of the selected stretches that are not a junction with others (or both ends when
-// there are only junctions)
-function targets() {
-  const out = new Set(sel.nodes);
-  for (const k of sel.links) {
-    const l = net.link(k), inner = [l.a, l.b].filter(id => net.linksOf(id).length < 3 || net.linksOf(id).every(x => sel.links.has(x.key)));
-    for (const id of inner.length ? inner : [l.a, l.b]) out.add(id);
-  }
-  return [...out].map(id => net.node(id)).filter(Boolean);
-}
+const oriented = () => orient(net, sel.links);
+// The points the properties go to: the selected ones and the ones of the selected stretches
+const targets = () => pointsOf(net, sel.nodes, sel.links);
 function pickAt(e, type = null) {
   const g = groundAt(app.editor, app.vp.ndc(e), null, true), c = app.vp.camera.position;
   return view.pick(e, app.vp.renderer.domElement, g ? Math.hypot(g.x - c.x, g.y - c.y, g.z - c.z) : Infinity, type);
@@ -318,17 +256,6 @@ function placeOf(e) {
   const g = groundAt(app.editor, app.vp.ndc(e), null, opts.type !== 'boat');
   return g && { x: g.x, y: g.y, z: g.z };
 }
-// The ends of a way that did not come from clicks, joined to the streets they touch
-function joinEnds() {
-  for (const m of new Set([marks[0], marks[marks.length - 1]])) {
-    if (!m || m.id || m.link) continue;
-    const far = (n) => Math.hypot(n.x - m.x, n.y - m.y);
-    const near = net.nodesNear(m.x, m.y, 9, opts.type).filter(n => Math.abs(n.z - m.z) < 3 && net.linksOf(n.id).length < MAX_WAYS).sort((a, b) => far(a) - far(b))[0];
-    if (near) { Object.assign(m, { id: near.id, x: near.x, y: near.y, z: near.z }); continue; }
-    const best = net.linksNear(m, m, 9, opts.type).map(l => ({ l, p: footOn(m, net.node(l.a), net.node(l.b)) })).filter(h => h.p.d < 9 && Math.abs(h.p.z - m.z) < 3).sort((a, b) => a.p.d - b.p.d)[0];
-    if (best) Object.assign(m, { x: best.p.x, y: best.p.y, z: best.p.z, link: best.l.key });
-  }
-}
 const line = (ground = groundOf()) => wayOf(app.editor, marks, { curve: opts.curve, water: opts.type === 'boat', ground });
 function updateWay() {
   scopeChanged();
@@ -343,7 +270,7 @@ function updateWay() {
     buttons(); info();
   });
 }
-const walkAt = () => opts.walkAt || Math.round((halfWidth(opts) + 2) * 2) / 2;
+const walkAt = () => walkAtOf(opts);
 
 async function create() {
   if (marks.length < 2) { toast('Marque pelo menos dois pontos no mapa', 'warn'); return; }
@@ -355,14 +282,10 @@ async function create() {
   if (wrong) { toast(wrong + ' ' + t('Mude os pontos marcados para que o caminho não passe por ali.'), 'warn', 7000); return; }
   let why = '';
   const ok = change(opts.type === 'ped' ? 'Criar calçada' : opts.type === 'boat' ? 'Criar rota' : 'Criar rua', () => {
-    for (const p of way) {                         // the marks on a stretch become points of it
-      const l = p.link && net.link(p.link);
-      if (l) p.id = [l.a, l.b].find(id => { const n = net.node(id); return Math.hypot(n.x - p.x, n.y - p.y) < 4; }) || net.split(l.key, p);
-      else if (p.link) joinHere(p);
-    }
-    if (way.some(p => p.id && net.linksOf(p.id).length >= MAX_WAYS)) { why = 'Um dos pontos já tem ruas demais. Comece a rua em outro ponto'; return false; }
-    made.push(...net.addStreet(way, { ...opts, off: false, walkAt: walkAt() }, ground));
-    return made.length > 1;
+    const r = makeStreet(net, way, opts, ground);
+    made.push(...r.made);
+    if (r.why === 'ways') why = 'Um dos pontos já tem ruas demais. Comece a rua em outro ponto';
+    return !r.why;
   });
   if (!ok) { if (why) toast(why, 'warn', 5000); return; }
   marks = [];
@@ -372,12 +295,6 @@ async function create() {
   for (let i = 1; i < made.length; i++) { const k = keyOf(made[i - 1], made[i]); if (net.link(k)) sel.links.add(k); }
   redraw(); render();
 }
-// (two marks on the same stretch: the second one is on one of its halves now)
-function joinHere(p) {
-  const l = net.linksNear(p, p, 2, opts.type).map(x => ({ x, f: footOn(p, net.node(x.a), net.node(x.b)) })).filter(h => h.f.d < 1 && Math.abs(h.f.z - p.z) < 1).sort((a, b) => a.f.d - b.f.d)[0];
-  if (l) p.id = net.split(l.x.key, p);
-}
-
 async function usePieces() {
   const items = pieces.filter(o => project().objects.includes(o));
   if (!items.length) { toast('Feche esta janela, selecione no mapa as peças da rua e abra de novo', 'warn', 5000); return; }
@@ -386,56 +303,19 @@ async function usePieces() {
   if (!way) { toast('Não consegui achar uma rua nessas peças', 'warn'); return; }
   marks = way.marks; opts.type = 'car'; opts.walkAt = 0;
   // as many lanes as fit in the road, unless it is for one way only
-  if (way.width > 4 && opts.go && opts.back) opts.go = opts.back = Math.max(1, Math.min(MAX_LANES, Math.floor(way.width / 10 + 0.2)));
-  joinEnds(); keep(); render(); updateWay();
+  const lanes = lanesOf(way.width, opts);
+  if (lanes) opts.go = opts.back = lanes;
+  joinEnds(net, marks, opts.type); keep(); render(); updateWay();
   if (way.left) toast(plural(way.left, 'peça ficou de fora: não está na mesma linha', 'peças ficaram de fora: não estão na mesma linha'), 'warn', 5000);
 }
 
 // ---------------------------------------------------------------------------  what the buttons do
 
-// The stretches of the whole streets that pass by the points (a point of a junction gives the streets that meet there)
-// The stretches of keys as lines of points one after the other (a fork starts another line)
-function chainsOf(keys) {
-  const left = new Set(keys), out = [], deg = (id) => net.linksOf(id).filter(l => left.has(l.key)).length;
-  while (left.size) {
-    let start = null;
-    for (const k of left) { const l = net.link(k); start = [l.a, l.b].find(id => deg(id) === 1) || start; if (start && deg(start) === 1) break; }
-    if (!start) { const l = net.link(left.values().next().value); start = l.a; }
-    const ids = [start];
-    for (let at = start; ;) {
-      const l = net.linksOf(at).find(x => left.has(x.key));
-      if (!l) break;
-      left.delete(l.key);
-      at = net.from(l, at).to;
-      ids.push(at);
-      if (deg(at) > 1 && net.linksOf(at).length > 2) break;           // (a junction: the line ends there)
-    }
-    if (ids.length > 1) out.push(ids);
-  }
-  return out;
-}
-// A street that already has sidewalks beside it (the middle of its points has walking points at both sides, not far)
-function hasWalks(ids) {
-  const near = ids.filter((id, i) => {
-    const n = net.node(id), m = net.node(ids[Math.min(ids.length - 1, i + 1)] === id ? ids[i - 1] : ids[i + 1]);
-    if (!m) return false;
-    const dx = m.x - n.x, dy = m.y - n.y, len = Math.hypot(dx, dy) || 1, sides = new Set();
-    for (const p of net.nodesNear(n.x, n.y, 14, 'ped')) if (Math.abs(p.z - n.z) < 3) sides.add(Math.sign((p.x - n.x) * dy / len - (p.y - n.y) * dx / len));
-    return sides.has(1) && sides.has(-1);
-  });
-  return near.length > ids.length / 2;
-}
-const streetsOf = (nodes) => [...new Set(nodes.flatMap(id => net.linksOf(id).flatMap(l => net.street(l.key).links)))];
 const pickOnly = (nodes = [], links = []) => { sel.nodes.clear(); sel.links.clear(); nodes.forEach(id => net.node(id) && sel.nodes.add(id)); links.forEach(k => net.link(k) && sel.links.add(k)); refresh(); };
 const ACTIONS = {
   del(nodes, links) {
     if (!nodes.length && !links.length) return;
-    if (!change('Excluir do trânsito', () => {
-      const ends = new Set();
-      for (const k of links) { const l = net.link(k); if (l) { ends.add(l.a); ends.add(l.b); net.cut(k); } }
-      for (const id of nodes) { for (const l of net.linksOf(id)) ends.add(net.from(l, id).to); net.removeNode(id); }
-      for (const id of ends) if (net.node(id) && !net.linksOf(id).length) net.removeNode(id);       // (a point with nothing is of no use)
-    })) return;
+    if (!change('Excluir do trânsito', () => takeAway(net, nodes, links))) return;
     pickOnly();
   },
   mend(nodes) {
@@ -443,48 +323,38 @@ const ACTIONS = {
   },
   split(nodes, links) {
     const made = [];
-    if (change('Inserir ponto na rua', () => { for (const k of links) { const id = net.split(k, 0.5); if (id) made.push(id); } settle(made); })) pickOnly(made);
+    if (change('Inserir ponto na rua', () => { for (const k of links) { const id = net.split(k, 0.5); if (id) made.push(id); } settle(net, made, groundOf()); })) pickOnly(made);
   },
   join(nodes) {
     let why = '';
     const ok = change('Ligar pontos', () => {
-      const [p, q] = nodes.map(id => net.node(id));
-      if (p.type !== q.type) { why = 'Os pontos precisam ser do mesmo tipo: rua com rua, calçada com calçada, barco com barco'; return false; }
-      const like = net.linksOf(p.id)[0] || net.linksOf(q.id)[0], twoWay = !like || (like.go && like.back), most = like ? Math.max(like.go, like.back) : 1;
-      if (!net.connect(p.id, q.id, { go: most, back: twoWay ? most : 0, mid: like?.mid || 0 })) { why = 'Esses pontos já estão ligados, ou um deles já tem ruas demais'; return false; }
+      const no = joinPoints(net, nodes[0], nodes[1]);
+      if (no) why = no === 'type' ? 'Os pontos precisam ser do mesmo tipo: rua com rua, calçada com calçada, barco com barco' : 'Esses pontos já estão ligados, ou um deles já tem ruas demais';
+      return !no;
     });
     if (ok) pickOnly([], [keyOf(nodes[0], nodes[1])]); else if (why) toast(why, 'warn', 5000);
   },
   merge(nodes) {
-    if (new Set(nodes.map(id => net.node(id).type)).size > 1) { toast('Os pontos precisam ser do mesmo tipo: rua com rua, calçada com calçada, barco com barco', 'warn', 5000); return; }
-    if (new Set(nodes.flatMap(id => net.linksOf(id).map(l => net.from(l, id).to)).filter(id => !sel.nodes.has(id))).size > MAX_WAYS) { toast('O ponto ficaria com ruas demais', 'warn'); return; }
-    const ns = nodes.map(id => net.node(id)), mid = (k) => ns.reduce((s, n) => s + n[k], 0) / ns.length, main = ns.reduce((a, b) => (net.linksOf(b.id).length > net.linksOf(a.id).length ? b : a));
-    // a junction stays where it is and takes the others; ends meet in the middle
-    if (change('Juntar pontos', () => net.merge([main.id, ...nodes.filter(id => id !== main.id)], net.linksOf(main.id).length > 2 ? null : { x: mid('x'), y: mid('y'), z: mid('z') }))) pickOnly([main.id]);
+    const one = mergePoints(net, nodes);
+    if (one.why === 'type') { toast('Os pontos precisam ser do mesmo tipo: rua com rua, calçada com calçada, barco com barco', 'warn', 5000); return; }
+    if (one.why) { toast('O ponto ficaria com ruas demais', 'warn'); return; }
+    if (change('Juntar pontos', one.make)) pickOnly([one.id]);
   },
   loose(nodes) { if (change('Separar ruas', () => { for (const id of nodes) net.separate(id); })) refresh(); },
   flip(nodes, links) {
-    const keys = links.length ? links : streetsOf(nodes), same = keys.every(k => { const l = net.link(k); return l.go === l.back; });
-    if (same) { toast('Esta rua tem as mesmas faixas nos dois sentidos: inverter não muda nada. Para ela ter uma mão só, escolha Nenhuma em Volta', 'warn', 7000); return; }
-    if (change('Inverter o sentido', () => { for (const k of keys) { const l = net.link(k); net.patchLink(k, { go: l.back, back: l.go }); } })) refresh();
+    const keys = links.length ? links : streetsOf(net, nodes);
+    if (sameBothWays(net, keys)) { toast('Esta rua tem as mesmas faixas nos dois sentidos: inverter não muda nada. Para ela ter uma mão só, escolha Nenhuma em Volta', 'warn', 7000); return; }
+    if (change('Inverter o sentido', () => turnRound(net, keys))) refresh();
   },
-  fit(nodes, links) { fitStreets(links.length ? links : streetsOf(nodes)); },
+  fit(nodes, links) { fitStreets(links.length ? links : streetsOf(net, nodes)); },
   async walks(nodes, links) {
-    const keys = (links.length ? links : streetsOf(nodes)).filter(k => net.node(net.link(k).a).type === 'car');
-    const chains = chainsOf(keys).filter(ids => !hasWalks(ids));
+    const chains = withoutWalks(net, links.length ? links : streetsOf(net, nodes));
     if (!chains.length) { toast('Esta rua já tem calçada dos dois lados', 'warn'); return; }
     toast(t('Lendo o terreno em volta…'));
     await groundReady((g) => { for (const ids of chains) for (const id of ids) { const n = net.node(id); g(n.x, n.y, n.z); } });
     if (!on) return;
     const g = groundOf();
-    if (change('Pôr calçadas dos dois lados', () => {
-      for (const ids of chains) {
-        const ls = ids.slice(1).map((id, i) => net.between(ids[i], id)), first = net.node(ids[0]);
-        const walkAt = Math.round((Math.max(...ls.map(halfWidth)) + 2) * 2) / 2;
-        const tips = [ids[0], ids[ids.length - 1]].map(id => ({ id, joined: net.linksOf(id).length > (id === ids[0] || id === ids[ids.length - 1] ? 1 : 2) }));
-        net.addWalks(ids, tips, { walkAt, off: first.off, amount: first.amount }, g);
-      }
-    })) refresh();
+    if (change('Pôr calçadas dos dois lados', () => putWalks(net, chains, g))) refresh();
   },
   'fit-all': () => fitStreets(everyStreet()),
   poles(nodes) {
@@ -496,10 +366,7 @@ const ACTIONS = {
   },
   'fit-stop': () => { if (fitting) fitting.stop = true; },
   restore(nodes, links) {
-    if (change('Voltar ao original', () => {
-      for (const n of targets()) net.restore(n.id);
-      for (const k of links) { const base = net.baseLinks.get(k); if (base) net.writeLink(k, { ...base }); }
-    })) refresh();
+    if (change('Voltar ao original', () => bringBack(net, nodes, links))) refresh();
   },
   street(nodes, links) { for (const k of links) for (const x of net.street(k).links) sel.links.add(x); redraw(); render(); },
   'go-on'(nodes) {
@@ -525,38 +392,18 @@ const ACTIONS = {
 };
 const act = (a) => net && ACTIONS[a]?.([...sel.nodes], [...sel.links]);
 
-// New points in the middle of a stretch go to the ground when it is close
-function settle(ids) {
-  const g = groundOf();
-  for (const id of ids) {
-    const n = net.node(id), z = n && nearGround(g, n);
-    if (z !== null && z !== undefined) net.patchNode(id, { z });
-  }
-}
-
-// The posts of the traffic lights of a junction, as the game has them: one for each street that comes into it, about 9 m before its middle on the
-// right of who comes, facing the same way (the game shows on each post the light of the way it faces). They are objects of the project, made in
-// the same step of undo as the light. Turning the light off takes away the ones made here
-const POLE = 1350, POLE_TAG = 'traffic_light';
-const POLES = [1350, 1283, 1315, 1284, 1351, 1352, 3855, 3516];                 // the posts of traffic lights of the game (the first: the one it uses most)
-const polesAt = (id) => { const at = net.node(id); return project().objects.filter(o => o.comment === POLE_TAG && Math.hypot(o.x - at.x, o.y - at.y) < 30); };
-let poleModel = POLE;
+// The posts of the traffic lights of a junction (editor/trafficEdit.js), made in the same step of undo as the light. Turning the light off takes away
+// the ones made here
+const polesAt = (id) => polesNear(project(), net.node(id));
+let poleModel = POLES[0];
 async function lightPoles(id, yes) {
-  const p = project(), at = net.node(id), step = p.undoStack.at(-1);
+  const p = project(), step = p.undoStack.at(-1);
   const old = polesAt(id), model = poleModel;
-  const items = [];
+  let items = [];
   if (yes) {
     const ready = await app.models.getModel(model).catch(() => null), box = ready?.userData.box, g = groundOf();
     if (app.project !== p || !net.node(id)) return;
-    const ways = net.linksOf(id);
-    for (const l of ways) {
-      const s = net.from(l, id), to = net.node(s.to);
-      if (!s.back) continue;                                                       // (no lane comes in by it)
-      const len = Math.hypot(to.x - at.x, to.y - at.y) || 1, dx = (to.x - at.x) / len, dy = (to.y - at.y) / len, tx = -dx, ty = -dy;
-      const across = Math.max(0, ...ways.filter(o => o !== l).map(halfWidth)), ahead = Math.min(len * 0.8, across + 4), side = halfWidth(l) + 0.4;
-      const x = at.x + dx * ahead + ty * side, y = at.y + dy * ahead - tx * side, z = g(x, y, at.z + 2) ?? at.z;
-      items.push({ model, x, y, z: z - (box ? box.min.z : 0), rz: (Math.atan2(-tx, ty) * 180) / Math.PI, comment: POLE_TAG });
-    }
+    items = polePlaces(net, id, model, box ? box.min.z : 0, g);
   }
   const last = p.undoStack.at(-1);
   if (old.length) p.deleteItems('Alterar semáforo', old.map(o => o.uid));
@@ -583,24 +430,11 @@ async function poleKind(id, model) {
 function setProp(k, v) {
   if (k === 'pole') { poleKind([...sel.nodes][0], v); return; }
   if (k === 'light') {
-    const id = [...sel.nodes][0], at = net.node(id);
-    change('Alterar semáforo', () => {
-      for (const l of [...net.linksOf(id)]) {
-        const s = net.from(l, id), m = net.node(s.to);
-        if (s.light > 0) continue;                 // (a stretch has one light, and this one has it at the other end)
-        const phase = !v ? 0 : Math.abs(m.y - at.y) > Math.abs(m.x - at.x) ? 1 : 2;
-        net.patchLink(l.key, { light: l.a === id ? -phase : phase });
-      }
-    }) && !file && lightPoles(id, !!v);
+    const id = [...sel.nodes][0];
+    change('Alterar semáforo', () => setLight(net, id, !!v)) && !file && lightPoles(id, !!v);
   } else if (k === 'go' || k === 'back' || k === 'mid') {
     let bad = false;
-    change('Alterar as faixas', () => {
-      for (const [key, from] of oriented()) {
-        const l = net.link(key), s = { ...net.from(l, from), [k]: v };
-        if (!s.go && !s.back) { bad = true; return false; }
-        net.patchLink(key, { mid: s.mid, go: l.a === from ? s.go : s.back, back: l.a === from ? s.back : s.go });
-      }
-    });
+    change('Alterar as faixas', () => { bad = !setLanes(net, sel.links, { [k]: v }); return !bad; });
     if (bad) toast('A rua precisa de pelo menos uma faixa. Para parar o trânsito aqui, marque "Sem trânsito"', 'warn', 5000);
   } else if (['x', 'y', 'z'].includes(k)) change('Mover ponto do trânsito', () => net.patchNode([...sel.nodes][0], { [k]: v }));
   else change('Alterar o trânsito', () => { for (const n of targets()) net.patchNode(n.id, { [k]: v }); });
@@ -624,7 +458,7 @@ function bindMap() {
     down = hit?.link ? { link: hit.link, t: e.timeStamp } : null;
     if (hit?.link && e.altKey) {                   // Alt: a new point there, ready to be dragged
       let id = null;
-      if (change('Inserir ponto na rua', () => { id = net.split(hit.link, hit.f); settle([id]); })) { select({ node: id }); startDrag(e, id); }
+      if (change('Inserir ponto na rua', () => { id = net.split(hit.link, hit.f); settle(net, [id], groundOf()); })) { select({ node: id }); startDrag(e, id); }
     } else if (hit?.node && !add) { if (!sel.nodes.has(hit.node)) select(hit); startDrag(e, hit.node); }
     else if (hit || !add) { select(hit, add, twice); if (!hit && !app.editor.pickItem(e)) app.editor.clearSelection(); }
   }, true);
@@ -726,10 +560,14 @@ async function openFile() {
   if (dirty() && !await showConfirm(t('Abrir outro arquivo sem salvar {0}? As mudanças nele se perdem.', file.name), { danger: true, confirmText: t('Abrir sem salvar') })) return;
   const r = await postJSON('/api/nodes_file/open', { title: t('Escolha um arquivo de nós') }).catch(() => null);
   if (!on || !r?.ok) { if (r?.path) notNodes(r.path); return; }
+  await readFile(r);
+}
+// always: with the window closed too (the file waits in it)
+async function readFile(r, always = false) {
   const bytesOf = (data) => { const raw = atob(data), bytes = new Uint8Array(raw.length); for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i); return bytes; };
   const read = (data) => parsePathNodes(bytesOf(data).buffer);
   const parsed = read(r.data), game = await trafficNet().catch(() => null);
-  if (!game || !on) return;
+  if (!game || (!on && !always)) return;
   if (!parsed) { openGps(r, bytesOf(r.data)); return; }
   // its area: by the name (NODES54.DAT), else by where its points are
   const named = /nodes(\d+)\.dat$/i.exec(r.name), first = parsed.nodes[0], area = named && +named[1] < AREAS ? +named[1] : first ? areaAt(first.x / 8, first.y / 8) : 0;
@@ -767,32 +605,34 @@ function openGps(r, bytes) {
   }
   toast(t('{0} aberto: as mudanças vão para ele.', r.name), 'ok', 4500);
 }
+// What it says goes to whoever asked it too: { ok, text }
 async function saveFile() {
-  if (!file) return;
+  if (!file) return null;
+  const say = (ok, text, kind, ms) => { toast(text, kind, ms); return { ok, text }; };
   if (file.gps !== undefined) {
     const made = writeGpsNodes(file.net, file.gps, file.ids, file.loaded);
     const r = await postJSON('/api/nodes_file/save', { path: file.path, data: b64(new TextEncoder().encode(made.text)) }).catch(() => null);
-    if (!r?.ok) { toast(t('Não consegui salvar {0}.', file.name), 'err', 6000); return; }
+    if (!r?.ok) return say(false, t('Não consegui salvar {0}.', file.name), 'err', 6000);
     file.saved = JSON.stringify(file.traffic);
-    toast(t('Salvo em {0}. O arquivo de antes está em {1}.', file.name, r.backup), 'ok', 6000);
     render();
-    return;
+    return say(true, t('Salvo em {0}. O arquivo de antes está em {1}.', file.name, r.backup), 'ok', 6000);
   }
   const made = file.net.compile(null);
-  if (made.full.includes(file.area)) { toast('Não cabe: esta região do mapa já tem o máximo de trechos de rua que o jogo aceita. Use menos pontos ou tire ruas daqui', 'err', 6000); return; }
+  if (made.full.includes(file.area)) return say(false, t('Não cabe: esta região do mapa já tem o máximo de trechos de rua que o jogo aceita. Use menos pontos ou tire ruas daqui'), 'err', 6000);
   // the file opened, and each file of the folder whose area changed with it (an area without a file there is left out)
   const areas = new Set([file.area, ...made.files.keys()]), out = [...areas].filter(a => !file.paths[a]);
   let saved = 0, last = null;
   for (const a of areas) {
     if (!file.paths[a]) continue;
     const r = await postJSON('/api/nodes_file/save', { path: file.paths[a], data: b64(made.files.get(a) || file.net.original(a)) }).catch(() => null);
-    if (!r?.ok) { toast(t('Não consegui salvar {0}.', file.paths[a].split(/[\\/]/).pop()), 'err', 6000); return; }
+    if (!r?.ok) return say(false, t('Não consegui salvar {0}.', file.paths[a].split(/[\\/]/).pop()), 'err', 6000);
     saved++; last = r;
   }
   file.saved = JSON.stringify(file.traffic);
-  toast(saved > 1 ? t('Arquivos salvos: {0}. Os de antes estão ao lado deles, com .bak no fim.', saved) : t('Salvo em {0}. O arquivo de antes está em {1}.', file.name, last.backup), 'ok', 6000);
+  const did = say(true, saved > 1 ? t('Arquivos salvos: {0}. Os de antes estão ao lado deles, com .bak no fim.', saved) : t('Salvo em {0}. O arquivo de antes está em {1}.', file.name, last.backup), 'ok', 6000);
   if (out.length) toast(t('As áreas vizinhas {0} também mudaram, mas não há arquivos delas nesta pasta: ruas que passam de uma área para outra podem ficar soltas no jogo.', out.map(a => `NODES${a}.DAT`).join(', ')), 'warn', 9000);
   render();
+  return out.length ? { ...did, out } : did;
 }
 async function closeFile() {
   if (!file) return;
@@ -811,6 +651,53 @@ function useNet() {
   redraw(); render(); updateWay();
   app.emit('traffic-file');
 }
+// ---- the same for the AI (ai/trafficFile.js), with the window open or closed
+export async function openTrafficFile(path) {
+  const r = await postJSON('/api/nodes_file/open', { path }).catch(() => null), was = file;
+  if (r?.ok) await readFile(r, true);
+  return file !== was;
+}
+export const trafficFile = () => (file ? { name: file.name, path: file.path, net: file.net, traffic: file.traffic, gps: file.gps !== undefined, dirty: dirty(), changes: trafficCount(file.traffic), more: Object.keys(file.paths).length - 1 } : null);
+export function putTrafficFile(traffic) {
+  file.undo.push(JSON.stringify(file.traffic)); trimSteps(file.undo); file.redo.length = 0;
+  file.traffic = traffic;
+  sync(); refresh();
+  app.emit('traffic-file');
+}
+export function undoTrafficFile() {
+  if (!file?.undo.length) return false;
+  file.redo.push(JSON.stringify(file.traffic));
+  file.traffic = JSON.parse(file.undo.pop());
+  sync(); refresh();
+  app.emit('traffic-file');
+  return true;
+}
+export const saveTrafficFile = () => saveFile();
+export function leaveTrafficFile() { file = null; useNet(); }
+// Cars and people moving on the streets with the window closed (with it open, its own option)
+let loose = null;
+const endLoose = () => { if (loose) { loose.dispose(); loose = null; app.vp.requestRender(); } };
+export async function moveTraffic(yes) {
+  if (on) { setMoving(yes); keep(); render(); return !!preview === yes; }
+  endLoose();
+  if (!yes) return true;
+  const got = await trafficNet().catch(() => null);
+  if (!got || on) return !!got;
+  zonesBase();
+  frames();
+  loose = new TrafficPreview(app.editor, file ? file.net : got);
+  loose.density = zoneDensity;
+  app.vp.requestRender();
+  return true;
+}
+export const trafficMoves = () => !!(preview || loose);
+let framed = false;
+function frames() {
+  if (framed) return;
+  framed = true;
+  app.vp.onFrame((dt) => { if (on && view) { if (view.tick()) app.vp.requestRender(); preview?.tick(dt); } else loose?.tick(dt); });
+}
+
 // The steps of the file open, while the tool is open (null when the steps are the project's)
 export const trafficFileSteps = () => (file && on ? { name: file.name, undo: file.undo.length, redo: file.redo.length } : null);
 // Undo and redo of the file (its steps are not of the project): true when they were for it
@@ -993,7 +880,7 @@ function build() {
     if ((k === 'go' && !v && !opts.back) || (k === 'back' && !v && !opts.go)) { toast('A rua precisa de pelo menos uma faixa', 'warn'); render(); return; }
     opts[k] = k === 'curve' ? !!v : v;
     if (['go', 'back', 'mid'].includes(k)) opts.walkAt = 0;
-    if (k === 'type') { for (const m of marks) { delete m.id; delete m.link; } joinEnds(); }
+    if (k === 'type') { for (const m of marks) { delete m.id; delete m.link; } joinEnds(net, marks, opts.type); }
     keep(); render(); updateWay();
   });
 }
@@ -1006,7 +893,8 @@ function setMoving(yes) {
 
 export async function openTraffic() {
   if (on) return;
-  if (!panel) { build(); bindMap(); app.vp.onFrame((dt) => { if (on && view) { if (view.tick()) app.vp.requestRender(); preview?.tick(dt); } }); }
+  endLoose();
+  if (!panel) { build(); bindMap(); frames(); }
   const ed = app.editor, saved = store.get('traffic', {});
   stopMeasure(); closeBuilder(); closeBrush(); closeWater(); app.emit('map-tool', 'traffic');
   pieces = ed.selectedObjects().map(s => s.item);
@@ -1072,9 +960,9 @@ export function closeTraffic() {
 export function setupTraffic() {
   $('#btnTraffic')?.addEventListener('click', () => (on ? closeTraffic() : openTraffic()));
   app.editor.on('placing', () => { if (on && app.editor.placing) closeTraffic(); });
-  app.on('map-tool', (who) => { if (who === 'door' || who === 'walk') closeTraffic(); });
-  app.on('project-closing', () => { if (drag) endDrag(true); closeTraffic(); });        // (what was being dragged does not go into the next project)
-  app.on('game-data', closeTraffic);
+  app.on('map-tool', (who) => { if (who === 'door' || who === 'walk') { closeTraffic(); endLoose(); } });
+  app.on('project-closing', () => { if (drag) endDrag(true); closeTraffic(); endLoose(); });        // (what was being dragged does not go into the next project)
+  app.on('game-data', () => { closeTraffic(); endLoose(); });
   app.on('project-change', (ch) => { if (on && !drag && ['extras', 'undo', 'redo'].includes(ch?.type)) refresh(); });
 }
 export const trafficOpen = () => on;

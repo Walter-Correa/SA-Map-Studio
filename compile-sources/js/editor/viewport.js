@@ -2,6 +2,8 @@
 // 3D viewport: renderer, scene, sky and editor-style free camera (the water is in world/water.js).
 import * as THREE from 'three';
 import { throughHoles } from './pickHoles.js';
+import { pictureOf } from './stillPicture.js';
+import '../world/twoSides.js';
 
 THREE.Object3D.DEFAULT_UP.set(0, 0, 1);
 THREE.ColorManagement.enabled = false;
@@ -30,6 +32,8 @@ const SKY_HORIZON = new THREE.Color(0xd8c9a8);
 // it gets to the same place and at the same speed as in the straight way. Whoever puts the camera somewhere (setPose, lookAt) cancels the rest.
 const SOFT = 0.14;               // seconds the camera is behind, at 100%
 const GLIDE_REACH = 80;          // m: farther than this it is sent there at once
+const TRAVEL_REACH = 400;        // m: the same for a flight (travel)
+const STILL_FOR = 1000;          // ms: at the most, how long the same picture of the map stays on the screen without being drawn again
 
 export class FlyCamera {
   constructor(camera, dom) {
@@ -43,6 +47,8 @@ export class FlyCamera {
     this.looking = false;
     this.panning = false;
     this.enabled = true;
+    this.trip = null;          // a flight to a place (travel)
+    this.onHand = null;        // the user moved or turned the camera
     this.onMove = null;
     this.onActivity = null;
     this._movingState = false;
@@ -319,25 +325,28 @@ export class FlyCamera {
 
   // Moves and turns by this much: now, or little by little in the cinematic way
   move(v) {
+    this.trip = null; this.onHand?.();
     if (this.smooth) { this.rest.pos.add(v); this.gliding = true; return; }
     this.camera.position.add(v);
     this.camera.updateMatrixWorld();
     this.onMove?.();
   }
   turn(yaw, pitch) {
+    this.trip = null; this.onHand?.();
     const r = this.smooth ? this.rest : null, up = Math.max(-1.55, Math.min(1.55, this.pitch + (r?.pitch || 0) + pitch));
     if (r) { r.yaw += yaw; r.pitch = up - this.pitch; this.gliding = true; return; }
     this.yaw += yaw; this.pitch = up;
     this.apply();
   }
   // Nothing left to do: the camera stops where it is
-  still() { if (!this.gliding) return; this.rest.pos.set(0, 0, 0); this.rest.yaw = this.rest.pitch = 0; this.gliding = false; }
+  still() { this.trip = null; if (!this.gliding) return; this.rest.pos.set(0, 0, 0); this.rest.yaw = this.rest.pitch = 0; this.gliding = false; }
   setSmooth(on, softness = 1) { this.softness = softness; if (this.smooth !== on) { this.still(); this.smooth = on; } }
   // Where it is going to be when it stops, and the way it will be looking
-  goal() { return { pos: this.camera.position.clone().add(this.rest.pos), yaw: this.yaw + this.rest.yaw, pitch: this.pitch + this.rest.pitch }; }
+  goal() { if (this.trip) { const { to, yaw, turn, pitch, tilt } = this.trip; return { pos: to.clone(), yaw: yaw + turn, pitch: pitch + tilt }; } return { pos: this.camera.position.clone().add(this.rest.pos), yaw: this.yaw + this.rest.yaw, pitch: this.pitch + this.rest.pitch }; }
   aim() { const p = this.pitch + this.rest.pitch, y = this.yaw + this.rest.yaw; return new THREE.Vector3(Math.cos(p) * Math.cos(y), Math.cos(p) * Math.sin(y), Math.sin(p)); }
   // Goes to a place, looking at a point of it: gliding when it is near and the cinematic way is on
   goTo(pos, at) {
+    this.trip = null;
     if (!this.smooth || !this.enabled || document.hidden || this.camera.position.distanceTo(pos) > GLIDE_REACH) { this.camera.position.copy(pos); this.lookAt(at); return; }
     const d = new THREE.Vector3().subVectors(at, pos);
     if (d.lengthSq() < 1e-6) return;
@@ -347,6 +356,24 @@ export class FlyCamera {
     this.rest.yaw = Math.atan2(Math.sin(yaw), Math.cos(yaw));
     this.rest.pitch = Math.asin(Math.max(-1, Math.min(1, d.z))) - this.pitch;
     this.gliding = true;
+  }
+  // Flies to a place with a soft start and a soft end, looking at a point of it, in the straight way of moving too. From far away it is there at once
+  travel(pos, at, seconds) {
+    const d = new THREE.Vector3().subVectors(at, pos);
+    if (d.lengthSq() < 1e-6) return;
+    if (!this.enabled || document.hidden || this.camera.position.distanceTo(pos) > TRAVEL_REACH) { this.still(); this.camera.position.copy(pos); this.lookAt(at); return; }
+    this.still();
+    d.normalize();
+    const turn = Math.atan2(d.y, d.x) - this.yaw;
+    this.trip = { from: this.camera.position.clone(), to: pos.clone(), yaw: this.yaw, turn: Math.atan2(Math.sin(turn), Math.cos(turn)), pitch: this.pitch, tilt: Math.asin(Math.max(-1, Math.min(1, d.z))) - this.pitch, t: 0, seconds };
+  }
+  ride(dt) {
+    const w = this.trip, u = Math.min(1, (w.t += dt) / w.seconds), k = u * u * (3 - 2 * u);
+    this.camera.position.lerpVectors(w.from, w.to, k);
+    this.yaw = w.yaw + w.turn * k; this.pitch = w.pitch + w.tilt * k;
+    if (u === 1) this.trip = null;
+    this.apply();
+    this.onMove?.();
   }
   glide(dt) {
     const r = this.rest;
@@ -386,8 +413,9 @@ export class FlyCamera {
   update(dt) {
     if (!this.enabled) { this.still(); return false; }
     const moved = this.drive(dt);
+    if (this.trip) this.ride(dt);
     if (this.gliding) this.glide(dt);
-    return moved || this.gliding;
+    return moved || this.gliding || !!this.trip;
   }
 
   // What the keys and the mouse at the edge of the window ask for in this frame
@@ -483,13 +511,17 @@ export class Viewport {
     this.applySize();
 
     let lastRenderTime = 0;
-    const loop = (timestamp) => {
-      requestAnimationFrame(loop);
-
+    // The only place that asks the screen for a frame: never with one already asked for, or there would be two loops from then on
+    let asked = false;
+    this._frame = () => { clearTimeout(this._nap); this._nap = 0; if (!asked) { asked = true; requestAnimationFrame((t) => { asked = false; loop(t); }); } };
+    // Still, the picture is compared here, by the clock alone: asking the screen for a frame costs more than the comparison, and the frame would be left
+    // empty. Hidden, the screen gives no frames, and nothing runs until it does
+    const nap = () => { this._nap = 0; if (this._still && !document.hidden) loop(performance.now(), true); else this._frame(); };
+    const loop = (timestamp, quiet = false) => {
       // Dynamic frame rate (FPS) control for smart CPU saving:
       const isHidden = document.hidden;
       const isModalOpen = modalOpen() && !this.liveModal?.();   // liveModal: a window shows something moving in the map
-      const isCameraActive = this.fly?._movingState || this.fly?.looking || this.fly?.panning || (this.fly?.keys?.size > 0);
+      const isCameraActive = this.fly?._movingState || this.fly?.looking || this.fly?.panning || this.fly?.trip || (this.fly?.keys?.size > 0);
       const isInteracting = isCameraActive || this.renderRequested || this.isBusy?.();   // isBusy: an item is being dragged
 
       let targetFps = 60; // Default limit of 60 FPS (fluid and smooth, eliminating the waste of 144Hz/240Hz)
@@ -504,26 +536,59 @@ export class Viewport {
 
       const minInterval = 1000 / targetFps;
       const elapsed = timestamp - lastRenderTime;
+      // Still, the screen is not asked for every one of its frames (144 a second in some) only to let most of them go: the loop sleeps until
+      // shortly before the next picture, and anything the user does wakes it (wake() below)
+      const due = elapsed >= minInterval - 1;                           // (the clock of the screen shakes a little: without the slack a frame was lost now and then)
+      const late = due ? (elapsed + 1) % minInterval - 1 : elapsed;      // since the beat this picture belongs to (it may come up to 1 ms before it)
+      const rest = minInterval - late - (quiet ? 0 : 9);
+      if (rest > 8 && !isInteracting) this._nap = setTimeout(nap, rest); else this._frame();
       // (a new size empties the picture: it is given here and drawn at once, or the map would blink)
       const sized = this.applySize();
-      if (elapsed < minInterval - 1 && !sized) return;                  // (the clock of the screen shakes a little: without the slack a frame was lost now and then)
+      if (this._fresh && !this.capture) { this._fresh = false; this.draw(); return; }      // (what the clock found new)
+      if (!due && !sized) return;
 
-      lastRenderTime = timestamp - (elapsed % minInterval);
+      lastRenderTime = timestamp - late;
 
       this.timer.update();
       const dt = Math.min(0.1, this.timer.getDelta());
+      this._still = false;
       if (this.capture) return;                              // (a video being made draws its own frames, one fixed step each: ui/media.js)
       this.step(dt);
-      this.draw();
+      if (isInteracting || this.renderRequested || sized) this._picture = undefined; else this._still = this.samePicture(timestamp);
+      if (!this._still) {
+        this._fresh = quiet;
+        if (quiet) { this._frame(); return; }                // (drawn in a frame of the screen, as any other)
+        this.draw();
+      }
       this._fpsT += dt; this._fpsN++;
       if (this._fpsT >= 0.5) { this.fps = Math.round(this._fpsN / this._fpsT); this._fpsT = 0; this._fpsN = 0; }
       this.renderRequested = false;
     };
-    requestAnimationFrame(loop);
+    for (const name of ['pointerdown', 'pointermove', 'wheel', 'keydown', 'focus']) window.addEventListener(name, () => this.wake(), { capture: true, passive: true });
+    document.addEventListener('visibilitychange', () => this.wake());
+    this._frame();
   }
 
   requestRender() {
     this.renderRequested = true;
+    this.wake();
+  }
+
+  // Ends the sleep of the loop above
+  wake() {
+    if (this._nap) this._frame();
+  }
+
+  // Nothing asked for a picture: is it the one already on the screen (editor/stillPicture.js)? Then it stays there, and is drawn once a second at the
+  // least. While something moves in sight, it looks at 2 pictures in every 8, so that a map in motion pays almost nothing for the question
+  samePicture(now) {
+    if (this._blind > 0) { this._blind--; this._picture = undefined; return false; }
+    this.gameLight?.update(this.camera);
+    const was = this._picture, p = this._picture = pictureOf(this.scene, this.camera, this.gameLight);
+    if (p !== null && p === was && now - this._drawnAt < STILL_FOR) return true;
+    if (was !== undefined && p !== was || p === null) this._blind = 6;
+    this._drawnAt = now;
+    return false;
   }
 
   setupSky() {

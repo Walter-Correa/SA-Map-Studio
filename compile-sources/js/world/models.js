@@ -772,6 +772,10 @@ export class ModelCache {
   // Releases the least recently used models when over the limit (optimized for low RAM use). The ones just asked for stay, whoever waits for them
   // did not put them on the map yet; so do the ones something holds on purpose (held: the person of Test in editor)
   held = new Set();
+  // The ones a command of an AI works with (ai/commands.js: loadModels) stay for a minute: the pictures of the catalog, made in between, do not free them. id -> until when
+  asked = new Map();
+  keepFor(ids, ms = 60000) { const now = performance.now(); for (const [id, end] of this.asked) if (end < now) this.asked.delete(id); for (const id of ids) this.asked.set(id, now + ms); }
+  isAsked(id) { return this.asked.get(id) > performance.now(); }
   evict(keep, budget = 250) {
     const now = performance.now();
     const loaded = [...this.ready.entries()].filter(([, t]) => t);
@@ -788,7 +792,7 @@ export class ModelCache {
       loaded.sort((a, b) => a[1].userData.lastUsed - b[1].userData.lastUsed);
       for (const [id, t] of loaded) {
         if (loaded.length - removed <= budget * 0.85) break;
-        if (keep.has(id) || this.held.has(id)) continue;
+        if (keep.has(id) || this.held.has(id) || this.isAsked(id)) continue;
         if (now - t.userData.lastUsed < 5000) { this.waiting++; continue; }
         if (drawn(id, t)) continue;
         freeModelParts(t);
@@ -825,6 +829,7 @@ export class ModelCache {
       gone.push(name);
     }
     this.dropTxds(gone);
+    this.trimTexts();                                                // (the texts of a project that was closed)
     return gone.length;
   }
   // TXDs taken out of memory, with the materials made with them

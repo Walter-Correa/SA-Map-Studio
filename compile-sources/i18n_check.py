@@ -356,6 +356,9 @@ def keys_from_source():
                 # The version history stays in English only and is never translated
                 src = re.sub(r"const CHANGELOG = \[.*?\n\];", "", src, flags=re.S)
             for parts in js_literals(src):
+                # (what js/ai writes is for the AI, in English: only what goes through t() is for the user)
+                if rel.startswith("js/ai/") and not parts.forced:
+                    continue
                 for text in parts_variants(parts):
                     add(text, rel, catalog=name in CATALOG_FILES, force=parts.forced)
             # plural(n, 'item', 'itens') alone also appears on screen as "5 itens"

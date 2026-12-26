@@ -5,7 +5,7 @@
 import { app, $, esc, store, postJSON, weatherOf, plural } from './common.js';
 import { t, onLanguageChange } from './i18n.js';
 import { addMapBar } from './mapBars.js';
-import { cameraStart, selectionStart, spawnItem } from './spawnPoint.js';
+import { cameraStart, onGround, selectionStart, spawnItem } from './spawnPoint.js';
 import { walkFrom, spTestSkin, showTestSkin } from './testCommon.js';
 import { groundUnder } from '../world/spawn.js';
 import { liveMap, liveScripts, instancePlace, restSigns } from './singleplayer.js';
@@ -47,7 +47,7 @@ export async function startLive({ base, st, mod, start, own = false, env, skip, 
   const g = {
     test, base, taken, env, skip, start, own, skin, seq: 0, go: 0, pos: start ? [start.x, start.y, start.z, start.rz, start.interior] : null, near: null,
     slots: new Map(), hides: new Map(), slotCount: 0, hideCount: 0, files: new Map(), runs: 0, gens: LIVE_CATEGORIES.map(() => 1), copies: new Map(),
-    need: [], far: 0, state: LIVE_STATE.none, tick: -1, tickAt: 0, rev: 0, done: 0, failed: 0, sky: '', clock: false,
+    need: [], far: 0, state: LIVE_STATE.none, tick: -1, tickAt: 0, went: -1, wentAt: 0, rev: 0, done: 0, failed: 0, sky: '', clock: false,
   };
   const w = app.project.world || {}, world = !!(env || (start && !own)); // the test does the work of the script of the spawn point
   const now = env ? sky() : { hour: world && w.hour >= 0 ? w.hour : -1, minute: w.minute || 0, weather: world && w.weather >= 0 ? w.weather : -1 };
@@ -184,7 +184,9 @@ function take(g, r) {
   if (!r.open || !r.linked) { closed(g); return; }
   if (r.tick !== g.tick) { g.tick = r.tick; g.tickAt = Date.now(); }
   Object.assign(g, { state: r.state, rev: r.rev, done: r.done, failed: r.failed });
-  if (r.state === LIVE_STATE.playing && r.went === g.go) g.pos = r.pos;
+  if (r.went !== g.went) { g.went = r.went; g.wentAt = Date.now(); }
+  // (the script writes the place four times a second: just after a jump it still is the one from before it)
+  if (r.state === LIVE_STATE.playing && r.went === g.go && Date.now() - g.wentAt > 300) g.pos = r.pos;
 }
 
 function closed(g) {
@@ -245,12 +247,28 @@ function render() {
     bar.addEventListener('click', (e) => {
       const act = e.target.closest('[data-live]')?.dataset.live;
       if (act === 'again') askAgain();
-      else if (act === 'bring' && game) { const p = cameraStart(); game.pos = [p.x, p.y, p.z, p.rz, p.interior]; send([goTo(game, p)]); }
+      else if (act === 'bring') liveBring();
     });
   }
   bar.hidden = false;
   if (bar.dataset.html !== html) { bar.dataset.html = html; bar.innerHTML = html; }       // (a click in the middle of a new drawing would be lost)
 }
+
+// The player of the open game comes to where the camera of the editor looks. false: he cannot now
+export function liveBring() {
+  if (!game || !isMine(game) || game.state !== LIVE_STATE.playing) return false;
+  const g = game;
+  onGround(cameraStart()).then((p) => {
+    if (game !== g || g.state !== LIVE_STATE.playing) return;
+    g.pos = [p.x, p.y, p.z, p.rz, p.interior];
+    send([goTo(g, p)]);
+  });
+  return true;
+}
+// The button "Open again" of the bar
+export const liveAgain = () => askAgain();
+// How the open game goes, for the control by AI (ai/desk.js); null with none
+export const liveNow = () => (game ? { text: stateText(game)[1], playing: game.state === LIVE_STATE.playing, pos: game.pos, need: isMine(game) ? game.need : [], far: game.far, failed: game.failed } : null);
 
 // How the open game was started and where the player is, to open it again there; null with none
 export function liveOptions() {

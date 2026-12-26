@@ -13,7 +13,7 @@ import { listBox, bindList, showOnMap, drawList, goodName } from './builtList.js
 import { freeName, renameBuilt, builtGroups, builtItems } from '../editor/builtNames.js';
 import { makePieces } from '../editor/groupKeep.js';
 import { groundUnder } from '../editor/groundFollow.js';
-import { mergePieces, changedPieces, pieceKey } from '../editor/roomPieces.js';
+import { mergePieces, changedPieces, constructionItems, pieceKey, placeIn as placeOf, putFurniture, putPieces, fitUids, sameOf } from '../editor/roomPieces.js';
 import * as RP from '../editor/roomPlan.js';
 import { WALL_STYLES, wallModel } from '../editor/autoInterior.js';
 import { mpLimits, STREAMER } from '../editor/diagnosis.js';
@@ -1162,19 +1162,10 @@ async function apply() {
   }
   if (!items.length) { toast('A planta não fez nenhuma peça', 'warn'); return false; }
   const fit = await fitFurniture();
-  // the first piece keeps the plan, with its own place in the plan (so the plan is found again wherever the construction goes)
-  const a = items[0];
-  const local = RP.toPlan(frame, [a.x, a.y]);
-  plan.at = [Math.round(local[0] * 1e4) / 1e4, Math.round(local[1] * 1e4) / 1e4, Math.round((a.z - frame.z) * 1e4) / 1e4, Math.round((((a.rz - frame.yaw) % 360 + 360) % 360) * 1e4) / 1e4];
-  const kept = RP.clonePlan(plan);
   // (what was set by hand in the construction stays: world, interior, distances, comment; a model stays the same item)
   const own = an && !made ? sameOf(an) : an ? { ...sameOf(an), uid: an.uid } : {};
-  const data = items.map((it, i) => ({
-    ...own, kind: 'objects', model: it.model, x: it.x, y: it.y, z: it.z, rx: it.rx || 0, ry: it.ry || 0, rz: it.rz || 0,
-    materials: it.materials || [],
-    // (an own model: the turn it was made with and its code, to make it again when a restore point is opened, see ui/versionModels.js)
-    group: { id, name, gen: { type: 'rooms', params: i ? {} : { plan: kept, ...(made ? { build: { yaw: frame.yaw, codes: [[made.key]] } } : {}) } }, src: 0, n: i, ...(it.k ? { k: it.k } : {}) },
-  }));
+  // (an own model: the turn it was made with and its code, to make it again when a restore point is opened, see ui/versionModels.js)
+  const data = constructionItems(plan, frame, items, { id, name, own, build: made && { yaw: frame.yaw, codes: [[made.key]] } });
   const old = editing ? p.objects.filter(o => o.group?.id === id).map(o => o.uid) : [];
   showHidden();
   const made1 = !editing;
@@ -1182,7 +1173,7 @@ async function apply() {
   else makePieces(() => p.transact(t('Mudar a construção'), [...old, ...fitUids(fit)], () => {
     const out = new Set(old), fresh = data.map(makeObject);
     p.objects = p.objects.filter(o => !out.has(o.uid)).concat(fresh);
-    putFurniture(p, fit);
+    putFurniture(p, frame, fit);
     return fresh.map(o => o.uid);
   }));
   app.editor.syncAll();
@@ -1198,14 +1189,6 @@ async function apply() {
   return true;
 }
 const sayMade = (n, fit) => toast(plural(n, 'peça na construção', 'peças na construção') + (fit?.drop.length ? ' · ' + plural(fit.drop.length, 'móvel saiu, sem lugar', 'móveis saíram, sem lugar') : ''));
-// The furniture at its new places, inside a step of the project
-const fitUids = (fit) => (fit ? [...fit.move.keys(), ...fit.drop] : []);
-function putFurniture(p, fit) {
-  if (!fit) return;
-  const out = new Set(fit.drop);
-  p.objects = p.objects.filter(o => !out.has(o.uid));
-  for (const o of p.objects) if (fit.move.has(o.uid)) { const w = poseOf(o, fit); o.x = w.x; o.y = w.y; o.z = w.z; o.rz = w.rz; }
-}
 // "Aplicar" with the plan cleared: the construction goes out of the project, with its furniture
 function removeIt() {
   const { project: p, groupId: id } = editing, name = anchorOf(p, id)?.group.name || '';
@@ -1218,43 +1201,19 @@ function removeIt() {
   return true;
 }
 
-const sameOf = (o) => Object.fromEntries(['world', 'interior', 'streamDist', 'drawDist', 'areas', 'comment'].map(k => [k, o[k]]));
 // The construction made again from its plan, in one step: the pieces that stay are the same items (with what was changed in them, and what is
 // attached to them), and only the others go out or come in (m: see mergePieces)
 function remake(p, an, m, label = t('Mudar a construção'), fit = null) {
-  const { id, name } = an.group, out = new Set(m.drop), look = new Map(m.relook);
-  const all = piecesOf(p, id).map(o => o.uid);
+  const { id } = an.group, all = piecesOf(p, id).map(o => o.uid);
   showHidden();
-  makePieces(() => p.transact(label, [...all, ...fitUids(fit)], () => {
-    putFurniture(p, fit);
-    p.objects = p.objects.filter(o => !out.has(o.uid)).map(o => (look.has(o.uid) ? makeObject({ ...o, model: look.get(o.uid).model, materials: look.get(o.uid).materials || [] }) : o));
-    const fresh = m.add.map(it => makeObject({ ...sameOf(an), comment: '', ...RP.toWorld(frame, it), materials: it.materials || [], group: { id, name, k: it.k } }));
-    p.objects.push(...fresh);
-    const mine = piecesOf(p, id);
-    // (the piece that keeps the plan is one the plan made, when there is one)
-    const keeper = mine.find(o => !o.group.own) || mine[0];
-    if (!keeper) return [];
-    const at = placeIn(keeper);
-    plan.at = [at.x, at.y, at.z, at.rz];
-    const params = { plan: RP.clonePlan(plan), ...(m.gone.length ? { gone: m.gone } : {}) };
-    let n = 1;
-    for (const o of mine) {
-      const g = o.group;
-      o.group = { id, name, gen: { type: 'rooms', params: o === keeper ? params : {} }, src: 0, n: o === keeper ? 0 : g.own ? 1e6 : n++, ...(g.own ? { own: true } : { k: g.k || pieceKey({ ...o, ...placeIn(o) }) }) };
-    }
-    return fresh.map(o => o.uid);
-  }));
+  makePieces(() => p.transact(label, [...all, ...fitUids(fit)], () => { putFurniture(p, frame, fit); return putPieces(p, an, plan, frame, m); }));
   app.editor.syncAll();
   applied = JSON.stringify(plan);
   sayMade(piecesOf(p, id).length, fit);
   history = []; future = [];
   setTool(null);
 }
-// Where a piece on the map is in the plan
-function placeIn(o) {
-  const [x, y] = RP.toPlan(frame, [o.x, o.y]), r4 = (v) => Math.round(v * 1e4) / 1e4;
-  return { x: r4(x), y: r4(y), z: r4(o.z - frame.z), rz: r4((((o.rz || 0) - frame.yaw) % 360 + 360) % 360) };
-}
+const placeIn = (o) => placeOf(frame, o);
 // "Voltar à planta": the pieces as the plan makes them
 async function backToPlan() {
   const an = editing && anchorOf(editing.project, editing.groupId);

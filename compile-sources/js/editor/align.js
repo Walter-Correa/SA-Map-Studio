@@ -162,6 +162,19 @@ export function pushSelection(ed, axis, dir) {
   return applyMoves(ed, units.map(unit => ({ unit, d })), q, 'Encostar');
 }
 
+// Puts the selection against a side of another item (uid), as that one is turned: on top of it and in the middle, or beside it with the bottoms level.
+// gap: meters left between them; stay: it only goes to that side, without the rest
+const SIDES = { left: ['x', -1], right: ['x', 1], back: ['y', -1], front: ['y', 1], bottom: ['z', -1], top: ['z', 1] };
+export function againstItem(ed, uid, side, gap = 0, stay = false) {
+  const items = ed.selectedItems(), units = unitsOf(ed, items), node = ed.nodes.get(uid);
+  if (!units.length || !node) return 'Nada na seleção pode ser movido';
+  const [axis, dir] = SIDES[side], q = frameOf({ nodes: ed.nodes, space: 'local' }, [{ uid, kind: ed.kindOf(uid), item: ed.findProjectOf(uid).find(uid) }]), inv = q.clone().invert();
+  const box = boxIn(ed, units.flat(), inv), on = boxIn(ed, [{ uid }], inv), d = new THREE.Vector3();
+  d[axis] = dir > 0 ? on.max[axis] + gap - box.min[axis] : on.min[axis] - gap - box.max[axis];
+  if (!stay) for (const a of AXES) if (a !== axis) d[a] = edgeOf(on, a, a === 'z' ? 'min' : 'mid') - edgeOf(box, a, a === 'z' ? 'min' : 'mid');
+  return applyMoves(ed, units.map(unit => ({ unit, d })), q, 'Encostar');
+}
+
 // ------------------------------------------------------------------------------------------------ snap points
 
 // The node that holds a hit part: a project item, or the map building it belongs to

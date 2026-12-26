@@ -29,7 +29,8 @@ export function setupAnimPicker() {
 
   // Fechar dialog
   const closeBtns = dlg.querySelectorAll('#btnCloseAnimPicker, #btnCloseAnimPickerX, [value="close"]');
-  dlg.addEventListener('close', () => pedTryAnim(null, null));
+  // (however it closes: the buttons, the Esc key or an animation removed)
+  dlg.addEventListener('close', () => { clearInterval(statusPollInterval); stopVideoPreview(); pedTryAnim(null, null); });
   closeBtns.forEach(b => {
     b.onclick = (e) => {
       e.preventDefault();

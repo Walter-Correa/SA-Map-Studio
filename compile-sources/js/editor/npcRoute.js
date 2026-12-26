@@ -74,7 +74,7 @@ function roadPieces(loaded, p, far = Infinity) {
         const q = { x: n.x + dx * f, y: n.y + dy * f, z: n.z + (m.z - n.z) * f }, off = Math.hypot(q.x - p.x, q.y - p.y);
         if (off > far) continue;
         const nv = loaded.get(na)?.navis[ni], along = nv ? dx * nv.dx + dy * nv.dy >= 0 : true;
-        out.push({ from: area * 65536 + i, to: la * 65536 + li, dx, dy, len: Math.sqrt(l2), f, ...q, d: off, rank: Math.hypot(off, p.z === null || p.z === undefined ? 0 : (q.z - p.z) * 2),
+        out.push({ from: area * 65536 + i, to: la * 65536 + li, dx, dy, dz: m.z - n.z, ax: n.x, ay: n.y, az: n.z, len: Math.sqrt(l2), f, ...q, d: off, rank: Math.hypot(off, p.z === null || p.z === undefined ? 0 : (q.z - p.z) * 2),
           half: Math.max(1, nv ? nv.left + nv.right : 0) * LANE / 2, against: !!nv && (nv.left || nv.right) > 0 && (along ? nv.left : nv.right) === 0 });
       }
     }
@@ -85,12 +85,129 @@ function roadPieces(loaded, p, far = Infinity) {
 // The point in the middle of the street nearest to a place: { x, y, z, d (how far, on the map), half (half the width of the road) }, or
 // null where there is none near
 export async function nearestStreet(x, y, z = null) {
+  const s = roadPieces(await areasAround(x, y), { x, y, z })[0];
+  return s ? { x: s.x, y: s.y, z: s.z, d: s.d, half: s.half } : null;
+}
+// All the pieces of street up to `reach` m from a place, each one once: [{ x, y, z, dx, dy, dz (from one end to the other), len, half }]
+export async function streetPieces(x, y, reach) {
+  const out = new Map();
+  for (const s of roadPieces(await areasAround(x, y), { x, y, z: null }, reach)) {
+    const key = s.from < s.to ? `${s.from}-${s.to}` : `${s.to}-${s.from}`, was = out.get(key);
+    if (was) was.half = Math.max(was.half, s.half); else out.set(key, { x: s.ax, y: s.ay, z: s.az, dx: s.dx, dy: s.dy, dz: s.dz, len: s.len, half: s.half });
+  }
+  return [...out.values()];
+}
+// The block of streets a place is in: the shortest way by the streets that goes around it, or null when there is none near. As [{ x, y, z }]: the middle of its longest
+// straight, and from there a point at each bend.
+// Of a place on a street it is the shorter one of the blocks at its two sides. Only streets that really meet count: one that goes over another does not turn into it
+const BLOCK_REACH = 450, BLOCK_LONG = 3000, BLOCK_SHORT = 150;
+export async function blockAround(x, y) {
+  const loaded = await areasAround(x, y), at = new Map(), next = new Map(), edges = [];
+  for (const [area, d] of loaded) for (let i = 0; i < d.nodes.length; i++) {
+    const n = d.nodes[i], u = area * 65536 + i;
+    if (!n.car || n.water || Math.hypot(n.x - x, n.y - y) > BLOCK_REACH) continue;
+    for (const [la, li] of n.links) {
+      const m = loaded.get(la)?.nodes[li], v = la * 65536 + li;
+      if (!m?.car || m.water || u === v || Math.hypot(m.x - x, m.y - y) > BLOCK_REACH || next.get(u)?.has(v)) continue;
+      at.set(u, n); at.set(v, m);
+      const long = Math.hypot(m.x - n.x, m.y - n.y);
+      for (const [p, q] of [[u, v], [v, u]]) { if (!next.has(p)) next.set(p, new Map()); next.get(p).set(q, long); }
+      edges.push([u, v]);
+    }
+  }
+  // the shortest way around one place: a line goes from it to the east, and a way that crosses it an odd number of times has the place inside
+  const around = (cx, cy, most) => {
+    const cuts = (u, v) => { const a = at.get(u), b = at.get(v); return (a.y > cy) !== (b.y > cy) && cx < (b.x - a.x) * (cy - a.y) / (b.y - a.y) + a.x; };
+    let best = null;
+    for (const [from, to] of edges) {
+      if (!cuts(from, to)) continue;
+      const far = new Map([[from * 2, 0]]), back = new Map(), heap = [[0, from * 2]], done = new Set();
+      while (heap.length) {
+        // (a heap: the smallest at the top)
+        const [d, k] = heap[0], last = heap.pop();
+        if (heap.length) { heap[0] = last; for (let i = 0; ;) { let j = i * 2 + 1; if (j >= heap.length) break; if (j + 1 < heap.length && heap[j + 1][0] < heap[j][0]) j++; if (heap[i][0] <= heap[j][0]) break; [heap[i], heap[j]] = [heap[j], heap[i]]; i = j; } }
+        if (done.has(k)) continue;
+        done.add(k);
+        if (d >= (best?.long ?? most)) break;
+        if (k === from * 2 + 1) { const out = []; for (let q = k; q !== from * 2; q = back.get(q)) out.push(at.get((q - q % 2) / 2)); best = { out: out.reverse(), long: d }; break; }
+        const u = (k - k % 2) / 2;
+        for (const [v, long] of next.get(u)) {
+          const q = v * 2 + (k % 2 ^ +cuts(u, v)), e = d + long;
+          if (e >= (far.get(q) ?? Infinity)) continue;
+          far.set(q, e); back.set(q, k); heap.push([e, q]);
+          for (let i = heap.length - 1; i > 0;) { const j = (i - 1) >> 1; if (heap[j][0] <= heap[i][0]) break; [heap[i], heap[j]] = [heap[j], heap[i]]; i = j; }
+        }
+      }
+    }
+    return best;
+  };
+  let near = null;
+  for (const [u, v] of edges) {
+    const a = at.get(u), b = at.get(v), dx = b.x - a.x, dy = b.y - a.y, long = Math.hypot(dx, dy) || 1, f = Math.max(0, Math.min(1, ((x - a.x) * dx + (y - a.y) * dy) / long ** 2)), d = Math.hypot(a.x + dx * f - x, a.y + dy * f - y);
+    if (d < (near?.d ?? 7)) near = { d, x: a.x + dx * f, y: a.y + dy * f, ox: -dy / long, oy: dx / long };
+  }
+  let got = null;
+  for (const [cx, cy] of near ? [1, -1].map(k => [near.x + near.ox * 9 * k, near.y + near.oy * 9 * k]) : [[x, y]]) { const one = around(cx, cy, got?.long ?? BLOCK_LONG); if (one) got = one; }
+  if (!got || got.long < BLOCK_SHORT) return null;
+  const l = got.out, n = l.length, dir = (a, b) => Math.atan2(b.y - a.y, b.x - a.x), len = (i) => Math.hypot(l[(i + 1) % n].x - l[i].x, l[(i + 1) % n].y - l[i].y);
+  const bends = l.map((p, i) => i).filter(i => { const k = dir(l[i], l[(i + 1) % n]) - dir(l[(i + n - 1) % n], l[i]); return Math.abs(Math.atan2(Math.sin(k), Math.cos(k))) > 0.3; });
+  if (bends.length < 3) return null;
+  let from = 0, most = 0;
+  bends.forEach((b, i) => { let s = 0; for (let k = b; k !== bends[(i + 1) % bends.length]; k = (k + 1) % n) s += len(k); if (s > most) { most = s; from = i; } });
+  let k = bends[from], left = most / 2;
+  while (left > len(k)) { left -= len(k); k = (k + 1) % n; }
+  const a = l[k], b = l[(k + 1) % n], f = left / (len(k) || 1), mid = { x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f, z: a.z + (b.z - a.z) * f };
+  return [mid, ...bends.slice(from + 1).concat(bends.slice(0, from + 1)).map(i => ({ x: l[i].x, y: l[i].y, z: l[i].z }))];
+}
+async function areasAround(x, y) {
   const loaded = new Map(), gx = Math.floor((x + 3000) / 750), gy = Math.floor((y + 3000) / 750);
   const want = [];
   for (let j = Math.max(0, gy - 1); j <= Math.min(7, gy + 1); j++) for (let i = Math.max(0, gx - 1); i <= Math.min(7, gx + 1); i++) want.push(j * 8 + i);
   await Promise.all(want.map(async (id) => { const d = await loadArea(id).catch(() => null); if (d) loaded.set(id, d); }));
-  const s = roadPieces(loaded, { x, y, z })[0];
-  return s ? { x: s.x, y: s.y, z: s.z, d: s.d, half: s.half } : null;
+  return loaded;
+}
+
+// The middle line of the street nearest to a place, up to `reach` m from it to each side, going straight on at the crossings: { d (how far the place is
+// from it), points: [{ x, y, z, half (half the width of the road), cross (streets meet there) }] }, or null where there is none
+const TURN = Math.cos(50 * Math.PI / 180);        // (more than this is another street)
+export async function streetLine(x, y, z, reach) {
+  const loaded = await areasAround(x, y), s = roadPieces(loaded, { x, y, z })[0];
+  if (!s) return null;
+  const node = (k) => loaded.get(Math.floor(k / 65536))?.nodes[k % 65536], halfOf = (l) => { const nv = loaded.get(l[2])?.navis[l[3]]; return Math.max(1, nv ? nv.left + nv.right : 0) * LANE / 2; };
+  const walk = (from, to) => {
+    const out = [], been = new Set([from]);
+    let was = node(from), k = to, half = s.half;
+    while (!been.has(k)) {
+      const n = node(k);
+      if (!n) break;
+      been.add(k);
+      const roads = n.links.filter(l => { const m = loaded.get(l[0])?.nodes[l[1]]; return m?.car && !m.water; });
+      out.push({ x: n.x, y: n.y, z: n.z, half, cross: roads.length > 2 });
+      if (Math.hypot(n.x - s.x, n.y - s.y) > reach) break;
+      const dx = n.x - was.x, dy = n.y - was.y, len = Math.hypot(dx, dy) || 1;
+      let best = null, straight = TURN;
+      for (const l of roads) {
+        const id = l[0] * 65536 + l[1], m = node(id), ex = m.x - n.x, ey = m.y - n.y, c = (dx * ex + dy * ey) / (len * (Math.hypot(ex, ey) || 1));
+        if (!been.has(id) && c > straight) { straight = c; best = [id, halfOf(l)]; }
+      }
+      if (!best) break;
+      was = n; [k, half] = best;
+    }
+    return out;
+  };
+  return { d: s.d, points: [...walk(s.to, s.from).reverse(), { x: s.x, y: s.y, z: s.z, half: s.half, here: true }, ...walk(s.from, s.to)] };
+}
+
+// The way through some points ({ x, y, z }) by the streets of the game (or by the sidewalks): { pts, missed: how many stretches have no way there and go straight }
+export async function streetWay(points, roads) {
+  const all = [];
+  let missed = 0;
+  for (let i = 1; i < points.length; i++) {
+    const seg = await streetRoute(points[i - 1], points[i], roads, 0).catch(() => null);
+    if (!seg?.length) missed++;
+    all.push(...(seg?.length ? seg : [points[i - 1], points[i]]));
+  }
+  return { pts: all.filter((p, i) => !i || Math.hypot(p.x - all[i - 1].x, p.y - all[i - 1].y, p.z - all[i - 1].z) > 0.05), missed };
 }
 
 // The route from a to b ({x, y, z}) through the streets: car = vehicle nodes (roads), else ped nodes (sidewalks, paths).

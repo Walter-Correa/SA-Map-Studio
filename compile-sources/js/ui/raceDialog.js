@@ -693,12 +693,16 @@ let reopening = false;
 const previewCtx = { busy: () => busy, setBusy: (v) => { busy = v; }, render, reopen: (uid) => { if (find(uid)) openRaces(uid); } };
 const startPreview = (race) => cameraPreview(race, pointsOf(race), previewCtx);
 const startVehiclePreview = (race) => vehiclePreview(race, pointsOf(race), previewCtx);
+// From outside the window, which stays closed at the end (the AI shows a race so)
+export function playRace(uid, vehicle) { const r = find(uid); return (vehicle ? vehiclePreview : cameraPreview)(r, pointsOf(r), { ...previewCtx, reopen: () => {} }); }
+export const raceSize = (uid) => pointsOf(find(uid)).length;
 
 // ---------------------------------------------------------------------------  export (Multiplayer)
-async function exportRaces(kind, how) {
-  const base = sanitizeIdent(app.project.name).slice(0, 24) + '_races';
-  const ansi = store.get('export', {})?.ansi !== false;   // the ANSI option of the Export window: a language that does not fit in it gives the file in English
-  const code = raceScript(app.project, { kind, fileName: base, groundZ: await raceGround(app.project), ansi });
+const racesFile = () => sanitizeIdent(app.project.name).slice(0, 24) + '_races';
+const racesAnsi = () => store.get('export', {})?.ansi !== false;   // the ANSI option of the Export window: a language that does not fit in it gives the file in English
+export const racesCode = async (kind) => raceScript(app.project, { kind, fileName: racesFile(), groundZ: await raceGround(app.project), ansi: racesAnsi() }) || '';
+export async function exportRaces(kind, how) {
+  const base = racesFile(), ansi = racesAnsi(), code = await racesCode(kind);
   if (!code) { toast(t('Nenhuma corrida tem 2 pontos ainda.'), 'warn'); return; }
   if (how === 'copy') { await copyText(code); toast(t('Código copiado'), 'ok'); return; }
   const filename = `${base}.${kind === 'inc' ? 'inc' : 'pwn'}`;

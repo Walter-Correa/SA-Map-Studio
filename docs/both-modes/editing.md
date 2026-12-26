@@ -22,6 +22,7 @@ Placing, selecting, moving, rotating and measuring. Everything here works the sa
 - [Changing the ID](#changing-the-id)
 - [Size of the selected item](#size-of-the-selected-item)
 - [Map buildings: remove or make editable](#map-buildings-remove-or-make-editable)
+- [Demolish: many map buildings at once](#demolish-many-map-buildings-at-once)
 - [Faces on the same plane](#faces-on-the-same-plane)
 - [Tape measure](#tape-measure)
 - [Undo and redo](#undo-and-redo)
@@ -403,7 +404,8 @@ can be removed from the original map (together with its LOD) or **made editable*
 | Focus | Takes the camera to it (`F`), as in the [Object panel](#object-panel) | |
 
 With several map buildings selected (`Shift` or `Ctrl` + click) the panel has **Remove N objects**, **Duplicate (N)**,
-**Make editable (N)**, **Copy code of all** (`MP`) and **Focus** (the camera sees all of them).
+**Make editable (N)**, **Copy code of all** (`MP`) and **Focus** (the camera sees all of them). To take many of them at once,
+see [Demolish](#demolish-many-map-buildings-at-once).
 
 **Export:** `MP` `RemoveBuildingForPlayer` (together with the LOD). `SP` original buildings are removed by burying them in a
 copy of the IPL that holds them (see [The Modloader mod](../singleplayer/modloader-mod.md#what-goes-into-the-mod)).
@@ -414,6 +416,65 @@ copy of the IPL that holds them (see [The Modloader mod](../singleplayer/modload
   or copied its LOD goes with it: in Singleplayer the mod moves the LOD too, and in Multiplayer, where an object has no LOD, the
   building gets the view distance the LOD had, so that it is seen from as far as before. The option is
   *When removing a building or making it editable, take its LOD along*, in the [View menu](map-and-camera.md#view-menu).
+
+## Demolish: many map buildings at once
+
+Removes buildings and objects of the original map in quantity: with a brush, or selecting them with a box or a free-hand
+loop. They come from the data of the map and not from what is drawn, so a lamp too far away to be drawn goes with the street
+around it; what stands behind a hill or another building is left out. The pieces of the ground stay where they are. What will
+go is always shown in red first: under the circle of the brush as the mouse moves, or as a selection with the box and the loop.
+
+**Path:** Top menu > Demolish\
+**Path:** Click a map building > Right panel > Select by group\
+**Shortcut:** `Ctrl` + `Alt` + drag (the loop for the map, without opening the tool)\
+**Modes:** `MP` `SP`\
+**Since:** 4.8.0
+
+| Option | What it does | Default |
+|---|---|---|
+| Brush | Removes the map objects inside the circle while you drag | Chosen |
+| Box / Lasso | Select the map objects inside a rectangle or a free-hand loop. `Shift` + drag adds to the selection, `Ctrl` + click takes one out (a bridge to keep) or puts it back | |
+| Brush radius (m) | Size of the circle, from 1 to 200 (`Alt` + mouse wheel changes it too) | 15 |
+| What to remove | Only one category of the catalog (vegetation, lighting, fences...); back to all of them when the tool closes | All categories |
+| Keep the terrain | Leaves the land, the streets, the sidewalks, the runways and the bridges | On |
+| Remove equal models by radius | `MP` One `RemoveBuildingForPlayer` line with a bigger radius takes away every object of the same model that was removed, and never one that stayed on the map. Turned off, each removed object has its own line. It is kept in the project and applies to all of its removed buildings | On |
+| Remove the ground vegetation | `SP` Also takes away the grass, the bushes and the rocks the game makes by itself on the ground, in patches (see [Ground vegetation](../singleplayer/ground-vegetation.md)). It does not depend on the chosen category | Off |
+| Remove N objects | Removes the selected ones (`Delete`) | |
+
+The right panel, with **one** map building selected:
+
+| Option | What it does | Default |
+|---|---|---|
+| Same model on the whole map (N) | Selects every building of that model | |
+| Radius (m) and Same model in the radius | The same, only up to that distance from it | 100 |
+| The whole ….ipl file (N) | `SP` Selects every building of that file of the map, with its binary parts | |
+
+And with **several** of them selected:
+
+| Option | What it does |
+|---|---|
+| Include the terrain (N) | Adds to the selection the pieces of the ground that were left out |
+| Categories: Only these / Remove | Keeps only the objects of that category in the selection, or takes them out of it |
+
+**Export:** the same as for [one building](#map-buildings-remove-or-make-editable). `MP` The game of each player accepts up to
+1000 `RemoveBuildingForPlayer` lines. With **Remove equal models by radius** on, two or more removed buildings of the
+same model become one line, whose radius reaches all of them; when a building of that model that stays would be inside it, they
+are split into as many lines as needed. A line with a comment or a radius of your own stays as it is. If there are still more
+than 1000, the places where nothing at all stays take one line for every model (`-1`). The tool shows how many buildings were
+removed and how many lines the project uses, and the [diagnosis](map-diagnosis.md#what-is-checked) tells when they still do not
+fit. **Copy code of all**, in the right panel, follows the same option.
+
+**Notes:**
+- Each stroke of the brush and each removal is one undo step, however many buildings it has. The LODs go with them (see the
+  [View menu](map-and-camera.md#view-menu)).
+- A patch of vegetation is a triangle of the ground, so it may reach a bit past the circle, and it leaves every copy of that
+  piece of terrain on the map.
+- What is ground comes from the collision of the game (grass, sand, rock, asphalt, sidewalk) and from the name of the models.
+  Many buildings of the game have no ground under them: the [diagnosis](map-diagnosis.md#what-is-checked) lists the places
+  where the player would fall.
+- The buildings that are selected and too small or too far to be drawn show as red boxes. **Duplicate** and **Make editable**
+  take up to 1000 at once.
+- The files of the map turned off in the [View menu](map-and-camera.md#view-menu) are left out.
 
 ## Faces on the same plane
 
@@ -490,7 +551,7 @@ repeated while it is on the screen does the same. In the window of the custom mo
 **Inside a tool:** while a tool that works on the 3D map is open, undo and redo act only on what was done since it was opened, with the buttons and
 with the keys; when there is nothing left of it to undo, they stop there. With the tool closed, they act on the whole project again, starting with the
 last thing done in the tool (since 4.7.0). It is so in [Build](build-and-auto-create.md#build-panel), the [object brush](build-and-auto-create.md#object-brush),
-the texture brush, the [tape measure](#tape-measure), [Areas](areas.md), [Find and replace](projects.md#find-and-replace), the
+the texture brush, [Demolish](#demolish-many-map-buildings-at-once), the [control by AI](ai-control.md), the [tape measure](#tape-measure), [Areas](areas.md), [Find and replace](projects.md#find-and-replace), the
 [reference images](map-and-camera.md#reference-images), the placing of races and entrances, the video paths of the [Photo and video](photo-and-video.md) window and, in Singleplayer, [Water](../singleplayer/water.md),
 [Traffic](../singleplayer/traffic.md), [Radar and map](../singleplayer/radar-and-map.md), [Sky and weather](../singleplayer/sky-and-weather.md) and the population of the [game zones](../singleplayer/game-zones.md). In Build they also undo each corner,
 point or brush stroke before the item is created.

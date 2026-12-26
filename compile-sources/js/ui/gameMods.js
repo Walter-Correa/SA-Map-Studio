@@ -109,12 +109,16 @@ function changed() {
   store.set('modsOff', [...off]);
   render();
   clearTimeout(timer);
-  timer = setTimeout(() => reload(), 700);
+  timer = setTimeout(() => { timer = 0; reload(); }, 700);
 }
-export function showMod(folder, on = true) {
-  if (on) off.delete(low(folder)); else off.add(low(folder));
+export function showMod(folder, on = true) { showMods([folder], on); }
+export function showMods(folders, on = true) {
+  for (const f of folders) if (on) off.delete(low(f)); else off.add(low(f));
   changed();
 }
+const canShow = () => (scan?.mods || []).filter(m => !m.off && m.files.length);
+export const modsBusy = () => busy || !!timer;
+export const readModsAgain = () => reload(true);
 
 // ---------------------------------------------------------------------------------------------- what the project uses of the mods
 // The project remembers the model and the mod of each id it uses from a mod (or from SA-MP), to tell when the mod is gone or when the id is of another model
@@ -137,14 +141,15 @@ const editorAt = (priority) => ({ folder: EDITOR_NAME, priority });
 export function beatsEditor(mod) { return installOrder(editorAt(scan?.group?.priority ?? 50), mod) < 0; }
 
 // Puts the mods of the editor after these ones (a line of modloader.ini, when the user agrees)
-export async function putEditorLast(mods) {
+// asked: the user said yes already (to the AI)
+export async function putEditorLast(mods, asked = false) {
   const need = Math.max(...mods.map(m => m.priority + (installOrder(editorAt(m.priority), m) < 0 ? 1 : 0)));
   const line = `${EDITOR_NAME} = ${need}`;
   if (need > (scan?.limit || 100)) {
     toast(t('O mod {0} já tem a maior prioridade do Modloader. Diminua a dele no arquivo modloader.ini.', mods.map(m => m.folder).join(', ')), 'warn', 9000);
     return false;
   }
-  const ok = await showConfirm(t('O editor vai escrever "{0}" na lista de prioridades do arquivo modloader.ini, na pasta modloader do jogo. Com isso os mods feitos aqui passam a ser lidos por último e valem mais que {1}. O resto do arquivo não muda.', line, mods.map(m => m.folder).join(', ')),
+  const ok = asked || await showConfirm(t('O editor vai escrever "{0}" na lista de prioridades do arquivo modloader.ini, na pasta modloader do jogo. Com isso os mods feitos aqui passam a ser lidos por último e valem mais que {1}. O resto do arquivo não muda.', line, mods.map(m => m.folder).join(', ')),
     { confirmText: t('Mudar a prioridade') });
   if (!ok) return false;
   const r = await postJSON('/api/sp/priority', { value: need }).catch((err) => ({ error: err.message }));
@@ -195,7 +200,8 @@ function bringsOf(m) {
 }
 
 const opened = new Set();                                  // mods whose notes are all shown
-function modRow(m) {
+// What the list says of a mod: { text, fresh, onMap, on, off: why it is off in the game, notes }
+export function modFacts(m) {
   const { text, fresh, onMap } = bringsOf(m), on = !m.off && modIsShown(m.folder);
   const notes = [...m.errors.map(([f, why]) => (NOTE_WHY[why] || ((x) => `${x}: ${why}`))(f)), ...(on ? app.gd.layer?.notes.get(m.folder) || [] : []).map(x => NOTE_WHY[x.why](x.file))];
   if (m.full) notes.push(t('O mod tem arquivos demais: só uma parte foi lida.'));
@@ -226,11 +232,14 @@ function modRow(m) {
     notes.unshift(beatsEditor(m) ? t('Este mod também troca quadrados do radar que o projeto refaz ({0}), e no jogo vale o dele: nesses quadrados o radar do projeto não aparece.', list)
       : t('Este mod também troca quadrados do radar que o projeto refaz ({0}): no jogo vale o do projeto. Na aba Radar e mapa da janela Mundo dá para desenhar as mudanças sobre o radar dele.', list));
   }
-  const all = opened.has(m.folder), few = all ? notes : notes.slice(0, 2);
+  return { text, fresh, onMap, on, off: m.off ? OFF_WHY[m.off]() : '', notes };
+}
+function modRow(m) {
+  const { text, fresh, onMap, on, off: why, notes } = modFacts(m), all = opened.has(m.folder), few = all ? notes : notes.slice(0, 2);
   return `<li class="gm-mod${on ? '' : ' off'}">
     <label class="check"><input type="checkbox" data-mod="${esc(m.folder)}"${on && onMap ? ' checked' : ''}${m.off || !onMap || busy ? ' disabled' : ''}><b translate="no">${esc(m.folder)}</b></label>
     <div class="gm-info">${esc(text || t('Sem arquivos que o editor conheça.'))}</div>
-    ${m.off ? `<div class="gm-why">${esc(OFF_WHY[m.off]())}</div>` : !onMap ? `<div class="gm-why">${esc(t('Não muda o mapa: não há o que mostrar aqui.'))}</div>` : ''}
+    ${why ? `<div class="gm-why">${esc(why)}</div>` : !onMap ? `<div class="gm-why">${esc(t('Não muda o mapa: não há o que mostrar aqui.'))}</div>` : ''}
     ${m.priority !== 50 && m.priority ? `<div class="gm-why">${esc(t('Prioridade no Modloader: {0}', m.priority))}</div>` : ''}
     ${few.map(x => `<div class="gm-note">${esc(x)}</div>`).join('')}
     <div class="gm-acts">${fresh ? `<button type="button" class="link-btn" data-source="${esc(m.folder)}">${esc(t('Ver os modelos no catálogo'))}</button>` : ''}
@@ -239,7 +248,7 @@ function modRow(m) {
 
 function modsView() {
   const mods = [...(scan?.mods || [])].sort((a, b) => (a.folder.toLowerCase() < b.folder.toLowerCase() ? -1 : 1));
-  const can = mods.filter(m => !m.off && m.files.length), shown = can.filter(m => modIsShown(m.folder)).length;
+  const can = canShow(), shown = can.filter(m => modIsShown(m.folder)).length;
   const own = scan?.own ? `<div class="pop-note plain">${esc(t('Os mods feitos por este editor ficam fora da lista: para ver um deles, abra o projeto.'))}</div>` : '';
   if (failed) return `<div class="gm-empty">${esc(t('Não deu para ler os mods do jogo: {0}', failed))}</div>`;
   if (!scan?.folder) return `<div class="gm-empty">${esc(t('O jogo não tem a pasta modloader. Com o Modloader instalado, os mods dela aparecem aqui.'))}</div>`;
@@ -261,12 +270,13 @@ function placeFiles() {
   for (const i of app.gd.instances) by.get(i.ipl)?.push(i);
   for (const f of files) f.place = zoneLabel(...middle(by.get(f.name)));
 }
-const modsOfFile = (f) => [...new Set([f.mod, ...f.partMods].filter(Boolean))];
-function filesShown() {
+export const modsOfFile = (f) => [...new Set([f.mod, ...f.partMods].filter(Boolean))];
+// q: part of the name, of the place or of the mod (lower case); of: 'all' | 'mods' | 'hidden'
+export function mapFiles(q = query, of = kind) {
   const hidden = app.streamer.hiddenIpls;
   placeFiles();
-  return [...app.gd.iplFiles.values()].filter(f => f.count && (!query || f.name.includes(query) || low(f.place).includes(query) || modsOfFile(f).some(m => low(m).includes(query)))
-    && (kind === 'all' || (kind === 'mods' ? modsOfFile(f).length : hidden.has(f.name)))).sort((a, b) => a.name.localeCompare(b.name));
+  return [...app.gd.iplFiles.values()].filter(f => f.count && (!q || f.name.includes(q) || low(f.place).includes(q) || modsOfFile(f).some(m => low(m).includes(q)))
+    && (of === 'all' || (of === 'mods' ? modsOfFile(f).length : hidden.has(f.name)))).sort((a, b) => a.name.localeCompare(b.name));
 }
 function fileRow(f) {
   const hidden = app.streamer.hiddenIpls.has(f.name), from = modsOfFile(f), n = esc(f.name), file = `${f.name}.ipl`;
@@ -275,7 +285,7 @@ function fileRow(f) {
     ${btn('toggle', hidden ? 'i-eye-off' : 'i-eye', hidden ? t('Mostrar no mapa') : t('Esconder do mapa'))}${btn('only', 'i-isolate', t('Deixar só este no mapa'))}${btn('go', 'i-focus', t('Ir até os objetos dele'))}${btn('select', 'i-cursor', t('Selecionar os objetos dele'))}</li>`;
 }
 function filesList() {
-  const list = filesShown();
+  const list = mapFiles();
   return list.length ? `<ul class="gm-list gm-files">${list.map(fileRow).join('')}</ul>` : `<div class="gm-empty">${esc(t('Nenhum arquivo com essa busca.'))}</div>`;
 }
 function filesView() {
@@ -296,7 +306,7 @@ function goToFile(list) {
   const near = list.filter(i => Math.hypot(i.x - at.x, i.y - at.y, i.z - at.z) < 250);
   app.editor.focusBox(new THREE.Box3().setFromPoints((near.length ? near : list).map(i => new THREE.Vector3(i.x, i.y, i.z))).expandByScalar(5));
 }
-function setHidden(set) {
+export function setHidden(set) {
   app.streamer.hiddenIpls = set;
   app.streamer.invalidate();
   app.vegetation?.invalidate();
@@ -304,7 +314,7 @@ function setHidden(set) {
   if (left.length < ed.worldSelection.length) ed.selectWorld(left);
   render(); bars();
 }
-function fileAction(act, name) {
+export function fileAction(act, name) {
   const st = app.streamer, all = [...app.gd.iplFiles.keys()], set = new Set(st.hiddenIpls);
   if (act === 'all') { setHidden(new Set()); return; }
   if (act === 'toggle') { if (!set.delete(name)) set.add(name); setHidden(set); return; }
@@ -355,7 +365,7 @@ export function setupGameMods() {
   box.addEventListener('click', (e) => {
     const b = e.target.closest('button');
     if (!b) return;
-    if (b.dataset.all) { for (const m of scan.mods) if (!m.off && m.files.length) { if (b.dataset.all === '1') off.delete(low(m.folder)); else off.add(low(m.folder)); } changed(); }
+    if (b.dataset.all) showMods(canShow().map(m => m.folder), b.dataset.all === '1');
     else if (b.dataset.source) showSource(b.dataset.source);
     else if (b.dataset.notes) { opened.has(b.dataset.notes) ? opened.delete(b.dataset.notes) : opened.add(b.dataset.notes); render(); }
     else if (b.dataset.iplAct) fileAction(b.dataset.iplAct, b.dataset.ipl);

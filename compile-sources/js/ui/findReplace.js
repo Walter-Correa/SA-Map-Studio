@@ -4,7 +4,7 @@
 // counted, listed and lit on the map; Replace changes all of them as one step of the undo history (with the entrances, which are not
 // items: Project.recordWhole). The search itself is editor/findReplace.js.
 import * as THREE from 'three';
-import { app, $, $$, esc, toast, plural, modelLabel } from './common.js';
+import { app, esc, toast, plural, modelLabel } from './common.js';
 import { t, onLanguageChange } from './i18n.js';
 import { Project } from '../editor/project.js';
 import { searchTypes, usedValues, findMatches, replaceIn, liftFor, rgbHex, hexRgb, MODEL_KINDS } from '../editor/findReplace.js';

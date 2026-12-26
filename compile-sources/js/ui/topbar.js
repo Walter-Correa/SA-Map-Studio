@@ -16,9 +16,11 @@ import { keysOf, showKey } from './keymap.js';
 const isLight = () => document.documentElement.dataset.theme === 'light';
 // The tools of the categories, in their order. group: the heading they are under; only: the mode the tool exists in (the CSS hides its button in the
 // other one); key: its shortcut (ui/keymap.js)
-const TOOLS = {
+export const TOOLS = {
   btnBuilder: { menu: 'create', group: () => t('Construção'), name: () => t('Montar'), desc: () => t('Peças ao longo de um caminho, cópias em série e cômodos') },
   btnBrush: { menu: 'create', group: () => t('Construção'), name: () => t('Pincel'), desc: () => t('Pinta árvores, pedras e outros objetos na superfície') },
+  btnDemolish: { menu: 'create', group: () => t('Construção'), name: () => t('Demolir'), desc: () => t('Remove muitos prédios e objetos do mapa de uma vez') },
+  btnAi: { menu: 'create', group: () => t('Construção'), name: () => t('IA'), desc: () => t('Um programa de IA monta no mapa o que você pedir, e você decide o que entra') },
   btnAutoCreate: { menu: 'create', group: () => t('Construção'), name: () => t('Auto Criar'), desc: () => t('Interiores, casas, labirintos e mapas montados sozinhos') },
   btnTraffic: { menu: 'create', group: () => t('Construção'), only: 'sp', name: () => t('Trânsito'), desc: () => t('Ruas e calçadas por onde andam os carros e as pessoas do jogo') },
   btnWater: { menu: 'create', group: () => t('Construção'), only: 'sp', name: () => t('Água'), desc: () => t('Cria lagos e piscinas e muda a água do jogo') },
@@ -47,6 +49,8 @@ const TOOLS = {
   btnAbout: { menu: 'settings', name: () => t('Histórico de versões'), desc: () => t('O que mudou em cada versão') },
   btnLogs: { menu: 'settings', name: () => t('Registros e Diagnóstico'), desc: () => t('Registros de erros e diagnóstico do sistema') },
 };
+// The names of the tools that are open now (Logs > Copy resource usage)
+export const openTools = () => Object.keys(TOOLS).filter(id => byId(id)?.getAttribute('aria-pressed') === 'true').map(id => TOOLS[id].name());
 const MENUS = { create: 'menuCreate', map: 'menuMap', resources: 'menuResources', settings: 'menuSettings' };   // category -> its button (its list is beside it)
 
 // The other buttons, which are in the bar in both designs
@@ -58,7 +62,7 @@ const BAR = {
 const EDIT = ['barGizmo', 'btnAxis', 'btnSnap', 'btnUndo', 'btnRedo'], FILE = ['btnImport', 'btnExport', 'btnSpTest', 'btnTest'];
 // The buttons of the two rows as they come, in the order the bar always had
 const ORDER = [
-  ...EDIT, 'btnGoto', 'btnView', 'btnDiagnosis', 'btnVersions', 'btnMods', 'btnMeasure', 'btnBuilder', 'btnBrush', 'btnWater', 'btnTraffic', 'btnAutoCreate',
+  ...EDIT, 'btnGoto', 'btnView', 'btnDiagnosis', 'btnVersions', 'btnMods', 'btnMeasure', 'btnBuilder', 'btnBrush', 'btnDemolish', 'btnWater', 'btnTraffic', 'btnAutoCreate', 'btnAi',
   'btnDoors', 'btnRaces', 'btnCheckpoints', 'btnMapIcons', 'btnGangZones', 'btnAreas', 'btnTextDraws', 'btn3DText', 'btnSounds', 'btnColors', 'btnWorld', 'btnData', 'btnModels',
   ...FILE, 'btnLanguage', 'btnTheme', 'btnHelp', 'btnAbout', 'btnLogs',
 ];

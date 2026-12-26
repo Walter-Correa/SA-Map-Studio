@@ -94,6 +94,26 @@ export function polygonCrosses(pts) {
 }
 export const areaCrosses = (a) => a.shape === 'polygon' && polygonCrosses(a.points);
 
+// The area with another shape, about as big and in the same place
+const near2 = (v) => Math.round(v * 100) / 100;
+export function reshape(a, to) {
+  const o = { ...a, shape: to };
+  const pts = localCorners(a), far = round(a) ? a.r : Math.max(...pts.map(([x, y]) => Math.hypot(x, y)));
+  const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
+  if (to === 'circle' || to === 'cylinder' || to === 'sphere') o.r = round(a) ? a.r : near2(Math.max(0.5, far * 0.85));
+  if (to === 'rectangle' || to === 'cuboid') {
+    if (round(a)) { o.sx = o.sy = near2(a.r * 2); }
+    else if (a.shape === 'polygon') {
+      const cx = (Math.min(...xs) + Math.max(...xs)) / 2, cy = (Math.min(...ys) + Math.max(...ys)) / 2, [tx, ty] = turn(cx, cy, a.rz);
+      o.sx = near2(Math.max(...xs) - Math.min(...xs)); o.sy = near2(Math.max(...ys) - Math.min(...ys)); o.x = near2(a.x + tx); o.y = near2(a.y + ty);
+    }
+  }
+  if (to === 'polygon') { o.points = round(a) ? Array.from({ length: 12 }, (_, k) => [near2(a.r * Math.cos(k / 6 * Math.PI)), near2(a.r * Math.sin(k / 6 * Math.PI))]) : pts; o.limited = !heightless(a); }
+  if (to === 'sphere' && a.shape !== 'sphere') o.z = heightless(a) ? a.z + 1 : near2(a.z + Math.min(a.h / 2, o.r));
+  if (a.shape === 'sphere' && to !== 'sphere') { o.z = near2(a.z - a.r); o.h = near2(a.r * 2); }
+  return o;
+}
+
 // ---------------------------------------------------------------------------  what goes to the Streamer and to the scripts
 // The shape as the Streamer takes it. A turned rectangle or cuboid becomes a polygon (the Streamer's rectangles are not turned); at a quarter
 // turn it only swaps its sides. at: the anchor (0, 0, 0 for an attached area: its coordinates are offsets from the item); c: the origin of a
@@ -225,7 +245,7 @@ export const AREA_TEMPLATES = [
   ] },
 ];
 export const templatesFor = (mode) => AREA_TEMPLATES.filter(t => !t.mode || t.mode === mode);
-// The triggers of a template for a mode (only the actions the mode has)
-export function templateTriggers(tpl, mode) {
-  return tpl.triggers(mode).map(t => makeTrigger({ ...t, actions: t.actions.filter(x => areaActionOk(x.type, mode)) }));
+// The triggers of a template for a mode (only the actions the mode has). say(text): the texts in the language of the user
+export function templateTriggers(tpl, mode, say = (s) => s) {
+  return tpl.triggers(mode).map(t => makeTrigger({ ...t, actions: t.actions.filter(x => areaActionOk(x.type, mode)).map(x => (x.text ? { ...x, text: say(x.text) } : x)) }));
 }

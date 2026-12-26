@@ -7,7 +7,7 @@ import { FloorTris, cutTo, decalMaterial } from './groundDecal.js';
 const REACH = 90, FADE = 20;            // m from the camera, the last ones going out (the game stops at 40)
 const MAX = 60000;                      // points of all of them
 const LOOK = 300;                       // ms
-const V = new THREE.Vector3();
+const V = new THREE.Vector3(), BALL = new THREE.Sphere();
 
 // changes(): a number that goes up when the project changes (a floor may have been put under a lamp, or taken away)
 export function startLampPools(vp, models, { streamer, ed, ground, lights, changes }) {
@@ -19,6 +19,8 @@ export function startLampPools(vp, models, { streamer, ed, ground, lights, chang
     if (!t) return;
     mesh = new THREE.Mesh(geo, decalMaterial(models.makeTexture(t).texture, true));
     Object.assign(mesh, { frustumCulled: false, renderOrder: 1, visible: false, raycast() { } });
+    // (editor/stillPicture.js) with none in front of the camera, the lamps that blink change nothing in the picture
+    mesh.unseen = (frustum) => !order.some(p => p.k > 0 && frustum.intersectsSphere(BALL.set(p.at, p.l.pool.size * 1.5 + p.l.pool.drop)));
     mesh.name = 'luz_postes'; mesh.userData.noPick = mesh.userData.inGame = true;
     vp.scene.add(mesh);
     vp.lampPools = mesh;

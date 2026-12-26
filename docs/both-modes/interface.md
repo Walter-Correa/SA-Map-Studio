@@ -13,6 +13,8 @@
 - [Update History](#update-history)
 - [New release notice and Update now](#new-release-notice-and-update-now)
 - [Logs and Diagnostics](#logs-and-diagnostics)
+- [Resource usage](#resource-usage)
+- [Watch resource usage](#watch-resource-usage)
 
 ---
 
@@ -189,7 +191,8 @@ Actors and NPCs on their own skeleton, playing the game's animations. See
 Particle emitters show a small see-through box at the real base of the effect (Surface puts that base on the ground),
 with their name under it, and the effect itself as in the game, read from `models/effects.fxp` (a small moving cloud of
 points when that file does not describe it), also in their catalog pictures and while they follow the pointer. The
-effects that other models bring (torches, fountains, chimneys) show too.
+effects that other models bring (torches, fountains, chimneys) show too. In Singleplayer no object of the game is an
+emitter: there, only an own model that is just an effect has the box and the name.
 
 **Path:** Top menu > View > Show the names of the particles\
 **Modes:** `MP` `SP`\
@@ -197,7 +200,7 @@ effects that other models bring (torches, fountains, chimneys) show too.
 
 | Option | What it does | Default |
 |---|---|---|
-| Show the names of the particles | The name of the model under the box of each particle of the map | On |
+| Show the names of the particles | The name of the model under the box of each particle of the map (of an own model, the name you gave it) | On |
 
 **Notes:** some effects start away from the point of their object (the flames of `fire_bike` are born up to 30 cm to
 one side of it); the editor shows them where they are in the game, and the box, the name and the gizmo of an emitter
@@ -261,3 +264,53 @@ warnings only.
 
 **Notes:** the logs of the local server are read again every 10 seconds. A save that fails is written here with its
 reason.
+
+## Resource usage
+
+How much memory and processor the editor is using, as a text to send when something seems heavy.
+
+**Path:** Top menu > Logs > Copy resource usage\
+**Modes:** `MP` `SP`\
+**Since:** 4.8.0
+
+| Line | What it is |
+|---|---|
+| Open for | How long the editor has been open |
+| Computer memory | The memory of the computer and how much of it is free |
+| Editor page, Graphics card, Window, Local server, Total | The memory of each part of the editor and its share of the whole processor since the last look (up to a minute), as in the Task Manager |
+| Page data, Disk cache | What the page keeps, and the pictures and animations made from the game |
+| Open now | The tools that are open |
+| In the project, Undo | How many items and how many undo steps there are |
+| Map, On the graphics card | How much of the map is loaded |
+
+**Notes:**
+- The text has no name of a project, a model or a folder, nor anything of the user.
+- When a part of the editor stays above normal with nobody using it for some minutes, a warning is written in the logs, with
+  how much it is, how much is normal and what was open. It is written once an hour at the most.
+- With the editor open in a browser only the local server is measured: the browser has the other parts.
+- What each part keeps, and where to look when a number goes up: [Memory and CPU use](../development/resource-usage.md).
+
+## Watch resource usage
+
+The memory and the processor of the editor as it happens, in a small panel over the map. The editor goes on working as usual
+with the panel open.
+
+**Path:** Top menu > Logs > Watch resource usage\
+**Modes:** `MP` `SP`\
+**Since:** 4.8.0
+
+| Part of the panel | What it shows |
+|---|---|
+| Normal memory, Memory above normal | Whether some part has been for 30 seconds above what it normally takes with this project, and which one |
+| Memory, Processor | All the parts together, in the last 5 minutes. The mouse over a chart shows the use at that moment |
+| Table | Each part of the editor: the editor page, the graphics card, the window and the local server |
+| Computer memory | The memory of the computer and how much of it is free |
+| Copy resource usage | The same text as the button of the logs |
+
+**Notes:**
+- The panel is moved by its title and stays where it was left. `Esc` closes it when the last click was in it.
+- It reads the numbers every 2 seconds, only while it is open and the window is on the screen. Closed, it uses nothing.
+- The processor goes up when the camera moves or something is dragged, and down when you stop: only a number that stays high
+  with nobody using the editor says something.
+- In Test in editor the panel is hidden and goes on reading: the charts then show what the test used.
+- With the editor open in a browser only the local server is measured.

@@ -215,7 +215,7 @@ function bindScreenDrag(ov) {
 
 // ---------------------------------------------------------------------------------------------- pictures
 // A file of the user as a picture to keep: made smaller when bigger than MAX_SIDE, as a JPEG (a PNG when it has transparency)
-async function readPicture(file) {
+export async function readPicture(file) {
   const url = await new Promise((ok, no) => { const fr = new FileReader(); fr.onload = () => ok(fr.result); fr.onerror = () => no(fr.error); fr.readAsDataURL(file); });
   const im = new Image();
   im.src = url;
@@ -244,7 +244,7 @@ function pickFile() {
 }
 
 // Where a new image goes: on the ground the camera looks at, about as wide as what is seen there
-function ahead() {
+export function ahead() {
   const rect = app.vp.renderer.domElement.getBoundingClientRect(), cam = app.vp.camera.position;
   const hit = app.editor.surfacePoint({ clientX: rect.left + rect.width / 2, clientY: rect.top + rect.height / 2 });
   const p = hit?.point || cam.clone().add(app.vp.fly.direction().multiplyScalar(60));
@@ -390,6 +390,7 @@ function onPanelClick(e) {
     change(r.id, (x) => { x.cam = { x: c.x, y: c.y, z: c.z, yaw: app.vp.fly.yaw, pitch: app.vp.fly.pitch }; });
     toast(t('Câmera guardada na imagem'));
   } else if (act === 'goCam' && r.cam) {
+    app.vp.fly.onHand?.();
     app.vp.fly.setPose(new THREE.Vector3(r.cam.x, r.cam.y, r.cam.z), r.cam.yaw, r.cam.pitch);
     app.editor.streamer?.invalidate?.();
     if (r.hidden) { const list = app.project.refImages.map(x => ({ ...x })), me = list.find(x => x.id === r.id); me.hidden = false; showOnly(list, me.id); setAll(list); }

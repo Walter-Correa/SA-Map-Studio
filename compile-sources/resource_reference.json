@@ -1,0 +1,332 @@
+{
+ "computer": {
+  "card": "ANGLE (Intel, Intel(R) UHD Graphics (0x00004626) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+  "cores": 16,
+  "processor": "Intel64 Family 6 Model 154 Stepping 3, GenuineIntel"
+ },
+ "mp": {
+  "fly.after flying.browser MB": [
+   56.49,
+   "mb"
+  ],
+  "fly.after flying.gpu MB": [
+   283.98,
+   "mb"
+  ],
+  "fly.after flying.other MB": [
+   38.93,
+   "mb"
+  ],
+  "fly.after flying.page MB": [
+   397.54,
+   "mb"
+  ],
+  "fly.after flying.server MB": [
+   43.98,
+   "mb"
+  ],
+  "idle.minimized.cpu": [
+   2.5,
+   "cpu"
+  ],
+  "idle.minimized.draws": [
+   0.0,
+   "draws"
+  ],
+  "idle.still: airport.cpu": [
+   17.6,
+   "cpu"
+  ],
+  "idle.still: airport.draws": [
+   1.0,
+   "draws"
+  ],
+  "idle.still: person.cpu": [
+   58.6,
+   "cpu"
+  ],
+  "idle.still: person.draws": [
+   30.0,
+   "draws"
+  ],
+  "idle.still: sea.cpu": [
+   43.0,
+   "cpu"
+  ],
+  "idle.still: sea.draws": [
+   30.0,
+   "draws"
+  ],
+  "idle.still: street.cpu": [
+   21.0,
+   "cpu"
+  ],
+  "idle.still: street.draws": [
+   2.0,
+   "draws"
+  ],
+  "media.after the poster.browser MB": [
+   62.96,
+   "mb"
+  ],
+  "media.after the poster.gpu MB": [
+   499.89,
+   "mb"
+  ],
+  "media.after the poster.other MB": [
+   40.15,
+   "mb"
+  ],
+  "media.after the poster.page MB": [
+   423.34,
+   "mb"
+  ],
+  "media.after the poster.server MB": [
+   49.43,
+   "mb"
+  ],
+  "open.big project.browser MB": [
+   54.92,
+   "mb"
+  ],
+  "open.big project.gpu MB": [
+   279.04,
+   "mb"
+  ],
+  "open.big project.other MB": [
+   28.77,
+   "mb"
+  ],
+  "open.big project.page MB": [
+   564.95,
+   "mb"
+  ],
+  "open.big project.server MB": [
+   44.05,
+   "mb"
+  ],
+  "open.cache MB": [
+   28.83,
+   "mb"
+  ],
+  "open.cache files": [
+   741,
+   "files"
+  ],
+  "open.editor": [
+   1.52,
+   "s"
+  ],
+  "open.first screen": [
+   0.55,
+   "s"
+  ],
+  "open.loaded.browser MB": [
+   52.75,
+   "mb"
+  ],
+  "open.loaded.gpu MB": [
+   272.49,
+   "mb"
+  ],
+  "open.loaded.other MB": [
+   28.03,
+   "mb"
+  ],
+  "open.loaded.page MB": [
+   555.96,
+   "mb"
+  ],
+  "open.loaded.server MB": [
+   44.05,
+   "mb"
+  ],
+  "open.project": [
+   0.25,
+   "s"
+  ],
+  "open.server": [
+   0.64,
+   "s"
+  ],
+  "pace": [
+   6.28,
+   "pace"
+  ],
+  "server.server MB": [
+   49.48,
+   "mb"
+  ],
+  "walk.test standing still.cpu": [
+   66.3,
+   "cpu"
+  ],
+  "walk.test standing still.draws": [
+   109.8,
+   "draws"
+  ]
+ },
+ "sp": {
+  "fly.after flying.browser MB": [
+   54.86,
+   "mb"
+  ],
+  "fly.after flying.gpu MB": [
+   285.77,
+   "mb"
+  ],
+  "fly.after flying.other MB": [
+   39.04,
+   "mb"
+  ],
+  "fly.after flying.page MB": [
+   423.71,
+   "mb"
+  ],
+  "fly.after flying.server MB": [
+   44.54,
+   "mb"
+  ],
+  "idle.minimized.cpu": [
+   0.8,
+   "cpu"
+  ],
+  "idle.minimized.draws": [
+   0.0,
+   "draws"
+  ],
+  "idle.still: airport.cpu": [
+   14.9,
+   "cpu"
+  ],
+  "idle.still: airport.draws": [
+   0.8,
+   "draws"
+  ],
+  "idle.still: person.cpu": [
+   59.1,
+   "cpu"
+  ],
+  "idle.still: person.draws": [
+   29.9,
+   "draws"
+  ],
+  "idle.still: sea.cpu": [
+   43.0,
+   "cpu"
+  ],
+  "idle.still: sea.draws": [
+   30.0,
+   "draws"
+  ],
+  "idle.still: street.cpu": [
+   22.9,
+   "cpu"
+  ],
+  "idle.still: street.draws": [
+   4.0,
+   "draws"
+  ],
+  "media.after the poster.browser MB": [
+   60.88,
+   "mb"
+  ],
+  "media.after the poster.gpu MB": [
+   462.14,
+   "mb"
+  ],
+  "media.after the poster.other MB": [
+   39.57,
+   "mb"
+  ],
+  "media.after the poster.page MB": [
+   465.51,
+   "mb"
+  ],
+  "media.after the poster.server MB": [
+   46.37,
+   "mb"
+  ],
+  "open.big project.browser MB": [
+   54.73,
+   "mb"
+  ],
+  "open.big project.gpu MB": [
+   303.59,
+   "mb"
+  ],
+  "open.big project.other MB": [
+   27.98,
+   "mb"
+  ],
+  "open.big project.page MB": [
+   569.76,
+   "mb"
+  ],
+  "open.big project.server MB": [
+   44.46,
+   "mb"
+  ],
+  "open.cache MB": [
+   28.83,
+   "mb"
+  ],
+  "open.cache files": [
+   741,
+   "files"
+  ],
+  "open.editor": [
+   1.64,
+   "s"
+  ],
+  "open.first screen": [
+   0.55,
+   "s"
+  ],
+  "open.loaded.browser MB": [
+   53.96,
+   "mb"
+  ],
+  "open.loaded.gpu MB": [
+   299.37,
+   "mb"
+  ],
+  "open.loaded.other MB": [
+   27.45,
+   "mb"
+  ],
+  "open.loaded.page MB": [
+   563.32,
+   "mb"
+  ],
+  "open.loaded.server MB": [
+   44.46,
+   "mb"
+  ],
+  "open.project": [
+   0.17,
+   "s"
+  ],
+  "open.server": [
+   0.62,
+   "s"
+  ],
+  "pace": [
+   6.32,
+   "pace"
+  ],
+  "server.server MB": [
+   46.4,
+   "mb"
+  ],
+  "walk.test standing still.cpu": [
+   60.3,
+   "cpu"
+  ],
+  "walk.test standing still.draws": [
+   90.2,
+   "draws"
+  ]
+ },
+ "version": "4.8.0"
+}

@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 import { app, $, esc, toast, showConfirm } from './common.js';
 import { makeDoor, makeDoorMp, newDoorName, doorSideSet, doorHeight, doorCpSize, opSeq } from '../editor/project.js';
-import { INTERIOR_PLACES } from '../editor/places.js';
+import { INTERIOR_PLACES, interiorSide } from '../editor/places.js';
 import { showDoorMarkers } from '../world/doors.js';
 import { frontView, clearView, stickToSurface, INSIDE_VIEW } from '../world/spawn.js';
 import { modelBoxes } from '../world/modelSizes.js';
@@ -119,13 +119,8 @@ function interiorHere() {
   return best;
 }
 
-// Where a door's inside side goes in an interior of the game: on the game's own exit marker (p.exit, on the floor) or, in an
-// interior without it, the point where the game puts the player coming in (its z is the height of SetPlayerPos, one metre above
-// the feet); the player comes in facing the way the game makes him face
-const placeSide = (p) => {
-  const [x, y, z] = Array.isArray(p.exit) ? p.exit : [p.x, p.y, p.z - 1];
-  return onSurface({ x: r1(x), y: r1(y), z: r1(z), rot: r1(+p.angle || 0) });
-};
+// Where a door's inside side goes in an interior of the game (interiorSide), on what is there
+const placeSide = (p) => onSurface(interiorSide(p));
 
 // The point on the surface in the middle of the screen (or 8 m ahead) and which way the camera looks
 export function cameraSpot() {

@@ -63,7 +63,7 @@ registerCheck('area-teleport', 'both', (ctx) => {
   for (const x of list) {
     const { x: px, y: py, z: pz } = x.act;
     const objs = cols.near(px, py), top = Math.max(pz, 0) + BURIED_TOP, bottom = Math.min(pz, 0) + BURIED_BOTTOM;
-    const zs = objs && ground.surfacesAt(px, py, top, bottom, objs);
+    const zs = objs && ground.surfacesAt(px, py, top, bottom, objs, ground.streamer.hiddenOwn);
     if (!zs) continue;
     zs.push(...cols.rays(px, py, top, bottom));
     const above = zs.filter(z => z > pz + 0.3), under = zs.some(z => z >= pz - BURIED_FEET && z <= pz + 0.3), below = zs.some(z => z <= pz + 0.3);

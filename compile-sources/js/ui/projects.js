@@ -90,7 +90,7 @@ for (const ev of ['input', 'change', 'click', 'pointerup', 'keyup']) document.ad
 
 const openOnes = () => [app.project, ...(app.editor?.extraProjects ? [...app.editor.extraProjects.values()].map(e => e.project) : [])];
 // Before the page is loaded again (another mode or GTA folder): false while a question about a file is open, so nothing is lost
-export const saveToLeave = async () => { await saveNow({ ask: true }); return !openOnes().some(p => p?.held && isChanged(p)); };
+export const saveToLeave = async () => { await saveNow({ ask: true }); await Promise.all([...app.leaving].map(fn => fn())); return !openOnes().some(p => p?.held && isChanged(p)); };
 // options: see doSave
 export function saveNow(options = {}) {
   return Promise.all(openOnes().map(p => saveProject(p, options)));
@@ -543,7 +543,7 @@ export async function openInitialProject() {
   app.initialProjectLoaded = true;
 }
 
-async function renameProject(newName) {
+export async function renameProject(newName) {
   const project = app.project;
   newName = newName.trim().replace(/[\\/:*?"<>|]+/g, '-').slice(0, 80);
   if (!newName || safeName(newName) === project.name) { showName(project.name); return; }
@@ -579,6 +579,40 @@ async function renameProject(newName) {
   app.emit('project-renamed', project);
 }
 
+// Another project open beside this one, on the map (null: none by this name)
+export const besideEntry = (name) => app.editor.extraProjects?.get(name) || [...(app.editor.extraProjects?.values() || [])].find(e => sameName(e.project.name, name)) || null;
+export async function openBeside(name, readonly) {
+  try {
+    app.editor.addExtraProject(await fetchProject(name), { readonly });
+    toast(`Projeto "${name}" carregado e coexistindo no mundo (${readonly ? 'Não editável' : 'Editável'})!`, 'ok', 4000);
+    return true;
+  } catch (err) {
+    toast(`Não consegui carregar para coexistir: ${err.message}`, 'error');
+    return false;
+  }
+}
+// Everything of another project, put in the open one
+export async function mergeWith(name) {
+  try {
+    const other = await fetchProject(name);
+    // the models of its own come along (the project read here is only for this, so its items can change)
+    adoptModels(other.usedModels(), ['objects', 'pickups', 'textDraws'].flatMap(k => other[k] || []), other);
+    const uids = app.project.mergeProject(other, (p) => importExtras(p, other));
+    toast(`${plural(uids.length, 'item mesclado', 'itens mesclados')} de "${name}" para "${app.project.name}"!`, 'ok', 5000);
+    return true;
+  } catch (err) {
+    toast(`Erro ao mesclar projeto: ${err.message}`, 'error');
+    return false;
+  }
+}
+export async function deleteProject(name) {
+  const entry = besideEntry(name);
+  if (entry) { entry.project.deleted = true; app.editor.removeExtraProject(entry.project.name); }
+  await fetch(projUrl(name), { method: 'DELETE' });
+  // the open project was deleted: an empty map stands in, and it is kept only if the window closes without opening another project
+  if (sameName(name, app.project.name)) { app.project.deleted = true; const empty = new Project(await uniqueName(t('Meu mapa'))); empty.placeholder = true; useProject(empty); }
+}
+
 async function openProjectsDialog() {
   const dlg = $('#dlgProjects');
   const { projects, folder } = await listProjects();
@@ -587,7 +621,7 @@ async function openProjectsDialog() {
   for (const p of projects) {
     const li = document.createElement('li');
     const isCurrent = sameName(p.name, app.project.name);
-    const extraEntry = app.editor.extraProjects?.get(p.name) || [...(app.editor.extraProjects?.values() || [])].find(e => sameName(e.project.name, p.name));
+    const extraEntry = besideEntry(p.name);
     const isCoexisting = !!extraEntry;
     const extraKey = extraEntry ? extraEntry.project.name : p.name;
     const isReadonly = !!extraEntry?.readonly;
@@ -654,15 +688,7 @@ async function openProjectsDialog() {
 
     li.querySelectorAll('[data-coexist]').forEach(btn => {
       btn.onclick = async () => {
-        const mode = btn.dataset.coexist;
-        try {
-          const other = await fetchProject(p.name);
-          app.editor.addExtraProject(other, { readonly: mode === 'readonly' });
-          toast(`Projeto "${p.name}" carregado e coexistindo no mundo (${mode === 'readonly' ? 'Não editável' : 'Editável'})!`, 'ok', 4000);
-          openProjectsDialog();
-        } catch (err) {
-          toast(`Não consegui carregar para coexistir: ${err.message}`, 'error');
-        }
+        if (await openBeside(p.name, btn.dataset.coexist === 'readonly')) openProjectsDialog();
       };
     });
 
@@ -693,25 +719,13 @@ async function openProjectsDialog() {
     if (btnMerge) {
       btnMerge.onclick = async () => {
         if (!await showConfirm(`Deseja mesclar todos os objetos, veículos e elementos do projeto "${p.name}" no projeto ativo "${app.project.name}"?`, { confirmText: 'Mesclar' })) return;
-        try {
-          const other = await fetchProject(p.name);
-          // the models of its own come along (the project read here is only for this, so its items can change)
-          adoptModels(other.usedModels(), ['objects', 'pickups', 'textDraws'].flatMap(k => other[k] || []), other);
-          const uids = app.project.mergeProject(other, (p) => importExtras(p, other));
-          toast(`${plural(uids.length, 'item mesclado', 'itens mesclados')} de "${p.name}" para "${app.project.name}"!`, 'ok', 5000);
-          dlg.close();
-        } catch (err) {
-          toast(`Erro ao mesclar projeto: ${err.message}`, 'error');
-        }
+        if (await mergeWith(p.name)) dlg.close();
       };
     }
 
     li.querySelector('[data-del]').onclick = async () => {
       if (!await showConfirm(`Apagar o projeto "${p.name}"? Essa ação não pode ser desfeita.`, { danger: true, confirmText: 'Apagar' })) return;
-      if (extraEntry) app.editor.removeExtraProject(extraKey);
-      await fetch(projUrl(p.name), { method: 'DELETE' });
-      // the open project was deleted: an empty map stands in, and it is kept only if the window closes without opening another project
-      if (isCurrent) { const empty = new Project(await uniqueName(t('Meu mapa'))); empty.placeholder = true; useProject(empty); }
+      await deleteProject(p.name);
       openProjectsDialog();
     };
 
@@ -752,8 +766,24 @@ async function onSessionLost() {
     { confirmText: t('Recarregar a página'), cancelText: t('Agora não') });
   if (!reload) return;
   await keepUnsaved();
+  await Promise.all([...app.leaving].map(fn => fn()));
   leaving = true;
   location.reload();
+}
+
+// A project in a .json file of the computer, opened as a copy among the projects of the editor
+export async function openProjectFile(file) {
+  const json = JSON.parse(await file.text());
+  const nameFromFile = file.name.replace(/\.[^/.]+$/, '').trim();
+  if (!json.name && nameFromFile) json.name = nameFromFile;
+  const project = Project.fromJSON(json);
+  const before = project.name;
+  project.name = await uniqueName(project.name);
+  // a copy of a project that is already here gets its own permanent id (the installed mod stays with the original)
+  if (project.modId && ((await listProjects()).projects || []).some(p => p.modId === project.modId)) project.modId = newModId();
+  if (!sameName(before, project.name)) toast(t('Já existe um projeto "{0}": o arquivo foi aberto como "{1}".', safeName(before), project.name), 'warn', 7000);
+  await switchTo(project);
+  return project;
 }
 
 export function setupProjects() {
@@ -796,17 +826,7 @@ export function setupProjects() {
       fileExt.value = '';
       if (!file) return;
       try {
-        const text = await file.text();
-        const json = JSON.parse(text);
-        const nameFromFile = file.name.replace(/\.[^/.]+$/, '').trim();
-        if (!json.name && nameFromFile) json.name = nameFromFile;
-        const project = Project.fromJSON(json);
-        const before = project.name;
-        project.name = await uniqueName(project.name);
-        // a copy of a project that is already here gets its own permanent id (the installed mod stays with the original)
-        if (project.modId && ((await listProjects()).projects || []).some(p => p.modId === project.modId)) project.modId = newModId();
-        if (!sameName(before, project.name)) toast(t('Já existe um projeto "{0}": o arquivo foi aberto como "{1}".', safeName(before), project.name), 'warn', 7000);
-        await switchTo(project);
+        const project = await openProjectFile(file);
         $('#dlgProjects').close();
         toast(`Projeto "${project.name}" carregado com sucesso!`, 'ok');
       } catch (err) {
@@ -815,7 +835,7 @@ export function setupProjects() {
     };
   }
   // Called by the program window (serve.py) before closing: saves everything and only then the window closes
-  window.__samapSaveAll = () => saveNow({ closing: true }).then(() => true, () => false);
+  window.__samapSaveAll = () => Promise.all([saveNow({ closing: true }), ...[...app.leaving].map(fn => fn())]).then(() => true, () => false);
   watchSession();
   watchFiles();
   window.addEventListener('beforeunload', (e) => {

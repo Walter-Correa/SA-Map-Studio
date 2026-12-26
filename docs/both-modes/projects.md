@@ -120,6 +120,8 @@ renamed it (then it stays as it is). An example that was deleted only comes back
 
 **Several projects open at the same time**, each one editable or not editable (the non-editable ones cannot be selected
 or changed by accident); merge projects.
+What a coexisting project shows on the map is its items and the buildings (and, in Singleplayer, the ground vegetation) it removes: its
+TextDraws, its sky and the rest of its settings only count with it open.
 
 **Path:** Top menu > Projects\
 **Modes:** `MP` `SP`

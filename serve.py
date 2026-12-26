@@ -17,6 +17,7 @@ Usage:
     python serve.py --gta "D:\\Jogos\\GTA San Andreas"
     python serve.py --port 8777 --no-browser
     python serve.py --browser            (opens in the browser even with pywebview installed)
+    python serve.py --ai                 (started by an AI program: the link with the editor that is open, compile-sources/ai_link.py)
 
 Folders (inside sa-map-studio):
     projects/     saved projects (.json)
@@ -48,7 +49,7 @@ from http import HTTPStatus
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import quote, unquote, urlparse, parse_qs
 
-VERSION = "4.7.0"
+VERSION = "4.8.0"
 FROZEN = getattr(sys, "frozen", False)
 # Root folder where the .exe lives (or the repository root in development)
 if FROZEN:
@@ -63,8 +64,35 @@ if FROZEN:
     APP_DIR = getattr(sys, "_MEIPASS", None) or exe_dir
 else:
     ROOT_DIR = os.path.dirname(os.path.abspath(__file__))
-    BASE_DIR = os.path.join(ROOT_DIR, "compiled", "SA Map Studio", "sa-map-studio")
+    # (SAMAP_BASE_DIR: only for tests, which keep their projects, settings and pictures in a folder of their own)
+    BASE_DIR = os.environ.get("SAMAP_BASE_DIR") or os.path.join(ROOT_DIR, "compiled", "SA Map Studio", "sa-map-studio")
     APP_DIR = getattr(sys, "_MEIPASS", None) or ROOT_DIR
+    sys.path.append(os.path.join(ROOT_DIR, "compile-sources"))
+import ai_claude  # noqa: E402
+import ai_drafts  # noqa: E402
+import ai_link  # noqa: E402
+import ai_programs  # noqa: E402
+
+EDITOR_MUTEX = "Local\\SAMapStudio.Editor"
+
+
+def editor_is_open():
+    """Is there an open editor? (its window holds the mutex: single_instance)"""
+    if os.name != "nt":
+        return False
+    import ctypes
+    k = ctypes.windll.kernel32
+    k.OpenMutexW.restype = ctypes.c_void_p
+    h = k.OpenMutexW(0x00100000, False, EDITOR_MUTEX)  # SYNCHRONIZE
+    if h:
+        k.CloseHandle(ctypes.c_void_p(h))
+    return bool(h)
+
+
+# Started by an AI program (Create > Build > AI): it only passes its messages on to the editor that is open, and writes nothing
+if __name__ == "__main__" and "--ai" in sys.argv[1:]:
+    ai_link.run_bridge(BASE_DIR, VERSION, editor_is_open, sys.argv[1:])
+    sys.exit(0)
 
 
 def _dir_writable(path):
@@ -731,6 +759,7 @@ def sp_build_dir(name):
 
 OPEN_URLS = {
     "https://github.com/Walter-Correa/SA-Map-Studio",
+    "https://claude.com/download",
 
     "https://github.com/cleolibrary/CLEO5/releases",
     "https://github.com/JuniorDjjr/CLEOPlus/releases",
@@ -1630,6 +1659,21 @@ def _lib_read_json(path):
         return None
 
 
+def _lib_json_seen(path, when=None):
+    """The same, read again only when the file changes (a failed reading is not kept: the file may have been in use)."""
+    try:
+        when = os.stat(path).st_mtime_ns if when is None else when
+    except OSError:
+        return None
+    seen = _LIB_READ.get(path)
+    if seen and seen[0] == when:
+        return seen[1]
+    d = _lib_read_json(path)
+    if d:
+        _LIB_READ[path] = (when, d)
+    return d
+
+
 def _lib_clean(d):
     num = lambda k, lo, hi, v: max(lo, min(hi, int(d[k]))) if isinstance(d.get(k), (int, float)) and not isinstance(d.get(k), bool) else v
     sign = d.get("sign") if isinstance(d.get("sign"), dict) else None
@@ -1687,6 +1731,7 @@ def _lib_write(path, data):
         json.dump(data, f, ensure_ascii=False, indent="\t")
         f.write("\n")
     replace_retry(path + ".tmp", path)
+    _LIB_READ.pop(path, None)  # (on a disk that keeps the time in steps of 2 seconds, a file written twice looks the same)
 
 
 def _lib_index():
@@ -1788,9 +1833,7 @@ class ModelLib:
                 when = os.stat(path).st_mtime_ns
             except OSError:
                 continue
-            if _LIB_READ.get(path, (0,))[0] != when:
-                _LIB_READ[path] = (when, _lib_read_json(path))
-            d = _LIB_READ[path][1]
+            d = _lib_json_seen(path, when)
             if d:
                 out.setdefault(d["code"], (n, _lib_clean(d)["mpId"]))
         return out
@@ -1869,7 +1912,7 @@ class ModelLib:
                 since = seen[1] if seen and seen[0] == mark else (now if seen else min(now, newest))
                 self.seen[folder] = (mark, since)
                 quiet = now - since >= LIB_QUIET
-                meta = _lib_read_json(os.path.join(full, info)) if info else None
+                meta = _lib_json_seen(os.path.join(full, info)) if info else None
                 known = index.get(folder)
                 if not any(files.values()):
                     # nothing of a model here: the folder goes when it is empty (or has only the model.json)
@@ -4983,6 +5026,136 @@ def _handle_identity(k, h):
     return os.path.normcase(os.path.normpath(buf.value)), (times[0].dwHighDateTime << 32) | times[0].dwLowDateTime
 
 
+_CACHE_SIZE = [0.0, -1e9]  # MB of the cache on the disk, and when it was measured
+
+
+def cache_size():
+    """MB of the pictures and animations made from the game (measured at most every 10 minutes: they are thousands of files)."""
+    if time.monotonic() - _CACHE_SIZE[1] > 600:
+        size, todo = 0, [CACHE_DIR]
+        while todo:
+            try:
+                for e in os.scandir(todo.pop()):
+                    if e.is_dir(follow_symlinks=False):
+                        todo.append(e.path)
+                    else:
+                        size += e.stat(follow_symlinks=False).st_size
+            except OSError:
+                pass
+        _CACHE_SIZE[:] = [size / 1048576.0, time.monotonic()]
+    return _CACHE_SIZE[0]
+
+
+_RESOURCE_CALLS = []
+
+
+def _resource_calls():
+    """The functions and structures of Windows resource_use reads with. Made once: ctypes keeps every structure made for good, and
+    made again at each reading they took 7 KB of memory each time."""
+    if _RESOURCE_CALLS:
+        return _RESOURCE_CALLS[0]
+    import ctypes
+    from ctypes import wintypes
+
+    class Entry(ctypes.Structure):  # PROCESSENTRY32W
+        _fields_ = [("size", wintypes.DWORD), ("usage", wintypes.DWORD), ("pid", wintypes.DWORD), ("heap", ctypes.c_size_t),
+                    ("module", wintypes.DWORD), ("threads", wintypes.DWORD), ("parent", wintypes.DWORD), ("base", wintypes.LONG),
+                    ("flags", wintypes.DWORD), ("exe", wintypes.WCHAR * 260)]
+
+    class Memory(ctypes.Structure):  # PROCESS_MEMORY_COUNTERS_EX
+        _fields_ = [("cb", wintypes.DWORD), ("faults", wintypes.DWORD)] + [(n, ctypes.c_size_t) for n in (
+            "peak", "working", "a", "b", "c", "d", "pagefile", "peak_pagefile", "private")]
+
+    class Ram(ctypes.Structure):  # MEMORYSTATUSEX
+        _fields_ = [("size", wintypes.DWORD), ("load", wintypes.DWORD)] + [(n, ctypes.c_uint64) for n in (
+            "total", "free", "a", "b", "c", "d", "e")]
+
+    class Text(ctypes.Structure):  # UNICODE_STRING
+        _fields_ = [("length", wintypes.USHORT), ("most", wintypes.USHORT), ("text", ctypes.c_void_p)]
+
+    k, nt = _win_kernel32(), ctypes.WinDLL("ntdll")
+    k.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+    k.CreateToolhelp32Snapshot.argtypes = (wintypes.DWORD, wintypes.DWORD)
+    k.Process32FirstW.argtypes = k.Process32NextW.argtypes = (wintypes.HANDLE, ctypes.POINTER(Entry))
+    k.K32GetProcessMemoryInfo.argtypes = (wintypes.HANDLE, ctypes.c_void_p, wintypes.DWORD)
+    nt.NtQueryInformationProcess.argtypes = (wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.ULONG, ctypes.c_void_p)
+    _RESOURCE_CALLS.append((k, nt, Entry, Memory, Ram, Text))
+    return _RESOURCE_CALLS[0]
+
+
+def game_open():
+    """Is the game open, by the editor or not? The names of the programs that are running are all that is looked at."""
+    if not IS_WINDOWS:
+        return False
+    import ctypes
+    k, _nt, Entry = _resource_calls()[:3]
+    names = {"gta_sa.exe", os.path.basename(sp_game_exe() or "gta_sa.exe").lower()}
+    e, snap = Entry(size=ctypes.sizeof(Entry)), k.CreateToolhelp32Snapshot(2, 0)  # TH32CS_SNAPPROCESS
+    if not snap or snap == ctypes.c_void_p(-1).value:
+        return False
+    try:
+        more = k.Process32FirstW(snap, ctypes.byref(e))
+        while more:
+            if e.exe.lower() in names:
+                return True
+            more = k.Process32NextW(snap, ctypes.byref(e))
+        return False
+    finally:
+        k.CloseHandle(snap)
+
+
+def resource_use():
+    """What the editor uses now (Logs > Copy resource usage, js/ui/resourceUse.js). Only numbers: no name, no folder.
+    parts: private memory (MB) and processor time (seconds since it started) of this process ("server") and of the ones of its window:
+    "page", "card" (graphics) and "window" (the others together). ram: MB of the computer, and how much of it is free. cores: how many
+    processors the time is spread over."""
+    import ctypes
+    from ctypes import wintypes
+    out = {"version": VERSION, "parts": {}, "ram": None, "cores": os.cpu_count() or 1, "cache": round(cache_size()), "at": time.monotonic()}
+    if not IS_WINDOWS:
+        return out
+
+    k, nt, Entry, Memory, Ram, Text = _resource_calls()
+    ram = Ram(size=ctypes.sizeof(Ram))
+    if k.GlobalMemoryStatusEx(ctypes.byref(ram)):
+        out["ram"] = [round(ram.total / 1048576.0), round(ram.free / 1048576.0)]
+
+    children, e = {}, Entry(size=ctypes.sizeof(Entry))
+    snap = k.CreateToolhelp32Snapshot(2, 0)  # TH32CS_SNAPPROCESS
+    if snap and snap != ctypes.c_void_p(-1).value:
+        more = k.Process32FirstW(snap, ctypes.byref(e))
+        while more:
+            children.setdefault(e.parent, []).append((e.pid, e.exe.lower()))
+            more = k.Process32NextW(snap, ctypes.byref(e))
+        k.CloseHandle(snap)
+    found, todo = [(os.getpid(), "server")], [os.getpid()]
+    while todo:
+        for pid, exe in children.pop(todo.pop(), []):
+            if exe == "msedgewebview2.exe":  # (the test server and the game started from here are not the editor)
+                found.append((pid, ""))
+                todo.append(pid)
+    for pid, part in found:
+        h = k.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not h:
+            continue
+        try:
+            m, times = Memory(cb=ctypes.sizeof(Memory)), [wintypes.FILETIME() for _ in range(4)]
+            if not k.K32GetProcessMemoryInfo(h, ctypes.byref(m), m.cb) or not k.GetProcessTimes(h, *[ctypes.byref(x) for x in times]):
+                continue
+            if not part:
+                buf, line = ctypes.create_string_buffer(65536), ""
+                if nt.NtQueryInformationProcess(h, 60, buf, len(buf), None) == 0:  # ProcessCommandLineInformation
+                    u = Text.from_buffer(buf)
+                    line = ctypes.wstring_at(u.text, u.length // 2) if u.text else ""
+                part = "page" if "--type=renderer" in line else "card" if "--type=gpu-process" in line else "window"
+            use = out["parts"].setdefault(part, {"mb": 0.0, "cpu": 0.0})
+            use["mb"] += m.private / 1048576.0
+            use["cpu"] += sum((x.dwHighDateTime << 32) | x.dwLowDateTime for x in times[2:]) / 1e7
+        finally:
+            k.CloseHandle(h)
+    return out
+
+
 def process_identity(pid):
     """(executable path, start time) of a running process, or None."""
     if not IS_WINDOWS or not pid:
@@ -6397,11 +6570,18 @@ def apply_update():
 # HTTP server
 # ---------------------------------------------------------------------------
 SESSION_TOKEN = secrets.token_urlsafe(32)  # new on every start; the editor page receives it as a cookie
+AI = ai_link.Desk(BASE_DIR)  # the control by AI (Create > Build > AI): off until the page turns it on
+AI_DRAFTS = ai_drafts.Drafts(BASE_DIR, safe_name)  # what the AI made and the user did not answer yet
 
 
 class ClientGone(ConnectionAbortedError):
     """The page that made the request went away in the middle of it (closed, reloaded): nothing is done with half a body, and nobody
     waits for the answer (StudioServer.handle_error drops it without a word)."""
+
+
+# What the AI may read of the computer of the user, when they allow it: models and pictures
+AI_FILES = {".dff", ".txd", ".col", ".obj", ".mtl", ".gltf", ".glb", ".bin", ".fbx", ".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif", ".tga",
+            ".dat", ".zon", ".ipl", ".cs", ".zip", ".img", ".rec", ".map", ".pwn", ".inc", ".txt", ".json", ".db"}
 
 
 class Handler(SimpleHTTPRequestHandler):
@@ -6440,9 +6620,13 @@ class Handler(SimpleHTTPRequestHandler):
         if host not in ("127.0.0.1:%d" % port, "localhost:%d" % port, "[::1]:%d" % port):
             return False
         origin = self.headers.get("Origin")
+        path = unquote(urlparse(self.path).path)
+        # The AI programs come by /ai/ with a key of their own, which opens nothing else; a page of the browser never does
+        if path.startswith("/ai/"):
+            return (self.command == "POST" and origin is None and self.headers.get("Sec-Fetch-Site") is None
+                    and AI.allowed(self.headers.get("Authorization")))
         if origin is not None and origin.strip().lower() != "http://" + host:
             return False
-        path = unquote(urlparse(self.path).path)
         if self.command in ("GET", "HEAD") and not path.startswith("/api/"):
             return True  # the editor's files (the page, scripts, game files, thumbnails)
         if self.headers.get("Sec-Fetch-Site", "same-origin").strip().lower() not in ("same-origin", "none"):
@@ -6799,6 +6983,8 @@ class Handler(SimpleHTTPRequestHandler):
             except (BrokenPipeError, ConnectionResetError):
                 pass
             return
+        if path == "/api/resources":
+            return self.send_json(resource_use())
         if path == "/api/logs":
             lines = []
             if os.path.isfile(LOG_FILE_PATH):
@@ -6838,9 +7024,102 @@ class Handler(SimpleHTTPRequestHandler):
             })
         return self.get_static(path)
 
+    # ---------- control by AI (compile-sources/ai_link.py) ----------
+    def ai_program(self, path):
+        """What an AI program asks (its key was checked in request_allowed)."""
+        try:
+            size = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            size = 0
+        if not 0 < size <= ai_link.MAX_BODY:
+            return self.send_json({"ok": False}, 413)
+        body = ai_link.whole_text(self.read_json())
+        if not isinstance(body, dict):
+            return self.send_json({"ok": False}, 400)
+        session, client = str(body.get("session") or "")[:40], ai_link.clean_client(body.get("client"))
+        if path == "/ai/call":
+            args = body.get("args")
+            return self.send_json(AI.call(session, client, str(body.get("id"))[:80], str(body.get("tool")), args if isinstance(args, dict) else {},
+                                          body.get("wait") if isinstance(body.get("wait"), int) else 0))
+        if path == "/ai/cancel":
+            AI.cancel(session, str(body.get("id"))[:80])
+            return self.send_json({"ok": True})
+        if path == "/ai/hold":
+            return AI.hold(session, client, self.connection, body.get("again") is True)
+        return self.send_json({"ok": False}, 404)
+
+    def ai_page(self, path):
+        """The page of the editor: turns the control by AI on and off, takes what there is to do and gives the answers."""
+        if path == "/api/ai/draft_file":      # a file of an own model of the draft that is kept: the bytes as they are, or (with nothing sent) the file
+            q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
+            what, data = (q.get("mode"), q.get("name") or "", q.get("file") or ""), self.read_body()
+            if data:
+                return self.send_json({"ok": AI_DRAFTS.put(*what, data)})
+            return self.send_file(AI_DRAFTS.path(*what) or os.devnull + "/none", cache="no-store")
+        body = self.read_json()
+        body = body if isinstance(body, dict) else {}
+        command = [sys.executable, "--ai"] if FROZEN else [sys.executable, os.path.join(ROOT_DIR, "serve.py"), "--ai"]
+        if path == "/api/ai/programs":        # the AI programs of this computer, connected with one click
+            do, which = body.get("do"), str(body.get("id") or "")
+            if do == "app":
+                return self.send_json({"ok": ai_claude.open_app()})
+            if do == "talk":
+                n = ai_programs.talk(which, body.get("text") or "", BASE_DIR, body.get("low") is True)
+                return self.send_json({"ok": bool(n), "talk": n})
+            if do == "stay":
+                AI.stay = body.get("on") is True
+                return self.send_json({"ok": True})
+            if do == "hush":
+                return self.send_json({"ok": ai_programs.hush(body.get("talk"))})
+            if do in ("connect", "disconnect"):
+                return self.send_json({"ok": True, **getattr(ai_programs, do)(which, command, BASE_DIR)})
+            return self.send_json({"ok": True, "list": ai_programs.state(command), "error": "", "detail": ""})
+        if path == "/api/ai/file":            # a file of the user that a command of the AI takes, once they allowed it in the page
+            full = os.path.normpath(str(body.get("path") or "").strip().strip('"'))
+            kind = os.path.splitext(full)[1].lower()
+            # (only the kinds the import windows take, and nothing of the network: asking for it would send who the user is)
+            if not re.match(r"[A-Za-z]:\\", full) or kind not in AI_FILES or not os.path.isfile(full):
+                return self.send_json({"ok": False, "error": "missing"})
+            if os.path.getsize(full) > 128 * 1024 * 1024:
+                return self.send_json({"ok": False, "error": "big"})
+            return self.send_file(full, cache="no-store", headers={"X-User-File": "1"})      # (a .json file is not an answer)
+        if path == "/api/ai/start":
+            AI.stay = body.get("stay") is True
+            turn = AI.start(self.server.server_address[1])
+            return self.send_json({"ok": True, "turn": turn, "command": command, "boot": AI.boot})
+        if path == "/api/ai/stop":
+            AI.stop()
+            return self.send_json({"ok": True})
+        if path == "/api/ai/next":
+            todo = AI.next(body.get("turn"))
+            return self.send_json({"ok": todo is not None, "todo": todo or [], "game": game_open() if body.get("game") is True and todo is not None else None})
+        if path == "/api/ai/game":            # is the game open? (the AI waits for it to be closed)
+            return self.send_json({"ok": True, "game": game_open()})
+        if path == "/api/ai/draft":           # what the AI made and the user did not answer yet
+            do, mode, name = body.get("do"), body.get("mode"), str(body.get("name") or "")
+            try:
+                if do == "take":
+                    return self.send_json({"ok": True, "draft": AI_DRAFTS.take(mode, name)})
+                if do == "keep" and isinstance(body.get("draft"), dict):
+                    AI_DRAFTS.keep(mode, name, body["draft"])
+                elif do == "drop":
+                    AI_DRAFTS.drop(mode, name)
+                return self.send_json({"ok": True})
+            except OSError as err:
+                print("The draft of the AI was not kept: %s" % err)
+                return self.send_json({"ok": False})
+        if path == "/api/ai/answer":
+            AI.answer(body.get("id"), ai_link.whole_text(body.get("result")))
+            return self.send_json({"ok": True})
+        return self.send_json({"ok": False}, 404)
+
     def do_POST(self):
         self.close_connection = True
         path = unquote(urlparse(self.path).path)
+        if path.startswith("/ai/"):
+            return self.ai_program(path)
+        if path.startswith("/api/ai/"):
+            return self.ai_page(path)
         if path == "/api/anim_prefetch":
             body = self.read_json() or {}
             pairs = [(str(x.get("lib", "")), str(x.get("name", ""))) for x in (body.get("anims") or [])[:24] if isinstance(x, dict)]
@@ -7194,6 +7473,10 @@ class Handler(SimpleHTTPRequestHandler):
                     extra["pruned"] = lib_at(where).prune([str(c) for c in req.get("codes") or [] if str(c) not in keep])
                 elif action == "move":
                     extra["moved"] = lib_move("sp" if req.get("mode") == "sp" else "mp", req.get("from"), req.get("to"), bool(req.get("follow")))
+                    try:
+                        AI_DRAFTS.move(req.get("mode"), req.get("from"), req.get("to"))
+                    except OSError as err:
+                        print("The draft of the AI did not follow the name of its project: %s" % err)
                 else:
                     return self.send_error(HTTPStatus.NOT_FOUND)
                 return self.send_json({"ok": True, **extra, **lib_state(opened)})
@@ -7369,6 +7652,7 @@ class Handler(SimpleHTTPRequestHandler):
             if os.path.isfile(full):
                 os.remove(full)
             lib_forget(self.project_mode(), name)
+            AI_DRAFTS.drop(self.project_mode(), name)
             return self.send_json({"ok": True})
         self.send_error(HTTPStatus.NOT_FOUND)
 
@@ -8126,7 +8410,6 @@ def version_compatible():
     return True
 
 
-EDITOR_MUTEX = "Local\\SAMapStudio.Editor"
 _EDITOR_MUTEX_HANDLE = None
 
 
@@ -8181,6 +8464,8 @@ def main():
     args = ap.parse_args()
 
     close_orphan_test_server()
+    if "--no-browser" not in sys.argv:
+        AI.forget()                           # (the link of an editor that did not close as it should)
     try:
         lib_migrate()
     except Exception as err:  # it never keeps the editor from opening; tried again at the next start
@@ -8237,6 +8522,9 @@ def main():
         State.stopping = True
         httpd.shutdown()
     finally:
+        AI.stop(ai_link.CLOSED)
+        if not AI.stay:
+            ai_programs.hush_all()
         stop_test()
         sp_live_leave()
         httpd.server_close()

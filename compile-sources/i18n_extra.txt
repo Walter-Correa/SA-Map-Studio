@@ -10,3 +10,8 @@ NPCs
 zonas
 Estilo (0-3)
 Roda-gigante
+Base militar {0}
+Acampamento {0}
+Lago {0}
+Rampa {0}
+Feira {0}

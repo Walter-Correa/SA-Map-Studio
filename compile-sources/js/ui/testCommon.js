@@ -44,11 +44,11 @@ export function setupTestCommon() {
 export const showTestSkin = showSkin;
 
 // The walk from a start of the window or of the key: { x, y, z (the feet), rz (degrees) }
-export function walkFrom(start, { video = false } = {}) {
+export function walkFrom(start, { video = false, by = '' } = {}) {
   if (mediaBusy() && !video) return;             // (a photo or a video being made has the camera)
-  if (!start || !Number.isFinite(start.x)) { toast('Não achei um lugar para começar', 'warn'); return; }
+  if (!start || ![start.x, start.y, start.z].every(Number.isFinite)) { toast('Não achei um lugar para começar', 'warn'); return; }
   for (const d of document.querySelectorAll('dialog[open]')) d.close();
-  startWalk({ start, skin: testSkin(), onSkin: setSkin }).catch((e) => toast(t('Não foi possível começar o teste: {0}', e.message || e), 'error', 6000));
+  startWalk({ start, skin: testSkin(), onSkin: setSkin, by }).catch((e) => toast(t('Não foi possível começar o teste: {0}', e.message || e), 'error', 6000));
 }
 // The key: from where the camera looks. video: the video of the test starts it (ui/media.js)
 export function walkHere(opts) {
@@ -56,6 +56,6 @@ export function walkHere(opts) {
   if (app.project.mode === 'sp') walkFrom(cameraStart(), opts);
   else {
     const s = spawnPoint('camera');
-    walkFrom(s && { x: s.x, y: s.y, z: s.z - 1, rz: s.a }, opts);
+    walkFrom(s && { x: s.x, y: s.y, z: s.z - 1, rz: s.a, far: s.far }, opts);
   }
 }

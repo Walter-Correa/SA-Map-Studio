@@ -17,6 +17,7 @@ import { t } from '../ui/i18n.js';
 import { tr, inPawnLanguage, pawnDate, safeNote } from './pawnText.js';
 import { evalPawn, expandPawn, pawnConstants } from './pawnEval.js';
 import { trainAngle } from './trains.js';
+import { removalLines, REMOVE_MAX } from './removals.js';
 const VEHICLE_MIN = 400, VEHICLE_MAX = 611;
 export const isVehicleModel = (id) => id >= VEHICLE_MIN && id <= VEHICLE_MAX;
 
@@ -1538,7 +1539,7 @@ function exportPawnCore(project, options = {}) {
   const objs = groupAtt.size ? project.objects.map(o => (groupAtt.has(o.uid) ? { ...o, attach: groupAtt.get(o.uid) } : o)) : project.objects;
   const vehs = opt.includeVehicles ? project.vehicles : [];
   const actors = (opt.includeActors ? project.actors : []) || [];
-  const rems = opt.includeRemoved ? project.removed : [];
+  const rems = opt.includeRemoved ? removalLines(project) : [];
   const lines = [];
   // The map in the Pawn names, so two maps fit in the same script
   const id = mapIdent(project.name);
@@ -1759,7 +1760,7 @@ function exportPawnCore(project, options = {}) {
     }
   }
 
-  const remLines = [];
+  const remLines = rems.length && rems !== project.removed ? [`// ${tr('Objetos do mapa removidos: {0}. Linhas: {1} (cada jogador aceita até {2})', project.removed.length, rems.length, REMOVE_MAX)}`] : [];
   for (let idx = 0; idx < rems.length; idx++) {
     const r = rems[idx];
     if (r.blankLinesBefore > 0 && idx > 0) remLines.push('');
@@ -2071,7 +2072,7 @@ function exportPawnCore(project, options = {}) {
   lines.push('// ================================================================');
   lines.push(`// ${tr('Mapa: {0}', project.name)}`);
   lines.push(`// ${tr('Gerado pelo SA Map Studio em {0}', date)}`);
-  lines.push(`// ${tr('Objetos: {0}', objs.length)}   ${tr('Veículos: {0}', vehs.length)}   ${tr('Actors: {0}', actors.length)}   ${tr('Objetos removidos: {0}', rems.length)}`);
+  lines.push(`// ${tr('Objetos: {0}', objs.length)}   ${tr('Veículos: {0}', vehs.length)}   ${tr('Actors: {0}', actors.length)}   ${tr('Objetos removidos: {0}', rems.length && project.removed.length)}`);
   if (labels.length || pickups.length || gangZones.length || textDraws.length || checkpoints.length || mapIcons.length) {
     lines.push(`// ${tr('Textos 3D: {0}', labels.length)}   ${tr('Pickups')}: ${pickups.length}   ${tr('GangZones')}: ${gangZones.length}   ${tr('Checkpoints')}: ${checkpoints.length}   ${tr('MapIcons')}: ${mapIcons.length}   ${tr('TextDraws')}: ${textDraws.length}`);
   }

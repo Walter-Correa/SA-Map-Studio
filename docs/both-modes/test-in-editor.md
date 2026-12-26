@@ -25,6 +25,7 @@ nothing to install or open, but it is not the game: check in the game what has t
 - [What the test leaves out](#what-the-test-leaves-out)
 - [Problems on the way](#problems-on-the-way)
 - [Recording the path](#recording-the-path)
+- [Played by the AI](#played-by-the-ai)
 
 ---
 
@@ -494,3 +495,14 @@ starts.
 
 **Notes:** driving, the way of the vehicle is recorded the same way. The path is kept with fewer points: the route of the NPC has a point wherever it turns by more than half a meter, at
 most 12 m apart; the race, a checkpoint wherever it turns by more than 3 m, at most 60 m apart.
+
+## Played by the AI
+
+With the [control by AI](ai-control.md) on, you can ask it to test something for you: "see if the gate opens", "can one get up these
+stairs?", "drive the race to the end". It starts the test from the place you say, after the editor asks you, and plays it with the
+same keys: walks to a place, drives, gets in and out of vehicles, shoots, starts a race or a sequence, changes the weather, the hour,
+the skin and the options of the bar. Then it tells what happened, the messages of the screen and the
+[problems on the way](#problems-on-the-way).
+
+**Notes:** your keyboard and mouse go on working, and **Exit**, on the bar, ends the test. What is only in a proposal of the AI is not in the test:
+accept it first. In a test you started, the AI plays only if you ask it to.

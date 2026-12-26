@@ -254,6 +254,7 @@ export class ProceduralVegetation {
 
     // Set of cleared COL triangle keys ("modelName:faceIndex") synced from active project
     this.clearedKeys = new Set();
+    this.strokeKeys = null;        // the ones a brush is taking away now, before they go into the project (ui/demolish.js)
     this.onRebuild = null;
 
     // Grass templates: key "slot_modelId" -> BufferGeometry; textures: key "slot_uvOff" -> Texture
@@ -264,7 +265,7 @@ export class ProceduralVegetation {
     // The COL archive of each model (shared index); an archive is read when a model of it is first near the camera
     this.colIndex = null;
     this.loadedCols = new Set();
-    this.loadingCols = new Set();
+    this.loadingCols = new Map();  // archive -> the reading of it
     this.colByModel = new Map(); // modelNameLower -> { colFile, verts, tris, bounds }
 
     // Active procobj model IDs (kept pinned in ModelCache while visible)
@@ -331,72 +332,88 @@ export class ProceduralVegetation {
     this.lastUpdate = -1000;
   }
 
-  // Returns all un-cleared procedural COL triangles intersecting a sphere centered at (x, y, z) with given radius.
-  findTrisInRadius(x, y, z, radius) {
-    const r = Math.max(0.5, +radius || 10);
-    const rSq = r * r;
-    const center = new THREE.Vector3(x, y, z);
-    const nearby = this.streamer.instancesNear(x, y, z, r + 260);
-    const found = new Map();
+  // What fn() finds, with the removals of another list (the draft of the AI) in place of the ones of the project
+  withRemovals(list, fn) {
+    const was = this.clearedKeys;
+    this.clearedKeys = new Set((list || []).flatMap(r => (r.faces || []).map(f => vegTriKey(r.model, f))));
+    try { return fn(); } finally { this.clearedKeys = was; }
+  }
 
-    for (const inst of nearby) {
-      if (inst.isLod) continue;
-      if (!this.streamer.instanceVisibleByFilter(inst)) continue;
-      const modelName = inst.def.model;
-      const col = this.colByModel.get(modelName);
+  // The faces a brush took in this stroke (whatever has has(key)); null: the stroke is over
+  setStroke(keys) {
+    if (!keys && !this.strokeKeys) return;
+    this.strokeKeys = keys;
+    this.dirty = true;
+  }
+
+  // Are the vegetation faces of these pieces of the map in memory? What is missing starts being read, also with the vegetation hidden in the View menu
+  fetch(insts) {
+    if (!this.ready) { this.ensureInit(); return this.tried; }                       // (it could not be read: there is nothing to wait for)
+    let all = true;
+    for (const inst of insts) {
+      const file = this.colIndex.get(String(inst.def.model).toLowerCase())?.file;
+      if (file && !this.loadedCols.has(file)) { all = false; this._loadColFile(file); }
+    }
+    return all;
+  }
+
+  // The same, waiting for them
+  async read(insts) {
+    await this.ensureInit();
+    while (!this.fetch(insts) && this.loadingCols.size) await Promise.all(this.loadingCols.values());
+  }
+
+  // The pieces of the map there may be vegetation on around a place
+  piecesNear(x, y, z, radius) { return this.streamer.instancesNear(x, y, z, radius + 260).filter(i => !i.isLod && this.streamer.instanceVisibleByFilter(i)); }
+
+  // The vegetation inside a circle on the map, up to `tall` m above and below the place: { list, wait: some of it is still being read }
+  inCircle(x, y, z, radius, tall) {
+    const insts = this.piecesNear(x, y, z, radius), wait = !this.fetch(insts), tri = this._tri, near = this._closest, mid = this._mid ||= new THREE.Vector3();
+    mid.set(x, y, 0);
+    const list = this.trisOf(insts, (a, b, c) => {
+      if (Math.min(a.z, b.z, c.z) > z + tall || Math.max(a.z, b.z, c.z) < z - tall) return false;
+      tri.a.set(a.x, a.y, 0); tri.b.set(b.x, b.y, 0); tri.c.set(c.x, c.y, 0);
+      return tri.closestPointToPoint(mid, near).distanceToSquared(mid) <= radius * radius;
+    }, (at, r) => Math.hypot(at.x - x, at.y - y) <= radius + r);
+    return { list, wait };
+  }
+
+  // The un-cleared faces of these pieces of the map that `ok(a, b, c)` accepts (their corners in the world), as entries that can be selected. A face
+  // belongs to the model: with two copies of it there, the entry has the triangle of both. of: the index of each piece. near(middle, half of the
+  // size): may the piece have any
+  trisOf(insts, ok, near = null) {
+    const found = new Map(), a = this._vA, b = this._vB, c = this._vC, at = new THREE.Vector3();
+    for (const inst of insts) {
+      const modelName = inst.def.model, col = this.colByModel.get(modelName);
       if (!col) continue;
-
-      const q = iplQuaternion(inst, this._q);
-      const { verts, tris } = col;
-      const triCount = (tris.length / 5) | 0;
-
-      // Coarse bounding sphere cull
-      const b = col.bounds;
-      const bCx = (b[0] + b[3]) * 0.5, bCy = (b[1] + b[4]) * 0.5, bCz = (b[2] + b[5]) * 0.5;
-      const bRx = (b[3] - b[0]) * 0.5, bRy = (b[4] - b[1]) * 0.5, bRz = (b[5] - b[2]) * 0.5;
-      const bRad = Math.sqrt(bRx * bRx + bRy * bRy + bRz * bRz) + r;
-      this._vA.set(bCx, bCy, bCz).applyQuaternion(q);
-      const cdx = inst.x + this._vA.x - x, cdy = inst.y + this._vA.y - y, cdz = inst.z + this._vA.z - z;
-      if (cdx * cdx + cdy * cdy + cdz * cdz > bRad * bRad) continue;
-
-      for (let ti = 0; ti < triCount; ti++) {
-        const t5 = ti * 5;
-        const faceIndex = tris[t5 + 4];
-        const key = vegTriKey(modelName, faceIndex);
-        if (this.clearedKeys.has(key) || found.has(key)) continue;
-
-        const ia = tris[t5] * 3, ib = tris[t5 + 1] * 3, ic = tris[t5 + 2] * 3;
-        const mat = tris[t5 + 3];
-        this._vA.set(verts[ia], verts[ia + 1], verts[ia + 2]).applyQuaternion(q).add(inst);
-        this._vB.set(verts[ib], verts[ib + 1], verts[ib + 2]).applyQuaternion(q).add(inst);
-        this._vC.set(verts[ic], verts[ic + 1], verts[ic + 2]).applyQuaternion(q).add(inst);
-
-        this._e1.subVectors(this._vB, this._vA);
-        this._e2.subVectors(this._vC, this._vA);
-        this._norm.crossVectors(this._e1, this._e2);
-        const crossLen = this._norm.length();
-        if (crossLen < 0.05) continue;
-        this._norm.divideScalar(crossLen);
-        if (this._norm.z < 0) this._norm.negate();
-        if (this._norm.z < 0.35) continue;
-
-        this._tri.set(this._vA, this._vB, this._vC);
-        this._tri.closestPointToPoint(center, this._closest);
-        if (this._closest.distanceToSquared(center) <= rSq) {
-          found.set(key, {
-            colFile: col.colFile,
-            modelName,
-            faceIndex,
-            surfId: mat,
-            surfName: this.surfNameById.get(mat) || `SURF_${mat}`,
-            x: round((this._vA.x + this._vB.x + this._vC.x) / 3, 3),
-            y: round((this._vA.y + this._vB.y + this._vC.y) / 3, 3),
-            z: round((this._vA.z + this._vB.z + this._vC.z) / 3, 3),
-          });
-        }
+      const q = iplQuaternion(inst, this._q), { verts, tris, bounds: box } = col;
+      if (near && !near(at.set((box[0] + box[3]) / 2, (box[1] + box[4]) / 2, (box[2] + box[5]) / 2).applyQuaternion(q).add(inst), Math.hypot(box[3] - box[0], box[4] - box[1], box[5] - box[2]) / 2)) continue;
+      for (let i = 0; i < tris.length; i += 5) {
+        const corner = (v, k) => v.set(verts[tris[i + k] * 3], verts[tris[i + k] * 3 + 1], verts[tris[i + k] * 3 + 2]).applyQuaternion(q).add(inst);
+        corner(a, 0); corner(b, 1); corner(c, 2);
+        // (a wall or a ceiling has none)
+        const size = this._norm.crossVectors(this._e1.subVectors(b, a), this._e2.subVectors(c, a)).length();
+        if (size < 0.05 || Math.abs(this._norm.z) / size < 0.35 || !ok(a, b, c)) continue;
+        const triKey = vegTriKey(modelName, tris[i + 4]);
+        if (this.isGone(triKey)) continue;
+        const was = found.get(triKey), triVerts = [a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z];
+        if (was) { was.triVerts.push(...triVerts); was.of.push(inst.index); continue; }
+        found.set(triKey, {
+          kind: 'grass', selId: `grass:${triKey}`, triKey, colFile: col.colFile, modelName, faceIndex: tris[i + 4],
+          surfId: tris[i + 3], surfName: this.surfNameById.get(tris[i + 3]) || `SURF_${tris[i + 3]}`, area: round(size / 2, 1),
+          x: round((a.x + b.x + c.x) / 3, 3), y: round((a.y + b.y + c.y) / 3, 3), z: round((a.z + b.z + c.z) / 3, 3), triVerts, of: [inst.index],
+        });
       }
     }
     return [...found.values()];
+  }
+
+  isGone(key) { return this.clearedKeys.has(key) || !!this.strokeKeys?.has(key); }
+
+  // Returns all un-cleared procedural COL triangles intersecting a sphere centered at (x, y, z) with given radius.
+  findTrisInRadius(x, y, z, radius) {
+    const r = Math.max(0.5, +radius || 10), mid = new THREE.Vector3(x, y, z);
+    return this.trisOf(this.piecesNear(x, y, z, r), (a, b, c) => this._tri.set(a, b, c).closestPointToPoint(mid, this._closest).distanceToSquared(mid) <= r * r, (at, half) => at.distanceTo(mid) <= half + r);
   }
 
   // Counts the un-cleared upward-facing vegetation triangles of a terrain model or COL archive
@@ -490,9 +507,14 @@ export class ProceduralVegetation {
       this.ensureInit();
     } else {
       this.clearMeshes();
-      // (the faces of the ground it was made from leave too, unless it comes back soon: they are read again when it is turned on)
-      this.offTimer = setTimeout(() => { if (!this.enabled && !this.loadingCols.size) { this.colByModel.clear(); this.loadedCols.clear(); } }, 60000);
+      this.letGo();
     }
+  }
+
+  // With the vegetation hidden, the faces of the ground it was made from leave too, unless it comes back soon: they are read again when they are needed
+  letGo() {
+    clearTimeout(this.offTimer);
+    if (!this.enabled) this.offTimer = setTimeout(() => { if (!this.enabled && !this.loadingCols.size) { this.colByModel.clear(); this.loadedCols.clear(); } }, 60000);
   }
 
   invalidate() {
@@ -502,7 +524,7 @@ export class ProceduralVegetation {
 
   ensureInit() {
     if (this.initPromise) return this.initPromise;
-    this.initPromise = this._init().catch(() => { this.ready = false; });
+    this.initPromise = this._init().catch(() => { this.ready = false; }).finally(() => { this.tried = true; });
     return this.initPromise;
   }
 
@@ -510,7 +532,7 @@ export class ProceduralVegetation {
   reset() {
     const before = this.initPromise;
     this.initPromise = null;
-    this.ready = false;
+    this.ready = this.tried = false;
     this.clearMeshes();
     if (!before) return;
     this.initPromise = before.then(() => {
@@ -520,7 +542,7 @@ export class ProceduralVegetation {
       this.grassTextures = [];
       for (const m of [this.grassGeos, this.grassMats, this.plantsBySurf, this.procBySurf, this.wantedSurfaces, this.loadedCols, this.loadingCols, this.colByModel, this.pendingProcModels]) m.clear();
       return this._init();
-    }).catch(() => { this.ready = false; });
+    }).catch(() => { this.ready = false; }).finally(() => { this.tried = true; });
   }
 
   async _init() {
@@ -604,9 +626,12 @@ export class ProceduralVegetation {
   }
 
   // Reads the vegetation faces of the models whose collision is in this archive
-  async _loadColFile(file) {
+  _loadColFile(file) {
     if (this.loadedCols.has(file) || this.loadingCols.has(file)) return;
-    this.loadingCols.add(file);
+    this.loadingCols.set(file, this._readColFile(file));
+  }
+
+  async _readColFile(file) {
     const index = this.colIndex;
     try {
       const buf = await this.gd.readEntry(file);
@@ -698,7 +723,7 @@ export class ProceduralVegetation {
         const t5 = ti * 5;
         const faceIndex = tris[t5 + 4];
         const triKey = vegTriKey(modelName, faceIndex);
-        if (this.clearedKeys.has(triKey)) continue;
+        if (this.isGone(triKey)) continue;
 
         const ia = tris[t5] * 3, ib = tris[t5 + 1] * 3, ic = tris[t5 + 2] * 3;
         const mat = tris[t5 + 3];

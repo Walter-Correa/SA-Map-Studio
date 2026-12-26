@@ -14,7 +14,7 @@ import { weaponModel } from './spWeapons.js';
 export const pedAnims = { on: true, cap: 40, far: 160 };
 
 // ---------------------------------------------------------------- animation files
-let fs = null, pedFile = null, pedMap = null, imgDir = null;
+let fs = null, pedFile = null, pedFails = 0, pedMap = null, imgDir = null;
 const readLibs = new Map();                               // the ones already read: library -> Map(animation -> PedClip)
 const libs = new Map();                                   // library (lower case) -> Promise<Map(animation -> PedClip)>
 
@@ -48,14 +48,17 @@ export function loadPedAnims(gd) {
   if (!fs) fs = gd?.fs || null;
   if (!pedFile) {
     const idles = fs ? readModelIdles().catch(() => {}) : null;
-    pedFile = (fs ? fs.read('anim/ped.ifp') : Promise.resolve(null)).then(b => toClips(parseIfp(b))).catch(() => new Map())
+    const read = () => (fs ? fs.read('anim/ped.ifp') : Promise.resolve(null)).then(b => toClips(parseIfp(b)));
+    // (a reading that fails is done again at once: everybody on the map is waiting for this one)
+    pedFile = read().catch(() => new Promise(done => setTimeout(done, 500)).then(read))
+      .catch(() => { if (++pedFails < 3) { pedFile = null; libs.delete('ped'); } return new Map(); })          // (tried again with the next person)
       .then(m => Promise.resolve(idles).then(() => m));
     pedFile.then(m => { pedMap = m; });
     libs.set('ped', pedFile);
   }
   return pedFile;
 }
-export const pedAnimsReady = () => !!pedMap;
+export const pedAnimsReady = () => !!pedMap?.size;
 
 const KEPT_LIBS = 10;                                     // libraries in memory besides ped.ifp (all of them would be about 100 MB)
 function library(lib) {
@@ -65,7 +68,7 @@ function library(lib) {
     if (!imgDir) {
       imgDir = fs.read('anim/anim.img', 0, 8)
         .then(h => { const n = parseImgHeader(h); return fs.read('anim/anim.img', 0, 8 + n * 32).then(d => new Map(parseImgDirectory(d, n).map(e => [e.name.toLowerCase(), e]))); })
-        .catch(() => new Map());
+        .catch(() => { imgDir = null; return new Map(); });
     }
     libs.set(lib, imgDir.then(dir => { const e = dir.get(lib + '.ifp'); return e ? fs.read('anim/anim.img', e.offset, e.size) : null; })
       .then(b => { const clips = toClips(parseIfp(b)); if (libs.has(lib)) readLibs.set(lib, clips); return clips; }).catch(() => { libs.delete(lib); return new Map(); }));       // (tried again the next time)

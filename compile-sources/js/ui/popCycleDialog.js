@@ -3,7 +3,7 @@
 // row is a kind of population, each column 2 hours of the day (weekdays and weekends apart); a cell is how many pedestrians the game keeps
 // around the player there and then, and opening it shows its 24 numbers: the most pedestrians and cars, the share of dealers, gangs, cops and
 // others, and how the others are split in groups. The window sits at the right of the map without blocking it.
-import { app, $, esc, toast } from './common.js';
+import { app, esc, toast } from './common.js';
 import { t } from './i18n.js';
 import { numStep, bindNumSteps } from './numStep.js';
 import { zonesBase, zonesBaseNow, projectZones, changeZones } from './gameZoneState.js';

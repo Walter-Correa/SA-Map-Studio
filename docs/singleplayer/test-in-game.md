@@ -26,7 +26,7 @@ Test in editor, the skin, and the time and weather: 4.7.0)
 | Option | What it does | Default |
 |---|---|---|
 | **Where to start** | | |
-| On the surface, where the camera is looking | The player starts on the ground (or on the water) at the point the camera looks at, facing the same way. When that point is inside something or against a wall, he starts some steps back, toward the camera | ✓ |
+| On the surface, where the camera is looking | The player starts on the ground (or on the water) at the point the camera looks at, even with the camera high up, facing the same way. When that point is inside something or against a wall, he starts some steps back, toward the camera | ✓ |
 | On top of the selected object | Starts on top of the selected item, or of the selected object of the game. It is there only with something selected | |
 | At the project's spawn point | Starts at the spawn point of the [World](world.md) window, where the mod starts too for who plays it. In a project without one the option is **Where the game starts**: CJ is where the new game, or the saved game, puts him | |
 | Skin | The skin of the player; **Choose** opens the skin gallery. In the game only a ped of the game can be the player: with another number he stays CJ, and the window says so | 0 |

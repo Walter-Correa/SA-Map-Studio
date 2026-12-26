@@ -54,9 +54,9 @@ export function notOf(ed, uids) {
 const TREES = 0x2000 | 0x4000, GREEN = /(?:vegepart|procobj)\.ide$/i, HARD = /rock|rubb|_rub_|pot_|planter|column|balcny|_log/i;
 function isTree(ed, object) {
   const u = object.userData, id = u.instance?.id ?? (u.uid ? ed.findProjectOf(u.uid)?.find(u.uid)?.model : undefined);
-  const def = id === undefined ? null : ed.gd.models.get(id);
-  return !!def && (!!(def.flags & TREES) || (GREEN.test(def.source || '') && !HARD.test(def.model)));
+  return isTreeModel(id === undefined ? null : ed.gd.models.get(id));
 }
+export const isTreeModel = (def) => !!def && (!!(def.flags & TREES) || (GREEN.test(def.source || '') && !HARD.test(def.model)));
 const standsOn = (ed, skip) => (h) => isGround(h) && isShown(h.object) && !skip?.(h.object) && !isTree(ed, h.object);
 
 // Has a piece of the map no collision (the wires of the poles, the glow of a lamp)? Nothing stands on it in the game. Not known yet: false
@@ -86,11 +86,12 @@ const worldNormal = (h) => {
   return n.z < 0 ? n.negate() : n;                // (the models are seen from both sides)
 };
 
-// The surface under a place, from a height down: { z, normal, water, object, texture } or null. skip: what does not count; floor: the water does not count
-export function groundUnder(ed, x, y, fromZ, skip = null, floor = false) {
+// The surface under a place, from a height down: { z, normal, water, object, texture } or null. skip: what does not count; floor: the water does not count;
+// piece: of the ground that is ready (editor/groundPatch.js), for who asks for many points of it
+export function groundUnder(ed, x, y, fromZ, skip = null, floor = false, piece = null) {
   const rc = new THREE.Raycaster(new THREE.Vector3(x, y, fromZ), DOWN, 0, 2500);
   rc.camera = ed.vp.camera;
-  const hit = firstGround(ed, rc.intersectObjects(ed.pickTargets(), true), skip);
+  const hit = firstGround(ed, piece ? piece.hits(rc) : rc.intersectObjects(ed.pickTargets(), true), skip);
   const water = floor ? null : ed.vp.water?.levelUnder(x, y, fromZ) ?? null;
   if (water !== null && (!hit || water > hit.point.z)) return { z: water, normal: UP.clone(), water: true, object: hit?.object, texture: '' };
   return hit ? { z: hit.point.z, normal: worldNormal(hit), water: false, object: hit.object, texture: textureAt(hit) } : null;
@@ -112,13 +113,13 @@ export function groundAt(ed, ndc, skip = null, floor = false) {
 
 // The slope under something of this half size (m) standing at x, y on the surface g: of the plane through the ground at its sides, so that a stone or a
 // step under its middle does not turn it; where they are not on one plane, of the surface under the middle
-export function slopeAt(ed, x, y, g, hx, hy, skip = null, floor = false) {
+export function slopeAt(ed, x, y, g, hx, hy, skip = null, floor = false, piece = null) {
   if (g.water) return UP.clone();
   const own = g.normal.z >= LEAN_MIN ? g.normal.clone() : UP.clone();
   const rx = Math.min(6, hx * 0.7), ry = Math.min(6, hy * 0.7);
   if (rx < 0.15 || ry < 0.15) return own;
   const far = Math.max(rx, ry), at = (dx, dy) => {
-    const s = groundUnder(ed, x + dx, y + dy, g.z + far * 1.2 + 0.3, skip, floor);
+    const s = groundUnder(ed, x + dx, y + dy, g.z + far * 1.2 + 0.3, skip, floor, piece);
     return s && !s.water ? new THREE.Vector3(x + dx, y + dy, s.z) : null;
   };
   const e = at(rx, 0), w = at(-rx, 0), n = at(0, ry), s = at(0, -ry);

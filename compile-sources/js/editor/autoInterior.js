@@ -375,6 +375,17 @@ export function connectDoors(rooms, splits, corridor, cut, rng) {
     join(o.a, o.b);
     o.a.door = true; o.b.door = true;
   }
+  // (a room that no split joined to the others, which the corridor can cause in a small outline: a doorway in the first wall it shares with a joined one)
+  const main = root(corridor || rooms[0]);
+  for (let more = true; more;) {
+    more = false;
+    for (const a of rooms) for (const b of rooms) {
+      if (root(a) === root(main) || root(b) !== root(main)) continue;
+      const alongX = a.x0 === b.x1 || a.x1 === b.x0, line = alongX ? (a.x0 === b.x1 ? a.x0 : a.x1) : a.y0 === b.y1 ? a.y0 : a.y1 === b.y0 ? a.y1 : null, [lo, hi] = overlap({ alongX }, a, b);
+      if (line === null || hi - lo < 2) continue;
+      cut(!alongX, line, doorSlot(lo, hi, rng)); join(a, b); more = true;
+    }
+  }
 }
 
 // ---------------------------------------------------------------- the generator

@@ -10,6 +10,7 @@ import { nameCopies } from '../editor/builtNames.js';
 import { modelsOfItems, modelRef } from '../editor/ownModels.js';
 import { adoptModels } from './customModels.js';
 import { withLinked, placeSet, relative } from './prefabs.js';
+import { worldItem } from '../editor/lodLink.js';
 
 const SIMPLE = new Set(['gangZones']);            // copied as they are, with no place in the 3D to follow the mouse
 const sameSpot = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z) < 0.3;
@@ -20,7 +21,7 @@ const clone = (o) => JSON.parse(JSON.stringify(o));
 
 // The buildings of the game chosen in the map, as objects
 function fromWorld() {
-  return app.editor.worldSelection.map(inst => app.editor.worldItem(inst));
+  return app.editor.worldSelection.map(worldItem);
 }
 
 export function copySelection() {

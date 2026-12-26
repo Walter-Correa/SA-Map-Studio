@@ -306,6 +306,7 @@ export class GameData {
   async readEntry(name) {
     const e = this.entry(name);
     if (!e) return null;
+    if (e.buffer) return e.buffer.slice(0);                                          // (a model of a draft, not saved yet)
     return this.fs.read(e.img, e.size ? e.offset : undefined, e.size || undefined); // size 0: the whole file
   }
 

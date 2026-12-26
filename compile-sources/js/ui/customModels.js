@@ -25,7 +25,7 @@ import { parseTxd } from '../formats/txd.js';
 import { ALPHA, KNOWN_FLAGS, flagsOf, hasHours, suggestFlags } from '../editor/ideFlags.js';
 import { builtNames } from '../editor/builtNames.js';
 import { modelOptions } from './modelOptions.js';
-import { shadeSection, closeCompare, cancelShade, kb } from './modelShade.js';
+import { shadeSection, shadeDff, closeCompare, cancelShade, kb } from './modelShade.js';
 import { colWithSurface } from '../world/collision.js';
 import { TEXTDRAW_SPRITES } from '../data/sprites.js';
 
@@ -142,11 +142,11 @@ function takeState(state, projects, moved = null) {
   const catalog = listOf(state.catalog, 'c', wasCatalog, null);
   const union = new Map();
   for (const m of [...own.flat(), ...catalog, ...listOf(state.prefabs, 'f', models(), null)]) if (!union.has(m.asset)) union.set(m.asset, m);
-  const next = [...union.values()];
+  const next = [...union.values(), ...[...held.values()].map(h => h.m).filter(m => !union.has(m.asset))];
   if (JSON.stringify([next, catalog, own]) === JSON.stringify([models(), wasCatalog, wasOwn])) return;
   modelLibrary.models = next;
   modelLibrary.catalog = catalog;
-  const gone = [...before.values()].filter(m => !union.has(m.asset)), missed = [];
+  const gone = [...before.values()].filter(m => !union.has(m.asset) && !held.has(m.asset)), missed = [];
   projects.forEach((p, i) => {
     // what its items name by an id follows the copies: one that was changed, or one whose AddSimpleModel id is another here
     const ids = new Map(), mps = new Map(), old = (code) => wasOwn[i].find(m => m.asset === code) || before.get(code);
@@ -205,14 +205,68 @@ async function saveModel(data, files = {}, step = null, items = null) {
 // does not keep it while it stays so, see ui/versionModels.js). Each change of the construction makes another one: the ones nothing uses
 // anymore leave the project (pruneBuilt) and, of the ones before this session, when it is opened again (sync with tidy). where, code and
 // id: one made again for a restore point, with the code and id it had. Returns { code, id } (id 0: no free id)
-export async function saveBuiltModel(name, files, { textures = [], flags = 0, drawDist = 300, shade = null, where = null, code = '', id = 0 } = {}) {
+// made false, kind, collision, baseId and the hours: for a model that comes from a file of the user (js/ai/library.js)
+export async function saveBuiltModel(name, files, { textures = [], flags = 0, drawDist = 300, shade = null, where = null, code = '', id = 0, made = true, kind = 'model', collision = 'mesh', baseId = DEFAULT_BASE_ID, timeOn = -1, timeOff = -1 } = {}) {
   const p = app.project, at = where || whereOf(p);
   if (!id) id = modelLibrary.freeId(new Set([...idOf.values(), ...p.customModels.map(m => m.id), ...p.lostModels.map(m => m.id)]));
   if (!id) return { code: '', id: 0 };
-  const head = { name, kind: 'model', textures: textures.slice(0, 64), collision: 'mesh', drawDist, baseId: DEFAULT_BASE_ID, world: -1, flags, id, where: at, shade, made: true };
-  const made = await saveModel(code ? { ...head, code, create: true } : head, files, code ? null : { what: 'new' });
-  if (made) built.set(made, { where: JSON.stringify(at), seen: false });
-  return { code: made, id: idOf.get(made) || 0 };
+  const head = { name, kind, textures: textures.slice(0, 64), collision, drawDist, baseId, world: -1, flags, id, where: at, shade, ...(timeOn !== timeOff ? { timeOn, timeOff } : {}), made };
+  const got = await saveModel(code ? { ...head, code, create: true } : head, files, code ? null : { what: 'new' });
+  if (got && made) built.set(got, { where: JSON.stringify(at), seen: false });
+  return { code: got, id: idOf.get(got) || 0 };
+}
+
+// The models of a draft of the AI (ai/draft.js: a terrain, a building made as one model) are only in memory: they are in the tables, so the map draws them, but in
+// no list of the user, and nothing is written. The ones of a proposal the user accepts become files of the project, with the same code and id, right before it
+// goes in (keepHeld); the others go away with the draft (dropHeld).
+const held = new Map();                 // code -> { m: the model, files, opts }
+const HELD_BYTES = 256 * 1024 * 1024;   // of all of them together
+const bytesOf = (files) => Object.values(files).reduce((n, b) => n + (b?.byteLength || 0), 0);
+// The same as saveBuiltModel, for a draft: { code, id } (id 0: no free id), or null when there is no room for more. was: the code and the number it had, when it comes back
+export function holdModel(name, files, opts = {}, was = {}) {
+  const p = app.project;
+  if ([...held.values()].reduce((n, h) => n + bytesOf(h.files), bytesOf(files)) > HELD_BYTES) return null;
+  const id = was.id || modelLibrary.freeId(new Set([...idOf.values(), ...p.customModels.map(m => m.id), ...p.lostModels.map(m => m.id)]));
+  if (!id) return { code: '', id: 0 };
+  const code = was.code || [...crypto.getRandomValues(new Uint8Array(8))].map(b => b.toString(16).padStart(2, '0')).join('');
+  const m = makeCustomModel({ ...opts, uid: 'h:' + code, place: 'h', asset: code, id, label: name, dff: 'held.dff', txd: files.txd ? 'held.txd' : '', col: files.col ? 'held.col' : '', original: '' });
+  Object.defineProperty(m, 'files', { value: files });                          // (not in what is compared and saved of a model)
+  idOf.set(code, id);
+  held.set(code, { m, files, opts });
+  modelLibrary.models = [...models(), m];
+  registered.set(id, lookOf(m));
+  forgetModel(id);
+  putInTables(m, true);
+  return { code, id };
+}
+// The ones these items use become models of the open project. Gives how many
+export async function keepHeld(items) {
+  const list = modelsOfItems([...held.values()].map(h => h.m), items);
+  for (const m of list) {
+    const h = held.get(m.asset);
+    if (!h) continue;
+    const got = await saveBuiltModel(m.label, h.files, { ...h.opts, code: m.asset, id: m.id });
+    for (let i = 0; i < 20 && got.code && !inProject().some(x => x.asset === m.asset); i++) { await new Promise(done => setTimeout(done, 150)); await lookAtModels(); }
+    if (!inProject().some(x => x.asset === m.asset)) throw new Error('files');
+    held.delete(m.asset);
+  }
+  return list.length;
+}
+// The ones in memory now, to be kept with their draft (js/ai/keep.js); and one of them back, with its code and, when it is still free, its number. Gives the number
+export const heldNow = () => [...held].map(([code, h]) => ({ code, id: h.m.id, name: h.m.label, opts: h.opts, files: h.files }));
+export function bringHeld({ code, id, name, opts }, files) {
+  if (held.has(code)) return held.get(code).m.id;
+  const p = app.project, taken = new Set([...idOf.values(), ...p.customModels.map(m => m.id), ...p.lostModels.map(m => m.id)]);
+  return holdModel(name, files, opts, { code, id: taken.has(id) ? 0 : id })?.id || 0;
+}
+// Only the ones these items use stay
+export function dropHeld(items = []) {
+  if (!held.size) return;
+  const keep = new Set(modelsOfItems([...held.values()].map(h => h.m), items).map(m => m.asset)), gone = [...held.keys()].filter(c => !keep.has(c));
+  if (!gone.length) return;
+  for (const c of gone) { held.delete(c); idOf.delete(c); }
+  modelLibrary.models = models().filter(m => !gone.includes(m.asset));
+  registerCustomModels();
 }
 
 // The models the tools of the editor made in this session that nothing uses anymore: not the map, not a step of its undo or redo, not
@@ -441,10 +495,26 @@ function bigTexture(m, tex) {
   return bigUrls.get(key);
 }
 
+const bufferOf = (b) => (b.byteLength === b.buffer.byteLength ? b.buffer : b.slice().buffer);
+// The model in the tables of the editor. hidden: it is not in the catalog of the user
+function putInTables(m, hidden, ofCatalog = false) {
+  const gd = app.gd, bytes = (k) => (m.files ? { buffer: bufferOf(m.files[k]) } : {});         // (one of a draft: its files are in memory)
+  const name = customName(m.id);
+  // (in Multiplayer the flags of the mod do not go to the game, but it draws the see-through parts of an own model blended, as with the
+  // flag of transparency: so they show here too)
+  const def = { id: m.id, model: name, label: m.label, txd: m.txd ? name : 'generic', name: ofCatalog ? m.label : t('{0} (deste projeto)', m.label), type: 'objs', drawDist: m.drawDist, flags: (app.project?.mode === 'sp' ? flagsOf(m) : flagsOf(m) & ALPHA) | (m.kind === 'picture' && m.mpId && bothSides(m.baseId) ? 2097152 : 0), source: 'samsp-custom', hidden, ...(m.files ? { held: true } : {}), ...(hasHours(m) ? { timeOn: m.timeOn, timeOff: m.timeOff } : {}) };
+  if (m.files) gd.ownAt = (gd.ownAt || 0) + 1;
+  gd.models.set(m.id, def);
+  gd.modelByName.set(name, def);
+  gd.entries.set(name + '.dff', { img: `__sp/${m.asset}/${m.dff}`, offset: 0, size: 0, ...(shownDff.has(m.id) ? { buffer: shownDff.get(m.id).buffer } : bytes('dff')) });
+  if (m.txd) gd.entries.set(name + '.txd', { img: `__sp/${m.asset}/${m.txd}`, offset: 0, size: 0, ...bytes('txd') });
+}
+
 // Puts the models in the game's tables, so the editor draws them like any other; their pictures go to the
 // Textures tab as "Minhas imagens" and, in the Multiplayer, to the TextDraws as sprites "mdl-<id>:<texture>"
 export function registerCustomModels(also = null) {
   const gd = app.gd;
+  gd.ownAt = (gd.ownAt || 0) + 1;                                                    // (who keeps a list of the models makes it again)
   // one for each code: the copy of the open project (or of the one that comes in now), of the others, the catalog's, the prefabs'
   const list = [...new Map([...models(), ...(also?.ownModels || []), ...openProjects().reverse().flatMap(p => p.ownModels)].map(m => [m.asset, m])).values()];
   const inCatalog = new Set(modelLibrary.catalog.map(m => m.asset)), own = new Set(inProject().map(m => m.asset));
@@ -455,11 +525,12 @@ export function registerCustomModels(also = null) {
     gd.models.delete(id); gd.modelByName.delete(def.model);
     gd.entries.delete(def.model + '.dff'); gd.entries.delete(def.model + '.txd');
   }
-  const now = new Map(list.map(m => [m.id, lookOf(m)]));
+  const now = new Map(list.map(m => [m.id, lookOf(m)])), names = new Map(list.map(m => [m.id, m.label]));
   for (const id of new Set([...registered.keys(), ...now.keys()])) {
     const mc = app.models;
     const stale = mc && mc.models.has(id) && !mc.ready.get(id);       // asked for before it was registered, or failed
-    if (registered.get(id) !== now.get(id) || stale) { forgetModel(id); touched.add(id); broken.delete(id); }
+    const tpl = mc?.ready.get(id), renamed = tpl?.userData.noSize && tpl.userData.def?.label !== names.get(id);   // (the tag of an emitter has its name)
+    if (registered.get(id) !== now.get(id) || stale || renamed) { forgetModel(id); touched.add(id); broken.delete(id); }
   }
   registered.clear();
   for (const [id, s] of now) registered.set(id, s);
@@ -468,14 +539,7 @@ export function registerCustomModels(also = null) {
   }
   for (const m of list) {
     if (broken.has(m.id)) continue;
-    const name = customName(m.id);
-    // (in Multiplayer the flags of the mod do not go to the game, but it draws the see-through parts of an own model blended, as with the
-    // flag of transparency: so they show here too)
-    const def = { id: m.id, model: name, txd: m.txd ? name : 'generic', name: inCatalog.has(m.asset) ? m.label : t('{0} (deste projeto)', m.label), type: 'objs', drawDist: m.drawDist, flags: (app.project?.mode === 'sp' ? flagsOf(m) : flagsOf(m) & ALPHA) | (m.kind === 'picture' && m.mpId && bothSides(m.baseId) ? 2097152 : 0), source: 'samsp-custom', hidden: !shown.includes(m), ...(hasHours(m) ? { timeOn: m.timeOn, timeOff: m.timeOff } : {}) };
-    gd.models.set(m.id, def);
-    gd.modelByName.set(name, def);
-    gd.entries.set(name + '.dff', { img: `__sp/${m.asset}/${m.dff}`, offset: 0, size: 0, ...(shownDff.has(m.id) ? { buffer: shownDff.get(m.id).buffer } : {}) });
-    if (m.txd) gd.entries.set(name + '.txd', { img: `__sp/${m.asset}/${m.txd}`, offset: 0, size: 0 });
+    putInTables(m, !shown.includes(m), inCatalog.has(m.asset));
   }
   if (app.thumbs) app.thumbs.isCustom = (id) => app.gd.models.get(id)?.source === 'samsp-custom';
   app.texlib?.setCustom?.(shown.filter(m => !broken.has(m.id)).flatMap(m => (m.textures || []).map(tex => ({ txd: customName(m.id), name: tex, model: m.id, label: m.label }))));
@@ -544,10 +608,13 @@ function infoOf(m) {
 
 // The changes of a model's files run one after the other (each one reads the files the one before wrote)
 let queue = Promise.resolve();
-function inQueue(fn) {
+function queued(fn) {
   const run = queue.then(fn);
   queue = run.catch(() => {});
-  return run.catch((err) => {
+  return run;
+}
+function inQueue(fn) {
+  return queued(fn).catch((err) => {
     const code = String(err?.message || err);
     $('#cmInfo').textContent = errorText(code);
     toast(ERRORS[code] || code, 'error', 6000);
@@ -623,8 +690,11 @@ async function deletePicture(uid, tex) {
   if (tds) notes.push(plural(tds, 'TextDraw usa esta imagem como sprite e fica sem ela.', 'TextDraws usam esta imagem como sprite e ficam sem ela.'));
   notes.push(mine ? t('Só este projeto muda.') : t('Só o catálogo muda.'), t('Para desfazer, use Ctrl+Z nesta janela.'));
   const html = esc(t('Apagar a imagem "{0}" do modelo "{1}"?', tex, m.label)) + notes.map(n => `<br><small>${esc(n)}</small>`).join('');
-  if (!await showConfirm(html, { confirmText: 'Apagar', danger: true, html: true })) return;
-  await inQueue(async () => {
+  if (await showConfirm(html, { confirmText: 'Apagar', danger: true, html: true })) await takePicture(uid, tex, slots);
+}
+function takePicture(uid, tex, slots) {
+  const low = tex.toLowerCase(), mine = byUid(uid)?.place === 'p';
+  return inQueue(async () => {
     const cur = byUid(uid);
     if (!cur) return;
     const txd = txdRemove(await fileBytes(cur, cur.txd), [low]);
@@ -922,8 +992,11 @@ async function keepModel(m) {
   const old = inCatalogToo(m);
   const over = old ? await showConfirm(t('O catálogo já tem outra versão deste modelo ("{0}"). Trocar pela deste projeto ou salvar como outro modelo?', old.label),
     { title: 'Salvar no catálogo', confirmText: 'Trocar no catálogo', cancelText: 'Salvar como outro' }) : false;
-  if (over === null) return;
-  await inQueue(async () => {
+  if (over !== null) await toCatalog(m, over);
+}
+function toCatalog(m, over) {
+  const old = inCatalogToo(m);
+  return inQueue(async () => {
     const cur = byUid(m.uid);
     if (!cur) return;
     const j = await call('tocatalog', { where: placeOf(cur), code: cur.asset, over: over ? old.asset : '', step: { what: 'tocat' } });
@@ -1415,8 +1488,10 @@ async function removeModel(m) {
   const notes = [t('A pasta dele vai para a Lixeira do Windows.'), t('Os projetos e conjuntos que usam este modelo têm a própria cópia e não mudam.'), t('Para desfazer, use Ctrl+Z nesta janela.')];
   const extra = places.exported ? `<label class="check cm-del-check" title="${esc(places.exportedPath || '')}"><input type="checkbox" id="cmDelExported"> ${esc('Apagar também os arquivos dele da pasta exported\\models')}</label>` : '';
   if (!await showConfirm(esc(t('Remover o modelo "{0}" do catálogo?', m.label)) + notes.map(n => `<br><small>${esc(n)}</small>`).join('') + extra, { confirmText: 'Remover', danger: true, html: true })) return;
-  const exported = !!$('#cmDelExported')?.checked;
-  await inQueue(async () => {
+  await leaveCatalog(m, !!$('#cmDelExported')?.checked);
+}
+function leaveCatalog(m, exported = false) {
+  return inQueue(async () => {
     if (openUid === m.uid) openUid = '';
     await trashModel(null, m.asset, { what: 'remove' });
     if (exported) {
@@ -1445,12 +1520,14 @@ function showHistory(h) {
   redo.title = r ? t('Refazer: {0}{1} (Ctrl+Y)', stepText(r), '') : 'Nada para refazer';
 }
 
-function undoModel(redo, show = false) {
+// quiet: for the AI, which gets what stopped it in place of a question
+function undoModel(redo, show = false, quiet = false) {
   if ($('#cmAdd').disabled) return null;                   // a model is being imported
   return inQueue(async () => {
     const ask = (force) => call('undo', { redo, force });
     let j = await ask(false);
     if (j.error === 'changed') {
+      if (quiet) throw new Error(t('A pasta deste modelo foi mudada à mão depois deste passo, e o que foi mudado nela sai do modelo.'));
       const s = redo ? history.redo : history.undo;
       const text = esc(redo ? t('Refazer: {0}?', stepText(s)) : t('Desfazer: {0}?', stepText(s)))
         + `<br><small>${esc(t('A pasta deste modelo foi mudada à mão depois deste passo, e o que foi mudado nela sai do modelo.'))}</small>`
@@ -1513,17 +1590,8 @@ async function importModel(form) {
     const file = $('#cmImage').files[0];
     if (!file) { toast('Escolha a imagem', 'warn'); return; }
     info.textContent = t('Convertendo {0}', file.name);
-    const old = await fileBytes(into, into.txd);
-    let inTxd;
-    try { inTxd = txdTextureNames(old); } catch { throw new Error('txd'); }
-    const taken = new Set([...inTxd, ...(into.textures || [])]);
-    const { picture, stats } = await pictureTexture(file, file.name, { maxTex: texMax(), name: $('#cmName').value.trim(), taken });
-    const bytes = txdAppend(old, [picture], { format: $('#cmTexFmt').value });
-    // and, if one was picked, a material index of the model shows it
     const slot = $('#cmImgSlot').value;
-    const dff = slot !== '' ? dffRetexture(await fileBytes(into, into.dff), { [slot]: picture.name }) : null;
-    const textures = [...new Set([...(into.textures?.length ? into.textures : inTxd), picture.name])].slice(0, 64);
-    await saveModelFiles(into, { txd: bytes, dff, textures }, { what: 'picture', detail: picture.name });
+    const { picture, stats, bytes } = await putPicture(into, file, { maxTex: texMax(), name: $('#cmName').value.trim(), format: $('#cmTexFmt').value, slot });
     form.reset(); resetFields();
     renderList();
     info.textContent = t('Imagem {0} × {1} px posta em "{2}" como {3}. TXD de {4}.', stats.width, stats.height, into.label, picture.name, kb(bytes.length))
@@ -1531,7 +1599,7 @@ async function importModel(form) {
     toast('Imagem posta no modelo');
     return;
   }
-  const common = { drawDist: parseFloat($('#cmDist').value) || 300, baseId: checkBase($('#cmBase').value), world: Math.max(-1, parseInt($('#cmWorld').value, 10) || -1) };
+  const common = { drawDist: parseFloat($('#cmDist').value) || 300, baseId: checkBase($('#cmBase').value), world: Math.max(-1, Number.isInteger(+$('#cmWorld').value.trim()) && $('#cmWorld').value.trim() ? +$('#cmWorld').value : -1) };
   const fname = 'model';
   let data, files, done = '';
   if (tab === 'game') {
@@ -1576,6 +1644,60 @@ async function importModel(form) {
   info.textContent = done;
   toast(tab === 'image' ? 'Imagem importada' : 'Modelo importado');
 }
+
+// A picture goes into the TXD of a model that exists; slot: the material index that shows it ('': none)
+async function putPicture(into, file, { maxTex = 512, name = '', format = 'dxt', slot = '' } = {}) {
+  const old = await fileBytes(into, into.txd);
+  let inTxd;
+  try { inTxd = txdTextureNames(old); } catch { throw new Error('txd'); }
+  const taken = new Set([...inTxd, ...(into.textures || [])]);
+  const { picture, stats } = await pictureTexture(file, file.name, { maxTex, name, taken });
+  const bytes = txdAppend(old, [picture], { format });
+  const dff = slot !== '' ? dffRetexture(await fileBytes(into, into.dff), { [slot]: picture.name }) : null;
+  const textures = [...new Set([...(into.textures?.length ? into.textures : inTxd), picture.name])].slice(0, 64);
+  await saveModelFiles(into, { txd: bytes, dff, textures }, { what: 'picture', detail: picture.name });
+  return { picture, stats, bytes };
+}
+
+// Files of the game as a model keeps them: a TXD (maybe empty), a collision (kind: 'mesh' | 'box' | 'none', when it brings none) and the same one inside the DFF, where SA-MP reads it
+function wholeFiles({ dff, txd = null, col = null }, kind = 'mesh') {
+  if (!startsWith(dff, 0x10, 0x2B)) throw new Error('dff');
+  if (txd && !startsWith(txd, 0x16)) throw new Error('txd');
+  let shape;
+  try { shape = dffShape(dff); } catch { throw new Error('dff'); }
+  if (!shape.tris.length) throw new Error('empty');
+  let names = [];
+  try { names = txd ? txdTextureNames(txd).slice(0, 64) : []; } catch { throw new Error('txd'); }
+  if (col && !listColBlocks(col.slice().buffer).length) throw new Error('col');
+  let inside = dffCollision(dff);
+  const mine = col || (kind === 'none' ? null : inside || (shape.tris.length ? collisionFor('model', shape, kind) : null));
+  if (col && inside) { dff = dffWithoutCollision(dff); inside = null; }
+  if (mine && !inside) { const c = colInside(mine, shape); if (c) dff = dffWithCollision(dff, c); }
+  return { files: { dff, txd: txd || buildTxd([]), col: mine }, textures: names, own: !!col, stats: { verts: shape.positions.length / 3, tris: shape.tris.length } };
+}
+
+// The own models without the window, for the AI (js/ai/library.js). m: a model of project() or catalog(). Each change is one step of the undo of the window; what goes
+// wrong comes as a notice of the editor, except in putPicture and shade, which throw
+export const modelsNow = {
+  project: usedHere, catalog: () => modelLibrary.catalog, broken: (m) => broken.has(m.id), uses: (m) => ({ objects: objectsOf(m.id), textures: textureUsersOf(m.id) }), newer: inCatalogToo, info: infoOf,
+  terrain: (m) => terrainPiece(m.id), oldLight: hasOldLight, relight: relightModels, files: (m) => Promise.all([fileBytes(m, m.dff), m.txd ? fileBytes(m, m.txd) : null]),
+  change: (m, set) => patchModel(m.uid, set, { what: set.label !== undefined ? 'name' : 'options' }), surface: (m, v) => setSurface(m.uid, v), surfaceOf: (m) => { const e = entries.get(m.uid)?.e; return ['mesh', 'box'].includes(e?.collision) ? e.surface || 0 : null; },
+  async base(m, id) { setBase(m.uid, id); await queue; }, slot: (m, index, tex) => setSlot(m.uid, index, tex),
+  putPicture: (m, file, opts) => queued(() => putPicture(byUid(m.uid), file, opts)),
+  async takePicture(m, tex) { const { mats } = await infoOf(m); return takePicture(m.uid, tex, (mats || []).map((mt, i) => (mt.texture.toLowerCase() === tex.toLowerCase() ? i : -1)).filter(i => i >= 0)); },
+  // the files of a change are taken once they are still: what comes next finds the model as it is now
+  async settled() { for (let i = 0; i < 25 && [...entries.values()].some(x => !x.e.quiet); i++) { await new Promise(done => setTimeout(done, 150)); await lookAtModels(); } },
+  toCatalog, fromCatalog: freshModel, leaveCatalog, undo: (redo) => undoModel(redo, false, true), wholeFiles,
+  // a new model in the catalog
+  async add(data, files) { const id = modelLibrary.freeId(new Set([...idOf.values(), ...app.project.customModels.map(m => m.id)])); return id ? byUid('c:' + await saveModel({ ...data, id }, files, { what: 'new' })) : null; },
+  // the light and shadow painted on it (options null: back to before)
+  shade: (m, options) => queued(async () => {
+    const cur = byUid(m.uid), was = cur.shade ? await fileBytes(cur, cur.original) : null, src = was || await fileBytes(cur, cur.dff), where = placeOf(cur);
+    if (!options) return was && saveModel({ code: cur.asset, where, shade: null }, { dff: was }, { what: 'unshade' });
+    const r = await shadeDff(src, options, { split: !!options.split }).promise;
+    return saveModel({ code: cur.asset, where, shade: options }, { dff: r.dff, ...(was ? {} : { original: src }) }, { what: 'shade' });
+  }),
+};
 
 function resetFields() {
   $('#cmDist').value = 300; $('#cmBase').value = DEFAULT_BASE_ID; $('#cmWorld').value = -1; $('#cmScale').value = 1; $('#cmSignW').value = 2;

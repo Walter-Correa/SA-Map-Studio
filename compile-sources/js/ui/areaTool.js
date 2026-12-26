@@ -104,7 +104,7 @@ function create(data) {
   else {
     const tpl = templatesFor(isMp() ? 'mp' : 'sp').find(x => x.id === opts.template);
     if (tpl) {
-      data.triggers = templateTriggers(tpl, isMp() ? 'mp' : 'sp').map(tr => ({ ...tr, actions: tr.actions.map(ac => ({ ...ac, text: ac.text ? t(ac.text) : ac.text })) }));
+      data.triggers = templateTriggers(tpl, isMp() ? 'mp' : 'sp', t);
       data.color = tpl.color;
       const name = t(tpl.name);
       data.name = p.areas.some(a => a.name === name) ? nextAreaName(p.areas, name) : name;      // (the first one has no number)

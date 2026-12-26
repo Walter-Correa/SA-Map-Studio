@@ -26,6 +26,7 @@ export const store = {
 export const app = {
   gd: null, vp: null, models: null, streamer: null, editor: null, thumbs: null, texlib: null,
   project: null,
+  leaving: new Set(),             // functions that end what is still being written, before the editor closes or the page is loaded again
   bus: new EventTarget(),
   emit(type, detail) { this.bus.dispatchEvent(new CustomEvent(type, { detail })); },
   on(type, fn) { this.bus.addEventListener(type, (e) => fn(e.detail)); },
@@ -64,6 +65,7 @@ export const weatherOf = (v) => { const n = parseInt(v, 10); return Number.isFin
 const TOASTS_MAX = 6;   // notices on screen at once: a new one takes the place of the oldest
 
 export function toast(msg, kind = 'ok', ms = 2800) {
+  app.emit('toast', { msg, kind });                                       // (the control by AI tells it to the AI that asked)
   // A modal dialog sits in the top layer above #toasts, so while one is open the notice goes inside it.
   const dlg = document.querySelector('dialog[open]');
   let box = $('#toasts');
@@ -239,15 +241,40 @@ export function wrapSelect(sel) {
 
 export const modelSizeText = (s) => t('Largura {0} · Altura {1} · Comprimento {2}', ...[s[0], s[2], s[1]].map(v => v.toLocaleString(uiLocale(), { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' m'));
 
+// The questions and the notices are all the same window, so only one is open at a time: the next one waits for the answer of the one before (one opened over
+// another took its place, and the first was never answered). open(finish) fills the window and shows it; until(gone): see showConfirm
+const questions = [];
+function inTurn(open, until) {
+  return new Promise((resolve) => {
+    let off = null, over = false;
+    const q = { show: () => open(finish) };
+    const finish = (value) => {
+      if (over) return;
+      over = true;
+      const shown = questions[0] === q, i = questions.indexOf(q);
+      if (i >= 0) questions.splice(i, 1);
+      off?.();
+      if (shown) { try { $('#dlgConfirm').close(); } catch {} }
+      resolve(value);
+      if (shown) questions[0]?.show();
+    };
+    questions.push(q);
+    off = until?.(() => finish(null)) || null;
+    if (questions[0] === q) q.show();
+  });
+}
+
 // Confirmation dialog with the editor's standard design (centered, title "SA Map Studio")
+// until(gone): for a question that may stop making sense before it is answered: gone() closes it, as if closed without an answer. It gives what undoes the wait
 export function showConfirm(message, {
   title = 'SA Map Studio',
   confirmText = 'OK',
   cancelText = 'Cancelar',
   danger = false,
   html = false,
+  until = null,
 } = {}) {
-  return new Promise((resolve) => {
+  return inTurn((finish) => {
     let dlg = $('#dlgConfirm');
     if (!dlg) {
       dlg = document.createElement('dialog');
@@ -283,7 +310,7 @@ export function showConfirm(message, {
     const okBtn = $('#confirmOkBtn', dlg);
 
     if (t) t.textContent = title;
-    if (m) { if (html) m.innerHTML = message; else m.textContent = message; }
+    if (m) { if (html) m.innerHTML = message; else m.textContent = message; m.style.whiteSpace = html ? 'normal' : ''; }
     if (cancelBtn) {
       cancelBtn.style.display = '';
       cancelBtn.textContent = cancelText;
@@ -292,14 +319,6 @@ export function showConfirm(message, {
       okBtn.textContent = confirmText;
       okBtn.className = danger ? 'btn danger' : 'btn primary';
     }
-
-    let closed = false;
-    const finish = (val) => {
-      if (closed) return;
-      closed = true;
-      try { dlg.close(); } catch {}
-      resolve(val);
-    };
 
     if (closeBtn) closeBtn.onclick = () => finish(null);              // closed without an answer (null, still false for an if)
     if (cancelBtn) cancelBtn.onclick = () => finish(false);
@@ -310,20 +329,18 @@ export function showConfirm(message, {
       };
     }
     dlg.oncancel = () => finish(null);
+    dlg.onclose = () => { if (!dlg.open) finish(null); };              // (closed by something else: the next question is not left waiting)
 
     dlg.showModal();
     setTimeout(() => { if (okBtn) okBtn.focus(); }, 60);
-  });
+  }, until);
 }
 
 // Simple alert dialog (OK button only)
 export function showAlert(message, { title = 'SA Map Studio', okText = 'OK', html = false } = {}) {
-  return new Promise((resolve) => {
-    let dlg = $('#dlgConfirm');
-    if (!dlg) {
-      showConfirm(message, { title, confirmText: okText }).then(resolve);
-      return;
-    }
+  if (!$('#dlgConfirm')) return showConfirm(message, { title, confirmText: okText, html }).then(() => {});
+  return inTurn((finish) => {
+    const dlg = $('#dlgConfirm');
     const t = $('#confirmTitle', dlg);
     const m = $('#confirmMsg', dlg);
     const form = $('#confirmForm', dlg);
@@ -339,23 +356,15 @@ export function showAlert(message, { title = 'SA Map Studio', okText = 'OK', htm
       okBtn.className = 'btn primary';
     }
 
-    let closed = false;
-    const finish = () => {
-      if (closed) return;
-      closed = true;
-      try { dlg.close(); } catch {}
-      if (cancelBtn) cancelBtn.style.display = '';
-      resolve();
-    };
-
-    if (closeBtn) closeBtn.onclick = finish;
+    if (closeBtn) closeBtn.onclick = () => finish();
     if (form) {
       form.onsubmit = (e) => {
         e.preventDefault();
         finish();
       };
     }
-    dlg.oncancel = finish;
+    dlg.oncancel = () => finish();
+    dlg.onclose = () => { if (!dlg.open) finish(); };
 
     dlg.showModal();
     setTimeout(() => { if (okBtn) okBtn.focus(); }, 60);

@@ -46,7 +46,7 @@ export class Thumbnails extends EventTarget {
   drawing = new Set();        // ids of the batch being drawn
   again = new Set();          // of these, the ones whose model changed meanwhile: drawn once more
   keep = new Set();           // ids whose model stays in memory after its thumbnail (the panel is about to show them)
-  canRelease(id) { return !this.keep.has(id) && (this.releasable ? this.releasable(id) : true); }
+  canRelease(id) { return !this.keep.has(id) && !this.models.isAsked(id) && (this.releasable ? this.releasable(id) : true); }
 
   // A model that a mod of the Modloader adds or changes has its thumbnail under a key made from its files: the thumbnail of the model
   // the game has with the same id stays as it is, and the one of the mod is ready the next time

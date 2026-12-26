@@ -1,39 +1,33 @@
 // SPDX-License-Identifier: MPL-2.0
 // The object brush: a mix of objects (trees, rocks, bushes...) painted on the ground by dragging the mouse, keeping a distance between them (the math is
 // in editor/scatter.js). What it paints is marked in the project, so the eraser (Shift) takes away what was painted, whatever the mix is now; or the objects of
-// the models of the mix, painted or not. While its panel is open a click on the catalog puts the object in the mix, and the mixes can be saved. Each stroke
+// the models of the mix, painted or not; what it would take is in red before it does. What a click would paint is on the map before it too, the very same
+// objects (ui/brushPreview.js). While its panel is open a click on the catalog puts the object in the mix, and the mixes can be saved. Each stroke
 // is one step of undo.
-import * as THREE from 'three';
+import { BRUSH_MIXES } from '../data/brushMixes.js';
 import { app, $, $$, esc, plural, store, toast, showPrompt } from './common.js';
 import { t, uiLocale } from './i18n.js';
 import { numStep, bindNumSteps } from './numStep.js';
-import { Stroke } from '../editor/scatter.js';
-import { groundAt, groundUnder } from '../editor/groundFollow.js';
+import { Stroke, placesOf, newSeed } from '../editor/scatter.js';
+import { groundAt } from '../editor/groundFollow.js';
+import { patchAt, forgetPatch } from '../editor/groundPatch.js';
 import { mpLimits, STREAMER, modelName } from '../editor/diagnosis.js';
 import { stopMeasure } from './editTools.js';
 import { closeBuilder } from './builder.js';
 import { closeTraffic } from './trafficPanel.js';
 import { closeWater } from './waterTool.js';
 import { openScope, closeScope } from '../editor/undoScope.js';
+import { GroundRing, onViewMoved } from './groundRing.js';
+import { PaintPreview, ghostOf, placeAt } from './brushPreview.js';
 
 const STROKE_MAX = 1000;                          // objects of one stroke
-const RING = 40;                                  // points of the circle drawn on the ground
 // The mixes that come with the editor: [model, proportion]
-const READY = [
-  { name: () => t('Pinheiros'), spacing: 7, mix: [[654, 2], [655, 2], [656, 2], [657, 3], [658, 2], [659, 2], [660, 3], [661, 2]] },
-  { name: () => t('Bosque'), spacing: 8, mix: [[669, 3], [671, 2], [672, 3], [700, 2], [703, 1], [759, 3]] },
-  { name: () => t('Palmeiras'), spacing: 9, mix: [[620, 2], [621, 3], [622, 2], [710, 1], [711, 1], [718, 2]] },
-  { name: () => t('Arbustos e flores'), spacing: 2.5, mix: [[800, 2], [801, 1], [802, 2], [804, 1], [809, 2], [812, 1], [870, 3], [877, 2]] },
-  { name: () => t('Mato alto'), spacing: 2, mix: [[818, 3], [819, 3], [820, 2], [821, 2], [822, 2], [855, 3], [856, 2]] },
-  { name: () => t('Deserto'), spacing: 6, mix: [[650, 2], [651, 2], [653, 1], [679, 3], [692, 3], [753, 1], [754, 1], [864, 3]] },
-  { name: () => t('Pedras'), spacing: 6, mix: [[744, 1], [745, 1], [746, 2], [747, 2], [758, 1], [1303, 3], [1304, 2], [1305, 3]] },
-  { name: () => t('Troncos e galhos secos'), spacing: 4, mix: [[832, 1], [836, 2], [837, 2], [838, 2], [840, 2], [841, 2], [842, 1], [847, 1]] },
-];
 const DEFAULTS = { mix: [], radius: 10, spacing: 6, turn: 180, lean: 0, sink: 0, slope: 45, tilt: false, sameTexture: false, rubs: 'painted' };
 const LIMITS = { radius: [1, 100], spacing: [0.3, 100], turn: [0, 180], lean: [0, 45], sink: [0, 20], slope: [5, 90] };
 
 let panel = null, on = false, opts = null, erasing = false;
-let ring = null, ghosts = null, at = null;        // the circle on the ground; the objects of the stroke being made; where the mouse is on the ground
+const ring = new GroundRing();                    // the circle on the ground
+let ghosts = null, at = null, mouse = null;       // the objects of the stroke being made; where the mouse is on the ground, and the event that said it
 let stroke = null;                                // { paint: Stroke } or { erase: Set of uids }, with its last place
 let own = null, prevHook = null, before = [];      // before: the models of what was selected when the brush opened
 
@@ -42,28 +36,59 @@ const field = (k) => $(`[data-k="${k}"]`, panel);
 const isMp = () => app.project?.mode !== 'sp';
 const keep = () => store.set('brush', opts);
 
+// ---------------------------------------------------------------------------  what a click paints here, before it
+
+const preview = new PaintPreview();
+let plan = null;                                  // { at, paint: Stroke, left: how many objects fit }: the stroke a click here begins
+let seed = newSeed();                             // (another one after each stroke; meanwhile the same objects follow the mouse)
+let places = null, more = 0;                      // the places that are taken, until the project or the mix changes
+
+// The mix, when all of it is ready: with some of the models only, the proportions would be others. The editor lets go of the models that nobody uses for a
+// while: they are asked for again
+function readyMix() {
+  const all = opts.mix.filter(m => m.weight > 0), ready = (m) => app.models.ready.has(m.model);
+  if (loading) return [];
+  const gone = all.filter(m => !ready(m) && !lost.has(m.model));
+  if (gone.length) { load(gone.map(m => m.model)); return []; }
+  return all.filter(ready);
+}
+
+function planAt(place, mix) {
+  const key = opts.spacing + '|' + opts.mix.map(m => m.model);
+  if (places?.key !== key) places = { key, near: placesOf(ofMix(), opts.spacing) };
+  const paint = new Stroke(app.editor, { ...opts, mix }, places.near, place, painted(), seed);
+  paint.start(place);
+  return { at: place, paint, left: Math.min(STROKE_MAX, room(place).left) };
+}
+
+function sketch() {
+  cancelAnimationFrame(more);
+  const mix = on && at && !stroke && !rubber() ? readyMix() : [];
+  if (!mix.length) { plan = null; preview.hide(); return; }
+  plan = planAt(at, mix);
+  grow();
+}
+// (a circle with many objects takes some pictures to be ready, and the mouse does not wait for it)
+function grow() {
+  plan.paint.more(plan.left - plan.paint.made.length, 10);
+  preview.show(plan.paint.made);
+  if (plan.paint.open) more = requestAnimationFrame(() => { if (plan) { grow(); info(); } });
+}
+
 // ---------------------------------------------------------------------------  circle on the ground
 
+// (and, with the eraser, what it would take there in red: an object that came back a moment ago is not on the screen yet, and it looks again)
+const TRIES = 40;
+let later = 0, tries = 0, last = null;
 function drawRing() {
-  if (!at || !on) { if (ring) ring.visible = false; return; }
-  if (!ring) {
-    ring = new THREE.LineLoop(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ depthTest: false, transparent: true, opacity: 0.95 }));
-    ring.geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(RING * 3), 3));
-    ring.renderOrder = 998; ring.frustumCulled = false; ring.userData.noPick = true; ring.raycast = () => {};
-    app.vp.scene.add(ring);
-  }
-  ring.visible = true;
-  ring.material.color.set(rubber() ? 0xff5555 : 0xf0a630);
-  const pos = ring.geometry.attributes.position;
-  let last = at.z;
-  const skip = painted();
-  for (let i = 0; i < RING; i++) {
-    const a = i / RING * 2 * Math.PI, x = at.x + Math.cos(a) * opts.radius, y = at.y + Math.sin(a) * opts.radius;
-    last = groundUnder(app.editor, x, y, at.z + opts.radius * 1.5 + 2, skip)?.z ?? last;
-    pos.setXYZ(i, x, y, last + 0.08);
-  }
-  pos.needsUpdate = true;
-  app.vp.requestRender();
+  const ed = app.editor;
+  clearTimeout(later);
+  sketch();
+  if (at && on) ring.show(at, opts.radius, rubber() ? 0xff5555 : 0xf0a630, painted(), patchAt(ed, at.x, at.y, opts.radius + 2)); else ring.hide();
+  if (!at || !on || !rubber() || stroke) { ed.redMarks.hide(); return; }
+  const found = reach(at).map(o => { const node = ed.nodes.get(o.uid); return { key: o.uid, obj: node, of: { id: o.model, node } }; }), there = found.filter(it => it.obj);
+  if (last !== at) { last = at; tries = 0; }
+  if ((!ed.redMarks.show(there) || there.length < found.length) && tries++ < TRIES) later = setTimeout(drawRing, 120);
 }
 
 const rubber = () => (stroke ? !!stroke.erase : erasing || held);
@@ -95,43 +120,53 @@ function room(place) {
 function begin(e) {
   const place = under(e);
   if (!place) return;
-  if (erasing || e.shiftKey) { stroke = { erase: new Set(), last: null }; rub(place); return; }
+  if (erasing || e.shiftKey) { stroke = { erase: new Set(), last: null }; drawRing(); rub(place); return; }
   if (!opts.mix.some(m => m.weight > 0)) { toast('Escolha os objetos da mistura primeiro', 'warn'); return; }
-  const mix = opts.mix.filter(m => m.weight > 0 && app.models.ready.has(m.model));
-  if (loading || !mix.length) { toast('Os modelos da mistura ainda estão carregando', 'warn'); return; }        // (with some of them only, the proportions would be others)
-  ghosts = new THREE.Group(); ghosts.userData.noPick = true; app.vp.scene.add(ghosts);
-  stroke = { paint: new Stroke(app.editor, { ...opts, mix }, ofMix(), place, painted()), last: null, left: Math.min(STROKE_MAX, room(place).left) };
-  paint(place);
+  const mix = readyMix();
+  if (!mix.length) { toast('Os modelos da mistura ainda estão carregando', 'warn'); return; }
+  // what is on the map already is what is painted (the mouse may have moved since the last picture: then, the same objects around where it is)
+  if (!plan || Math.hypot(plan.at.x - place.x, plan.at.y - place.y, plan.at.z - place.z) > 0.01) plan = planAt(place, mix);
+  cancelAnimationFrame(more);
+  if (plan.paint.open) plan.paint.more(plan.left - plan.paint.made.length, 60);
+  plan.paint.open = null;
+  preview.show(plan.paint.made);
+  ghosts = preview.take();
+  stroke = { paint: plan.paint, last: plan.at, left: plan.left };
+  plan = null;
+  painting();
+}
+
+function painting() {
+  const { paint: s, left } = stroke;
+  app.vp.requestRender();
+  info(s.made.length >= left ? t('O limite de objetos foi atingido.') : plural(s.made.length, 'objeto neste traço', 'objetos neste traço'));
 }
 
 function paint(place) {
   const { paint: s, left } = stroke;
   // the mouse went far at once: the way between the two places is painted too
-  const from = stroke.last || place, way = Math.hypot(place.x - from.x, place.y - from.y), n = Math.min(12, Math.max(1, Math.ceil(way / (opts.radius * 0.6))));
+  const from = stroke.last, way = Math.hypot(place.x - from.x, place.y - from.y), n = Math.min(12, Math.max(1, Math.ceil(way / (opts.radius * 0.6))));
   for (let i = 1; i <= n; i++) {
     const k = i / n, c = { x: from.x + (place.x - from.x) * k, y: from.y + (place.y - from.y) * k, z: from.z + (place.z - from.z) * k };
     for (const it of s.dab(c, left - s.made.length)) {
-      const o = app.models.instantiate(it.model);
+      const o = ghostOf(it.model);
       if (!o) continue;
-      o.position.set(it.x, it.y, it.z);
-      o.rotation.set(it.rx * Math.PI / 180, it.ry * Math.PI / 180, it.rz * Math.PI / 180, 'ZXY');
-      o.traverse(m => { m.raycast = () => {}; });
+      placeAt(o, it);
       ghosts.add(o);
     }
   }
   stroke.last = place;
-  app.vp.requestRender();
-  info(s.made.length >= left ? t('O limite de objetos foi atingido.') : plural(s.made.length, 'objeto neste traço', 'objetos neste traço'));
+  painting();
 }
 
+// The objects the eraser takes in a place (what is hidden in the map list is not seen, and stays; so is what this stroke already took)
+const reach = (place) => rubbed().filter(o => Math.hypot(o.x - place.x, o.y - place.y) <= opts.radius && Math.abs(o.z - place.z) <= opts.radius * 1.5 + 20
+  && canTake(o) && app.editor.nodes.get(o.uid)?.visible !== false);
+
 function rub(place) {
-  const ed = app.editor;
-  for (const o of rubbed()) {
-    if (stroke.erase.has(o.uid) || !canTake(o)) continue;
-    if (Math.hypot(o.x - place.x, o.y - place.y) > opts.radius || Math.abs(o.z - place.z) > opts.radius * 1.5 + 20) continue;
-    const node = ed.nodes.get(o.uid);
-    if (node && !node.visible) continue;          // (hidden in the map list: what is not seen is not taken)
+  for (const o of reach(place)) {
     stroke.erase.add(o.uid);
+    const node = app.editor.nodes.get(o.uid);
     if (node) node.visible = false;
   }
   app.vp.requestRender();
@@ -142,12 +177,14 @@ function finish(drop = false) {
   const s = stroke;
   stroke = null;
   if (!s) return;
+  seed = newSeed();
   clearGhosts();
   if (s.erase) {
     for (const uid of s.erase) { const n = app.editor.nodes.get(uid); if (n) n.visible = true; }
     if (s.erase.size && !drop) app.project.deleteItems('Apagar com o pincel', [...s.erase]);
     else if (!drop) toast(opts.rubs !== 'mix' ? 'Não há nada pintado com o pincel aqui' : opts.mix.length ? 'Não há objetos da mistura aqui' : 'A mistura está vazia: escolha os objetos dela, ou apague o que foi pintado', 'warn');
   } else if (drop) return;
+  else if (!s.left) toast('O limite de objetos foi atingido.', 'warn');
   else if (s.paint.made.length) app.project.addItems('Pintar com o pincel', s.paint.made);
   else if (s.last) {
     const [why] = Object.entries(s.paint.no).sort((a, b) => b[1] - a[1])[0];
@@ -158,7 +195,7 @@ function finish(drop = false) {
       full: 'Este lugar já está cheio. Diminua a distância entre os objetos para pôr mais',
     }[why], 'warn', 4500);
   }
-  info();
+  drawRing(); info();
 }
 
 // The objects of the mix are not ground: painting over them fills what is missing among them, and does not climb on them
@@ -180,7 +217,7 @@ function bindMouse() {
   window.addEventListener('pointermove', (e) => {
     if (!on) return;
     if (stroke && !(e.buttons & 1)) finish();     // (let go where the map did not hear it)
-    if (e.target !== dom && !stroke) { at = null; drawRing(); return; }
+    if (e.target !== dom && !stroke) { if (at || mouse) { at = mouse = null; drawRing(); info(); } return; }
     if (stroke) e.stopPropagation();
     if (e.buttons & 6) return;                    // the camera is turning
     held = e.shiftKey;
@@ -189,12 +226,13 @@ function bindMouse() {
     if (first) requestAnimationFrame(() => {
       const ev = wait; wait = null;
       if (!on) return;
-      at = under(ev);
+      at = under(mouse = ev);
       if (at && stroke) { if (stroke.erase) rub(at); else if (!stroke.last || Math.hypot(at.x - stroke.last.x, at.y - stroke.last.y) > opts.radius * 0.25) paint(at); }
-      else if (at) info();
       drawRing();
+      if (!stroke) info();
     });
   }, true);
+  onViewMoved(() => on && mouse && !stroke, () => { at = under(mouse); drawRing(); info(); });
   window.addEventListener('pointerup', (e) => { if (on && stroke && e.button === 0) { e.stopPropagation(); finish(); } }, true);
   window.addEventListener('pointercancel', () => { if (stroke) finish(); });
   // Alt + wheel: the size of the circle
@@ -203,15 +241,22 @@ function bindMouse() {
     e.stopPropagation(); e.preventDefault();
     set('radius', Math.round(opts.radius * (e.deltaY < 0 ? 1.15 : 1 / 1.15) * 10) / 10);
     field('radius').value = opts.radius;
-    drawRing();
+    drawRing(); if (!stroke) info();
   }, { capture: true, passive: false });
-  for (const type of ['keydown', 'keyup']) window.addEventListener(type, (e) => { if (on && e.key === 'Shift' && held !== (type === 'keydown')) { held = type === 'keydown'; drawRing(); } });
+  for (const type of ['keydown', 'keyup']) window.addEventListener(type, (e) => { if (on && e.key === 'Shift' && held !== (type === 'keydown')) { held = type === 'keydown'; drawRing(); if (!stroke) info(); } });
 }
 
 // ---------------------------------------------------------------------------  the mix
 
 let loading = 0;
-function load(ids) { loading++; return Promise.all(ids.map(id => app.models.getModel(id).catch(() => null))).finally(() => { loading--; }); }
+const lost = new Set();                           // the models that do not load
+async function load(ids) {
+  loading++;
+  await Promise.all(ids.map(id => app.models.getModel(id).catch(() => null)));
+  loading--;
+  for (const id of ids) if (app.models.ready.has(id)) lost.delete(id); else lost.add(id);
+  if (on && !loading && !stroke) { drawRing(); info(); }
+}
 
 // A model goes into the mix. false when it is not an object of the map
 function add(id, weight = 1) {
@@ -242,7 +287,7 @@ export function brushTakes(id) {
 }
 
 // The mix is no longer the one chosen in the list: it can be chosen there again
-function changed() { $('[data-mixes]', panel).value = ''; $('[data-b="forget"]', panel).hidden = true; keep(); renderMix(); }
+function changed() { $('[data-mixes]', panel).value = ''; $('[data-b="forget"]', panel).hidden = true; keep(); renderMix(); drawRing(); info(); }
 
 function renderMix() {
   const total = opts.mix.reduce((s, m) => s + m.weight, 0);
@@ -259,20 +304,20 @@ function renderMix() {
 
 function renderSaved() {
   const mine = store.get('brushMixes', []), pick = $('[data-mixes]', panel);
-  pick.innerHTML = `<option value="">${esc(t('Escolher...'))}</option><optgroup label="${esc(t('Prontas'))}">${READY.map((m, i) => `<option value="r${i}">${esc(m.name())}</option>`).join('')}</optgroup>`
+  pick.innerHTML = `<option value="">${esc(t('Escolher...'))}</option><optgroup label="${esc(t('Prontas'))}">${BRUSH_MIXES.map((m, i) => `<option value="r${i}">${esc(t(m.name))}</option>`).join('')}</optgroup>`
     + (mine.length ? `<optgroup label="${esc(t('Salvas por você'))}">${mine.map((m, i) => `<option value="m${i}" translate="no">${esc(m.name)}</option>`).join('')}</optgroup>` : '');
   $('[data-b="forget"]', panel).hidden = true;
 }
 
 function useMix(v) {
-  const i = +v.slice(1), m = v[0] === 'r' ? READY[i] : store.get('brushMixes', [])[i];
+  const i = +v.slice(1), m = v[0] === 'r' ? BRUSH_MIXES[i] : store.get('brushMixes', [])[i];
   if (!m) return;
   opts.mix = m.mix.filter(([id]) => app.gd.models.has(id)).map(([model, weight]) => ({ model, weight }));
   if (m.mix.length > opts.mix.length) toast(t('Modelos que não existem neste jogo ficaram de fora: {0}', m.mix.length - opts.mix.length), 'warn');
   opts.spacing = m.spacing; opts.typed = true;
   field('spacing').value = opts.spacing;
   load(opts.mix.map(x => x.model));
-  keep(); renderMix();
+  keep(); renderMix(); drawRing(); info();
 }
 
 async function saveMix() {
@@ -293,7 +338,9 @@ function set(k, v) { const [a, b] = LIMITS[k]; opts[k] = Math.min(b, Math.max(a,
 function info(text) {
   if (!panel) return;
   const r = room(at), el = $('[data-info]', panel);
-  el.textContent = text ? `${text} ${r.text}` : r.text;
+  if (!text && at && on && rubber()) text = plural(reach(at).length, 'objeto neste raio', 'objetos neste raio');
+  else if (!text && plan) text = plural(plan.paint.made.length, 'objeto a pintar aqui', 'objetos a pintar aqui');
+  el.textContent = text ? text + (text.endsWith('.') ? ' ' : ' · ') + r.text : r.text;
   el.classList.toggle('warn', !!r.full);
   const n = app.project ? app.project.objects.filter(o => o.brush).length : 0, all = $('[data-b="all"]', panel);
   all.disabled = !n;
@@ -315,7 +362,7 @@ function build() {
   panel.addEventListener('click', (e) => {
     const b = e.target.closest('[data-b]')?.dataset.b;
     if (b === 'close') closeBrush();
-    else if (b === 'paint' || b === 'erase') { erasing = b === 'erase'; modeButtons(); }
+    else if (b === 'paint' || b === 'erase') { erasing = b === 'erase'; modeButtons(); drawRing(); info(); }
     else if (b === 'sel') {
       // opening the brush clears the selection of the map: without a new one (made in the Project list), it is the one of that moment
       const now = app.editor.selectedObjects().map(s => s.item.model);
@@ -336,10 +383,10 @@ function build() {
   });
   panel.addEventListener('change', (e) => {
     const el = e.target, v = parseFloat(String(el.value).replace(',', '.'));
-    if (el.dataset.k) { if (Number.isFinite(v)) { if (el.dataset.k === 'spacing' && v !== opts.spacing) opts.typed = true; set(el.dataset.k, v); } el.value = opts[el.dataset.k]; drawRing(); }
-    else if (el.dataset.c) { opts[el.dataset.c] = el.checked; keep(); }
+    if (el.dataset.k) { if (Number.isFinite(v)) { if (el.dataset.k === 'spacing' && v !== opts.spacing) opts.typed = true; set(el.dataset.k, v); } el.value = opts[el.dataset.k]; drawRing(); info(); }
+    else if (el.dataset.c) { opts[el.dataset.c] = el.checked; keep(); drawRing(); info(); }
     else if (el.dataset.w !== undefined) { opts.mix[+el.closest('[data-i]').dataset.i].weight = Math.min(100, Math.max(0, Math.round(v) || 0)); changed(); }
-    else if (el.dataset.rubs !== undefined) { opts.rubs = el.value; keep(); }
+    else if (el.dataset.rubs !== undefined) { opts.rubs = el.value; keep(); drawRing(); }
     else if (el.dataset.mixes !== undefined && el.value) { const val = el.value; useMix(val); $('[data-b="forget"]', panel).hidden = val[0] !== 'm'; }
   });
 }
@@ -399,11 +446,11 @@ export function openBrush() {
 export function closeBrush() {
   if (!on) return;
   finish();
-  on = false; at = null;
+  on = false; at = mouse = null;
   closeScope('brush');
   if (app.editor.clickHook === own) app.editor.clickHook = prevHook;
   own = prevHook = null;
-  drawRing();
+  drawRing(); forgetPatch(); places = null;
   panel.hidden = true;
   $('#btnBrush')?.setAttribute('aria-pressed', 'false');
   app.vp.requestRender();
@@ -415,6 +462,9 @@ export function setupBrush() {
   app.editor.on('placing', () => { if (on && app.editor.placing) closeBrush(); });
   app.on('map-tool', (who) => { if (who === 'door' || who === 'walk') closeBrush(); });
   app.on('project-closing', () => { finish(true); closeBrush(); });                   // (a stroke that was being made does not go into the next project)
-  app.on('project-change', () => { if (on && !stroke) info(); });
+  app.on('project-change', () => {
+    tries = 0; places = null;
+    if (on) queueMicrotask(() => { if (on && !stroke) { drawRing(); info(); } });     // (after the editor: what is gone from the project is not ground)
+  });
 }
 export const brushOpen = () => on;

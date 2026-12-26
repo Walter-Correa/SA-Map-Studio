@@ -30,7 +30,7 @@ import { scopeChanged, nextStep } from '../editor/undoScope.js';
 
 // The textures a new terrain has (of the game; the share of each one is painted): grass, sand, dirt and rock
 // The texture of the game each kind of ground has: choosing the kind of a texture of the terrain puts it there
-const GROUND_LOOK = new Map([
+export const GROUND_LOOK = new Map([
   [10, { txd: 'bevcunto2_lahills', texture: 'grass_128hv', model: 13691 }],
   [13, { txd: 'ce_ground11', texture: 'grassdead1', model: 12908 }],
   [26, { txd: 'ce_ground01', texture: 'des_dirt1', model: 12871 }],
@@ -40,7 +40,7 @@ const GROUND_LOOK = new Map([
   [1, { txd: 'bballcpark1', texture: 'ws_carparknew2', model: 7555 }],
   [4, { txd: 'airoads_las', texture: 'concretenewb256', model: 4835 }],
 ]);
-const START_LAYERS = [10, 33, 26, 35].map(surface => ({ ...GROUND_LOOK.get(surface), surface }));
+export const START_LAYERS = [10, 33, 26, 35].map(surface => ({ ...GROUND_LOOK.get(surface), surface }));
 const TOOLS = [
   ['up', 'Erguer', 'Arraste no terreno para subir o chão (com Shift, desce)'],
   ['down', 'Rebaixar', 'Arraste no terreno para descer o chão'],
@@ -285,11 +285,11 @@ function fresh() {
   dropView();
 }
 
-const anchorOf = (p, groupId) => p.objects.find(o => o.group?.id === groupId && o.group.gen?.type === 'terrain' && o.group.gen.params?.terrain);
+export const anchorOf = (p, groupId) => p.objects.find(o => o.group?.id === groupId && o.group.gen?.type === 'terrain' && o.group.gen.params?.terrain);
 const keyOf = (an) => { const k = an.group.gen.params.terrain; return `${k.h.length}:${k.p.length}:${k.h.slice(-64)}:${k.p.slice(-64)}:${JSON.stringify({ ...k, h: 0, p: 0 })}`; };
 
 // Where a terrain of the project is, from the piece that keeps it
-function frameAt(an) {
+export function frameAt(an) {
   // (turn: the one of that piece alone, when it was turned by hand: editor/groupKeep.js)
   const [ax, ay, az, turn = 0] = an.group.gen.params.at || [0, 0, 0], yaw = ((an.rz || 0) - turn) * Math.PI / 180;
   return { x: an.x - (ax * Math.cos(yaw) - ay * Math.sin(yaw)), y: an.y - (ax * Math.sin(yaw) + ay * Math.cos(yaw)), z: an.z - az, yaw };
@@ -298,6 +298,7 @@ function frameAt(an) {
 async function openTerrain(groupId) {
   const p = app.project, an = anchorOf(p, groupId);
   const got = an && await T.unpackTerrain(an.group.gen.params.terrain);
+  if (app.project !== p || !shown) return;                    // (another project was opened, or the panel closed, while it was read)
   if (!got) { toast(t('Este terreno não tem mais a grade (só as peças)'), 'warn'); fresh(); return; }
   showHidden();
   ter = got;
@@ -587,23 +588,27 @@ function showHidden() {
 // terrain there (not a roof or a bridge over it)
 async function sampleGround() {
   if (!ter || !frame) return;
-  const me = ++sampling, gc = sharedGround(app.gd, app.streamer);
-  if (!gc) return;
+  const me = ++sampling, t0 = performance.now(), got = await groundUnder(ter, frame, () => me !== sampling);
+  if (!got || me !== sampling || !ter) return;
+  ground = got;
+  refit(); updateView(); refresh();
+  if (performance.now() - t0 > 3000) toast(t('A borda do terreno achou o chão do jogo'), 'ok');
+}
+// (of a terrain in a place, { x, y, z, yaw }; stopped(): it is not wanted anymore. Null when it stopped, or there is no ground to look at)
+export async function groundUnder(ter, frame, stopped = () => false) {
+  const gc = sharedGround(app.gd, app.streamer);
+  if (!gc) return null;
   const pts = T.bandPoints(ter), out = new Float32Array(T.pointCount(ter)).fill(NaN), W = ter.nx + 1;
   const cs = Math.cos(frame.yaw), sn = Math.sin(frame.yaw);
-  const t0 = performance.now();
   for (let n = 0; n < pts.length; n++) {
     const k = pts[n], i = k % W, j = (k - i) / W, lx = T.px(ter, i), ly = T.py(ter, j);
     const x = frame.x + lx * cs - ly * sn, y = frame.y + lx * sn + ly * cs, top = frame.z + ter.heights[k] + 60;
     let zs = gc.surfacesAt(x, y, top, top - 500);
-    for (let w = 0; zs === null && w < 60; w++) { await new Promise(r => setTimeout(r, 250)); if (me !== sampling) return; zs = gc.surfacesAt(x, y, top, top - 500); }
+    for (let w = 0; zs === null && w < 60; w++) { await new Promise(r => setTimeout(r, 250)); if (stopped()) return null; zs = gc.surfacesAt(x, y, top, top - 500); }
     if (zs?.length) { const h = frame.z + ter.heights[k]; out[k] = zs.reduce((b, z) => (Math.abs(z - h) < Math.abs(b - h) ? z : b)) - frame.z; }
-    if (n % 500 === 499) { await new Promise(r => setTimeout(r, 0)); if (me !== sampling) return; }
+    if (n % 500 === 499) { await new Promise(r => setTimeout(r, 0)); if (stopped()) return null; }
   }
-  if (me !== sampling || !ter) return;
-  ground = out;
-  refit(); updateView(); refresh();
-  if (performance.now() - t0 > 3000) toast(t('A borda do terreno achou o chão do jogo'), 'ok');
+  return out;
 }
 function refit(rc = null) {
   if (!ter) return;
@@ -1077,7 +1082,7 @@ function job(message, onProgress) {
   return { promise, cancel: () => end(new Error('cancel')) };
 }
 
-function nextName(p) {
+export function nextName(p) {
   const [pre, post = ''] = t('Terreno {0}', '\u0001').split('\u0001');
   let n = 0;
   for (const o of p.objects) {
@@ -1149,6 +1154,49 @@ export async function remakeTerrain(params, sp, save, onProgress, setRun) {
   }
 }
 
+// The pieces of a terrain (ter, in the place at: { x, y, z, yaw }) as items of the project, with their models: { data, size }. ground: the game's ground under its
+// edge (groundUnder), for one with fit; id, name: of its group; save(label, files, opts): keeps a model, { code, id } (saveBuiltModel, or holdModel for a draft);
+// still(): throws when it is not wanted anymore; setRun(job or null): the job, to cancel it
+export async function terrainItems(ter, at, { sp, id, name, ground = null, save, onProgress = null, setRun = null, still = () => {} }) {
+  const t0 = performance.now();
+  // (made from what the project keeps, so that the same files come out of it later: the heights and the ground in steps of 2 cm)
+  const params = { terrain: await T.packTerrain(ter), build: { yaw: at.yaw, ground: ter.fit && ground ? await T.packGround(ground) : null, codes: [] } };
+  still();
+  const pieces = await recipeFiles(params, sp, name, (f) => onProgress?.(f * 0.9), setRun);
+  // each piece: its model, with the textures it has (and its LOD in the Singleplayer)
+  const cs = Math.cos(at.yaw), sn = Math.sin(at.yaw), data = [];
+  let size = 0;
+  for (const [n, { c, far, hd, lod }] of pieces.entries()) {
+    onProgress?.(0.9 + 0.1 * n / pieces.length);
+    still();
+    const m = await save(hd.label, hd.files, hd.opts);
+    still();
+    if (!m.id) throw new Error(t('Não há mais ids livres para modelos'));
+    size += hd.files.dff.length + hd.files.col.length + hd.files.txd.length;
+    let lodRef = null;
+    if (lod) {
+      const lm = await save(lod.label, lod.files, lod.opts);
+      still();
+      if (!lm.id) throw new Error(t('Não há mais ids livres para modelos'));
+      lodRef = { of: m.id, model: lm.id, p: [0, 0, 0], q: [0, 0, 0, 1] };
+      size += lod.files.dff.length + lod.files.txd.length;
+      params.build.codes.push([m.code, lm.code]);
+    } else params.build.codes.push([m.code]);
+    const x = at.x + c.cx * cs - c.cy * sn, y = at.y + c.cx * sn + c.cy * cs, z = at.z + c.zc;
+    data.push({
+      kind: 'objects', model: m.id, x, y, z, rx: 0, ry: 0, rz: at.yaw * 180 / Math.PI, materials: [],
+      ...(lodRef ? { lod: lodRef } : {}), ...(sp ? {} : { streamDist: far, drawDist: far }),
+      group: { id, name, part: `${c.ci + 1}_${c.cj + 1}`, gen: { type: 'terrain', params: {} }, src: 0, n },
+    });
+  }
+  const c0 = pieces[0].c, made = { ms: Math.round(performance.now() - t0), size, pieces: pieces.length };
+  data[0].group.gen.params = { terrain: params.terrain, at: [c0.cx, c0.cy, c0.zc], made, build: params.build };
+  return { data, made };
+}
+// What went wrong in the making, for the user
+export const terrainError = (e) => (e?.message === 'tall' ? t('Um pedaço do terreno tem mais de 500 m entre o ponto mais baixo e o mais alto: o jogo não guarda uma colisão assim')
+  : e?.message === 'verts' ? t('Um pedaço do terreno passou do limite de vértices de um modelo') : e?.message || String(e));
+
 async function apply() {
   if (!ter || busy) return;
   if (!ter.layers.length) return;
@@ -1162,44 +1210,13 @@ async function apply() {
   let run = null, stop = false;
   stopNow = () => { stop = true; run?.cancel(); };
   const still = () => { if (stop || app.project !== p) throw new Error('cancel'); };
-  const info = field('tbInfo'), t0 = performance.now(), free = freezePanel(body, info);
+  const info = field('tbInfo'), free = freezePanel(body, info);
   info.innerHTML = `<span data-tb-pct>${esc(t('Fazendo o terreno: {0}%', 0))}</span> <button type="button" class="btn small" data-tb-stop>${esc(t('Cancelar'))}</button>`;
   info.querySelector('[data-tb-stop]').onclick = (e) => { e.target.disabled = true; stopNow?.(); };
   const onProgress = (f) => { const s = info.querySelector('[data-tb-pct]'); if (s) s.textContent = t('Fazendo o terreno: {0}%', Math.round(f * 100)); };
   try {
-    // (made from what the project keeps, so that the same files come out of it later: the heights and the ground in steps of 2 cm)
-    const params = { terrain: await T.packTerrain(ter), build: { yaw: at.yaw, ground: edge ? await T.packGround(edge) : null, codes: [] } };
-    still();
-    const pieces = await recipeFiles(params, sp, name, (f) => onProgress(f * 0.9), (r) => { run = r; if (stop) r?.cancel(); });
-    // each piece: its model, with the textures it has (and its LOD in the Singleplayer)
-    const cs = Math.cos(at.yaw), sn = Math.sin(at.yaw), data = [];
-    let size = 0;
-    for (const [n, { c, far, hd, lod }] of pieces.entries()) {
-      onProgress(0.9 + 0.1 * n / pieces.length);
-      still();
-      const m = await saveBuiltModel(hd.label, hd.files, hd.opts);
-      still();
-      if (!m.id) throw new Error(t('Não há mais ids livres para modelos'));
-      size += hd.files.dff.length + hd.files.col.length + hd.files.txd.length;
-      let lodRef = null;
-      if (lod) {
-        const lm = await saveBuiltModel(lod.label, lod.files, lod.opts);
-        still();
-        if (!lm.id) throw new Error(t('Não há mais ids livres para modelos'));
-        lodRef = { of: m.id, model: lm.id, p: [0, 0, 0], q: [0, 0, 0, 1] };
-        size += lod.files.dff.length + lod.files.txd.length;
-        params.build.codes.push([m.code, lm.code]);
-      } else params.build.codes.push([m.code]);
-      const x = at.x + c.cx * cs - c.cy * sn, y = at.y + c.cx * sn + c.cy * cs, z = at.z + c.zc;
-      data.push({
-        kind: 'objects', model: m.id, x, y, z, rx: 0, ry: 0, rz: at.yaw * 180 / Math.PI, materials: [],
-        ...(lodRef ? { lod: lodRef } : {}), ...(sp ? {} : { streamDist: far, drawDist: far }),
-        group: { id, name, part: `${c.ci + 1}_${c.cj + 1}`, gen: { type: 'terrain', params: {} }, src: 0, n },
-      });
-    }
-    const ms = Math.round(performance.now() - t0), c0 = pieces[0].c;
-    lastBuild = { ms, size, pieces: pieces.length };
-    data[0].group.gen.params = { terrain: params.terrain, at: [c0.cx, c0.cy, c0.zc], made: lastBuild, build: params.build };
+    const { data, made } = await terrainItems(ter, at, { sp, id, name, ground: edge, save: saveBuiltModel, onProgress, setRun: (r) => { run = r; if (stop) r?.cancel(); }, still });
+    lastBuild = made;
     const old = from ? p.objects.filter(o => o.group?.id === id).map(o => o.uid) : [];
     showHidden();
     p.importItems(from ? t('Mudar o terreno') : t('Criar terreno'), old, data);
@@ -1208,11 +1225,10 @@ async function apply() {
     appliedKey = keyOf(anchorOf(p, id));
     dirty = false; history = []; future = []; newName = ''; pictured = false;
     syncModels(p);                                // (its models take the exact name of it: the ones of before only wait for an undo)
-    toast(t('Terreno "{0}" feito em {1} s: {2}, {3}.', name, one(ms / 1000), plural(data.length, 'peça', 'peças'), kb(size)), 'success', 6000);
+    toast(t('Terreno "{0}" feito em {1} s: {2}, {3}.', name, one(made.ms / 1000), plural(data.length, 'peça', 'peças'), kb(made.size)), 'success', 6000);
   } catch (e) {
     if (e?.message === 'cancel') toast(t('O terreno não foi feito (cancelado)'), 'warn');
-    else if (e?.message === 'tall') toast(t('Um pedaço do terreno tem mais de 500 m entre o ponto mais baixo e o mais alto: o jogo não guarda uma colisão assim'), 'error');
-    else toast(e?.message === 'verts' ? t('Um pedaço do terreno passou do limite de vértices de um modelo') : (e?.message || String(e)), 'error');
+    else toast(terrainError(e), 'error');
   } finally {
     busy = false; stopNow = null;
     free();

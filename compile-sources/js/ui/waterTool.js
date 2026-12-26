@@ -15,15 +15,14 @@ import { closeBrush } from './brush.js';
 import { closeTraffic } from './trafficPanel.js';
 import { WaterMarks, lineOf, middlesOf } from './waterMarks.js';
 import { makeWater } from '../editor/project.js';
-import { EDGE, GRID, even, cleanOutline, corner, lakeShape, outlineOk, rectOf, rectPts, resolveWater, waterBox } from '../editor/waterModel.js';
-import { waterUnits, withChanges, ringOf, cornerAt, isLake, moveSide, moveCorner, moveShore, hasShore, shoreOf, moveUnits, addCorner, dropCorner, cutOut, connected } from '../editor/waterEdit.js';
-import { readGround, readDrawn, floodOf, aroundOf, basinOf, fillBasin, HIDDEN, RECTS } from '../editor/waterFill.js';
+import { EDGE, GRID, even, cleanOutline, outlineOk, rectOf, rectPts, resolveWater } from '../editor/waterModel.js';
+import { waterUnits, withChanges, ringOf, cornerAt, isLake, moveSide, moveCorner, moveShore, hasShore, shoreOf, moveUnits, addCorner, dropCorner, cutOut, connected, putWater, withoutUnits, copiesOf, splitUp, boxOfUnits, NEW_WATER as NEW } from '../editor/waterEdit.js';
+import { findBasin } from '../editor/waterFill.js';
 import { openScope, closeScope, scopeChanged, DRAFT } from '../editor/undoScope.js';
 
 const NEAR_PX = 11;                               // how near the mouse has to be to a corner (px)
 const SNAP_PX = 14;                               // to stick to a corner of another water (px)
 const ABOVE = 0.3;                                // m over the ground clicked, so the water does not flicker with it
-const NEW = { big: 0.05, small: 0.1, fx: 0, fy: 0, visible: true, shallow: false };
 const TOOLS = ['select', 'rect', 'outline', 'fill', 'dry'];
 
 let on = false, tool = 'select', bar = null, own = null, prevHook = null, marks = null, pivot = null;
@@ -95,23 +94,12 @@ function dropPreview() { showProject(); mark(); }
 
 // ------------------------------------------------------------------------------------------------ changing the project
 
-const same = (a, b) => a.length === b.length && a.every((p, i) => ['x', 'y', 'z', 'big', 'small', 'fx', 'fy'].every(k => Math.abs(p[k] - b[i][k]) < 1e-4));
-
 // changes: new data by unit (null = the item goes away); made: the data of new items. A piece of the game back as it is in the file is no change.
 // then: what stays picked, from the new ids of the units and the ones of the new items
 function commit(label, changes, made = [], then = null) {
-  const p = app.project, now = new Map(), fresh = [], game = new Map(water().file.pieces.map(g => [g.key, g]));
-  const plain = (d) => { const g = !d.gone && d.of && game.get(d.of); return g && same(d.v, g.v) && d.visible === g.visible && d.shallow === g.shallow ? g : null; };
-  const add = (d) => { const w = makeWater({ ...d, uid: '' }); p.waters.push(w); fresh.push(w.uid); return w.uid; };
-  const run = () => {
-    for (const [id, d] of changes) {
-      const i = p.waters.findIndex(w => w.uid === id), g = d && plain(d);
-      if (g) now.set(id, 'g' + g.line);
-      if (i < 0) { if (d && !g) now.set(id, add(d)); } else if (!d || g) p.waters.splice(i, 1); else p.waters[i] = makeWater({ ...d, uid: id });
-    }
-    made.forEach(add);
-    return fresh;
-  };
+  const p = app.project;
+  let now = new Map(), fresh = [];
+  const run = () => { ({ now, fresh } = putWater(p, water().file, changes, made, makeWater)); return fresh; };
   working = true;
   try { p.transact(label, [...changes.keys()].filter(id => p.find(id)), run); } finally { working = false; }
   sel = then ? then(fresh) : sel.map(id => now.get(id) || id);
@@ -138,7 +126,7 @@ export function deleteWater() {
   }
   const list = free().map(unit);
   if (!list.length) { lockedToast(); return; }
-  commit(list.length > 1 ? 'Apagar águas' : 'Apagar água', new Map(list.map(o => [o.id, o.data.of ? { ...o.data, gone: true } : null])), [], () => []);
+  commit(list.length > 1 ? 'Apagar águas' : 'Apagar água', withoutUnits(list), [], () => []);
   if (list.some(o => o.data.of)) toast(t('Água do jogo apagada. Ela volta pela lista do mapa ou com Ctrl+Z.'), 'ok', 4000);
 }
 
@@ -151,12 +139,7 @@ export function restoreWater(uids = free()) {
 }
 
 export function duplicateWater() {
-  const list = sel.map(unit), b = boxOfUnits(list), by = even(Math.min(60, Math.max(10, (b.x1 - b.x0) * 0.15)));
-  const made = list.map(u => {                                           // beside the original: over it the copy would not be seen
-    const { uid, seed, ...d } = JSON.parse(JSON.stringify(u.data));
-    if (!isLake(d)) return { ...d, of: '', v: d.v.map(p => corner({ ...p, x: p.x + by, y: p.y + by })) };
-    return d.rects ? { ...d, rects: d.rects.map(r => r.map(v => v + by)) } : { ...d, pts: d.pts.map(q => q.map(v => v + by)) };
-  });
+  const made = copiesOf(sel.map(unit));
   commit(made.length > 1 ? 'Duplicar águas' : 'Duplicar água', new Map(), made, (fresh) => fresh);
 }
 
@@ -164,18 +147,10 @@ export function duplicateWater() {
 export function splitLake() {
   const u = unit(sel[0]);
   if (u.locked) { lockedToast(); return; }
-  const { uid, rects, pts, seed, ...rest } = JSON.parse(JSON.stringify(u.data));
-  const parts = lakeShape(u.data).map(s => ({ ...rest, pts: s.length === 4 ? rectPts([Math.min(...s.map(p => p[0])), Math.min(...s.map(p => p[1])), Math.max(...s.map(p => p[0])), Math.max(...s.map(p => p[1]))]) : s }));
-  commit('Separar o lago em peças', new Map([[u.id, null]]), parts, (fresh) => fresh);
+  commit('Separar o lago em peças', new Map([[u.id, null]]), splitUp(u.data), (fresh) => fresh);
 }
 
 export function selectConnected() { sel = connected(units, sel); at = -1; read(); }
-
-export function boxOfUnits(list) {
-  const b = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity, z: 0 };
-  for (const u of list) { const w = waterBox(u.data); b.x0 = Math.min(b.x0, w.x0); b.y0 = Math.min(b.y0, w.y0); b.x1 = Math.max(b.x1, w.x1); b.y1 = Math.max(b.y1, w.y1); b.z += w.z / list.length; }
-  return b;
-}
 
 export function focusWater(list = sel.map(unit)) {
   const b = boxOfUnits(list), d = Math.min(400, Math.max(25, Math.hypot(b.x1 - b.x0, b.y1 - b.y0) * 0.6));
@@ -401,37 +376,21 @@ function dropLastCorner() { line.pts.pop(); if (line.pts.length) outlinePreview(
 const projectCols = () => app.project.objects.map(o => ({ model: app.gd.models.get(o.model)?.model, node: app.editor.nodes.get(o.uid) })).filter(e => e.model && e.node)
   .map(({ model, node }) => { node.updateMatrixWorld(true); return { model, matrix: node.matrixWorld.clone() }; });
 
-const LOWER = 10, FAULT = 0.03;                   // steps of 5 cm a full basin may be lowered, and m2 of it dry or of water outside that nobody sees
 // The lake of the place clicked: { rects, z, seed, depth }, or null with the reason said. level: null = by the bar (the depth at the click or the brim)
 async function basinAt(x, y, at, level = null) {
   const mine = busy = {};
   hint(t('Lendo o terreno em volta…'));
-  const g = await readGround(app, x, y, projectCols(), () => busy !== mine);
+  const nodes = () => app.project.objects.map(o => app.editor.nodes.get(o.uid)).filter(Boolean);
+  const b = await findBasin(app, x, y, at, { level, depth: opts.depth, brim: opts.brim, objects: projectCols(), nodes, stop: () => busy !== mine });
   if (busy !== mine) return null;
-  const done = () => { busy = null; if (on) hint(); };
-  const basin = g ? basinOf(g, x, y, at) : null, floor = basin?.floor, start = basin?.start;
-  if (!basin || !Number.isFinite(floor)) { done(); toast(t('Não consegui ler o terreno nesse lugar.'), 'error', 5000); return null; }
-  // (the brim: as high as the water stays inside, under the land around it by as much as its waves need to not be seen over it)
-  const top = Math.floor((basin.spill - HIDDEN) * 10) / 10;
-  if (top - floor < 0.3) { done(); toast(t('Esse lugar não é uma bacia: a água escorreria. Clique na parte mais funda de um buraco ou vale fechado, ou desenhe o contorno.'), 'warn', 7000); return null; }
-  let z = level ?? (opts.brim ? top : Math.round((floor + opts.depth) * 10) / 10);
-  if (z > top) { z = top; toast(t('Acima do nível {0} a água sairia da bacia: o lago ficou nesse nível.', top), 'warn', 6000); }
-  const flood = floodOf(g, start, z), nodes = app.project.objects.map(o => app.editor.nodes.get(o.uid)).filter(Boolean);
-  const drawn = flood && await readDrawn(app, g, aroundOf(g, flood.box), z + 2, nodes, () => busy !== mine);
-  if (busy !== mine) return null;
-  // (at the brim: a little lower while some of the shore stays dry or the water is seen outside, where the ground beyond the rim is as low as it)
-  let f = flood && fillBasin(g, start, z, drawn);
-  const fault = (o) => o.out + o.dry * 2;
-  // (a lake that already took all the rectangles there are has its dry parts for that: lowering it would not help. The editor breathes between two tries)
-  if (f && level === null && opts.brim) for (let i = 1; i <= LOWER && fault(f) > FAULT && f.rects.length < RECTS; i++) {
-    await new Promise(r => setTimeout(r));
-    if (busy !== mine) return null;
-    const lower = Math.round((top - i / 20) * 100) / 100, o = lower - floor >= 0.3 ? fillBasin(g, start, lower, drawn) : null;
-    if (o && fault(o) < fault(f) - 0.02) { f = o; z = lower; }
-  }
-  done();
-  if (!f) { toast(t('O nível está abaixo da superfície desse lugar.'), 'warn', 5000); return null; }
-  return { rects: f.rects, z, seed: [even(x), even(y), Math.round(floor * 100) / 100], depth: f.depth };
+  busy = null;
+  if (on) hint();
+  if (b.over) toast(t('Acima do nível {0} a água sairia da bacia: o lago ficou nesse nível.', b.top), 'warn', 6000);
+  if (!b.why) return b;
+  if (b.why === 'open') toast(t('Esse lugar não é uma bacia: a água escorreria. Clique na parte mais funda de um buraco ou vale fechado, ou desenhe o contorno.'), 'warn', 7000);
+  else if (b.why === 'low') toast(t('O nível está abaixo da superfície desse lugar.'), 'warn', 5000);
+  else toast(t('Não consegui ler o terreno nesse lugar.'), 'error', 5000);
+  return null;
 }
 
 async function fillAt(e) {

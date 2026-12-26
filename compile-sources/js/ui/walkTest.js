@@ -41,6 +41,7 @@ import { closeBuilder } from './builder.js';
 import { matches as keyIs, keysOf, showKey } from './keymap.js';
 import { ROOMS_FROM } from '../world/timecyc.js';
 import { openMedia, quickPhoto, mediaKey } from './media.js';
+import { feetOver } from './spawnPoint.js';
 import { WalkDoors } from './walkDoors.js';
 import { WalkKeys, pressedNow, mpKeyValue } from './walkKeys.js';
 import { WalkCars } from './walkCars.js';
@@ -93,7 +94,8 @@ export const walkNow = () => W;        // (what the test running is: the tests i
 
 // ---------------------------------------------------------------------------  start and stop
 // opts: { start: { x, y, z (the feet), rz (degrees, the game's heading) }, skin, onSkin(id) (another skin was chosen in the bar),
-// env: { hour, minute, weather } (null: the ones of the map now) }
+// env: { hour, minute, weather } (null: the ones of the map now), by: the AI program that started it (ai/playTest.js), and then the game does not take the mouse of
+// the user until they click on it }
 export async function startWalk(opts) {
   if (W || !app.project || !app.gd) return;
   closeReport();
@@ -106,20 +108,22 @@ export async function startWalk(opts) {
   const s = opts.start;
   walker.place(s.x, s.y, s.z + 0.05, (s.rz || 0) * D2R);
   W = {
-    col, walker, t: 0, opts,
+    col, walker, t: 0, opts, farStart: s.far ? { x: s.x, y: s.y, z: s.z } : null,
     saved: { pos: cam.position.clone(), yaw: fly.yaw, pitch: fly.pitch, enabled: fly.enabled },
     keys: new WalkKeys(), hot: [], hotKey: '', spot: null, spotAt: 0, held: false, dead: null, jump: false, drop: false, drag: null,
     issues: [], path: [], recording: false, lastSafe: null, airFor: 0, pressFor: 0, pressFrom: null, insideFor: 0,
     areas: new Map(), jobs: [], log: [], msgs: [], zone: null, zoneLabel: '', camShot: null, bounds: null,
     gates: new Map(), routes: new Map(), moved: new Set(), hidden: new Map(), picks: new Map(), view: null, refreshAt: 0, anim: '', animAt: 0, skin: opts.skin | 0,
-    ghosts: new Set(), status: '',
+    ghosts: new Set(), status: '', told: [], handAt: -1,                  // (told: what was said on the screen, for the AI; handAt: when the user last used a key or the mouse)
   };
+  app.emit('walk', true);
   fly.enabled = false;
   fly.keys.clear(); fly.looking = false; fly.panning = false;
   app.editor.clearSelection?.();
   const w = W;
   w.api = makeApi(w);
   buildLayer();
+  w.mouse.quiet = !!opts.by;
   w.cam = new WalkCamera(w.scr, walker.heading);
   w.tools = new WalkTools({ w, landAt, leaveCar, enterCar, setEnvKeep, render: renderBar, log: logLine });
   buildBar();
@@ -182,7 +186,7 @@ function makeApi(w) {
     inArea: (a) => { const area = typeof a === 'string' ? app.project.find(a) : a, at = area && anchorOf(area); return !!at && pointInArea(area, k.x, k.y, k.z + 1, at); },
     spot: (uid) => { const n = w.cars?.node(uid) || app.editor.nodes.get(uid); return n ? { x: n.position.x, y: n.position.y, z: n.position.z } : null; },
     name: itemName, log: logLine, act: doAct,
-    say: (words, style, secs) => { const text = plainLetters(words); w.msgs = w.msgs.filter(m => m.style !== style); w.msgs.push({ text, style, until: w.t + secs, from: w.t }); },
+    say: (words, style, secs) => { const text = plainLetters(words); keepWords(w, text); w.msgs = w.msgs.filter(m => m.style !== style); w.msgs.push({ text, style, until: w.t + secs, from: w.t }); },
     run: (owner, actions) => run(owner, { actions }), camOff: () => { w.camShot = null; },
     hide, shown: (uid) => { const n = app.editor.nodes.get(uid), h = w.hidden.get(uid); return h ? h.base && !h.why.size : !!n && seenNode(n); },
     picked: (uid) => w.picks.set(uid, w.t), wasPicked: (uid, since) => (w.picks.get(uid) ?? -1) >= since,
@@ -239,6 +243,7 @@ export function stopWalk() {
   fly.enabled = w.saved.enabled;
   app.streamer.invalidate();
   vp.requestRender();
+  app.emit('walk', false);
   showReport(w);
 }
 
@@ -567,7 +572,7 @@ function useCar(seat) {
   if (w.api.busy() || !w.cars) return false;
   if (w.moves.busy || w.going) return true;
   if (w.cars.on) { w.leaving ||= { t: 0 }; return true; }
-  const k = w.walker, rec = k.mode === 'climb' ? null : w.cars.near(k.x, k.y, k.z);
+  const k = w.walker, rec = k.mode === 'climb' ? null : w.cars.near(k.x, k.y, k.z, w.wanted);          // (wanted: the one the AI goes into, among others)
   if (!rec) return false;
   if (w.npcs?.drives(rec.uid)) {
     seat = w.npcs.freeSeat(rec.uid);
@@ -707,6 +712,12 @@ function onEvent(e) {
 function watch(dt, pressing, was) {
   const w = W, k = w.walker;
   if (k.waiting) return;
+  // (the start was seen from far: his feet go to the ground of the collision)
+  if (w.farStart) {
+    const s = w.farStart, z = feetOver(s);
+    if (z !== null) w.farStart = null;
+    if (z !== null && z > s.z) { k.place(s.x, s.y, z + 0.05, k.heading); w.airFor = 0; return; }
+  }
   if (k.mode === 'air') w.airFor += dt; else w.airFor = 0;
   if (k.mode === 'ground' && k.inside < 0.05) w.lastSafe = { x: k.x, y: k.y, z: k.z, heading: k.heading };
   // fell out of the map: back to the last place he stood
@@ -1109,7 +1120,10 @@ function keepBounds() {
   const d = W.cars?.on?.drv;
   if (d && (d.x !== k.x || d.y !== k.y)) { d.x = k.x; d.y = k.y; d.vx = d.vy = 0; }
 }
+const TOLD = 60;
+function keepWords(w, text) { w.told.push({ text, at: w.t }); if (w.told.length > TOLD) w.told.shift(); }
 function logLine(text) {
+  keepWords(W, text);
   W.log.push({ text, until: W.t + 6 });
   if (W.log.length > 5) W.log.shift();
   renderLog();
@@ -1266,6 +1280,7 @@ function buildLayer() {
   layer.addEventListener('pointerdown', (e) => {
     if (!W) return;
     e.preventDefault();
+    W.handAt = performance.now(); mouse.quiet = false;
     if (W.tools.panel) W.tools.show('');
     if (mouse.wanted && !mouse.held) { taking = true; mouse.grab(); return; }
     buttons(e);
@@ -1347,7 +1362,7 @@ function buildBar() {
   body.className = 'walk-body'; opts.className = 'walk-opts-box'; opts.hidden = true;
   bar.append(body, opts);
   Object.assign(W, { bar, barBody: body, optsBox: opts });
-  bar.addEventListener('pointerdown', () => W?.mouse.release());      // (the game does not take the mouse while the bar is used)
+  bar.addEventListener('pointerdown', () => { if (W) { W.handAt = performance.now(); W.mouse.quiet = false; W.mouse.release(); } });      // (the game does not take the mouse while the bar is used)
   bar.addEventListener('input', (e) => W?.tools.input(e));
   bar.addEventListener('submit', (e) => W?.tools.submit(e));
   bar.addEventListener('change', (e) => { if (!W || W.tools.change(e)) return; if (seqWalkInput(e) || W?.race?.input(e)) renderBar(); e.target.blur?.(); });
@@ -1430,6 +1445,7 @@ function setStatus(text) {
 function onKey(e) {
   const w = W;
   if (!w) return;
+  if (e.isTrusted && e.type === 'keydown') w.handAt = performance.now();
   if (mediaKey(e)) return;
   if (e.type === 'keyup') { w.tools.freeKey(e); w.keys.delete(e.code); return; }
   // (Esc gives the mouse back or closes the panel: the test ends only with its button, never with a key pressed by accident)
@@ -1457,6 +1473,13 @@ function onKey(e) {
   if (e.code === 'KeyF' || e.code === 'Enter') { if (!useCar(0)) w.drop = true; }
   else if (e.code === 'KeyG' && app.project.mode !== 'sp' && !w.cars?.on) useCar(1);
 }
+// For the control by AI (ai/playTest.js): a key goes down or up as if it were pressed, the buttons of the mouse too (Mouse0, Mouse2); another skin
+export function walkKey(code, down) {
+  if (!W) return;
+  if (/^Mouse\d$/.test(code)) { if (code === 'Mouse0' && W.fight) W.fight.clicked = down; if (down !== W.keys.has(code)) press(() => { if (down) W.keys.add(code); else W.keys.delete(code); }); return; }
+  onKey({ type: down ? 'keydown' : 'keyup', code, key: code.replace(/^(Key|Digit)/, ''), keyCode: 0, repeat: false });
+}
+export const walkSkin = async (id) => { const w = W; await makeBody(id); if (W === w && w.skin === id) w.opts.onSkin?.(id); return W === w && w.skin === id; };
 // A key or a button that goes down (change: puts it among the held ones). Multiplayer: what is asked for is all the keys of the script held and not all
 // of them before (OnPlayerKeyStateChange); Singleplayer looks at the ones held at each frame
 function press(change) {

@@ -246,6 +246,10 @@ export function painter(pictures, max, seeThrough = false) {
   mesh.frustumCulled = false;
   mesh.raycast = () => {};
   mesh.userData.noPick = true;
+  // (editor/stillPicture.js) with none of the particles in front of the camera, they change nothing in the picture
+  const room = new THREE.Box3(), spot = new THREE.Vector3();
+  const space = (target) => { target.makeEmpty(); for (let i = 0; i < count * 4; i++) target.expandByPoint(spot.fromBufferAttribute(pos, i)); return target; };
+  mesh.unseen = (frustum) => !frustum.intersectsBox(space(room));
 
   const material = (picture, blend, lit) => {
     const key = picture + '|' + blend + '|' + lit;
@@ -347,7 +351,7 @@ export function painter(pictures, max, seeThrough = false) {
     },
     // the space the drawn particles take
     dispose() { mesh.removeFromParent(); geo.dispose(); for (const m of mats) m.dispose(); },
-    box(target) { target.makeEmpty(); for (let i = 0; i < count * 4; i++) target.expandByPoint(p.fromBufferAttribute(pos, i)); return target; },
+    box: space,
   };
 }
 
