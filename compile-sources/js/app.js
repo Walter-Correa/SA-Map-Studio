@@ -57,6 +57,7 @@ import { setRemovalMap } from './editor/removals.js';
 import { setupTraffic, trafficFileStep, trafficFileSteps } from './ui/trafficPanel.js';
 import { setupTimePickers } from './ui/timePick.js';
 import { setupTestCommon, walkHere } from './ui/testCommon.js';
+import { setupGameTest } from './ui/gameTest.js';
 import { setupWalk, viewBeforeTest } from './ui/walkTest.js';
 import './editor/trafficChecks.js';
 import './editor/waterChecks.js';
@@ -267,6 +268,7 @@ async function start(cfg) {
   $('#app').hidden = false;
   const vp = new Viewport($('#viewport'));
   const models = new ModelCache(gd, vp.renderer);
+  models.isSp = () => app.project?.mode === 'sp';
   const streamer = new WorldStreamer(gd, models, vp.scene);
   setRemovalMap(streamer);
   const vegetation = new ProceduralVegetation(gd, models, streamer, vp.scene);
@@ -315,6 +317,7 @@ async function start(cfg) {
   setupImport();
   setupTest();
   setupTestCommon();
+  setupGameTest();
   setupWalk();
   setupDiagnosis();
   setupCollisionView();

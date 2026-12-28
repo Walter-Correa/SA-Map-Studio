@@ -9,6 +9,7 @@ import { cameraStart, onGround, selectionStart, spawnItem } from './spawnPoint.j
 import { walkFrom, spTestSkin, showTestSkin } from './testCommon.js';
 import { groundUnder } from '../world/spawn.js';
 import { liveMap, liveScripts, instancePlace, restSigns } from './singleplayer.js';
+import { gameTest, gameWay, setArrived, testMap, testStart } from './gameTest.js';
 import { LIVE, LIVE_STATE, liveScript } from '../formats/cleoLive.js';
 import { liveCopy, LIVE_CATEGORIES } from '../formats/cleo.js';
 
@@ -18,7 +19,7 @@ const MOVED = 60;           // how far the player goes (m) before the nearest on
 const SAME = 0.3;           // a building of the game is found by its model and its place, this close (m)
 
 let game = null;            // the game this page opened: see startLive()
-let bar = null, timer = 0, later = 0, working = null, askAgain = null;
+let bar = null, timer = 0, later = 0, working = null, askAgain = null, begin = null;
 
 const base64 = (bytes) => { let s = ''; for (const b of bytes) s += String.fromCharCode(b); return btoa(s); };
 const i = (v) => ['i', v], f = (v) => ['f', v];
@@ -45,18 +46,19 @@ export async function startLive({ base, st, mod, start, own = false, env, skip, 
   const taken = !!st.hasCleo5;
   const test = 'Local\\SAMapStudio-' + [...crypto.getRandomValues(new Uint8Array(8))].map(b => b.toString(16).padStart(2, '0')).join('');
   const g = {
-    test, base, taken, env, skip, start, own, skin, seq: 0, go: 0, pos: start ? [start.x, start.y, start.z, start.rz, start.interior] : null, near: null,
+    test, base, of: app.project, taken, env, skip, start, own, skin, seq: 0, go: 0, pos: start ? [start.x, start.y, start.z, start.rz, start.interior] : null, near: null,
     slots: new Map(), hides: new Map(), slotCount: 0, hideCount: 0, files: new Map(), runs: 0, gens: LIVE_CATEGORIES.map(() => 1), copies: new Map(),
+    behind: gameWay().behind || '',                                       // the test of the AI it is for, out of sight ('': the user sees it)
     need: [], far: 0, state: LIVE_STATE.none, tick: -1, tickAt: 0, went: -1, wentAt: 0, rev: 0, done: 0, failed: 0, sky: '', clock: false,
   };
-  const w = app.project.world || {}, world = !!(env || (start && !own)); // the test does the work of the script of the spawn point
+  const p = testMap(!!g.behind), w = p.world || {}, world = !!(env || (start && !own)); // the test does the work of the script of the spawn point
   const now = env ? sky() : { hour: world && w.hour >= 0 ? w.hour : -1, minute: w.minute || 0, weather: world && w.weather >= 0 ? w.weather : -1 };
   g.sky = JSON.stringify(now);
   g.clock = !env && now.hour >= 0;                                    // the hour the map starts with: given once, then the clock of the game goes on
   const puts = [put(LIVE.hour, [i(now.hour), i(now.minute), i(now.weather), i(skin > 0 ? skin : 0)]), put(LIVE.gens, g.gens.map(i))], runs = [];
   if (start) puts.push(goTo(g, start));
-  if (taken) for (const [c, list] of await liveScripts(app.project, base.map.scripts)) copies(g, c, list, runs);
-  const r = await postJSON('/api/sp/live_start', { test, puts, runs, skip, script: base64(liveScript({ name: test, mod, world, taken, plus: !!st.hasCleoPlus })) });
+  if (taken) for (const [c, list] of await liveScripts(p, base.map.scripts)) copies(g, c, list, runs);
+  const r = await postJSON('/api/sp/live_start', { ...gameWay(), name: p.name, test, puts, runs, skip, script: base64(liveScript({ name: test, mod, world, taken, plus: !!st.hasCleoPlus })) });
   if (!r.ok) throw new Error(r.error || 'erro');
   game = g;
   clearTimeout(timer);
@@ -143,7 +145,7 @@ async function send(extra = []) {
 async function change(g, extra) {
   const puts = [...extra], runs = [], retired = [];
   if (isMine(g)) {
-    const now = liveMap(app.project, g.base.made), { make, hide, lod } = difference(g.base.map, now);
+    const p = testMap(!!g.behind), now = liveMap(p, g.base.made), { make, hide, lod } = difference(g.base.map, now);
     const a = table(g, make, g.slots, OBJECTS, LIVE.slot, LIVE.slotSize, o => [i(o.model), f(o.x), f(o.y), f(o.z), f(o.rx), f(o.ry), f(o.rz), i(o.interior)]);
     const b = table(g, hide, g.hides, HIDES, LIVE.hide, LIVE.hideSize, o => [i(o.model), f(o.x), f(o.y), f(o.z), f(SAME), i(o.far)]);
     g.slotCount = Math.max(g.slotCount, a.count);
@@ -152,10 +154,10 @@ async function change(g, extra) {
     g.far = Math.max(make.length - OBJECTS, hide.length - HIDES, 0);
     g.near = g.pos;
     if (g.taken) {
-      for (const [c, list] of await liveScripts(app.project, now.scripts)) retired.push(...copies(g, c, list, runs));
+      for (const [c, list] of await liveScripts(p, now.scripts)) retired.push(...copies(g, c, list, runs));
       if (runs.length || retired.length) puts.push(put(LIVE.gens, g.gens.map(i)));
     }
-    g.need = needs(g, now, lod);
+    g.need = needs(g, p, now, lod);
   }
   if (!puts.length && !runs.length) return;
   const r = await postJSON('/api/sp/live_put', { test: g.test, puts, runs, retired });
@@ -168,15 +170,16 @@ const PARTS = {
   vegetation: () => t('Vegetação'), handling: () => t('Handling e armas'), drawDist: () => t('Distâncias de visão'), sky: () => t('Céu e clima'), zones: () => t('Zonas do jogo'), radar: () => t('Radar e mapa do menu'), start: () => t('Local de spawn e mundo'),
   scripts: () => t('Veículos, NPCs, pickups e outros itens'),
 };
-function needs(g, now, lod) {
-  const was = g.base.rest, rest = restSigns(app.project), old = new Set(g.base.map.need), out = [];
+function needs(g, p, now, lod) {
+  const was = g.base.rest, rest = restSigns(p), old = new Set(g.base.map.need), out = [];
   if (now.need.some(uid => !old.has(uid)) || rest.models !== was.models) out.push(t('Modelos e texturas novas'));
   if (lod) out.push(t('Modelos vistos de longe (LOD)'));
   for (const [k, text] of Object.entries(PARTS)) if (rest[k] !== was[k] && (k !== 'scripts' || !g.taken)) out.push(text());
   return out;
 }
 
-const isMine = (g) => app.project?.mode === 'sp' && app.project.modId === g.base.project;
+// (a project gets the number of its mod when the user makes it: the one that the AI tested may have none yet, and the user can take its game over)
+const isMine = (g) => app.project?.mode === 'sp' && (testMap(!!g.behind).modId === g.base.project || g.of === app.project);
 
 // ---------------------------------------------------------------------------  the state of the game
 function take(g, r) {
@@ -229,7 +232,7 @@ function stateText(g) {
 }
 
 function render() {
-  if (!game) { if (bar) bar.hidden = true; return; }
+  if (!game || game.behind) { if (bar) bar.hidden = true; return; }
   const g = game, [kind, text] = stateText(g), mine = isMine(g), notes = [];
   if (mine && g.need.length) notes.push(t('Só aparece ao abrir o jogo de novo: {0}', g.need.join(', ')));
   if (mine && g.far) notes.push(t('São muitas mudanças: o jogo mostra as mais próximas do jogador'));
@@ -265,8 +268,28 @@ export function liveBring() {
   });
   return true;
 }
+// The user took over the game of the AI: it is as one they opened
+app.on('game-test', ({ what }) => { if (what === 'taken' && game) { game.behind = ''; render(); } });
+// (and gives it back: what the AI makes goes into it again)
+app.on('game-test', ({ what }) => { if (what === 'back' && game && gameTest()) { game.behind = gameTest().id; render(); liveChanged(); } });
 // The button "Open again" of the bar
 export const liveAgain = () => askAgain();
+// Opens the game with the options of the window, without showing it; it goes into the map by itself
+export const liveBegin = () => begin({ skip: true });
+// The hour, the weather and the skin of the player in the open game, for its test by the AI (ai/playGame.js): in the block, or the script of the test would put
+// its own back. false: there is no script to ask
+export function liveSet({ hour, minute = 0, weather, skin }) {
+  if (!game || !isMine(game) || game.state !== LIVE_STATE.playing) return false;
+  const g = game, puts = [];
+  if (hour !== undefined) {
+    puts.push(put(LIVE.hour, [i(hour), i(minute)]));
+    if (!g.env) setTimeout(() => { if (game === g) send([put(LIVE.hour, [i(-1)])]); }, 1500);                    // (and then the clock of the game goes on)
+  }
+  if (weather !== undefined) puts.push(put(LIVE.weather, [i(weather)]));
+  if (skin) puts.push(put(LIVE.skin, [i(skin)]));
+  send(puts);
+  return true;
+}
 // How the open game goes, for the control by AI (ai/desk.js); null with none
 export const liveNow = () => (game ? { text: stateText(game)[1], playing: game.state === LIVE_STATE.playing, pos: game.pos, need: isMine(game) ? game.need : [], far: game.far, failed: game.failed } : null);
 
@@ -288,36 +311,39 @@ export async function stopLive() {
 
 // ---------------------------------------------------------------------------  the window of the test
 const GAME_START = { x: 2495.3, y: -1687.4, z: 13.5, rz: 0 };      // where a new game leaves CJ, in Grove Street
+// The map in the game changed: what is new goes into it
+export function liveChanged() {
+  if (!game) return;
+  clearTimeout(later);
+  later = setTimeout(() => { if (game) send(); }, 250);
+}
+// Now, for who waits for it
+export async function liveSend() { if (game) { clearTimeout(later); await send(); } }
+
 // go(options): opens the game. again(): closes it, installs the mod and opens it in the same place
 export function setupLive({ go, again }) {
   const dlg = $('#dlgSpTest'), env = $('#spTestEnv'), skip = $('#spTestSkip');
   askAgain = again;
+  setArrived(() => !game?.behind || game.state === LIVE_STATE.playing);
   env.checked = store.get('spTestEnv', false);
   skip.checked = store.get('spTestSkip', true);
   env.onchange = () => store.set('spTestEnv', env.checked);
   skip.onchange = () => store.set('spTestSkip', skip.checked);
   const where = () => dlg.querySelector('[name="spWhere"]:checked').value;
   const startOf = (w) => {
-    const spawn = spawnItem();
+    const spawn = testMap().spawns?.[0];
     const atSpawn = spawn ? { x: spawn.x, y: spawn.y, z: spawn.z, rz: spawn.rz, interior: 0 } : null;
     return w === 'camera' ? cameraStart() : w === 'selection' ? selectionStart() : atSpawn;
   };
-  $('#spTestGo').onclick = () => {
-    const w = where(), start = startOf(w);
-    dlg.close();
-    go({ start, own: w === 'map', env: env.checked, skip: skip.checked, skin: spTestSkin() });
-  };
+  begin = (more) => { const own = testStart(), w = own ? 'camera' : where(); return go({ start: own ? { ...own, rz: 0 } : startOf(w), own: w === 'map', env: env.checked, skip: skip.checked, skin: spTestSkin(), ...more }); };
+  $('#spTestGo').onclick = () => { begin(); dlg.close(); };
   // Test in editor (ui/walkTest.js) from the same place; where the game starts is Grove Street, before the house of CJ
   $('#spTestWalk').onclick = () => {
     const w = where();
     const start = startOf(w) || (w === 'map' ? { ...GAME_START, z: groundUnder(app.editor, GAME_START.x, GAME_START.y, GAME_START.z + 3) ?? GAME_START.z } : null);
     walkFrom(start);
   };
-  app.on('project-change', () => {
-    if (!game) return;
-    clearTimeout(later);
-    later = setTimeout(() => { if (game) send(); }, 250);
-  });
+  app.on('project-change', () => { if (!game?.behind) liveChanged(); });
   app.editor.on('selection', () => { if (game) render(); });             // (another project opened only tells the selection)
   onLanguageChange(render);
 }

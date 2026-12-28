@@ -217,7 +217,8 @@ itself once, with the versions since the one used before marked (*Updated from .
 **Since:** 2.1.0
 
 **Notes:** when a newer release exists, the top of the history shows it with a Download button (and Update now when the
-editor can install it, see the next section).
+editor can install it, see the next section). **Star on GitHub**, beside the version, opens the page of the project in
+your browser: a click on Star there supports the editor (GitHub asks you to sign in).
 
 ## New release notice and Update now
 

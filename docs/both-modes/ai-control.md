@@ -21,6 +21,7 @@ into the project before you accept it.
 - [Undoing](#undoing)
 - [What the AI can and cannot do](#what-the-ai-can-and-cannot-do)
 - [Settings and tests by request](#settings-and-tests-by-request)
+- [The AI tests in the game](#the-ai-tests-in-the-game)
 - [Privacy and safety](#privacy-and-safety)
 - [If something does not work](#if-something-does-not-work)
 
@@ -199,6 +200,9 @@ when…**, in the panel. The first choice is how it comes, and what you choose i
 | the AI gives no sign for 5 minutes | **Tell me**, with **Wait** and **Cancel request** in the bar over the map, or **Cancel the request** |
 | the project or the editor closes with something of the AI unanswered | **Keep it for next time**, or **Discard** |
 | the editor closes, or the AI is turned off, with a conversation open | **Close the conversation too**, or **Leave the conversation open** |
+| you open the GTA while the AI tests in it | **Ask: take over the game or end the test**, or **End the AI's test** |
+| you change the map while the AI tests in the game | **The test goes on with the map from before**, or **The changes go into the game** |
+| you open another full-screen game during the AI's test | **The AI waits until you close it**, or **The AI goes on testing** |
 
 The rest has only one answer:
 
@@ -273,10 +277,118 @@ You can ask for what is not building too. It is done at once, with no proposal:
 | "follow what you make", "leave the camera with me" | the two camera buttons of the panel |
 | "switch the editor to English", "put the light theme" | the settings; the editor asks you first |
 | "test this gate for me", "see if one can go up these stairs" | it starts the [Test in editor](test-in-editor.md) and plays: walks, drives by the streets or around the block, presses keys, uses weapons, starts a race, looks at the screen of the player and tells you what happened |
-| "open the game with this map" | the test in the game: the editor asks you first, then shows how it goes |
+| "open the game with this map" | the test in the game, for you to play: the editor asks you first, then shows how it goes |
+| "test it in the game for me" | the game opens [out of your sight, for the AI](#the-ai-tests-in-the-game) |
 
 In a test the AI began, your keyboard and mouse still work, and **Exit**, on the bar, ends it. In a test you began, the AI can tell how it goes, but
-it plays only if you ask it to. It does not play in the window of the game: there it opens, brings to the front and closes.
+it plays only if you ask it to. In a game opened for you, the AI does not play: it opens, brings to the front and closes.
+
+## The AI tests in the game
+
+Ask, for example, "test it in the game for me". GTA opens behind your windows, without sound, out of the taskbar, and you go on using
+the computer: your mouse and your keyboard do not reach that game. The AI plays there with the keys and the mouse of its own, checks
+what the map has, one thing after the other, corrects what is wrong in its [proposal](#the-proposal), tries it again in the game, and
+leaves a [report](#the-report-of-the-test). A proposal can be tested before you accept it.
+
+**Path:** Top menu > AI > Test of the AI in the game\
+**Modes:** `MP` `SP`\
+**Since:** 4.9.0
+
+The editor asks you once, before the first opening, and the answer is for that whole test. A bar over the map shows how the game is and
+for how long the test runs, with its buttons:
+
+| Button | What it does |
+|---|---|
+| **Peek** | Shows the game live in a panel over the map, without bringing it to the front. It opens by itself when the game opens, in the middle of the free part of the map, beside the panel of the AI when that one is open. Drag it by its header, and it stays where you leave it, also in the next tests; the button beside the X makes it smaller or larger. Closed, it does not come back in that test |
+| **Take over** | Brings the game to your screen, with sound, mouse and keyboard, from where it is. The AI no longer controls it, and it is as a test you opened yourself: in the Singleplayer, your next change in the map leaves in the game only what is in your project, without the proposal you did not accept. The bar stays while that game is open, with one button, **Give back to the AI** |
+| **Give back to the AI** | Takes the game you had taken over out of your screen again, as it is, and the AI goes on with the same test and the same report, for the time you chose in the panel. Asking the AI to go on with the test does the same, after one question. Pausing the game or leaving it for the editor does not matter: the pause menu closes by itself |
+| **Stop** | Closes the game and ends the test. The AI does not open it again unless you ask. Turning the AI off does the same |
+
+| Option, in the panel | What it does | Default |
+|---|---|---|
+| Longest time of a test | From 5 to 60 minutes. When it is over, the game closes and the AI is told | 15 minutes |
+| Your Modloader mods | **Stay out of the test**: only the map is in the game. **Are part of the test**: the mods you use are there too | Stay out |
+| When the game of the test opens | **Show the game in Peek**, or **Only tell me over the map**: the bar alone | Show in Peek |
+
+In the Multiplayer, the game of your GTA folder opens with the newest SA-MP that shows the whole map: 0.3.7-R5, or 0.3.DL when the project
+or the proposal has models of its own (a terrain, for example). On a SA-MP 0.3.7 test server it is always a 0.3.7, the only one that joins it. Ask for another one by its
+name ("test it on the 0.3.7-R1"). The [client](../multiplayer/test-server.md) you chose for your own tests does not change, and the
+report says which version was used.
+
+The player starts where the window of the test says. When it says the camera, and the camera is more than 200 m from everything in the
+project, the player starts in the middle of the project instead.
+
+**What it checks**, each thing in the game itself. Ask for all of it, or for one ("play my race from the beginning to the end"):
+
+| What | How |
+|---|---|
+| What was built | everything is there, in its place and turned as in the editor, the ground is solid, and nothing floats or is sunk. On a loop or in a tube, where nobody stands still, only the surface is checked |
+| The look | the same views in the game and in the editor, side by side. An object painted unlike the equal ones around it is pointed out to the AI, which asks you whether it is on purpose |
+| Rooms | the player stands in each one, the walls hold, and the doors let them through |
+| Entrances and gates | each entrance takes the player to the right place and back; each gate opens to where it should, lets the player through and closes |
+| Races | played point by point to the end |
+| Objective sequences | cancelled once, started again, and each step done to the end |
+| Areas | the player goes in and out, and what the area does happens |
+| NPCs | each one is there and alive, and the ones with a way go along it |
+| Vehicles and pickups | each vehicle is on its wheels and lets the player in; each pickup is taken, and is not shut in where nobody gets to it |
+| Removed buildings | gone, also from far |
+| TextDraws and bars (Multiplayer) | the screen of the player beside the editor |
+| Water, traffic, zones and sky (Singleplayer) | the water is there or gone, cars use the new streets, and pictures of the rest |
+
+**What the AI sees:**
+
+- As data, at any moment: where the player is and looks, their health, armor, money, stars, weapon and vehicle, the hour, the weather,
+  the words on the screen, the models that did not open, and the problems in the logs of the game, of its mods and of the test server.
+- When the game crashes or stops: the error, where the player was a moment before, and what the logs say.
+- Pictures, when it needs them: what the player sees, or any place of the map as the game shows it. For a far place the player goes there
+  and comes back.
+- The same view in the game and in the editor side by side, with the same camera, hour and weather. Try: "compare the square in the game
+  with the editor".
+
+An AI that does not see pictures works with the data only.
+
+**What it does to your game:** no file of the game is changed. The game goes out of sight only in the memory, while it is open.
+
+- In the Singleplayer, a copy of the mod goes to a folder of its own (`modloader\SA Map Studio test`), which leaves when the game
+  closes. The mod you installed stays as it is, and no saved game is opened or written.
+- The settings of the game and of the SA-MP, the models that the SA-MP 0.3.DL keeps of the server of this computer and the records of
+  the mods go back to what they were. If the computer or the editor is closed by force in the middle, that game closes too, and
+  everything goes back the next time the editor opens.
+- It connects only to the test server of the editor, never to another one.
+
+| What happens | What the editor does |
+|---|---|
+| the time is over, or the game opened 6 times in the same test | the game closes, or does not open again, and the AI is told why |
+| the game stops answering for 30 seconds, or crashes | it is closed, you see a notice, and the AI is told what is known of the reason. The test goes on, and the AI may open the game once more. The second time, it opens the game with parts of the map left out, to find which one does it |
+| the game closes as soon as it opens, before showing anything | the map has nothing to do with it: the editor opens it once more by itself, and it does not count in the 6 times |
+| the player dies, or falls out of the map, in the middle of a check | the check fails, with the place, and the player goes back to where they were |
+| the game comes to the front, by a click on it or by a mod | it goes back behind your windows. If it comes back again and again, it is closed, and the AI goes on in [Test in editor](test-in-editor.md) |
+| you start a test of your own, open another project or close the editor | the test of the AI ends |
+| GTA is already open | the AI does not open another: it tells you |
+| you open the GTA yourself in the middle of the test | a question of Windows: take over this game, end the test, or let it go on. Only one GTA opens at a time |
+| you open another game that takes the whole screen | the game of the AI almost stops, so as not to slow yours down, and goes on when you close it. That time does not count |
+| the AI gives no sign for 5 minutes | its game closes. What it found stays in the report |
+| the computer sleeps | the time does not count, and the AI is told to look at the game before it goes on |
+| two AI programs are connected | only one tests in the game at a time |
+| the computer has little free memory | the question says how much, before you allow it |
+
+### The report of the test
+
+In the panel of the AI, during the test and after it: what **failed and still fails**, what **failed and was corrected**, what
+**could not be tested** and why, and what **passed**. Each item has its name, its place, with **Go there** to see it on the map, and
+what failed has pictures: before and after when it was corrected.
+
+- **See report** and **See corrections**, in the notice over the map at the end, open the report and the proposal.
+- **Save report** makes a file (`.html`) with everything, to keep or to send to somebody. The editor saves nothing by itself.
+- The report stays in the panel until you close it, turn the AI off, change the mode or close the editor.
+- When the same thing fails 3 times, the AI stops trying and tells you what it saw.
+- With **Only look**, the AI tests and reports, and corrects nothing.
+
+**Notes:**
+- It works also with **Only look**: testing changes nothing in the map.
+- It needs `gta_sa.exe` 1.0 US. In the Singleplayer it also needs CLEO in the folder of the game. Without them the AI tells you, and
+  tests in the editor.
+- GTA San Andreas runs only once: while the AI tests, you cannot open another one. **Take over** gives you that one, and **Give back to the AI** returns it.
 
 ## Privacy and safety
 

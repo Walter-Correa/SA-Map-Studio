@@ -4,7 +4,8 @@
 import * as THREE from 'three';
 import { app } from '../ui/common.js';
 import { ghostsOfRows, isDrawn, looksSame } from '../ui/aiPreview.js';
-import { hideAgain } from '../ui/gameOnly.js';
+import { gameOnly, hideAgain } from '../ui/gameOnly.js';
+import { lendSky } from '../ui/skyState.js';
 import { iplQuaternion } from '../world/models.js';
 import { sharedGround } from '../world/groundCol.js';
 import { AiError, breathe, until } from './link.js';
@@ -50,16 +51,33 @@ export async function takeLook(a, job) {
     if (list.length) text.push('Numbers:', ...list);
     return { text: text.join('\n'), images: [await jpeg(canvas)] };
   } finally {
-    app.vp.scene.remove(group);
-    group.clear();
+    leave(group);
     extra?.userData.dispose?.();
     lines?.traverse(o => { o.geometry?.dispose(); });
-    app.streamer.trimAt ||= performance.now() + 5000;                    // (the models it brought leave memory as the ones of a place left behind)
   }
 }
 
+// The map of the test as the game shows it: from its camera (lens: Game.lens, in game_window.py), with its hour and its weather ({ weather, hour, minute }).
+// map: the one in the game (ai/gameMap.js); draft: with what this one makes
+export async function sameView(lens, sky, map, draft, job) {
+  const cam = new THREE.PerspectiveCamera(2 * Math.atan(lens.wide[1]) / D2R, lens.wide[0] / lens.wide[1], 0.1, HORIZON * 1.5), [x, y, z] = lens.eye;
+  cam.position.set(x, y, z);
+  cam.up.set(...lens.up);
+  cam.lookAt(x + lens.front[0], y + lens.front[1], z + lens.front[2]);
+  cam.updateMatrixWorld();
+  cam.updateProjectionMatrix();
+  const { group, late } = await scenery(cam, { x, y, z }, 60, Land.of(map).hidden, job), rows = draft ? [...draft.rows().values()].filter(r => r.kind !== 'textDraws') : [];
+  let extra = null;
+  try { extra = await itemsOf(rows, job); return { canvas: await draw(cam, group, extra, null, rows, { ...sky, of: map }), late }; } finally { leave(group); extra?.userData.dispose?.(); }
+}
+function leave(group) {
+  app.vp.scene.remove(group);
+  group.clear();
+  app.streamer.trimAt ||= performance.now() + 5000;                      // (the models it brought leave memory as the ones of a place left behind)
+}
+
 // Where the picture is taken: what was asked, else the draft, the marked place, the selection, the camera of the user
-async function placeOf(a, rows, land, job) {
+export async function placeOf(a, rows, land, job) {
   let x, y, z = null, width = 0;
   if (a.at) [x, y, z = null] = a.at;
   else {
@@ -77,7 +95,7 @@ async function placeOf(a, rows, land, job) {
   return { x, y, z: z !== null && (!g || Math.abs(g.z - z) > 6) ? z : g?.z ?? 0, width, roof: g?.roof || 0 };
 }
 
-function cameraOf(from, s, width, a, room, land) {
+export function cameraOf(from, s, width, a, room, land) {
   let cam;
   if (from === 'top') {
     const h = width * H / W, high = room ? (s.roof ? Math.min(s.roof - 0.15, 2.6) : 2.6) : 600;
@@ -223,34 +241,44 @@ function linesOf(col) {
   return new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(out, 3));
 }
 
-// Draws everything in one go: the screen of the user never shows what is changed here for a moment
-async function draw(cam, group, extra, lines, rows) {
-  const vp = app.vp, scene = vp.scene, r = vp.renderer, ed = app.editor, off = [], env = vp._env ? [...vp._env] : null, bg = scene.background;
+// Draws everything in one go: the screen of the user never shows what is changed here for a moment. sky: with this hour and weather, their sky and their fog, and
+// only what the game draws; without it, a clear noon, for what is there to be well seen
+async function draw(cam, group, extra, lines, rows, sky = null) {
+  const vp = app.vp, scene = vp.scene, r = vp.renderer, ed = app.editor, off = [], env = vp._env ? [...vp._env] : null, bg = scene.background, exact = vp.exactSky;
   const hide = (o) => { if (o?.visible) { o.visible = false; off.push(o); } };
   const target = new THREE.WebGLRenderTarget(W, H, { samples: 4, depthBuffer: true, stencilBuffer: false }), px = new Uint8Array(W * H * 4), was = r.getRenderTarget();
   ed.showSelected(false);
-  for (const c of scene.children) if (!c.isLight && !KEEP.has(c.name) && c !== group) hide(c);
+  const marks = sky ? gameOnly(false) : null;
+  // (the plants of the ground stay out beside the game: it makes them little by little, near who plays, and never in the Multiplayer)
+  for (const c of scene.children) if (sky ? c.name === 'mundo' || c.name === 'vegetacao_procedural' : !c.isLight && !KEEP.has(c.name) && c !== group) hide(c);
   for (const row of rows) if (!looksSame(row)) hide(ed.nodes.get(row.uid));
   for (const o of [extra, lines]) if (o) { o.visible = true; scene.add(o); }
   group.visible = true;
   const at = new THREE.PerspectiveCamera();                               // (the light of the game changes with the height: the one of the ground, not of a camera far above)
   at.position.copy(cam.position);
   if (cam.isOrthographicCamera) at.position.z -= cam.far - 402;
+  const skyBack = sky?.of ? lendSky(sky.of) : null, light = vp.gameLight, clear = light?.readable;
   try {
-    vp.setEnvironment(1, 12, 0);
-    vp.water?.setEnvironment?.(1, 12, 0);
-    scene.background = new THREE.Color(0x9cc3e6);
+    const now = sky ? [sky.weather, sky.hour, sky.minute] : [1, 12, 0];
+    vp.setEnvironment(...now);
+    vp.water?.setEnvironment?.(...now);
+    if (sky && light) { light.readable = false; light.key = ''; }          // (the night as dark as in the game, also for who has it readable in the editor)
+    if (sky) vp.exactSky = true; else scene.background = new THREE.Color(0x9cc3e6);                 // (as far as the game draws the map)
     r.setRenderTarget(target);
     r.clear();
-    vp.draw(cam, target, at, { fog: false });
+    vp.draw(cam, target, at, { fog: !!sky });
   } finally {
     r.setRenderTarget(was);
     group.visible = false;
     for (const o of [extra, lines]) if (o) scene.remove(o);
     for (const o of off) o.visible = true;
     ed.showSelected(true);
+    marks?.restore();
     hideAgain();
     scene.background = bg;
+    vp.exactSky = exact;
+    skyBack?.();
+    if (sky && light) { light.readable = clear; light.key = ''; }
     if (env) { vp.setEnvironment(...env); vp.water?.setEnvironment?.(...env); }
     vp.requestRender();
   }

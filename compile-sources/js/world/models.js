@@ -29,6 +29,11 @@ function upShare(g, gr) {
   }
   return all ? up / all : 0;
 }
+// Is the light painted on the model the same in all of its vertices?
+function oneColor(c) {
+  for (let i = 4; i < c.length; i++) if (i % 4 < 3 && c[i] !== c[i % 4]) return false;
+  return c.length > 0;
+}
 // A part whose vertices are not all opaque in the light painted on them (g.colors: RGBA, 0 to 255)
 function fadesIn(g, gr) {
   const c = g.colors, ix = g.index;
@@ -683,8 +688,9 @@ export class ModelCache {
     if (g.normals && !samp) geo.setAttribute('normal', new THREE.BufferAttribute(g.normals, 3));
     if (g.uvs) geo.setAttribute('uv', new THREE.BufferAttribute(g.uvs, 2));
     // The objects that SA-MP adds (SAMP.ide: the panels of the kit, the stunt pieces...) have colors painted in their vertices (a dark half) and normals that
-    // shade a panel in a diagonal wedge, but in the game they are one color: the colors and the normals are not used for them (every face is shaded flat)
-    const prelit = !!g.colors && !samp;
+    // shade a panel in a diagonal wedge, but in the game they are one color: the colors and the normals are not used for them (every face is shaded flat).
+    // The ones with the same color in all the vertices (the walls of wall001, the blocks of concrete) are lit by it, as the models of the game
+    const prelit = !!g.colors && (!samp || oneColor(g.colors));
     if (prelit) {
       // the light painted by day and by night (world/gameLight.js mixes them); a model with no night colors keeps the ones of the day, as in the game
       geo.setAttribute('color', new THREE.BufferAttribute(g.colors, 4, true));
@@ -928,7 +934,7 @@ export class ModelCache {
   // ---------- SA-MP material swaps ----------
   async overrideMaterial(orig, raw) {
     const ov = normalizeMaterial(raw);
-    const key = orig.uuid + '|' + JSON.stringify(ov);
+    const sp = !!this.isSp?.(), key = orig.uuid + (sp ? '|sp|' : '|') + JSON.stringify(ov);
     if (this.overrides.has(key)) return this.overrides.get(key);
     const m = orig.clone();
     m.userData = { override: true };
@@ -949,6 +955,7 @@ export class ModelCache {
       m.depthWrite = false;
       m.color.setRGB(0, 0, 0);
     } else {
+      // The game swaps only the texture: the color of the material and the light painted on the model stay (measured in both modes)
       if (!keepsTexture(ov)) {
         const name = String(ov.texture).toLowerCase();
         let info = (await this.loadTxd(ov.txd)).get(name);
@@ -958,20 +965,21 @@ export class ModelCache {
         }
         if (info) {
           m.map = orig.userData.sliding ? this.slidingOf(info, orig.userData.sliding.anim, orig.userData.sliding.animKey) : info.texture;
-          m.color.setRGB(1, 1, 1);
           m.alphaTest = info.alpha ? 0.5 : 0;
         } else {
           m.map = null; // texture that does not exist: the game shows the face without a texture
         }
-        // The new texture covers the whole piece evenly: without the shadows/colors painted into the
-        // original model (precomputed light), which darkened parts of the object
-        if (m.vertexColors) { m.vertexColors = false; m.color.setRGB(0.92, 0.92, 0.92); m.defines = { SA_FLAT: 1 }; }   // (the even light of the hour: world/gameLight.js)
       }
       const c = parseColor(ov.color);
       if (c !== 0) {
-        // In SA-MP the color multiplies the texture and the alpha controls transparency
+        // The color multiplies the texture and the alpha controls transparency. In SA-MP it takes the place of the color of the material, and the light painted on
+        // the model goes away: the light of the loose objects takes its place (SA_LOOSE: world/gameLight.js). In the Singleplayer the texture itself is tinted
         const p = argbParts(c);
-        m.color.setRGB(p.r / 255, p.g / 255, p.b / 255);
+        if (sp) m.color.multiply(new THREE.Color(p.r / 255, p.g / 255, p.b / 255));
+        else {
+          m.color.setRGB(p.r / 255, p.g / 255, p.b / 255);
+          if (m.vertexColors) { m.vertexColors = false; m.defines = { SA_LOOSE: 1 }; }
+        }
         if (p.a < 255) { m.transparent = true; m.opacity = p.a / 255; m.depthWrite = p.a > 200; }
       }
       if (m.alphaTest && m.opacity < 1) m.alphaTest = Math.max(0.004, m.alphaTest * m.opacity);   // (the test is made on the alpha already multiplied by the opacity)

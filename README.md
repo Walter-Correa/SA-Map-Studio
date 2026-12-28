@@ -118,6 +118,14 @@ where a feature exists: `MP` (Multiplayer), `SP` (Singleplayer), `open.mp only` 
 <details>
 <summary>Show the version history</summary>
 
+### 4.9.0 — 28/12/2026
+- Background test by the AI: ask the AI to test the map in the GTA, and the game opens out of your sight, with no sound, without taking your mouse or keyboard. The AI plays it: rooms, gates, entrances, races, sequences, areas, NPCs and vehicles. You allow it once per test. In Multiplayer, it opens with the SA-MP version that shows your whole map.
+- Report of the test: what passed, what failed and was corrected, with pictures from before and after, and what still fails, each with its place on the map. The AI corrects its proposal, tries again in the game, and compares the game with the same view of the editor. Save report makes a file of it.
+- Bar of the test: Peek shows that game live over the map, Take over brings it to you, Give back to the AI goes on with the test, and Stop closes it. If you open the GTA or another full-screen game, or change the map, in the middle of a test, it does what you chose under What to do when, in the AI panel. Your GTA settings come back as they were.
+- Test in game: Open in a window opens the GTA in a window instead of full screen, in both modes. In Multiplayer, starting the test again no longer asks to close the game.
+- Update History: Star on GitHub, at the top of the window, opens the page of the project, where one click on Star supports the editor.
+- Fixes: several entrances to one room take each player back to the one they came in by. In Singleplayer, objects leaning less than 6 degrees keep their tilt (needs CLEO). Objects with another texture or color, and the walls of SA-MP, look as light or dark as in the game. The notice of an answer of the AI no longer comes back after you read it.
+
 ### 4.8.0 — 26/12/2026
 - Control by AI: an AI program of your computer, such as Claude Code or Codex, does what you ask for in a chat inside the editor, with all of its tools: whole places, rooms, terrain, missions, weather, camera and settings. It also plays Test in editor for you. One click connects it. You watch it build, and accept what stays in the project.
 - Demolish: removes many buildings and objects of the original map at once, by brush, box or loop, by category, model or IPL file (Singleplayer), showing in red what will go. It keeps the terrain and, in Singleplayer, can take its vegetation too. In Multiplayer, one line with a radius removes all the equal models, and never one that stays.

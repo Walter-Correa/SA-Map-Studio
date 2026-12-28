@@ -13,7 +13,7 @@ import { tr, gameText, pawnStr, fl, inPawnLanguage, pawnDate, safeNote } from '.
 import { raceList, racePart } from './racePawn.js';
 import { areaTestPart } from './areaPawn.js';
 import { decodePawnString } from './materials.js';
-import { doorReady, doorHeight, doorCpSize, doorLanding, DOOR_PICKUP_Z, DOOR_LABEL_Z, DOOR_CAR_R, DOOR_CP_Z } from './project.js';
+import { doorReady, doorRooms, doorHeight, doorCpSize, doorLanding, DOOR_PICKUP_Z, DOOR_LABEL_Z, DOOR_CAR_R, DOOR_CP_Z } from './project.js';
 
 export { raceList, pawnStr };
 
@@ -141,7 +141,7 @@ export function hookPrefix(id) {
 export function doorPart(project, P, { dynamic = false } = {}) {
   const doors = (project.doors || []).filter(doorReady);
   if (!doors.length) return null;
-  const n = doors.length;
+  const n = doors.length, rooms = doorRooms(doors, false), shared = rooms.some((r, i) => r !== i);
   const m = doors.map(d => d.mp || {});
   const isCp = (x) => x.marker === 'checkpoint';
   const anyFade = m.some(x => x.fade), anyCp = m.some(isCp), anyPick = m.some(x => !isCp(x));
@@ -175,6 +175,10 @@ export function doorPart(project, P, { dynamic = false } = {}) {
   L.push(`static const ${P}_Set[${n}][7] = {`);
   L.push(doors.map((d, k) => `    {${[m[k].outInterior | 0, m[k].outWorld | 0, d.interior | 0, m[k].inWorld | 0, m[k].onFoot ? 1 : 0, m[k].fade ? 1 : 0, isCp(m[k]) ? 1 : 0].join(', ')}}`).join(',\n'));
   L.push('};');
+  if (shared) {
+    L.push(`// ${tr('Entradas que levam ao mesmo lugar de dentro têm o mesmo número: cada jogador sai por onde entrou')}`);
+    L.push(`static const ${P}_Room[${n}] = {${rooms.join(', ')}};`, `static ${P}_Via[MAX_PLAYERS];`);
+  }
   // The markers of each side (side = door * 2, + 1 for the inside one)
   if (dynamic) {
     if (anyPick) L.push(`static STREAMER_TAG_PICKUP:${P}_Pick[${n * 2}];`);
@@ -233,7 +237,12 @@ export function doorPart(project, P, { dynamic = false } = {}) {
   C.push(`    if (GetPlayerInterior(playerid) != ${P}_Set[d][s * 2] || GetPlayerVirtualWorld(playerid) != ${P}_Set[d][s * 2 + 1]) return 0;`);
   C.push(`    // ${tr('a pé, ou dirigindo quando a porta deixa')}`);
   C.push(`    if (GetPlayerState(playerid) != PLAYER_STATE_ONFOOT && (${P}_Set[d][4] || GetPlayerState(playerid) != PLAYER_STATE_DRIVER)) return 0;`);
-  if (anyFade) C.push(`    if (${P}_Set[d][5]) ${P}_FadeStart(playerid, side);`, `    else ${P}_Move(playerid, side);`);
+  const of = shared ? 'side/2' : 'd';
+  if (shared) {
+    C.push(`    if (!s) ${P}_Via[playerid] = d;`);
+    C.push(`    else if (${P}_Room[d] == ${P}_Room[${P}_Via[playerid]]) side = ${P}_Via[playerid] * 2 + 1;`);
+  }
+  if (anyFade) C.push(`    if (${P}_Set[${of}][5]) ${P}_FadeStart(playerid, side);`, `    else ${P}_Move(playerid, side);`);
   else C.push(`    ${P}_Move(playerid, side);`);
   C.push('    return 1;', '}', '');
   // The callbacks

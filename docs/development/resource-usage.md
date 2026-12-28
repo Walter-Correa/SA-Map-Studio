@@ -91,6 +91,8 @@ each time is a leak, however small.
 | Models of its own in a proposal of the AI | 256 MB of files that exist only in the memory; a command that would pass it is refused | When the proposal is accepted (they become files of the project), or when nothing of it uses them | `js/ui/customModels.js` (`holdModel`), `js/ai/held.js` |
 | Draft of the AI kept on the disk | One for each project, written 1.2 s after a change, with the models of its own | When it is accepted, refused or discarded, with the project, or after 60 days | `js/ai/keep.js`, `ai_drafts.py` |
 | Chat with the AI | The last 200 messages, of up to 4,000 characters from the user | When the editor closes; the page keeps them in `sessionStorage` to go on after loading again | `js/ai/chat.js`, `js/ui/aiChat.js` |
+| Reports of the tests of the AI in the game | The last 3, with up to 40 pictures in each | When the user turns the AI off, changes the mode or closes the editor. A closed one goes when three newer ones exist | `js/ai/gameReport.js` |
+| The map of the test of the AI in the game | One: a copy of the project as it was when the test began, with the proposal | When the test ends | `js/ai/gameMap.js` |
 | What the AI did since the project was opened | The items accepted from it, as they were and as they became, and 100 lines of the record | With another project | `js/ui/aiPanel.js` |
 | Collision for the AI | One box for each model without collision that it asked about; the foot of a model and the shape of a custom one leave with the model | With another set of mods | `js/ai/land.js`, `js/ai/commands.js` |
 | Undo of the project | 200 steps or 192 MB (the last 10 always stay) | The oldest ones; all of them when the project closes | `js/editor/project.js` |
@@ -173,6 +175,9 @@ What runs without anybody asking:
 | 3 s | Looks for a quiet moment to collect the garbage | `js/ui/memory.js` |
 | 3 s | The diagnosis, only with its panel open | `js/ui/diagnosis.js` |
 | 3 s | Models and projects added or changed outside the editor, with the window on the screen | `js/ui/customModels.js`, `js/ui/projects.js` |
+| 1 s | How the game of the AI goes, only while it tests in the game, out of sight | `js/ui/gameTest.js` |
+| 2 s | If the game that you took over from the AI is still open, only while it is | `js/ui/gameTest.js` |
+| 0.12 s after each picture | The live picture of the game of the AI, only with Peek open (it opens by itself with the game), the game open and the window on the screen | `js/ui/gamePeek.js` |
 | 3 s | The test server, with its window open | `js/ui/dialogs.js` |
 | Always, one request that waits | Asks the server for the next thing the AI wants, only with the control by AI on | `js/ai/link.js` |
 | 10 s | Tells the server that the editor is open | `js/app.js` |
@@ -193,10 +198,11 @@ the `close` event of the window is the place for it, not the click of the button
 | The `model.json` of the custom models | One for each model; read again only when it changes | `serve.py` (`_LIB_READ`) |
 | Fonts of the texts on objects | 500 | `serve.py` (`_GDI_FONTS`) |
 | Calls of the AI programs | 32 at the same time; each one leaves when it is answered, stopped or late. The one of the chat waits for the user up to 50 s, or 25 min in the programs that accept it, and spends nothing meanwhile | `ai_link.py` (`Desk`) |
+| The game of the AI, out of sight | One, for 15 minutes (up to 60, in the panel) and 6 openings; 30 pictures a second, below the other programs in line for the processor, and 4 while another game has the whole screen. It closes with the test, with the project and with the editor, also when the editor ends by force | `game_window.py`, `serve.py` (`GameTest`) |
 | Undo of the custom models | 50 steps; the files are on the disk (512 MB, emptied at the start) | `serve.py` (`_LIB_UNDO`) |
 
 It has one thread for each request and no work of its own, except: the animations are prepared once, 6 s after the start; the
-test in the game is followed while it runs; and, in a browser, every 5 s it looks if the page is still open.
+test in the game is followed while it runs (4 times a second when it is the one of the AI, out of sight, and then 20 times a second it looks only if a program was opened, to see a GTA of the user: about 0.1 ms each time); and, in a browser, every 5 s it looks if the page is still open.
 
 **Trap:** a `ctypes` structure made inside a function stays in memory for good each time the function runs (7 KB for the ones that read
 the resources). What runs again and again makes them once and keeps them, as `_resource_calls()` does.
@@ -213,6 +219,7 @@ In the folder of the program.
 | `data/logs` | The messages of the server | 5 MB, and one older file |
 | `data/browser` | What WebView2 keeps | 100 MB of cache |
 | `data/ai-drafts` | What the AI was building in each project, with its models, until the user answers | One for each project; it leaves with the answer, with the project, or after 60 days |
+| `data/game-files` | The settings of the game as they were before the AI tested in it | A few small files; they leave when that game closes. The models the SA-MP 0.3.DL keeps of the server of this computer are not copied: they wait in a folder next to theirs |
 | `data/ai-backup` | The list of each AI program as it was before the editor wrote in it for the first time | One small file for each program |
 | `data/ai-chat` | The folder where the AI program opened by the chat starts | Empty: the editor writes nothing in it |
 

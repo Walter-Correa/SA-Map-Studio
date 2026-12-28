@@ -3,6 +3,7 @@
 // conversation itself is one of the AI program of the user, in their account; the editor opens it for them when there is none, and tells how it is going.
 import { $, esc, toast } from './common.js';
 import { t, uiLocale } from './i18n.js';
+import { tellWays } from './gameTest.js';
 import { beginTalk, copyGreeting, endTalk, linked } from './aiConnect.js';
 import { chat, hearer, noteChat, onChat, unheard, write } from '../ai/chat.js';
 import { link } from '../ai/link.js';
@@ -85,9 +86,9 @@ function workText() {
   return on.busy() && quietFor() < LONG || min < 1 ? t('A IA está trabalhando…') : min === 1 ? t('A IA está pensando há 1 minuto…') : t('A IA está pensando há {0} minutos…', min);
 }
 export const cancelling = () => stateNow() === 'leaving';
-export const PAUSED = { me: () => t('IA em pausa'), test: () => t('IA em pausa até o fim do teste'), game: () => t('IA em pausa enquanto o jogo está aberto') };
+export const PAUSED = { me: () => t('IA em pausa'), test: () => t('IA em pausa até o fim do teste'), game: () => t('IA em pausa enquanto o jogo está aberto'), full: () => t('IA em pausa enquanto você joga outro jogo') };
 // The pause ends, whatever it was for
-export function goOn() { for (const w of ['me', 'test', 'game']) setPause(w, false); }
+export function goOn() { if (paused() === 'full') tellWays(true); for (const w of ['me', 'test', 'game', 'full']) setPause(w, false); }
 // What the bar over the map says while a conversation works ('': none does)
 export const talking = () => { const s = stateNow(); return s === 'works' && chat.sessions.size ? workText() : ''; };
 

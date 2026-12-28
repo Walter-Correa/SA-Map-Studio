@@ -1291,8 +1291,12 @@ legend.sub { margin-top: 8px; }
 /* ---------------------------------------------------------------- what's new and documentation */
 .dialog.about { width: min(720px, 94vw); }
 .about-body { overflow-y: auto; max-height: calc(90vh - 130px); min-height: 0; padding-right: 6px; display: grid; gap: 18px; }
-.about-head { display: flex; gap: 14px; align-items: center; }
+.about-head { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; }
 .brand-mark.big { width: 56px; height: 56px; display: block; flex-shrink: 0; }
+.about-star { margin-left: auto; flex: none; border-color: color-mix(in srgb, var(--sodium) 55%, transparent); font-weight: 600; }
+.about-star svg { color: var(--sodium); fill: color-mix(in srgb, var(--sodium) 25%, transparent); transition: fill .15s; }
+.about-star:hover, .about-star:focus-visible { border-color: var(--sodium); }
+.about-star:hover svg, .about-star:focus-visible svg { fill: var(--sodium); }
 .about-title { font-family: var(--font-cond); font-size: 22px; font-weight: 700; display: flex; gap: 8px; align-items: center; }
 .about-sub { color: var(--paper-dim); font-size: 13px; margin-top: 2px; }
 .about-sub b { color: var(--sodium); font-weight: 600; }
@@ -2533,6 +2537,18 @@ details.npc-sec[open] > summary.insp-label { margin-bottom: 6px; }
 .ai-row::after { content: ""; width: 8px; height: 8px; flex: none; border-radius: 2px; margin-right: 4px; background: #f0a630; }
 .ai-row[data-state="moved"]::after { background: #4fc3ff; }
 .ai-row[data-state="gone"]::after { background: #ff5555; }
+.ai-check { display: grid; gap: 4px; padding: 6px 0 6px 8px; border-left: 3px solid #ff5555; }
+.ai-check[data-state="fixed"] { border-color: #f0a630; }
+.ai-check[data-state="passed"] { border-color: #5bd16f; padding-block: 2px; }
+.ai-check[data-state="cant"] { border-color: var(--line, rgba(255,255,255,.2)); }
+.ai-check p { margin: 0; overflow-wrap: anywhere; }
+.ai-check .ai-title b { min-width: 0; overflow-wrap: anywhere; }
+.ai-shots { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 6px; }
+.ai-shots figure { margin: 0; min-width: 0; }
+.ai-shots figure:has(.big) { grid-column: 1 / -1; }
+.ai-shots img { display: block; width: 100%; border-radius: var(--radius-s, 4px); cursor: zoom-in; }
+.ai-shots img.big { cursor: zoom-out; }
+.ai-shots figcaption { font-size: 11px; opacity: .75; }
 .ai-more > summary { cursor: pointer; padding: 2px 0; }
 .ai-when { display: grid; gap: 4px; line-height: 1.3; }
 .ai-eg { padding: 6px 8px; border: 1px solid var(--line, rgba(255,255,255,.12)); border-radius: var(--radius-s, 4px); background: none; color: inherit; font: inherit; line-height: 1.3; text-align: left; cursor: pointer; }
@@ -3148,6 +3164,13 @@ body:has(#dlgPopCycle[open]) .map-bars { right: max(12px, calc(min(640px, 50vw) 
 .use-panel tbody tr { border-top: 1px solid var(--line-soft); }
 .use-panel .up-high :is(th, td:nth-child(2)) { font-weight: 600; }
 .up-ram { white-space: pre-line; color: var(--paper-dim); }
+
+/* The game of the AI, live (ui/gamePeek.js) */
+.use-panel.peek-panel { width: min(720px, calc(100% - 32px)); max-height: none; padding-bottom: 8px; overflow: hidden; }
+.peek-view { position: relative; aspect-ratio: 16 / 9; background: #000; border-radius: 4px; overflow: hidden; }
+.peek-view canvas { display: block; width: 100%; height: 100%; object-fit: contain; }
+.peek-view span { position: absolute; inset: 0; display: grid; place-items: center; color: #fff; }
+.peek-view span:empty { display: none; }
 
 /* Find and replace (ui/findReplace.js) */
 .outline-find { padding: 0 6px 6px; }

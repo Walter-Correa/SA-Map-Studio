@@ -3,7 +3,8 @@
 // charts and what each part uses now. The numbers are the looks of ui/resourceUse.js. More of them are asked for only with the panel open and the window
 // on the screen; closed, nothing of it stays. In Test in editor, where only the bar of the test answers, it is hidden and goes on reading: the charts then
 // show what the test used.
-import { $, esc, store, watchSize } from './common.js';
+import { $, esc } from './common.js';
+import { mapPanel } from './mapPanel.js';
 import { t, onLanguageChange } from './i18n.js';
 import { walkNow } from './walkTest.js';
 import { samples, look, processor, mostOf, number, copyUse, PARTS, KEPT } from './resourceUse.js';
@@ -14,7 +15,7 @@ const W = 300, H = 46;                        // the size of a chart, in the uni
 const LEAST = { mb: 500, cpu: 10 };           // the smallest scale of each chart (MB, % of the processor): a use of almost nothing is not drawn as a mountain
 const ROUND = [1, 1.5, 2, 3, 4, 5, 6, 8, 10]; // the numbers a scale ends in
 
-let panel = null, timer = 0, sizes = null, hover = null, lost = false;
+let panel = null, timer = 0, frame = null, hover = null, lost = false;
 
 const svg = (id) => `<svg><use href="#${id}"/></svg>`;
 const mb = (v) => t('{0} MB', number(v)), pct = (v) => (v === null ? '–' : t('{0}%', number(v, 1)));
@@ -101,27 +102,9 @@ async function read() {
   timer = setTimeout(read, EVERY);
 }
 
-// Where the panel is: above the sign of the place, or where the user left it, always inside the map
-function place(at = store.get('resourcePanel', null)) {
-  if (!panel || !at) return;
-  const map = panel.parentElement, fit = (v, most) => Math.max(8, Math.min(v, most - 8));
-  if (!map.clientWidth || !panel.offsetWidth) return;             // (hidden by the test in the editor)
-  const x = fit(at.x, map.clientWidth - panel.offsetWidth), y = fit(at.y, map.clientHeight - panel.offsetHeight);
-  Object.assign(panel.style, { left: `${x}px`, top: `${y}px`, bottom: 'auto' });
-  return { x, y };
-}
-function drag(e) {
-  if (e.button || e.target.closest('button')) return;
-  const head = e.currentTarget, from = { x: panel.offsetLeft - e.clientX, y: panel.offsetTop - e.clientY };
-  let at = null;
-  head.setPointerCapture(e.pointerId);
-  head.onpointermove = (m) => { at = place({ x: m.clientX + from.x, y: m.clientY + from.y }); };
-  head.onpointerup = head.onpointercancel = () => { head.onpointermove = head.onpointerup = head.onpointercancel = null; if (at) store.set('resourcePanel', at); };
-}
-
 function fill() {
   panel.innerHTML = html();
-  panel.querySelector('.up-head').addEventListener('pointerdown', drag);
+  frame.held(panel.querySelector('.up-head'));
   for (const plot of panel.querySelectorAll('.up-plot')) {
     plot.addEventListener('pointermove', (e) => { const r = plot.getBoundingClientRect(); hover = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)); draw(); });
     plot.addEventListener('pointerleave', () => { hover = null; draw(); });
@@ -138,19 +121,17 @@ export function openResourcePanel() {
   panel.setAttribute('aria-label', t('Uso de recursos'));
   panel.addEventListener('click', (e) => { const what = e.target.closest('[data-up]')?.dataset.up; if (what === 'close') closeResourcePanel(); else if (what === 'copy') copyUse(); });
   panel.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeResourcePanel(); } });
-  $('#viewport').append(panel);
+  panel.innerHTML = html();                                       // (its size, for its place)
+  frame = mapPanel(panel, 'resourcePanel');
   fill();
-  place();
-  sizes = watchSize(() => place(), $('#viewport'), panel);
   read();
 }
 
 export function closeResourcePanel() {
   if (!panel) return;
   clearTimeout(timer);
-  sizes.disconnect();
-  panel.remove();
-  panel = sizes = hover = null; lost = false;
+  frame.close();
+  panel = frame = hover = null; lost = false;
 }
 
 export function setupResourcePanel() {

@@ -14,6 +14,9 @@ export const WHEN = {
   both: ['me', 'ai'],                             // the user and the AI changed the same item (ai/draft.js)
   ready: ['open', 'bar'],                         // a proposal is ready: does the panel open?
   quiet: ['warn', 'cancel'],                      // no sign of the AI for some minutes
+  play: ['ask', 'end'],                           // the user opens the GTA while the AI tests in it: ask whether they take this game over, or end the test
+  edit: ['old', 'new'],                           // the user changes the map during that test: it goes on with the map of when it began, or the changes go into the game
+  full: ['wait', 'go'],                           // another game takes the whole screen of the user during that test
 };
 export const when = Object.fromEntries(Object.entries(WHEN).map(([k, v]) => [k, v[0]]));
 export function setWhen(given) { for (const [k, v] of Object.entries(given || {})) if (WHEN[k]?.includes(v)) when[k] = v; }
@@ -59,12 +62,13 @@ export function forgetSession(session) { left.delete(session); known.delete(sess
 const HOLD = 40000;                               // ms a use of a tool waits for the pause to end before it is answered (many programs give a tool up after 60 s)
 const WHY = {
   me: 'The user paused you in the editor.', test: 'The user is testing the map in the editor, and chose that you wait meanwhile.', game: 'The user has the game open to test the map, and chose that you wait meanwhile.',
+  full: 'The user is playing another game on the whole screen, and your test in the game waits for it to end.',
 };
 const why = new Set(), refused = new Set(), gates = new Set();
 let changed = () => {};
 export function onPause(fn) { changed = fn; }
-// '' or why the AI is waiting: 'me' (the user paused it), 'test' or 'game'
-export const paused = () => (why.has('me') ? 'me' : why.has('test') ? 'test' : why.has('game') ? 'game' : '');
+// '' or why the AI is waiting: 'me' (the user paused it), 'test', 'game' or 'full' (another game has the screen)
+export const paused = () => ['me', 'test', 'game', 'full'].find(k => why.has(k)) || '';
 export function setPause(what, on) {
   if (why.has(what) === on) return;
   if (on) why.add(what); else why.delete(what);

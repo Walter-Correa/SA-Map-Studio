@@ -352,6 +352,12 @@ export const doorSideSet = (door, side) => {
   return !!s && Number.isFinite(s.x) && Number.isFinite(s.y) && Number.isFinite(s.z);
 };
 export const doorReady = (door) => doorSideSet(door, 'out') && doorSideSet(door, 'in');
+// Entrances that lead to the same place of the same room (many shops, one inside) share the marker that takes the player out: who leaves goes
+// back to the entrance they came in by, as in the shops of the game. For each entrance, the number of the first one of its room (its own: no other)
+export function doorRooms(doors, sp) {
+  const same = (a, b) => (a.interior | 0) === (b.interior | 0) && (sp || (a.mp?.inWorld | 0) === (b.mp?.inWorld | 0)) && Math.hypot(a.in.x - b.in.x, a.in.y - b.in.y) < 1 && Math.abs(a.in.z - b.in.z) < 1.5;
+  return doors.map((d, i) => { const k = d.in ? doors.findIndex(e => e.in && same(e, d)) : -1; return k < 0 ? i : k; });
+}
 
 // Multiplayer side of a door: what marks it (a pickup of `model` or a checkpoint), the interior and virtual world of the outside side, the
 // virtual world of the inside side, only on foot, the dark screen while changing places and the 3D texts at the two sides

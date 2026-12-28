@@ -9,7 +9,7 @@ import { quatOfItem } from '../editor/editor.js';
 import { importAny, sampMissing, sampInstalled } from '../editor/importers.js';
 import { t, tFallback, getLanguage } from './i18n.js';
 import { mpModelsInUse, mpModelId, mpFileName, addSimpleModelLine, Project, clampPbSegmentScale, makeDoor, makeWorld, newDoorName, normalizeCameras, normalizeMedia, addCameras, renameCameras, fitRecordings, prepareImportItems, textDrawNative, fitPbBorder, clampPbBlinkInterval, clampPbBlinkDuration, pbMinOf, clampPbLerpMs, clampPbLabelText, PB_LABEL_DEFAULT, mapIconSlots } from '../editor/project.js';
-import { adoptModels } from './customModels.js';
+import { adoptModels, heldFiles } from './customModels.js';
 import { tdfxMapLine } from '../editor/tdfx.js';
 import { isGate, gateTestLine } from '../editor/gates.js';
 import { routeTestLines, groupAttachments } from '../editor/moveRoute.js';
@@ -21,7 +21,7 @@ import { refreshNpcStreets } from '../editor/npcRoute.js';
 import { railsReady, trainAngle, TRAIN_ENGINES, isCarriage } from '../editor/trains.js';
 import { isText, keepsTexture, parseColor } from '../editor/materials.js';
 import { positionCameraOverProject, switchTo, uniqueName } from './projects.js';
-import { toSingleplayerImport, isSampModel } from './singleplayer.js';
+import { toSingleplayerImport, isSampModel, toBase64 } from './singleplayer.js';
 import { app, $, esc, plural, store, toast, copyText, postJSON, weatherOf } from './common.js';
 import { showWeathers } from './weather.js';
 import { gameText } from '../editor/pawnText.js';
@@ -38,6 +38,7 @@ import { keepPicture } from './radarState.js';
 import { makeRefImages, takeRefPics } from '../editor/refImages.js';
 import { walkFrom, testSkin, showTestSkin } from './testCommon.js';
 import { markFar, onGround } from './spawnPoint.js';
+import { gameTest, gameWay, giveWay, lentToOther, testMap, testStart } from './gameTest.js';
 
 // =====================================================================  exportar
 export function setupExport() {
@@ -761,7 +762,10 @@ const lineText = (s) => String(s ?? '').replace(/\\/g, '\\\\').replace(/\r?\n/g,
 
 function signed(v) { return parseColor(v) | 0; }
 // The own models the map uses as the test server needs them (files and AddSimpleModel line)
-export const testModels = (project) => (project.mode === 'sp' ? [] : mpModelsInUse(project)).map(m => ({ asset: m.asset, name: mpFileName(m), line: addSimpleModelLine(m), dff: m.dff, txd: m.txd }));
+export const testModels = (project) => (project.mode === 'sp' ? [] : mpModelsInUse(project)).map(m => {
+  const mine = heldFiles(m.asset);                                       // (of a draft of the AI: its files are only in memory, and go along)
+  return { asset: m.asset, name: mpFileName(m), line: addSimpleModelLine(m), dff: m.dff, txd: m.txd, ...(mine ? { files: { dff: toBase64(new Uint8Array(mine.dff)), txd: mine.txd ? toBase64(new Uint8Array(mine.txd)) : '' } } : {}) };
+});
 
 // server: the kind of the test server ('omp', or 'samp' for a SA-MP 0.3.7 or 0.3.DL server): on SA-MP the open.mp NPCs are actors
 export function mapLines(project, spawn, env, center, useStreamer = false, server = 'omp') {
@@ -1108,7 +1112,9 @@ export function setupTest() {
     const minute = isNaN(timeParts[1]) ? 0 : Math.max(0, Math.min(59, timeParts[1]));
     const streamer = Boolean($('#testStreamer')?.checked);
 
-    store.set('test', {
+    const way = gameWay(), launch = !!way.behind || $('#testLaunch').checked;       // (out of sight: this window is not even open)
+    if (!way.behind && !await giveWay()) return;                                    // (one server and one game at a time: the ones of the AI, or the ones of the user)
+    if (!way.behind) store.set('test', {
       spawn: kind,
       fly: $('#testFly').checked,
       pedAnims: Boolean($('#testPedAnims')?.checked),
@@ -1118,31 +1124,37 @@ export function setupTest() {
       weather,
       time: timeVal
     });
+    if (!way.behind) lentToOther();
     $('#testGo').disabled = true;
-    const sp = await onGround(spawnPoint(kind), 1);
-    const spawn = { ...sp, interior: Math.max(0, +$('#testInterior').value | 0), world: Math.max(0, +$('#testWorld').value | 0), fly: $('#testFly').checked, god: Boolean($('#testGod')?.checked), skin: testSkin() };
+    const own = testStart(), sp = own ? { x: own.x, y: own.y, z: own.z + 1, a: 0 } : await onGround(spawnPoint(kind), 1);
+    const spawn = { ...sp, interior: own ? own.interior : Math.max(0, +$('#testInterior').value | 0), world: Math.max(0, +$('#testWorld').value | 0), fly: $('#testFly').checked, god: Boolean($('#testGod')?.checked), skin: testSkin() };
     const pedAnims = $('#testPedAnims') ? $('#testPedAnims').checked : true;
     const env = { weather, hour, minute, pedAnims };
-    const center = projectCenter(app.project);
+    const map = testMap(), center = projectCenter(map);
 
     $('#testStatus').textContent = 'Preparando o servidor de teste';
     try {
-      await refreshNpcStreets([app.project, ...(app.editor?.extraProjects ? [...app.editor.extraProjects.values()].map(e => e.project) : [])]);
-      if (app.project.vehicles.some(v => TRAIN_ENGINES.has(v.model))) await railsReady();   // the angle of the trains (trainAngle)
+      await refreshNpcStreets([map, ...(app.editor?.extraProjects ? [...app.editor.extraProjects.values()].map(e => e.project) : [])]);
+      if (map.vehicles.some(v => TRAIN_ENGINES.has(v.model))) await railsReady();   // the angle of the trains (trainAngle)
       // The kind of the test server, not the server of the export: on SA-MP the open.mp NPCs go as actors (the gamemode leaves out
       // the TextDrawFX effects that move a TextDraw by itself)
       const server = ((info || await (await fetch('/api/test/info')).json())?.serverKind || 'omp') === 'omp' ? 'omp' : 'samp';
-      const npc = npcTestPayload(app.project, server);
-      const res = await postJSON('/api/test/start', { map: mapLines(app.project, spawn, env, center, streamer, server), launch: $('#testLaunch').checked, streamer,
-        npcScript: npc?.script || '', npcCount: npc?.count || 0, recordings: npc?.recordings || {}, pedAnims, models: testModels(app.project),
-        gameScript: testScript(app.project, { groundZ: await raceGround(app.project) }) });
+      const npc = npcTestPayload(map, server);
+      const res = await postJSON('/api/test/start', { map: mapLines(map, spawn, env, center, streamer, server), ...way, launch, streamer,
+        npcScript: npc?.script || '', npcCount: npc?.count || 0, recordings: npc?.recordings || {}, pedAnims, models: testModels(map),
+        gameScript: testScript(map, { groundZ: await raceGround(map) }) });
+      if (way.behind && gameTest() && res.version) gameTest().version = res.version;
+      if (!res.ok && way.behind) throw new Error([res.error || t('Não consegui iniciar o teste'), res.log].filter(Boolean).join('\n'));      // (the AI is told, and not the user)
       if (!res.ok) { $('#testStatus').textContent = ''; toast(res.error || 'Não consegui iniciar o teste', 'error', 7000); if (res.log) showInfo({ ...info, log: res.log }); return; }
-      if (res.launchError) {
+      if (res.again) {
+        $('#testStatus').textContent = t('O jogo aberto volta ao servidor sozinho em alguns segundos.');
+        if (!way.behind) toast('O jogo aberto volta ao servidor sozinho em alguns segundos.', 'ok', 8000);
+      } else if (res.launchError) {
         $('#testStatus').textContent = `Servidor pronto. Conecte o SA-MP em ${res.address}.`;
         toast(res.launchError, 'error', 8000);
       } else if (res.launched && res.version) {
         $('#testStatus').textContent = t('Abrindo o jogo com o SA-MP {0} em {1}', res.version, res.address);
-        toast('Abrindo o GTA SA no seu mapa', 'ok', 6000);
+        if (!way.behind) toast('Abrindo o GTA SA no seu mapa', 'ok', 6000);
       } else {
         $('#testStatus').textContent = res.launched ? `Abrindo o jogo em ${res.address}` : `Servidor pronto. Conecte o SA-MP em ${res.address}.`;
         toast(res.launched ? 'Abrindo o GTA SA no seu mapa' : `Servidor de teste pronto em ${res.address}`, 'ok', 6000);
@@ -1151,7 +1163,7 @@ export function setupTest() {
       if (res.npcWarning) toast(res.npcWarning, 'error', 20000);
       await refresh();
       clearInterval(poll);
-      poll = setInterval(refresh, 3000);
+      poll = dlg.open ? setInterval(refresh, 3000) : null;
     } finally { $('#testGo').disabled = false; }
   };
 }

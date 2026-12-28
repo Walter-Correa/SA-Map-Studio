@@ -35,6 +35,7 @@ Test in editor, the skin, and the time and weather: 4.7.0)
 | **Game only** | | |
 | Use the time and weather above in the game | The game has the time and the weather above, and follows them when you change them (here or in the View menu). Off: the ones of the World window, or the game's own | Off |
 | Go straight into the map, without videos, menu and intro | The editor starts a new game by itself: it leaves out the opening videos, chooses **Start Game > New Game** in the menu and skips the scenes of the intro. Until CJ is at the place of the test, the mouse and the keyboard do nothing in the window of the game, so that a click, a move or a key does not get in the way; `Alt+Tab` gives them back (since 4.7.0). Off: the game opens as usual, and you choose a new game or a saved one; the player goes to the chosen place as soon as he is in the map | On |
+| Open in a window | The game opens in a window, in the middle of the screen, as large as fits in it, with a title bar to move, minimize and close it (since 4.9.0). The resolution chosen in the game does not change: the next time it opens as always. Needs `gta_sa.exe` 1.0 US; with another version, the test says so and does not open the game | Off |
 
 | Button | What it does |
 |---|---|
@@ -107,6 +108,9 @@ with **Open again**.
   of the game, as a person does. Just before you save the game, the objects and the weather of the test leave the map (with CLEO+) and come
   back after it, so the save has nothing of them. Another saved game can be loaded in the pause menu: the test goes on in it.
 - When the editor is closed with the game open, the game goes on as it is, without the link.
+
+- The AI can also test in the game by itself, out of your sight: see
+  [The AI tests in the game](../both-modes/ai-control.md#the-ai-tests-in-the-game). When you start a test of your own, that one ends.
 
 **Notes:** going straight into the map and hiding buildings in the open game need `gta_sa.exe` 1.0 US, the version most mods are
 made for. In another version, choose the game in the menu yourself, and removed buildings come with **Open again**.

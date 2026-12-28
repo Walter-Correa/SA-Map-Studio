@@ -5,6 +5,7 @@ import { decodeText } from '../formats/binary.js';
 import { parseImgHeader, parseImgDirectory } from '../formats/img.js';
 import { parseDat, parseIde, parseIplText } from '../formats/text.js';
 import { isBinaryIpl, parseIplBinary } from '../formats/iplbin.js';
+import { asGamePuts } from '../formats/cleoTilts.js';
 import { objectCategory, regionOf } from './categories.js';
 import { ALL_SKINS } from './actors.js';
 import { ALL_WEAPONS, isWeaponModelId } from './weapons.js';
@@ -270,6 +271,7 @@ export class GameData {
     const def = this.models.get(it.id);
     if (!def) { this.skipped = (this.skipped || 0) + 1; return -1; }
     const flags = it.interior | 0;
+    it = asGamePuts(it);
     const inst = {
       index: this.instances.length,
       id: it.id, def,

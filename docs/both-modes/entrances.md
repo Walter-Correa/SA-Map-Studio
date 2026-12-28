@@ -69,6 +69,11 @@ out of the export (`MP` and `SP`) and of the test server. The "How to use" note 
 [test server](../multiplayer/test-server.md) runs the same code. It compiles without warnings with `<open.mp>` and with
 `<a_samp>`, and the import reads the doors back.
 
+**Several entrances, one room:** many shops may lead to the same place of the same interior (in the Multiplayer, also the same
+world). Each player leaves by the entrance they came in by, in both modes and in the test in the editor. In the Singleplayer
+these entrances go into the mod as the shops of the game do, with one name and one marker inside: the size, the flags and the
+sky of the inside are the ones of the first of them.
+
 **Notes:**
 - The arrow must point away from the door, never into the wall.
 - `SP` If the interior already exists in the game, its original exit still leads to the original door: for a door of yours
@@ -145,8 +150,8 @@ They already hold what the original game uses most. Only change them if you know
 |---|---|---|
 | Marker size | The radius of the area, in meters, where the player triggers the door (0.5 at least) | 1.5 |
 | Pedestrians | How many pedestrians the game tries to create when going through the door. The original game uses 0, 2, 4, 8 or 12 and may create fewer | 2 |
-| Opens at | The game hour from which the door works | 0 |
-| Closes at | The game hour until which the door works. From 0 to 24 it works all day | 24 |
+| Opens at | The game hour from which the door lets the player in. Who is inside can always leave | 0 |
+| Closes at | The game hour until which the door lets the player in. From 0 to 24 it works all day | 24 |
 | Outside flags | A number that turns door behaviors on and off, by adding values, for the outside side | 4 |
 | Inside flags | The same for the inside side | 0 |
 | Outside sky | A number the game uses for the place's ambience, for the outside side | 0 |

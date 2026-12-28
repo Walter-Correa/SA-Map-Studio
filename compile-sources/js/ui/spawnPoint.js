@@ -20,7 +20,7 @@ export function cameraSpot() {
 
 // ---------------------------------------------------------------------------  where the test in the game starts (spLive.js); the project is not changed
 // The interior of the game a place is in: the one of the pieces of map and of the project nearest to it (0 = the open world)
-function interiorAt(x, y, z) {
+export function interiorAt(x, y, z) {
   const near = [...app.streamer.instancesNear(x, y, z, 40), ...app.project.objects]
     .map(o => ({ n: o.interior > 0 && o.interior !== 13 ? o.interior : 0, d: Math.hypot(o.x - x, o.y - y, o.z - z) })).filter(o => o.d <= 40).sort((a, b) => a.d - b.d).slice(0, 9);
   const votes = new Map();

@@ -32,7 +32,7 @@ const clean = (s) => String(s).replace(/~n~/g, ' ').replace(/~[a-z]~/gi, '').tri
 // ---------------------------------------------------------------------------  the keys, by the names the bar of the test and the AI use
 const KEYS = {
   SPACE: 'Space', ENTER: 'Enter', SHIFT: 'ShiftLeft', ALT: 'AltLeft', CTRL: 'ControlLeft', TAB: 'Tab', CAPSLOCK: 'CapsLock', UP: 'ArrowUp', DOWN: 'ArrowDown', LEFT: 'ArrowLeft', RIGHT: 'ArrowRight',
-  LMB: 'Mouse0', RMB: 'Mouse2', MMB: 'Mouse1', 'NUM+': 'NumpadAdd', ALTGR: 'AltRight', BACKSPACE: 'Backspace',
+  LMB: 'Mouse0', RMB: 'Mouse2', MMB: 'Mouse1', 'NUM+': 'NumpadAdd', ALTGR: 'AltRight', BACKSPACE: 'Backspace', ESC: 'Escape',
 };
 // The same keys by what they do in the game
 const DOES_KEY = { FORWARD: 'KeyW', BACK: 'KeyS', RUN: 'Space', SPRINT: 'Space', JUMP: 'ShiftLeft', CLIMB: 'ShiftLeft', WALK: 'AltLeft', CROUCH: 'KeyC', SHOOT: 'Mouse0', AIM: 'Mouse2', HANDBRAKE: 'Space', HORN: 'KeyH' };
@@ -59,16 +59,16 @@ const SET = {
 };
 const ANY_TIME = new Set([...Object.keys(STORED), 'sound', 'editor_marks']);        // (kept for the next tests too)
 const range = (v, lo, hi, k) => { if (!(v >= lo && v <= hi)) throw new AiError(`play_test: ${k} is ${lo} to ${hi}.`); return v; };
-function weaponOf(v) {
+export function weaponOf(v, who = 'play_test') {
   const q = String(v).trim().toLowerCase().replace(/[^a-z0-9]/g, ''), all = ALL_WEAPONS.filter(g => g.weaponId > 0), plain = (g) => g.name.toLowerCase().replace(/[^a-z0-9]/g, '');
   const g = all.find(x => String(x.weaponId) === q) || all.find(x => plain(x) === q || t(x.name).toLowerCase().replace(/[^a-z0-9]/g, '') === q) || all.find(x => plain(x).includes(q));
-  if (!g || !q) throw new AiError(`play_test: there is no weapon ${JSON.stringify(v)}. They are: ${[...new Map(all.map(x => [x.weaponId, x.name])).entries()].map(([i, n]) => `${i} ${n}`).join(', ')}.`);
+  if (!g || !q) throw new AiError(`${who}: there is no weapon ${JSON.stringify(v)}. They are: ${[...new Map(all.map(x => [x.weaponId, x.name])).entries()].map(([i, n]) => `${i} ${n}`).join(', ')}.`);
   return g;
 }
-export function carOf(v) {
+export function carOf(v, who = 'play_test') {
   const all = [...app.gd.models.values()].filter(d => d.type === 'cars'), q = String(v).trim().toLowerCase();
   const d = all.find(x => String(x.id) === q) || all.find(x => vehicleName(x.id).toLowerCase() === q) || all.find(x => vehicleName(x.id).toLowerCase().includes(q));
-  if (!d || !q || !canDrive(d.id)) throw new AiError(`play_test: ${JSON.stringify(v)} is not a vehicle one drives in the test. Say its number (400 to 611) or its name, as "Infernus".`);
+  if (!d || !q || !canDrive(d.id)) throw new AiError(`${who}: ${JSON.stringify(v)} is not a vehicle one drives in the test. Say its number (400 to 611) or its name, as "Infernus".`);
   return d.id;
 }
 // The vehicle of the test with this id, or the nearest one with this name
@@ -140,6 +140,41 @@ export function testState(fresh = false) {
 }
 
 // ---------------------------------------------------------------------------  the hands of the AI
+// By the streets, as the traffic goes (on foot, by the sidewalks), from a place through these ones: the points, or null
+export async function streetWay({ x, y, z }, places, car, check) {
+  const way = [];
+  let at = { x, y, z };
+  for (const q of places) {
+    const to = { x: q[0], y: q[1], z: q[2] ?? at.z }, part = await streetRoute(at, to, car, 1, car).catch(() => null);
+    check();
+    if (!part?.length) return null;
+    way.push(...part.map(o => [o.x, o.y]));
+    at = { ...part.at(-1) };
+  }
+  return way;
+}
+// Around the block of streets of a place: from its side of the block, first to the corner he looks at (heading: 0 north, in radians), and back to it
+export async function blockWay(k, check) {
+  const block = await blockAround(k.x, k.y);
+  check();
+  let side = null;
+  block?.forEach((a, i) => {
+    const b = block[(i + 1) % block.length], dx = b.x - a.x, dy = b.y - a.y, f = Math.max(0, Math.min(1, ((k.x - a.x) * dx + (k.y - a.y) * dy) / (dx * dx + dy * dy || 1))), at = [a.x + dx * f, a.y + dy * f, a.z + (b.z - a.z) * f], d = Math.hypot(at[0] - k.x, at[1] - k.y);
+    if (!side || d < side.d) side = { d, i, at, on: dy * Math.cos(k.heading) - dx * Math.sin(k.heading) >= 0 };
+  });
+  const turned = block && [...block.slice(side.i + 1), ...block.slice(0, side.i + 1)];
+  return block && streetWay(k, [...(side.on ? turned : turned.reverse()).map(o => [o.x, o.y, o.z]), side.at], true, check);
+}
+// What is right in front of a player with his feet at that place, by its name
+export async function inTheWay(k, driving, job, map = app.project) {
+  const land = Land.of(map), far = driving ? 6 : 1.6, half = driving ? 1.2 : 0.4;
+  await land.load([[k.x, k.y]], 10, job);
+  const at = new THREE.Matrix4().makeRotationZ(k.heading).setPosition(k.x, k.y, k.z), ahead = land.touching([-half, 0, 0.4, half, far, 1.4], at, null);
+  // (nothing in front: what of the project it is on or against, such as a ramp)
+  const hit = (ahead.length ? ahead : land.touching([-half * 1.6, -far / 2, -0.5, half * 1.6, far, 1.4], at, null).filter(h => h.item)).slice(0, 3);
+  const said = [...new Set(hit.map(h => (h.item ? `${h.item.comment || h.item.name ? `${JSON.stringify(h.item.comment || h.item.name)}, ` : ''}${placeName(h.item.model)} (${h.item.uid}) of the project${h.item.gate ? ', a gate' : ''}` : `${placeName(h.inst.id)} of the map`)))];
+  return said.length ? `in the way: ${said.join('; ')};` : '';
+}
 class Player {
   constructor(w, job, end) { this.w = w; this.job = job; this.end = end; this.from = performance.now(); this.down = new Set(); this.log = []; this.t = w.t; this.alive = performance.now(); }
   // Ends what is being done when it must: the test ended, the user took the player, the AI was stopped, the time is over
@@ -161,34 +196,14 @@ class Player {
   }
   async until(is, s) { const until = this.w.t + s; while (!is()) { this.check(); if (this.w.t > until) return false; await wait(25); } return true; }
   async tap(codes) { this.hold(codes); try { await this.spend(0.12); } finally { this.let(codes); } }
-  // By the streets, as the traffic goes (on foot, by the sidewalks), from where he is through these places
-  async byStreets(places) {
-    const k = this.w.walker, car = !!this.w.cars.on, way = [];
-    let at = { x: k.x, y: k.y, z: k.z };
-    for (const q of places) {
-      const to = { x: q[0], y: q[1], z: q[2] ?? at.z }, part = await streetRoute(at, to, car, 1, car).catch(() => null);
-      this.check();
-      if (!part?.length) return null;
-      way.push(...part.map(o => [o.x, o.y]));
-      at = { ...part.at(-1) };
-    }
-    return way;
-  }
+  byStreets(places) { return streetWay(this.w.walker, places, !!this.w.cars.on, () => this.check()); }
   // Around the block of streets he is in. One that was cut goes on from where it was
   async lap() {
     const { w } = this, k = w.walker;
     if (!w.cars.on) throw new AiError('play_test: lap is for who drives. Get into a vehicle first (enter, or set { "vehicle": "Infernus" }).');
     let left = w.lapLeft;
     if (!left) {
-      const block = await blockAround(k.x, k.y);
-      this.check();
-      // (from the side of the block he is on, first to the corner he looks at, and back to where he is)
-      let side = null;
-      block?.forEach((a, i) => {
-        const b = block[(i + 1) % block.length], dx = b.x - a.x, dy = b.y - a.y, f = Math.max(0, Math.min(1, ((k.x - a.x) * dx + (k.y - a.y) * dy) / (dx * dx + dy * dy || 1))), at = [a.x + dx * f, a.y + dy * f, a.z + (b.z - a.z) * f], d = Math.hypot(at[0] - k.x, at[1] - k.y);
-        if (!side || d < side.d) side = { d, i, at, on: dy * Math.cos(k.heading) - dx * Math.sin(k.heading) >= 0 };
-      });
-      const turned = block && [...block.slice(side.i + 1), ...block.slice(0, side.i + 1)], way = block && await this.byStreets([...(side.on ? turned : turned.reverse()).map(o => [o.x, o.y, o.z]), side.at]);
+      const way = await blockWay(k, () => this.check());
       if (!way) return 'there is no block of streets around here: go with street: true to a place in a street';
       left = way;
     }
@@ -253,16 +268,7 @@ class Player {
       }
     } finally { this.letAll(); if (driving && w.cars?.on && walkNow() === w && !this.job.stopped) await this.brake(); }
   }
-  // What is right in front of the player, by its name
-  async ahead(driving) {
-    const k = this.w.walker, land = Land.of(app.project), far = driving ? 6 : 1.6, half = driving ? 1.2 : 0.4;
-    await land.load([[k.x, k.y]], 10, this.job);
-    const at = new THREE.Matrix4().makeRotationZ(k.heading).setPosition(k.x, k.y, k.z), ahead = land.touching([-half, 0, 0.4, half, far, 1.4], at, null);
-    // (nothing in front: what of the project it is on or against, such as a ramp)
-    const hit = (ahead.length ? ahead : land.touching([-half * 1.6, -far / 2, -0.5, half * 1.6, far, 1.4], at, null).filter(h => h.item)).slice(0, 3);
-    const said = [...new Set(hit.map(h => (h.item ? `${h.item.comment || h.item.name ? `${JSON.stringify(h.item.comment || h.item.name)}, ` : ''}${placeName(h.item.model)} (${h.item.uid}) of the project${h.item.gate ? ', a gate' : ''}` : `${placeName(h.inst.id)} of the map`)))];
-    return said.length ? `in the way: ${said.join('; ')};` : '';
-  }
+  ahead(driving) { return inTheWay(this.w.walker, driving, this.job); }
   turn(codes) { this.let([...this.down].filter(c => !codes.includes(c))); this.hold(codes); }
   async brake() { try { for (let i = 0; i < 80 && this.w.cars.on && this.w.cars.on.drv.speed > 1; i++) { this.check(); this.turn(['Space']); await wait(25); } } catch (err) { if (!(err instanceof Over)) throw err; } finally { this.letAll(); } }
 }
@@ -279,7 +285,7 @@ function bendsAhead(path, i, d, to) {
   return Math.min(end, turned > 1.2 ? 5 : turned > 0.6 ? 7 : turned > 0.25 ? 11 : 17);
 }
 
-const STEP = {
+export const STEP = {
   go: ['way', '[x, y]: walks (or drives) there in a straight line. A list of them, [[x, y], ...], goes by each one, around what is in the way'], pace: ['walk|run|sprint', 'with go (run)'], within: ['number', 'with go: near enough, in m'], street: ['yes', 'with go: by the streets, turning at the corners as the traffic does (on foot, by the sidewalks). For any place beyond this street'],
   lap: ['yes', 'driving: once around this block, by the streets ("take a drive", "try the car"). Cut by the time, the same step goes on from there'],
   hold: ['any', 'keys held for some seconds: "W", "W+Space", "RMB+LMB"'], press: ['any', 'a key pressed once: "F", "Y", "Shift"'], seconds: ['number', 'with hold and wait, up to 30'],
@@ -287,16 +293,22 @@ const STEP = {
   move_to: ['xy', 'the player is there at once, without walking; with z, on the floor of that height'], enter: ['any', 'gets into the nearest vehicle (true), or into the one with this id or name ("Infernus")'], leave: ['yes', 'gets out'],
   race: ['text', 'starts this race of the project'], sequence: ['text', 'starts this objective sequence'],
 };
-const DOES = ['go', 'lap', 'hold', 'press', 'look', 'wait', 'move_to', 'enter', 'leave', 'race', 'sequence'];
+export const DOES = ['go', 'lap', 'hold', 'press', 'look', 'wait', 'move_to', 'enter', 'leave', 'race', 'sequence'];
 // What a step does; a wrong one is told before the player moves
-function stepOf(s, n) {
-  const at = `play_test, step ${n + 1}`;
+export function stepOf(s, n, who = 'play_test', STEPS_OF = STEP, does_of = DOES) {
+  const at = `${who}, step ${n + 1}`;
   if (!s || typeof s !== 'object' || Array.isArray(s)) throw new AiError(`${at}: write it as { "go": [x, y] }, { "press": "F" }, { "hold": "W", "seconds": 2 }...`);
-  checkArgs(at, STEP, s);
-  const does = DOES.filter(k => s[k] !== undefined && s[k] !== null && !(k === 'wait' && s.hold !== undefined));
-  if (does.length !== 1) throw new AiError(`${at}: one of ${DOES.join(', ')} in each step.`);
+  checkArgs(at, STEPS_OF, s);
+  const does = does_of.filter(k => s[k] !== undefined && s[k] !== null && !(k === 'wait' && s.hold !== undefined));
+  if (does.length !== 1) throw new AiError(`${at}: one of ${does_of.join(', ')} in each step.`);
   if (does[0] === 'hold' || does[0] === 'press') keyCodes(s[does[0]], at);
   return does[0];
+}
+// The race or the sequence of the project with this name (or id)
+export function playOf(race, v, at, map = app.project) {
+  const list = map[race ? 'races' : 'sequences'] || [], q = String(v).trim().toLowerCase(), o = list.find(r => r.uid === v || r.name.toLowerCase() === q);
+  if (!o) throw new AiError(`${at}: there is no ${race ? 'race' : 'sequence'} ${JSON.stringify(v)}. ${list.length ? 'They are: ' + list.map(r => r.name).join(', ') : 'The map has none'}.${map === app.project ? ' What is only in your draft is not in the test.' : ''}`);
+  return o;
 }
 async function step(p, s, n, what) {
   const { w } = p, at = `play_test, step ${n + 1}`, secs = Math.max(0.05, Math.min(30, +(s.seconds ?? 1) || 1));
@@ -334,9 +346,8 @@ async function step(p, s, n, what) {
     p.hold(['KeyF']);
     try { return await p.until(() => !w.cars.on && !w.moves?.busy && !w.going, 12) ? 'got out' : 'did not get out'; } finally { p.letAll(); if (walkNow() === w && !w.cars.on) await p.until(() => w.walker.mode !== 'air', 1); }
   }
-  // (a race or a sequence of the project, with the button of the bar the user has)
-  const race = what === 'race', list = app.project[race ? 'races' : 'sequences'] || [], q = s[what].trim().toLowerCase(), o = list.find(r => r.uid === s[what] || r.name.toLowerCase() === q);
-  if (!o) throw new AiError(`${at}: there is no ${race ? 'race' : 'sequence'} ${JSON.stringify(s[what])}. ${list.length ? 'They are: ' + list.map(r => r.name).join(', ') : 'The project has none'}. What is only in your draft is not in the test.`);
+  // (a race or a sequence, with the button of the bar the user has)
+  const race = what === 'race', o = playOf(race, s[what], at);
   if (store.get('walkFold', false)) click(w, '[data-walk="fold"]');
   const sel = w.bar.querySelector(race ? '[data-walk-race]' : '[data-walk-seq]');
   if (!sel) throw new AiError(`${at}: ${race ? 'a race' : 'a sequence'} is on already, or it cannot begin now.`);
@@ -369,7 +380,7 @@ ACTIONS.play_test = {
   async run(a, job) {
     const set = plainSet(a.set, 'play_test'), out = [];
     if (a.steps && a.steps.length > STEPS) throw new AiError(`play_test: up to ${STEPS} steps in one use.`);
-    const does = (a.steps || []).map(stepOf), w = walkNow();
+    const does = (a.steps || []).map((s, i) => stepOf(s, i)), w = walkNow();
     if (!w && (a.steps?.length || a.picture)) throw new AiError('play_test: no test is running. Start it with test_map "editor".');
     if (w && !w.doors) { for (let i = 0; i < 200 && walkNow() === w && !w.doors; i++) { job.check(); await wait(50); } if (!w.doors) throw new AiError('play_test: the test did not start.'); }
     if (a.steps?.length && !a.mine && !ownTest(w, job)) throw new AiError('play_test: the user started this test and is playing it. Walk with their player only if they asked you to, with mine: true. The options (set) and the picture work without it.');

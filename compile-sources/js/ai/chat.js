@@ -7,7 +7,7 @@ import { AiError } from './link.js';
 const MOST = 200, LONG = 4000;                    // messages kept; characters of one
 const IDLE = 12;                                  // waits in a row that ended with nothing: then the AI is told to end its turn (each new wait uses the plan of the user)
 
-// list: [{ who: 'me' | 'ai' | 'note' (the editor), text, time, told: did the AI get it? }]; hears: uses of `chat` waiting now; sessions: the programs that talk
+// list: [{ who: 'me' | 'ai' | 'note' (the editor), text, time, told: did the AI get it?, read: did the user see it? }]; hears: uses of `chat` waiting now; sessions: the programs that talk
 // here; gotAt: when the AI last got something the user wrote; seenAt: when it last did anything; over: the sessions told to end their turn;
 // cancelled: session -> was it told that the user cancelled what it was doing?
 export const chat = { list: [], hears: 0, sessions: new Set(), gotAt: 0, seenAt: 0, over: new Set(), cancelled: new Map() };

@@ -331,18 +331,22 @@ Object.assign(ACTIONS, {
         const l = (a.what === 'entrances' ? p.doors : [...p.cameras.shots, ...p.cameras.paths]).filter(like);
         return l.length ? `${l.length} ${a.what}:\n` + l.slice(0, most).map(o => `${a.what === 'entrances' ? 'entrance ' + JSONS(sayDoor(o)) : 'cameras ' + JSONS(sayCamera(o))}`).join('\n') : `There are no ${a.what}${want ? ` with ${quoted(a.name)} in the name` : ''}.`;
       }
-      let uids;
+      let uids, aside = [];
       const all = [p, ...(NOT_THERE.includes(a.what) ? [] : others(p).map(e => e.project))], kindOf = (u) => holderOf(p, u)?.kindOf(u);
       if (a.what) uids = all.flatMap(q => (a.what === 'npcs' ? q.actors.filter(o => o.npc) : a.what === 'gates' ? q.objects.filter(isGate) : a.what === 'movers' ? q.objects.filter(o => o.move && !isGate(o)) : q[LISTS[a.what]])).filter(like).map(o => o.uid);
       else {
         if (a.items === undefined) throw new AiError(`describe: say items, or what: ${whatHere().join(', ')}.`);
         const d = draftNow(), v = asJson(a.items, 'describe: items');
+        // (an entrance and a camera are no items of the map: they are told by their id or their name)
+        const own = (l) => l.filter(o => [].concat(v).some(u => u === o.uid || u === o.name));
+        aside = [...own(p.doors || []).map(o => 'entrance ' + JSONS(sayDoor(o))), ...own([...p.cameras?.shots || [], ...p.cameras?.paths || []]).map(o => 'cameras ' + JSONS(sayCamera(o)))];
         uids = [].concat(v).flatMap(u => (u === 'selected' ? app.editor.selection : u === 'draft' ? [...(d?.rows().values() || [])].filter(r => r.after.data).map(r => r.uid) : d?.names.get(u) || (kindOf(u) ? [u] : all.flatMap(q => Object.values(LISTS).flatMap(k => q[k])).filter(o => o.name === u).map(o => o.uid)))).filter(kindOf);
         // (a race stands for its points)
         const races = new Set(uids.filter(u => kindOf(u) === 'races'));
         uids = [...new Set(uids)].filter(u => !races.has(holderOf(p, u).find(u).route));
       }
-      return uids.length ? `${uids.length} item${uids.length > 1 ? 's' : ''}${uids.length > most ? `, the first ${most}` : ''}:\n` + uids.slice(0, most).map(u => itemText(p, u)).join('\n') : 'There is nothing like that in the project or in the draft.';
+      if (aside.length && !uids.length) return aside.slice(0, most).join('\n');
+      return uids.length ? (aside.length ? aside.slice(0, most).join('\n') + '\n' : '') + `${uids.length} item${uids.length > 1 ? 's' : ''}${uids.length > most ? `, the first ${most}` : ''}:\n` + uids.slice(0, most).map(u => itemText(p, u)).join('\n') : 'There is nothing like that in the project or in the draft.';
     },
   },
   look_camera: {

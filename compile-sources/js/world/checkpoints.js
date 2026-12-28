@@ -79,6 +79,8 @@ export function raceGrid(race, pts, groundZ = null) {
   }
   return out;
 }
+// The places of a race of the Singleplayer: alone, the player starts in the middle of the first row; with rivals he takes the first place and they take the next ones
+export const startGrid = (race, pts, groundZ, rivals = Math.max(0, Math.min((race.gridCount | 0) - 1, race.npcs | 0))) => raceGrid(rivals ? { ...race, gridCount: rivals + 1 } : { ...race, gridCount: 1, gridCols: 1 }, pts, groundZ);
 
 // Points straight ahead of `cp`, in the way it came from `prev` (or to the east)
 function aheadOf(cp, prev) {

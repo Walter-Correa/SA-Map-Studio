@@ -90,7 +90,8 @@ Pick the color (`materialcolor`) of the chosen indexes in the color panel under 
 textured copy of the model; a texture format that cannot be tinted goes without the color.
 
 **Notes:** the color multiplies the texture, and its alpha makes it see-through. A color alone (no other texture) tints
-the texture the index already has.
+the texture the index already has. `MP` Any color, white included, also takes away the light painted on the model, as in the
+game, and the object gets darker: to change only the texture, leave **No color (0)**.
 
 ## Material text
 

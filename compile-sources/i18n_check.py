@@ -374,11 +374,12 @@ def keys_from_source():
     except OSError:
         pass
     # Editor server messages that appear in the interface (errors, warnings)
-    with open(os.path.join(ROOT, "serve.py"), "r", encoding="utf-8") as f:
-        for lit in py_literals(f.read()):
-            key = normalize(lit)
-            if is_ui_text(key) and is_portuguese(key) and not key.startswith(("[", "#")):
-                found.setdefault(key, "serve.py")
+    for rel in ("serve.py", "compile-sources/game_window.py"):
+        with open(os.path.join(ROOT, rel), "r", encoding="utf-8") as f:
+            for lit in py_literals(f.read()):
+                key = normalize(lit)
+                if is_ui_text(key) and is_portuguese(key) and not key.startswith(("[", "#")):
+                    found.setdefault(key, rel)
     return found
 
 

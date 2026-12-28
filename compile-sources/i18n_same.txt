@@ -421,6 +421,8 @@ Updated from {0} to {1}
 Updated to {0}
 What changed is marked below.
 Update now
+Star on GitHub
+Opens the project on GitHub: sign in there and click Star, at the top of the page
 256 px
 512 px
 1024 px

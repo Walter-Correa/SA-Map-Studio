@@ -228,7 +228,7 @@ const LEVEL = { errors: 'level:error', warnings: 'level:warn', hints: 'level:hin
 COMMANDS.diagnosis = {
   about: 'what the diagnosis found (query_map problems lists it, with the kind of each one): corrects it when the editor knows how, marks it as ok, or turns a kind off in this project',
   args: { do: ['fix|ok|not_ok|off|on!', ''], kind: ['text!', 'the kind, as query_map problems writes it in [ ]; for off and on also errors, warnings or hints'], items: ['items', 'fix and ok: only these of its items'] },
-  run(c, a) {
+  async run(c, a) {
     const p = c.p, kind = LEVEL[a.kind] || a.kind.replace(/^\[|\]$/g, '');
     p.diag ||= { off: {}, ok: {} };
     if (a.do === 'on' || a.do === 'not_ok') { const of = a.do === 'on' ? p.diag.off : p.diag.ok; if (!Object.hasOwn(of, kind)) throw new AiError(`diagnosis: ${JSON.stringify(a.kind)} is not ${a.do === 'on' ? 'off' : 'marked as ok'} in this project.`); delete of[kind]; c.note(`${kind} shows again`); return []; }
@@ -240,7 +240,7 @@ COMMANDS.diagnosis = {
       const uids = only ? is.uids.filter(u => only.has(u)) : is.uids;
       if (only && !uids.length) continue;
       if (a.do === 'ok') { putOk(p, is, uids); did.push(`marked as ok: ${is.uids.length ? `${uids.length} items` : kind}`); continue; }
-      if (kind === 'coplanar') throw new AiError('diagnosis: use separate_faces for this one.');
+      if (kind === 'coplanar') { did.push(...await COMMANDS.separate_faces.run(c, { items: uids })); continue; }
       if (!is.fix) throw new AiError(`diagnosis: the editor has no ready correction for this. ${is.text}`);
       const was = new Map(uids.map(u => [u, JSON.stringify(p.find(u))])), free = uids.filter(u => !shutOf(c.draft.live, [u]).length);
       is.fix.run(new Set(free));

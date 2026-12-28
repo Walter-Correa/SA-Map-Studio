@@ -6,7 +6,7 @@
 // dark screen, landing 1.1 m in front of the marker.
 import { t } from './i18n.js';
 import { DoorCones } from './walkDoorCones.js';
-import { doorReady, doorSideSet, doorLanding, doorCpSize, DOOR_PICKUP_REACH, DOOR_PICKUP_Z, DOOR_CAR_R, DOOR_CP_Z } from '../editor/project.js';
+import { doorReady, doorRooms, doorSideSet, doorLanding, doorCpSize, DOOR_PICKUP_REACH, DOOR_PICKUP_Z, DOOR_CAR_R, DOOR_CP_Z } from '../editor/project.js';
 
 const D2R = Math.PI / 180;
 const DARK = 0.35, LIGHT = 0.35;        // s to darken and to light up again
@@ -21,17 +21,18 @@ export class WalkDoors {
     this.project = project; this.hooks = hooks;
     this.at = null;                      // { interior, world } he is in (null: not known yet, any side works)
     this.on = new Set();                 // the sides he is standing on: each one works again only after he leaves it
+    this.via = null;                     // the entrance he came in by: entrances of the same room take him back to his own (doorRooms)
     this.trip = null;                    // the change going on: { to, from (s), done (moved), clear (the moment it started to light up) }
     this.t = 0;
     // (Multiplayer: the pickup, the checkpoint and the text of each side are the markers the editor draws, world/doors.js)
-    this.cones = project.mode === 'sp' ? new DoorCones({ sides: () => this.sides(), open: (d) => doorReady(d) && this.open(d), at: hooks.at }) : null;
+    this.cones = project.mode === 'sp' ? new DoorCones({ sides: () => this.sides(), open: (d, s) => doorReady(d) && (s === 'in' || this.open(d)), at: hooks.at }) : null;
   }
   dispose() { this.cones?.dispose(); }
 
   get busy() { return !!this.trip; }
 
   // A teleport of an area took him to another interior and world
-  moved(interior = null, world = null) { this.at = interior === null ? null : { interior: interior | 0, world: world | 0 }; this.on.clear(); }
+  moved(interior = null, world = null) { this.at = interior === null ? null : { interior: interior | 0, world: world | 0 }; this.on.clear(); this.via = null; }
 
   sides() {
     const sp = this.project.mode === 'sp', out = [];
@@ -53,7 +54,7 @@ export class WalkDoors {
     return Math.hypot(dx, dy) <= DOOR_PICKUP_REACH - 0.1 && Math.abs(z + 1 - (p.z + DOOR_PICKUP_Z + (+m.pickupZ || 0))) <= PICK_HIGH;
   }
 
-  // Singleplayer: the hours the door is open
+  // Singleplayer: the hours the door is open. They are of the marker outside: who is inside always gets out, as in the game
   open(d) {
     if (this.project.mode !== 'sp') return true;
     const a = d.timeOn | 0, b = d.timeOff | 0, h = Math.floor(this.hooks.hour());
@@ -72,11 +73,17 @@ export class WalkDoors {
       if (!pick) pick = sd;
     }
     if (!pick) return;
-    const { d, s } = pick, name = d.name;
+    const s = pick.s, d = s === 'in' ? this.back(pick.d) : pick.d, name = d.name;
     if (!doorReady(d)) { this.hooks.log(`${name} · ${t('o outro lado desta entrada ainda não foi definido')}`); return; }
-    if (!this.open(d)) { this.hooks.log(`${name} · ${t('fechada a esta hora')}`); return; }
+    if (s === 'out' && !this.open(d)) { this.hooks.log(`${name} · ${t('fechada a esta hora')}`); return; }
     this.trip = { d, to: s === 'out' ? 'in' : 'out', from: this.t, done: false, clear: 0, dark: this.project.mode === 'sp' || d.mp?.fade !== false };
     this.go();
+  }
+
+  // The entrance whose way out this is, for who came in by one of those that share the room
+  back(d) {
+    const l = (this.project.doors || []).filter(doorReady), rooms = doorRooms(l, this.project.mode === 'sp'), a = l.indexOf(d), b = l.indexOf(this.via);
+    return a >= 0 && b >= 0 && rooms[a] === rooms[b] ? this.via : a >= 0 ? l[rooms[a]] : d;
   }
 
   go() {
@@ -102,6 +109,7 @@ export class WalkDoors {
     const p = d[s], sp = this.project.mode === 'sp', gap = sp ? SP_FRONT : doorLanding(d)[this.hooks.car?.() ? 'car' : 'foot'], a = (p.rot || 0) * D2R;
     const x = p.x - gap * Math.sin(a), y = p.y + gap * Math.cos(a), m = d.mp || {};
     this.hooks.place(x, y, p.z, a);
+    this.via = s === 'in' ? d : null;
     this.at = { interior: s === 'in' ? d.interior | 0 : sp ? 0 : m.outInterior | 0, world: sp ? 0 : (s === 'in' ? m.inWorld : m.outWorld) | 0 };
     // (a marker he lands on, in Singleplayer, works after he steps out of it, as in the game)
     this.on.clear();

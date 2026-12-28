@@ -198,6 +198,9 @@ needs them (CLEO is required in the game only then).
 - Scripts are used by vehicles, NPCs, pickups, checkpoints, races, radar icons, moving objects, gates, the objects attached to
   vehicles or to moving objects and gates, the areas, the objective sequences, the names and population of the game zones, and
   the [World](world.md) settings.
+- Objects that lean less than about 6 degrees also use one (`..._tilts.cs`, since 4.9.0): when the game loads a map file it drops
+  a tilt as small as that and leaves the object straight, so the script gives each one its own again when a game starts. The pieces
+  of the original map that the game leaves straight are shown that way in the editor too.
 - The CLEO+ plugin (`CLEO+.cleo` or `CLEOPlus.cleo` in the cleo folder, next to the other `.cleo` plugins, or in
   `cleo/cleo_plugins`, depending on the CLEO version) is needed when the mod has moving objects, objects attached to vehicles, pickups, checkpoints, races, radar icons, objective sequences, NPCs, a spawn point, a fixed weather or changes in the population of the zones: just before the game is saved the scripts take away what they keep in the world and make it again
   right after, so the saved games stay free of the mod (see [Saved games](#saved-games)).

@@ -16,7 +16,10 @@ import { showProposal, refreshProposal, proposalMarks, buildingsOf, comes, goes,
 import { endLive, following, giveLive, goToProposal, setFollow, stopLive } from './aiLive.js';
 import { CLAUDE, GET_URL, button as rowButton, line, checkPrograms, connectProgram, copyGreeting, disconnectProgram, onPrograms, openApp, programOf, programs, startHtml, stepsHtml } from './aiConnect.js';
 import { PAUSED, backAgain, beMorePatient, cancelTalk, cancelling, chatBox, goOn, lostTalk, renderChat, setupChat, shutTalk, silent, suggest, takeUp, talking, writeTo } from './aiChat.js';
-import { whenHtml } from './aiWhen.js';
+import { aiGameHtml, whenHtml } from './aiWhen.js';
+import { setAiGame, tellWays } from './gameTest.js';
+import { drawNotice, reportButtons, reportHtml, seenReport, setupReport } from './gameReport.js';
+import { clearReports } from '../ai/gameReport.js';
 import { walking, walkNow } from './walkTest.js';
 import { AppLogger } from './logger.js';
 import { opSeq, settingLabel } from '../editor/project.js';
@@ -140,6 +143,7 @@ async function turnOff() {
   chat.sessions.clear();
   await stopLink();
   clearChat();
+  clearReports();
 }
 
 const commandLine = () => `claude mcp add --scope user sa-map-studio -- ${(link.command || []).map(p => (/[\s&()]/.test(p) ? `"${p}"` : p)).join(' ')}`;
@@ -396,7 +400,8 @@ function build() {
       json: async () => { await copyText(configJson()); toast(t('Configuração copiada. Cole onde o seu programa de IA pede os servidores MCP.')); },
       point: () => startMark('point'), area: () => startMark('area'), done: closeArea, unmark: () => { stopMark(); setMark(null); },
       stop: () => cancel(), all: () => accept(true), some: () => accept(false), refuse, change: () => writeTo(t('O que deve ficar diferente?')), go: goThere, session: undoSession, pick: selectSession,
-    })[b.dataset.b]?.();
+      ...reportButtons,
+    })[b.dataset.b]?.(b);
   });
   panel.addEventListener('change', (e) => {
     const el = e.target;
@@ -406,10 +411,12 @@ function build() {
       for (const r of rowsOf(draftNow())) if (r.title === el.dataset.step) { if (el.checked) off.delete(r.uid); else off.add(r.uid); }
       for (const c of $$('[data-row]', el.closest('.ai-step'))) c.checked = el.checked;
     }
+    else if (el.dataset.aiGame) { setAiGame({ [el.dataset.aiGame]: el.value }); return; }
     else if (el.dataset.when) {
       setWhen({ [el.dataset.when]: el.value }); keep();
       if (el.dataset.when === 'close') postJSON('/api/ai/programs', { do: 'stay', on: when.close === 'stay' });
       else if (el.dataset.when === 'leave') keepSoon();
+      else if (['play', 'full'].includes(el.dataset.when)) tellWays();
       else if (el.dataset.when === 'test' && when.test === 'go') { setPause('test', false); setPause('game', false); }
       return;
     } else return;
@@ -527,13 +534,14 @@ function render() {
   top.innerHTML = `${head}<div class="ai-lines">${programsHtml()}</div>`;
   renderChat();
   const talked = chat.list.length > 0, egs = more('asks', t('Exemplos de pedidos'), asksHtml());                 // (at hand while nothing was asked for yet)
-  rest.innerHTML = `${talked ? '' : egs}${proposalHtml()}
+  rest.innerHTML = `${talked ? '' : egs}${proposalHtml()}${reportHtml([...opened, ...$$('.ai-report details[data-keep]', panel).filter(d => !d.open).map(d => d.dataset.keep + '!')])}
     <div data-mark>${markHtml()}</div>
-    <div class="bp-tabs">${level('look', t('Só olhar'), t('A IA consulta o mapa e tira fotos, mas não monta nada'))}${level('propose', t('Propor'), t('A IA também monta propostas, que só entram no projeto quando você aceita'))}</div>
+    <div class="bp-tabs">${level('look', t('Só olhar'), t('A IA consulta o mapa, tira fotos e testa no jogo se você permitir, mas não monta nada'))}${level('propose', t('Propor'), t('A IA também monta propostas, que só entram no projeto quando você aceita'))}</div>
     ${opts.level === 'propose' ? `<div class="bp-tabs">${cameraHtml()}</div>` : ''}
     ${accepted().length ? `<div class="bp-actions">${button('pick', t('Selecionar o que a IA fez'), t('Seleciona no mapa tudo o que você aceitou da IA desde que ela começou.'))}${button('session', t('Desfazer a sessão da IA'), t('Tira do projeto tudo o que você aceitou da IA desde que ela começou. O que você mudou depois fica.'))}</div>` : ''}
     ${talked ? egs : ''}
     ${more('when', t('O que fazer quando…'), whenHtml())}
+    ${more('game', t('Teste da IA no jogo'), aiGameHtml())}
     ${more('link', t('Programas de IA e permissões'), `${stepsHtml(true, talks())}
       <p class="bp-note">${esc(t('Para começar uma conversa num programa que o editor não abre sozinho, cole nele esta frase.'))}</p><div class="bp-actions">${button('phrase', t('Copiar a frase'))}${programs.list.some(p => p.app) ? button('app', t('Abrir o app Claude')) : ''}</div>
       <p class="bp-note">${esc(t('Qualquer outro programa que aceite servidores MCP usa esta configuração.'))}</p><div class="bp-actions">${button('json', t('Copiar configuração'))}${programOf(CLAUDE) ? button('cmd', t('Copiar comando do Claude Code')) : ''}${opts.allowed.length ? button('forget', t('Esquecer as permissões')) : ''}</div>`)}
@@ -554,10 +562,10 @@ const asksHtml = () => `<p class="bp-note">${esc(t('Clique em um para levá-lo �
 
 // ---------------------------------------------------------------------------  the bar over the map
 
-let quiet = 0, readTo = 0;                        // readTo: how many messages of the chat the user saw
+let quiet = 0;
 function showBar() {
   if (!bar) return;
-  if (open) readTo = chat.list.length; else readTo = Math.min(readTo, chat.list.length);
+  if (open) for (const m of chat.list) m.read = true;                              // (kept with the message: it is still read after the page loads again)
   const jobs = cancelling() ? [] : working(), ready = waits() && !open, d = draftNow(), rest = THINKS - (performance.now() - usedAt), cam = opts.level === 'propose' ? cameraHtml() : '';
   clearTimeout(quiet);
   if (!link.on) { bar.hidden = true; return; }
@@ -572,7 +580,7 @@ function showBar() {
   } else if (ready) {
     bar.innerHTML = `${icon('ai')}<span>${esc(t('A IA terminou uma proposta: {0}', translateText(plural(countOf(d), 'item', 'itens'))))}</span>${button('see', t('Ver proposta'), '', 'primary')}`;
     bar.hidden = false;
-  } else if (!open && chat.list[chat.list.length - 1]?.who === 'ai' && chat.list.length > readTo) {
+  } else if (!open && chat.list.at(-1)?.who === 'ai' && !chat.list.at(-1).read) {
     bar.innerHTML = `${icon('ai')}<span>${esc(t('A IA respondeu no chat'))}</span>${button('see', t('Ver'), '', 'primary')}`;
     bar.hidden = false;
   } else if (n && !open && !d.left && (d.returned || !link.programs.size)) say(d.returned ? t('A IA tinha deixado aqui: {0}', items()) : t('A IA saiu antes de terminar: {0}', items()), button('see', t('Ver'), '', 'primary'));
@@ -582,6 +590,13 @@ function showBar() {
     quiet = setTimeout(render, talking() ? 20000 : rest + 50);
   } else if (cancelling()) bar.hidden = true;
   else quiet = setTimeout(() => { bar.hidden = true; }, 900);                       // (from one use of a tool to the next, the bar stays)
+}
+
+// From the notice of the end of a test in the game: the report, or what the AI corrected because of it (its proposal)
+function showReport(what) {
+  openAi();
+  if (what === 'fixes') { showDraft(); goThere(); }
+  $(what === 'fixes' ? '.ai-ask, .ai-box' : '.ai-report', panel)?.scrollIntoView({ block: 'nearest' });
 }
 
 export function openAi() {
@@ -594,6 +609,7 @@ export function openAi() {
   openScope('ai', { from: session?.project === app.project ? session.from : undefined });
   panel.hidden = false;
   render(); drawMark();
+  if ($('.ai-report', panel)) seenReport();
   checkPrograms();
   $('#btnAi')?.setAttribute('aria-pressed', 'true');
 }
@@ -630,6 +646,7 @@ export function setupAi() {
   app.editor.moreMarks = (show) => { signOn = show; return [...proposalMarks(show), sign].filter(Boolean); };
   setupTools({ allow, show, used, hidden: () => { drawnAt = -1; draw(); render(); }, left: lostTalk });
   setupKeep();
+  setupReport({ changed: () => { if (open) render(); }, open: showReport, fixes: () => { const d = draftNow(); return !!d && d.rows().size > 0; } });
   onPause(render);
   link.game = () => when.test === 'wait';
   // (a test the AI itself started does not stop it: it plays it)
@@ -642,7 +659,7 @@ export function setupAi() {
     if (what === 'state' || what === 'bye') dropAsked(); if (what === 'state') { if (!link.on && opts.on && !link.programs.size) stopMark(); render(); drawMark(); } else { showBar(); if (halted && !working().length) render(); else if (open) renderChat(); } });
   onDraft(() => { halted = false; if (draftNow() && !draftNow().shown && talk.answer?.kind !== 'change') talk.answer = null; queueMicrotask(() => { draw(); drawMark(); render(); }); });
   onMark(() => { drawMark(); renderMark(); });
-  onLanguageChange(() => render());
+  onLanguageChange(() => { render(); drawNotice(); });
   app.on('map-tool', (who) => { if (who !== 'ai') { wasOpen = who === 'walk' && open; closeAi(); } });
   app.on('game-data', forgetBoxes);
   app.on('ai-camera', camera);                                 // (asked for in the chat: ai/desk.js)

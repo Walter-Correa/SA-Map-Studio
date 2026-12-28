@@ -229,7 +229,11 @@ export function holdModel(name, files, opts = {}, was = {}) {
   const id = was.id || modelLibrary.freeId(new Set([...idOf.values(), ...p.customModels.map(m => m.id), ...p.lostModels.map(m => m.id)]));
   if (!id) return { code: '', id: 0 };
   const code = was.code || [...crypto.getRandomValues(new Uint8Array(8))].map(b => b.toString(16).padStart(2, '0')).join('');
-  const m = makeCustomModel({ ...opts, uid: 'h:' + code, place: 'h', asset: code, id, label: name, dff: 'held.dff', txd: files.txd ? 'held.txd' : '', col: files.col ? 'held.col' : '', original: '' });
+  // (its number of the Multiplayer is only for the test in the game, from the last one up, where no file has its own: the file gets another)
+  const taken = new Set([...models(), ...p.lostModels].map(x => x.mpId));
+  let mpId = -30000;
+  while (taken.has(mpId)) mpId++;
+  const m = makeCustomModel({ ...opts, uid: 'h:' + code, place: 'h', asset: code, id, mpId, label: name, dff: 'held.dff', txd: files.txd ? 'held.txd' : '', col: files.col ? 'held.col' : '', original: '' });
   Object.defineProperty(m, 'files', { value: files });                          // (not in what is compared and saved of a model)
   idOf.set(code, id);
   held.set(code, { m, files, opts });
@@ -253,6 +257,8 @@ export async function keepHeld(items) {
   return list.length;
 }
 // The ones in memory now, to be kept with their draft (js/ai/keep.js); and one of them back, with its code and, when it is still free, its number. Gives the number
+// The files of a model that is only in memory, { dff, txd, col }, or null when its files are in the project: the test in the game takes a draft of the AI too
+export const heldFiles = (asset) => held.get(asset)?.files || null;
 export const heldNow = () => [...held].map(([code, h]) => ({ code, id: h.m.id, name: h.m.label, opts: h.opts, files: h.files }));
 export function bringHeld({ code, id, name, opts }, files) {
   if (held.has(code)) return held.get(code).m.id;
@@ -547,7 +553,7 @@ export function registerCustomModels(also = null) {
   for (let i = TEXTDRAW_SPRITES.length - 1; i >= 0; i--) if (TEXTDRAW_SPRITES[i].custom) TEXTDRAW_SPRITES.splice(i, 1);
   if (app.project?.mode !== 'sp') {
     for (const m of [...shown].reverse()) {
-      if (!m.mpId || broken.has(m.id)) continue;
+      if (!m.mpId || m.place === 'h' || broken.has(m.id)) continue;
       for (const tex of [...(m.textures || [])].reverse()) {
         const sp = { lib: `mdl-${Math.abs(m.mpId)}`, name: tex, value: `mdl-${Math.abs(m.mpId)}:${tex}`, custom: true, label: m.label };
         // (its picture is made the first time something shows it: the list of the sprites, a TextDraw)

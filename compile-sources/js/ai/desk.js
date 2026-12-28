@@ -10,8 +10,9 @@ import { versionsNow } from '../ui/versions.js';
 import { mediaBusy, makePoster, openMedia, recordVideo, takePhoto } from '../ui/media.js';
 import { walking, stopWalk, walkNow } from '../ui/walkTest.js';
 import { walkFrom, walkHere } from '../ui/testCommon.js';
-import { liveAgain, liveBring, liveNow, stopLive } from '../ui/spLive.js';
+import { liveAgain, liveBegin, liveBring, liveNow, stopLive } from '../ui/spLive.js';
 import { goToMode, modFolder } from '../ui/singleplayer.js';
+import { gameTest, lentGame } from '../ui/gameTest.js';
 import { following } from '../ui/aiLive.js';
 import { playSoundPreview, stopSoundPreview } from '../ui/soundDialog.js';
 import { SOUND_CATALOG } from '../world/sounds.js';
@@ -27,10 +28,12 @@ import { Land } from './land.js';
 import { AiError } from './link.js';
 import { cleanPath, FILE_ABOUT, trustFile, userFiles } from './files.js';
 import { ACTIONS } from './actions.js';
-import { controlsText, hasOption, plainSet, setControls, weathersText } from './controls.js';
+import { controlsText, hasOption, optionId, plainSet, keepControls, setControls, weathersText } from './controls.js';
 import { closeOpened } from './ask.js';
 import { ownTest, testOptions, testState } from './playTest.js';
+import { endOwnGame, gameSeen, gameTestText, mapNews, openOutOfSight, ownGame, TAKEN } from './gameTest.js';
 import { heard, labelIn, OPENERS } from './windows.js';
+import { gameMap, leaveOut } from './gameMap.js';
 import { draftNow, isSetting, others, seen, shownProjects } from './draft.js';
 import { asJson } from './fields.js';
 import { buildingsOf, COMMANDS, whereOf } from './commands.js';
@@ -425,24 +428,41 @@ ACTIONS.make_mod = {
 const serverNow = async () => (await fetch('/api/test/info')).json();
 // How the test in the game goes
 async function gameState() {
+  return [await gameNow(), gameTest() && await gameSeen(), gameTest() && mapNews()].filter(Boolean).join('\n');
+}
+async function gameNow() {
   if (sp()) {
     const g = liveNow();
     if (!g) return 'No game opened by the test is open.';
-    return [`The game: ${g.text}.`, g.playing && g.pos && `The player is at ${g.pos.slice(0, 3).map(v => Math.round(v * 10) / 10).join(', ')}.`, g.need.length && `Only seen when the game is opened again ("again"): ${g.need.join(', ')}.`, g.failed && `${g.failed} models did not open in the game.`].filter(Boolean).join('\n');
+    return [`The game: ${g.text}.`, !gameTest() && g.playing && g.pos && `The player is at ${g.pos.slice(0, 3).map(v => Math.round(v * 10) / 10).join(', ')}.`, !gameTest() && g.need.length && `Only seen when the game is opened again ("again"): ${g.need.join(', ')}.`, g.failed && `${g.failed} models did not open in the game.`].filter(Boolean).join('\n');
   }
   const i = await serverNow();
-  return [i.running ? `The test server runs at 127.0.0.1:${i.port}.` : 'The test server is not running.', i.log && `The end of its log:\n${String(i.log).trim().slice(-1500)}`].filter(Boolean).join('\n');
+  // (what the open.mp says of its own parts as it starts is left out)
+  const log = String(i.log || '').split('\n').filter(l => !/^\s*(Loading component |Successfully loaded component |Loaded \d+ component)/.test(l)).join('\n').trim().slice(-1500);
+  return [i.running ? `The test server runs at 127.0.0.1:${i.port}.` : 'The test server is not running.', log && `The end of its log:\n${log}`].filter(Boolean).join('\n');
 }
 
+// What the game of the AI opens without (without: of test_map)
+function less(a) {
+  leaveOut([]);
+  if (a.without === undefined) return;
+  const uids = uidsOf(a.without, gameMap(), 'test_map');
+  if (!uids.size) throw new AiError('test_map: without names nothing of the map.');
+  leaveOut(uids);
+}
 ACTIONS.test_map = {
   about: 'tests the map. "editor": the test in the editor begins (at: where; without it, where the camera looks), for the user to walk on it, or for you to play it with play_test; "game": opens the GTA with it (Multiplayer: in a test server of their computer); '
+    + 'with behind, the game opens out of sight for you to test it, without sound, and the user goes on using the computer: only when they ask you to test in the game yourself; your draft is in it, without the user having to accept it; without behind, the game is for them to play. A game of your test that the user took over comes back to you with the same "game" and behind, as it is. '
     + '"options": lists the options of the test in the game; "status": how the test goes, in the editor and in the game; "bring" (Singleplayer): the player of the open game comes to where the camera of the editor looks; '
-    + '"again" (Singleplayer): opens the game again in the same place, with what changed; "stop": ends the test',
-  test: true, look: (a) => a.do === 'status' || (a.do === 'options' && !a.set),
-  args: { do: ['editor|game|options|status|bring|again|stop!', ''], at: ['xy', 'editor: where it begins'], heading: ['number', 'editor: where they look: 0 north, 90 west'], set: ['any', 'game: the options to change: { option: value }'],
+    + '"again": opens the game again, with what changed (Singleplayer: in the same place); "stop": ends the test',
+  test: true, look: (a) => a.do === 'status' || (a.do === 'options' && !a.set) || (a.do === 'game' && !!a.behind) || (!!gameTestText() && ['again', 'bring', 'stop'].includes(a.do)) || (a.do === 'again' && !sp() && !!lentGame()),
+  args: { do: ['editor|game|options|status|bring|again|stop!', ''], at: ['xy', 'editor: where it begins'], heading: ['number', 'editor: where they look: 0 north, 90 west'], set: ['any', 'game: the options to change: { option: value }'], behind: ['yes', 'game: you test it, out of sight of the user, who allows it once for the whole test'], without: ['items', 'game, with behind: items to leave out of this opening, to find by halves what closes the game'],
+    samp: ['text', 'game, with behind, in the Multiplayer: the SA-MP version, only when they ask for one (0.3.7-R1). Without it the editor takes the newest one that shows the whole map: a 0.3.DL when the project has models of its own, a 0.3.7 when it has none; "auto" goes back to that'],
     mine: ['yes', 'stop: the user began the test in the editor and asked you to end it'] },
   async ask(a) {
     if (a.do === 'editor') return walking() ? '' : t('A IA quer começar o Testar no editor.');
+    if (gameTestText() && a.do !== 'game') return '';                                  // (a test out of sight: allowed when it began)
+    if (a.do === 'game' && a.behind || a.do === 'again' && !sp() && lentGame()) return '';                                       // (asked with what it is: ai/gameTest.js)
     if (a.do === 'game' || a.do === 'again') return t('A IA quer abrir o jogo com este mapa.');
     if (a.do !== 'stop' || walking()) return '';
     return sp() ? (liveNow() ? t('A IA quer fechar o jogo do teste.') : '') : (await serverNow()).running ? t('A IA quer parar o servidor de teste.') : '';
@@ -454,17 +474,21 @@ ACTIONS.test_map = {
         stopWalk();
         return 'The test in the editor ended.';
       }
+      if (gameTestText()) { if (!ownGame(job)) throw new AiError('test_map: that game is of another AI program.'); return endOwnGame(); }
       if (!sp()) return !(await serverNow()).running ? 'No test is running in the editor, and the test server is not running.' : await heard(() => $('#testStop').onclick()) + '\nThe game itself is closed by the user.';
       if (!liveNow()) return 'No test is running in the editor, and no game opened by it.';
       await stopLive();
       return 'The game of the test is closed.';
     }
-    if (a.do === 'status') return [testState(), await gameState()].join('\n\n');
+    if (a.do === 'status') return [testState(), gameTestText() || (lentGame() ? TAKEN : ''), await gameState()].filter(Boolean).join('\n\n');
     if (walking() && a.do !== 'editor') throw new AiError('test_map: a test is running in the editor. End it first ("stop").');
     if (a.do === 'bring' || a.do === 'again') {
+      if (a.do === 'again' && (ownGame(job) ? !sp() || !liveNow() : !sp() && lentGame())) return ACTIONS.test_map.run({ do: 'game', behind: true, without: a.without, samp: a.samp, set: a.set }, job);
       if (!sp()) throw new AiError(`test_map: ${a.do} is for the Singleplayer. In the Multiplayer, "game" starts the test again.`);
+      if (gameTestText() && !ownGame(job)) throw new AiError('test_map: that game is of another AI program.');
       if (!liveNow()) throw new AiError('test_map: no game opened by the test is open. "game" opens it.');
       if (a.do === 'bring') { if (!liveBring()) throw new AiError('test_map: the game is not ready for it yet. See "status".'); return 'The player of the game comes to where the camera of the editor looks.'; }
+      if (ownGame(job)) { less(a); return await openOutOfSight(() => heard(() => liveAgain()), job) + '\n' + await gameState(); }
       free('test_map');
       return await heard(async () => { await liveAgain(); await wait(1500); }) + '\n' + await gameState();
     }
@@ -483,6 +507,19 @@ ACTIONS.test_map = {
       return walking() ? `The test began. The user walks with the keys of the game (Exit, on the bar, ends it), or you play it for them with play_test. Its options: ${testOptions()}.` + waits() : 'ERROR: there is no ground there to begin on.';
     }
     const [btn, dlg, go] = sp() ? ['#btnSpTest', '#dlgSpTest', '#spTestGo'] : ['#btnTest', '#dlgTest', '#testGo'];
+    if (a.behind && a.do === 'game') {
+      // (its window is not shown: the user may be using the editor. The game goes into the map by itself, and opens whatever the option of the user says)
+      // (the options are of this test only: the ones of the user go back to how they were)
+      less(a);
+      if (a.samp && sp()) throw new AiError('test_map: samp is for the Multiplayer.');
+      if (!sp() && Object.keys(optionsOf(a.set, 'test_map') || {}).some(k => optionId($(dlg), k) === 'testClient')) throw new AiError('test_map: with behind, the SA-MP version is chosen with samp. The one in the window is of the tests of the user.');
+      const set = { ...gameTest()?.set, ...optionsOf(a.set, 'test_map') }, open = sp() ? () => liveBegin() : () => $('#testGo').onclick();
+      return await openOutOfSight(async () => {
+        const back = keepControls($(dlg)), was = gameTest().samp;
+        if (a.samp) gameTest().samp = /^auto$/i.test(a.samp) ? '' : a.samp.trim();
+        try { setControls($(dlg), set, 'test_map'); gameTest().set = set; return await heard(open); } catch (err) { if (gameTest()) gameTest().samp = was; throw err; } finally { back(); }
+      }, job, !!(a.without || a.samp || a.set)) + '\n' + await gameState();
+    }
     return inWindow('test_map', btn, dlg, optionsOf(a.set, 'test_map'), async (d) => {
       if (a.do === 'options') return controlsText(d);
       const told = await heard(async () => { await press($(go), job); if (sp()) await wait(1500); });

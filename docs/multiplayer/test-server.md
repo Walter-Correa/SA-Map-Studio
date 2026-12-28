@@ -40,6 +40,7 @@ SA-MP already connected and spawning where the camera is looking. Changes in the
 | Start in god mode | Starts with `/god` on: infinite health and the vehicle always repaired | On |
 | Use the Streamer plugin (dynamic items) | Loads the Streamer plugin and creates the items as dynamic ones | On |
 | Open the game automatically | Opens the game by itself; off, connect SA-MP to the address shown | On |
+| Open in a window | The game that the test opens is in a window, in the middle of the screen, as large as fits in it, with a title bar to move, minimize and close it (since 4.9.0). The resolution chosen in the game does not change. Needs `gta_sa.exe` 1.0 US | Off |
 
 | Button | What it does |
 |---|---|
@@ -75,6 +76,10 @@ SA-MP already connected and spawning where the camera is looking. Changes in the
 - The test gamemode leaves the open.mp NPCs to their script: they are not put at the spawn point, in god mode or in the
   fly mode (since 4.5.0; with *Start in fly mode* they used to stand still and shoot with no animation).
 - The TextDraws, bars and effects start a moment after the player spawns.
+- With the game of the last test still open, **Test on server** starts the server with the map as it is now, and that game goes
+  back to it by itself, in 10 to 25 seconds (since 4.9.0; before, the editor asked to close the game).
+- The AI can also test in the game by itself, out of your sight: see
+  [The AI tests in the game](../both-modes/ai-control.md#the-ai-tests-in-the-game). When you start a test of your own, that one ends.
 - A test server left open when the editor was closed by force is closed the next time the editor opens.
 - The open.mp test server is included and uses UDP port 7777 (Windows Firewall may ask for permission).
 - The test gamemode comes in two builds of `samapstudio.pwn`, both compiled by `build.bat`: `samapstudio.amx` for open.mp

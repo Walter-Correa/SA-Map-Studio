@@ -32,6 +32,7 @@ import gzip
 import hashlib
 import hmac
 import json
+import math
 import re
 import secrets
 import shutil
@@ -49,7 +50,7 @@ from http import HTTPStatus
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import quote, unquote, urlparse, parse_qs
 
-VERSION = "4.8.0"
+VERSION = "4.9.0"
 FROZEN = getattr(sys, "frozen", False)
 # Root folder where the .exe lives (or the repository root in development)
 if FROZEN:
@@ -72,6 +73,8 @@ import ai_claude  # noqa: E402
 import ai_drafts  # noqa: E402
 import ai_link  # noqa: E402
 import ai_programs  # noqa: E402
+import game_hands  # noqa: E402
+import game_window  # noqa: E402
 
 EDITOR_MUTEX = "Local\\SAMapStudio.Editor"
 
@@ -92,6 +95,10 @@ def editor_is_open():
 # Started by an AI program (Create > Build > AI): it only passes its messages on to the editor that is open, and writes nothing
 if __name__ == "__main__" and "--ai" in sys.argv[1:]:
     ai_link.run_bridge(BASE_DIR, VERSION, editor_is_open, sys.argv[1:])
+    sys.exit(0)
+# Started by the editor when it closes (sp_live_leave): the mod of a test goes when the game the user took over closes
+if __name__ == "__main__" and "--after-game" in sys.argv[1:-2]:
+    game_window.after_game(int(sys.argv[-2]), sys.argv[-1])
     sys.exit(0)
 
 
@@ -753,6 +760,10 @@ SP_FILE_NAMES = tuple("nodes%d.dat" % i for i in range(64)) + ("roadblox.dat", "
                                                          "info.zon", "map.zon", "popcycle.dat")
 
 
+# The mod of the test of the AI (sp_live_start), made apart from the one of the project
+SP_TEST_BUILD = os.path.join(DATA_DIR, "live-mod")
+
+
 def sp_build_dir(name):
     return os.path.join(SP_DIR, safe_name(name), "modloader", safe_name(name))
 
@@ -798,7 +809,7 @@ def sp_mod_dirs():
         if base and os.path.isdir(base):
             for n in sorted(os.listdir(base), key=str.lower):
                 d = os.path.join(base, n)
-                if not n.startswith(SP_TEMP) and os.path.isfile(os.path.join(d, SP_MARK)):
+                if not n.startswith(SP_TEMP) and n != SP_TEST_MOD and os.path.isfile(os.path.join(d, SP_MARK)):
                     out.append((d, sp_marker(d)))
     return out
 
@@ -906,6 +917,8 @@ def sp_game_running(exe):
     if not exe:
         return False
     name = os.path.basename(exe).lower()
+    if name == "gta_sa.exe" and game_window.game_there():  # (one with another name, or one that has not let go of everything yet: a new game would close at once)
+        return True
     try:
         out = subprocess.run(["tasklist", "/FI", "IMAGENAME eq " + name, "/NH"], capture_output=True, text=True, errors="replace",
                              creationflags=0x08000000 if IS_WINDOWS else 0, timeout=10).stdout.lower()
@@ -1365,7 +1378,7 @@ def mods_scan():
                     pass
 
     for e in sorted(os.scandir(base), key=lambda e: e.name.lower()):
-        if e.name.startswith("."):
+        if e.name.startswith(".") or e.name == SP_TEST_MOD:
             continue
         if not e.is_dir():
             out["loose"] += e.name.lower().endswith(MODS_KINDS[:7])
@@ -3200,6 +3213,7 @@ def sp_uninstall(name, mod_id=""):
 # this program and the game it opened do, so a file left behind (the editor closed by force) does nothing. It is deleted when the game closes, and by
 # the next test, install or start of the editor.
 SP_TEST = "~test"                # modloader/SA Map Studio/~test/ (the Modloader does not look into a folder that starts with a dot)
+SP_TEST_MOD = game_window.TEST_MOD  # the mod of a test out of sight (GameTest)
 # The Modloader gives the game these empty files in the place of its opening videos: the player of videos of Windows closes the game now and then there
 SP_MOVIES = ("Logo.mpg", "GTAtitles.mpg")
 SP_LIVE_SIZE = 0x8000            # LIVE.size of cleoLive.js, and its fields
@@ -3226,14 +3240,18 @@ def sp_live_open():
     return SpLive.proc is not None and SpLive.proc.poll() is None
 
 
+def sp_test_mod_dir():
+    return os.path.join(State.gta_path, "modloader", SP_TEST_MOD) if State.gta_path else ""
+
+
 def sp_live_sweep():
     """Takes away what a test left in the game folder (nothing while a game is open)."""
     g = sp_group_dir()
-    d = os.path.join(g, SP_TEST) if g else ""
-    if sp_live_open() or not ((d and os.path.isdir(d)) or os.path.isdir(SP_LIVE_DIR_DATA)) or sp_game_running(sp_game_exe()):
+    left = [d for d in (os.path.join(g, SP_TEST) if g else "", sp_test_mod_dir(), SP_LIVE_DIR_DATA) if d and os.path.isdir(d)]
+    if sp_live_open() or not left or sp_game_running(sp_game_exe()):
         return
-    for folder in (d, SP_LIVE_DIR_DATA):
-        if folder and os.path.isdir(folder):
+    for folder in left:
+        if os.path.isdir(folder):
             shutil.rmtree(folder, ignore_errors=True)
     if g and os.path.isdir(g) and not os.listdir(g):
         try:
@@ -3255,8 +3273,11 @@ def sp_live_gone(proc):
 
 
 def sp_live_leave():
-    """The editor closes with the game of the test open: the game goes on without the link, and the file of the script is not needed any more."""
+    """The editor closes with the game of the test open: the game goes on without the link, and the file of the script is not needed any more. With the game
+    closed, what the test left in the game folder goes (the test out of sight closes together with the editor)."""
     if not sp_live_open():
+        with SpLive.lock:
+            sp_live_sweep()
         return
     folder = os.path.dirname(SpLive.script)
     try:
@@ -3266,6 +3287,12 @@ def sp_live_leave():
         os.rmdir(folder)
     except OSError:
         pass  # the next start of the editor does it (sp_live_sweep)
+    if os.path.isdir(sp_test_mod_dir()):  # (the test of the AI that the user took over: the game still reads its mod)
+        try:
+            subprocess.Popen([sys.executable] + ([] if FROZEN else [os.path.join(ROOT_DIR, "serve.py")]) + ["--after-game", str(SpLive.proc.pid), sp_test_mod_dir()],
+                             cwd=os.path.dirname(sys.executable), env=dict(os.environ, PYINSTALLER_RESET_ENVIRONMENT="1"), creationflags=0x08000000, close_fds=True)
+        except OSError:
+            pass
 
 
 def sp_ansi_path(path):
@@ -3286,9 +3313,20 @@ def sp_ansi_path(path):
     return None
 
 
-def sp_live_start(name, script, puts, runs, skip):
+def sp_mod_args(mods):
+    """The command line that has the Modloader load the mod of a test out of sight, and not the ones the user installed. mods: these too, as they are
+    turned on in the Modloader (the other maps of this editor never are: the same place would have two of them)."""
+    out = ["-mod", SP_TEST_MOD]
+    for m in mods_scan()["mods"] if mods else []:
+        if not m["off"] and m["folder"].lower() != SP_GROUP.lower() and "=" not in m["folder"]:
+            out += ["-mod", "%s=%d" % (m["folder"], m["priority"])]
+    return out
+
+
+def sp_live_start(name, script, puts, runs, skip, way=None):
     """Opens the game with the script of the test. `puts`: what goes into the block first ([[offset, bytes]]); `runs`: the copies of the scripts of the
-    mod to start. skip: goes into a new game by itself (the opening videos, the menu and the intro are passed with the keys a person would press)."""
+    mod to start. skip: goes into a new game by itself (the opening videos, the menu and the intro are passed with the keys a person would press).
+    way: how the game opens (game_way); out of sight, the mod made for the test (SP_TEST_BUILD) goes in a folder of its own."""
     import mmap
     exe = sp_game_exe()
     if not exe:
@@ -3308,7 +3346,13 @@ def sp_live_start(name, script, puts, runs, skip):
         if raw:
             SpLive.mem[SP_LIVE_DIR:SP_LIVE_DIR + len(raw)] = raw
         sp_live_put(name, puts, runs, [])
-        folder = os.path.join(sp_group_dir(), SP_TEST)
+        behind = bool(way and way["behind"])
+        folder = os.path.join(sp_test_mod_dir() if behind else sp_group_dir(), SP_TEST)
+        if behind:
+            if not os.path.isfile(os.path.join(SP_TEST_BUILD, SP_MARK)):
+                raise ValueError("Gere o mod antes de instalar")
+            shutil.copytree(SP_TEST_BUILD, sp_test_mod_dir(), ignore=shutil.ignore_patterns(SP_MARK), dirs_exist_ok=True)
+            shutil.rmtree(SP_TEST_BUILD, ignore_errors=True)
         os.makedirs(folder, exist_ok=True)
         SpLive.script = os.path.join(folder, "samsp_test.cs")
         with open(SpLive.script, "wb") as f:
@@ -3316,11 +3360,14 @@ def sp_live_start(name, script, puts, runs, skip):
         for movie in SP_MOVIES if skip else ():
             open(os.path.join(folder, movie), "wb").close()
         try:
-            SpLive.proc = subprocess.Popen([exe], cwd=os.path.dirname(exe), env=_invoker_env(exe))
-        except OSError:
+            if way:
+                SpLive.proc = open_game([exe] + (sp_mod_args(way["mods"]) if behind else []), way, "sp").proc
+            else:
+                SpLive.proc = subprocess.Popen([exe], cwd=os.path.dirname(exe), env=_invoker_env(exe))
+        except (OSError, game_window.GameError) as err:
             sp_live_drop()
             sp_live_sweep()
-            raise ValueError("Não consegui abrir o gta_sa.exe.")
+            raise ValueError(str(err) if isinstance(err, game_window.GameError) else "Não consegui abrir o gta_sa.exe.")
         threading.Thread(target=sp_live_watch, args=(SpLive.proc, SpLive.mem, skip), daemon=True).start()
 
 
@@ -3569,6 +3616,9 @@ def sp_live_stop(name):
     if proc is None or proc.poll() is not None:
         return
     import ctypes
+    game = GameTest.game
+    if game and game.proc.pid == proc.pid:
+        game.asked = True  # (the test of the AI out of sight: it did not close by itself)
     hwnd = sp_live_window(proc)
     if hwnd:
         ctypes.windll.user32.PostMessageW(hwnd, 0x10, 0, 0)  # WM_CLOSE
@@ -3590,7 +3640,9 @@ def sp_live_request(action, body):
     puts = [(int(at), raw(data)) for at, data in body.get("puts") or []]
     runs = [raw(x) for x in body.get("runs") or []]
     if action == "live_start":
-        sp_live_start(test, raw(body.get("script")), puts, runs, bool(body.get("skip")))
+        if not body.get("behind"):
+            game_test_over("user", server=False)  # (the user opens a test of their own: the one of the AI gives way)
+        sp_live_start(test, raw(body.get("script")), puts, runs, bool(body.get("skip")), game_way(body))
     elif action == "live_put":
         sp_live_put(test, puts, runs, body.get("retired") or [])
     elif action == "live_stop":
@@ -3931,6 +3983,7 @@ class State:
     nodes_dir = ""
     stopping = False  # True when the program is closing on purpose
     test_proc = None  # test server running
+    test_game = None  # the game last opened by a test, as game_with gives it
     test_models = None  # models of the open project waiting for the test server to stop (mirror_test_models)
     window_full = False     # the window of the app is over the whole monitor (Test in editor)
     window_was_max = True
@@ -4029,7 +4082,11 @@ def write_model_files(folder, models):
         os.makedirs(os.path.join(folder, name), exist_ok=True)
         for kind, src in files:
             dst = os.path.join(folder, name, name + "." + kind)
-            if src and not (os.path.isfile(dst) and _lib_rev(dst) == _lib_rev(src)):
+            given = base64.b64decode((m.get("files") or {}).get(kind) or "")  # of a draft of the AI: only in the memory of the page
+            if given:
+                with open(dst, "wb") as f:
+                    f.write(given)
+            elif src and not (os.path.isfile(dst) and _lib_rev(dst) == _lib_rev(src)):
                 shutil.copy2(src, dst)
             if kind == "dff":
                 samp_collision_chunk(dst)
@@ -4557,6 +4614,20 @@ def chosen_samp_version(client, versions):
     return want if any(v["version"] == want for v in versions) else ""
 
 
+def samp_for_project(models, server, versions, want=""):
+    """The SA-MP version of a test of the AI: the newest one that joins this server (server_kind) and shows the whole project, a 0.3.DL when it has
+    models of its own and a 0.3.7 when it has none. want: the one the user asked for."""
+    def dl(v):
+        return v["version"].upper().startswith("0.3.DL")
+    join = [v for v in versions if server == "omp" or dl(v) == (server == "samp-dl")]
+    if want:
+        if not any(v["version"].lower() == want.lower() for v in join):
+            raise ValueError("The test server has no SA-MP %s to join it with. There is: %s." % (want, ", ".join(v["version"] for v in join) or "none"))
+        return next(v["version"] for v in join if v["version"].lower() == want.lower())
+    fit = [v for v in join if dl(v) == bool(models)] or join
+    return fit[-1]["version"] if fit else ""
+
+
 def samp_version_file(version, versions=None):
     """samp.dll of a version for the test ("" when it cannot be had): the one already on the disk, or the one that comes with
     the editor, taken out the first time."""
@@ -4601,37 +4672,6 @@ def samp_player_name():
             name = ""
     name = re.sub(r"[^0-9A-Za-z_\[\]\.@$=()]", "", name)[:20]
     return name if len(name) >= 3 else "SAMapStudio"
-
-
-def _pe32_export(path, func):
-    """Address (RVA) of an exported function of a 32-bit DLL file, or the "DLL.Function" text when it is forwarded."""
-    with open(path, "rb") as f:
-        data = f.read()
-    pe = struct.unpack_from("<I", data, 0x3C)[0]
-    if data[pe:pe + 4] != b"PE\0\0" or struct.unpack_from("<H", data, pe + 4)[0] != 0x14C:
-        raise ValueError("not a 32-bit DLL: " + path)
-    nsect, opt_size = struct.unpack_from("<H", data, pe + 6)[0], struct.unpack_from("<H", data, pe + 20)[0]
-    opt = pe + 24
-    exp_rva, exp_size = struct.unpack_from("<II", data, opt + 96)  # first data directory of a PE32 optional header
-    sects = [struct.unpack_from("<IIII", data, opt + opt_size + 40 * i + 8) for i in range(nsect)]
-
-    def off(rva):
-        for vsize, va, rawsize, raw in sects:
-            if va <= rva < va + max(vsize, rawsize):
-                return rva - va + raw
-        raise ValueError("bad RVA")
-
-    def text(rva):
-        o = off(rva)
-        return data[o:data.index(b"\0", o)].decode("ascii", "replace")
-    d = off(exp_rva)
-    _, nnames, afuncs, anames, aords = struct.unpack_from("<IIIII", data, d + 20)
-    for i in range(nnames):
-        if text(struct.unpack_from("<I", data, off(anames) + 4 * i)[0]) == func:
-            ordinal = struct.unpack_from("<H", data, off(aords) + 2 * i)[0]
-            rva = struct.unpack_from("<I", data, off(afuncs) + 4 * ordinal)[0]
-            return text(rva) if exp_rva <= rva < exp_rva + exp_size else rva
-    raise ValueError("%s not exported by %s" % (func, path))
 
 
 def load_dll_into(pid, dll, wait_module="vorbis", timeout=15.0):
@@ -4684,7 +4724,7 @@ def load_dll_into(pid, dll, wait_module="vorbis", timeout=15.0):
             files = [p for p in (os.path.join(root, "SysWOW64", module), os.path.join(root, "System32", module)) if os.path.isfile(p)]
             if not base or not files:
                 return None
-            rva = _pe32_export(files[0], func)
+            rva = game_window.pe32_export(files[0], func)
             if isinstance(rva, str):  # forwarded, like "KERNELBASE.LoadLibraryW"
                 target, _, name = rva.partition(".")
                 return address(target.lower() + ".dll", name, hops - 1) if hops else None
@@ -4776,10 +4816,10 @@ def wait_game_closed(seconds=6.0):
     return True
 
 
-def open_game_with_samp(folder, dll, port):
+def open_game_with_samp(folder, dll, port, way=None):
     """Opens the gta_sa.exe of a GTA folder connecting to the test server, with the samp.dll of the chosen SA-MP version loaded
     from where it is kept (the editor's versions or another GTA folder). Nothing in the GTA folder is copied, replaced or deleted:
-    the folder must already have the SA-MP installed. Returns "" or the error to show."""
+    the folder must already have the SA-MP installed. way: how the game opens (game_way). Returns "" or the error to show."""
     game = resolve_ci(folder, "gta_sa.exe") if folder else None
     if not game or not os.path.isfile(game):
         return "Não achei o gta_sa.exe na pasta do cliente."
@@ -4788,6 +4828,15 @@ def open_game_with_samp(folder, dll, port):
     if not dll or not os.path.isfile(dll):
         return "Não achei o samp.dll dessa versão."
     args = [game, "-c", "-n", samp_player_name(), "-h", "127.0.0.1", "-p", str(port)]
+    if way:
+        # (out of sight, the Modloader of that folder loads nothing: there is no mod of the test there)
+        try:
+            open_game(args + (["-mod", SP_TEST_MOD] if way["behind"] and not way["mods"] else []), way, "mp", dll)
+        except game_window.GameError as err:
+            return str(err)
+        except OSError:
+            return "Não consegui abrir o gta_sa.exe."
+        return ""
     try:
         proc = subprocess.Popen(args, cwd=os.path.dirname(game))
     except OSError as err:
@@ -4812,6 +4861,35 @@ def open_game_with_samp(folder, dll, port):
             return "O jogo já está em execução. Feche-o antes de testar."  # a game opened in the meantime: this one closed at once
         return "Não consegui carregar essa versão do SA-MP no jogo."
     return ""
+
+
+def game_with(folder, version):
+    """The game of a folder with a SA-MP version, to tell whether the one that is open is still the one chosen."""
+    return os.path.normcase(os.path.abspath(folder)), version
+
+
+def game_of_test():
+    """Is the game that is open the one of the test server? It goes back to it by itself when the server starts again. (Its command line has the
+    address it was opened with.)"""
+    import ctypes
+    k, nt, Entry = _resource_calls()[:3]
+    e, snap = Entry(size=ctypes.sizeof(Entry)), k.CreateToolhelp32Snapshot(2, 0)  # TH32CS_SNAPPROCESS
+    if not snap or snap == ctypes.c_void_p(-1).value:
+        return False
+    try:
+        more = k.Process32FirstW(snap, ctypes.byref(e))
+        while more:
+            h = k.OpenProcess(0x1000, False, e.pid) if e.exe.lower() == "gta_sa.exe" else None  # PROCESS_QUERY_LIMITED_INFORMATION
+            if h:
+                buf = ctypes.create_string_buffer(8192)
+                got = nt.NtQueryInformationProcess(h, 60, buf, len(buf), None) == 0  # ProcessCommandLineInformation
+                k.CloseHandle(h)
+                if got and re.search(r"-h\s+127\.0\.0\.1\s+-p\s+%d\b" % TEST_PORT, buf.raw[16:].decode("utf-16-le", "replace")):
+                    return True
+            more = k.Process32NextW(snap, ctypes.byref(e))
+    finally:
+        k.CloseHandle(snap)
+    return False
 
 
 def test_clients():
@@ -5083,13 +5161,18 @@ def _resource_calls():
     return _RESOURCE_CALLS[0]
 
 
+def game_names():
+    return {"gta_sa.exe", os.path.basename(sp_game_exe() or "gta_sa.exe").lower()}
+
+
 def game_open():
-    """Is the game open, by the editor or not? The names of the programs that are running are all that is looked at."""
-    if not IS_WINDOWS:
+    """Is the game open, by the editor or not? (The one the AI opened for itself, out of sight, does not count.)
+    The names of the programs that are running are all that is looked at."""
+    if not IS_WINDOWS or game_test_behind():
         return False
     import ctypes
     k, _nt, Entry = _resource_calls()[:3]
-    names = {"gta_sa.exe", os.path.basename(sp_game_exe() or "gta_sa.exe").lower()}
+    names = game_names()
     e, snap = Entry(size=ctypes.sizeof(Entry)), k.CreateToolhelp32Snapshot(2, 0)  # TH32CS_SNAPPROCESS
     if not snap or snap == ctypes.c_void_p(-1).value:
         return False
@@ -5527,16 +5610,483 @@ def test_recordings():
 _TEST_LOCK = threading.Lock()  # one start or stop of the test server at a time (two quick clicks left one server running loose)
 
 
+# ---------------------------------------------------------------------------
+# The game in a window, and the test out of sight, for the AI alone (game_window.py)
+# ---------------------------------------------------------------------------
+GAME_FILES = os.path.join(DATA_DIR, "game-files")  # the settings of the game as they were before a test out of sight (game_window.keep_files)
+GAME_OPENINGS = 6                                  # how many times the game may open in one test
+GAME_MINUTES = (5, 60)
+GAME_STUCK = 30                                    # s without a new picture: the game does not answer (three times that while it opens)
+GAME_SPAWN = 5                                     # s from the player coming into the server to them standing on the map
+GAME_LOW_RAM = 1200                                # MB: with less memory free than this, the user is told before
+GAME_SLEPT = 20                                    # s between two looks at the clock: the computer was asleep
+
+
+class GameTest:
+    """The test of the AI in the game, out of sight: the user allows it once, with a time and a number of openings. It ends when the time does, when the AI
+    or the user ends it, or when the game does something it should not."""
+    lock = threading.RLock()
+    id = ""          # the test the user allowed ('': none)
+    until = 0.0      # time.monotonic() at its end
+    left = 0         # how many times the game may still open
+    kind = ""        # 'sp' or 'mp'
+    server = None    # Multiplayer: the test server it started
+    game = None      # game_window.Game
+    hands = None     # game_hands.Hands: what plays in it
+    why = ""         # why the last one ended: 'ai', 'user', 'time', 'front', 'taken', 'play', 'quiet', 'project'
+    last = None      # the last game that closed without being asked (game_test_fell)
+    early = 0        # how many of them closed as soon as they opened
+    phase = ""       # of the game that is open: 'opening', 'playing'
+    samp = ""        # Multiplayer: the SA-MP version of the game that is open
+    joined = 0.0     # Multiplayer: when the server said that the player came in (0: not yet)
+    play = "ask"     # the user opens the GTA during the test: 'ask' them, or 'end' the test
+    full = "wait"    # another game takes the whole screen: the test waits, or goes on ('go')
+    texts = {}       # what is said in a box of Windows, in the language of the editor (the page gives it)
+    asking = False
+    wanted = 0.0     # when the user last opened the GTA during the test
+    away = False     # it waits for the other game to leave the screen
+    slept = 0        # how many times the computer slept during the test
+    clock = None     # who counts the time of this test (game_test_clock)
+    watch = None     # who looks after the game that is open (game_test_watch)
+    lent = None      # what goes on of the test whose game the user took over, for them to give it back: { id, game, hands, kind, samp, server, left }
+
+
+def game_way(body):
+    """How the page asks the game to open: None as always, in a window (window: true), or out of sight (behind: the test the user allowed; mods: with the
+    mods they have in the Modloader)."""
+    test = str(body.get("behind") or "")
+    if not IS_WINDOWS or not (test or body.get("window")):
+        return None
+    if test:
+        with GameTest.lock:
+            if test != GameTest.id:
+                raise ValueError("Este teste da IA já terminou.")
+    return {"behind": test, "mods": bool(body.get("mods"))}
+
+
+def open_game(args, way, kind, samp=""):
+    """Opens the game in a window. Out of sight, it counts in the test the user allowed, and the files of the user it writes are kept first."""
+    env = _invoker_env(args[0])
+    if not way["behind"]:
+        return game_window.Game(args, env, samp=samp)
+    with GameTest.lock:
+        if way["behind"] != GameTest.id or time.monotonic() >= GameTest.until:
+            raise game_window.GameError("Este teste da IA já terminou.")
+        if GameTest.left < 1:
+            raise game_window.GameError("O jogo já abriu 6 vezes neste teste, que é o limite.")
+        dl = kind == "mp" and samp_dll_file_version(samp).upper().startswith("0.3.DL")  # (the only one that gets models from the server)
+        game_window.keep_files(GAME_FILES, game_window.user_files(os.path.dirname(args[0])), game_window.models_cache(TEST_PORT) if dl else "")
+        try:
+            game = game_window.Game(args, env, behind=True, samp=samp)
+        except BaseException:
+            game_window.give_back(GAME_FILES)
+            raise
+        GameTest.game, GameTest.kind, GameTest.phase, GameTest.last = game, kind, "opening", None
+        GameTest.hands = game_hands.Hands(game, kind == "mp")
+        GameTest.left -= 1
+        game_test_look(game)
+        return game
+
+
+def game_test_look(game):
+    GameTest.watch = threading.Thread(target=game_test_watch, args=(game, GameTest.id), daemon=True)
+    GameTest.watch.start()
+
+
+def game_test_behind():
+    """Is a game of the AI open, out of sight?"""
+    game = GameTest.game
+    return game is not None and game.behind and game.alive()
+
+
+def game_test_watch(game, test):
+    """Looks after one game out of sight until it closes, and then puts back what it changed."""
+    seen, moved, came, state, fault, turn, stuck = -1, time.monotonic(), 0, {}, None, 0, False
+    fronts, full, last = [], 0, time.monotonic()
+    born = last
+    threading.Thread(target=game_test_others, args=(game, test), daemon=True).start()
+    while game.alive() and game.behind:
+        time.sleep(0.25)
+        if not game.behind:
+            break
+        try:
+            now, drawn = time.monotonic(), game.drawn()
+            if drawn != seen or now - last > GAME_SLEPT:
+                seen, moved = drawn, now
+            last = now
+            if game.in_front():
+                fronts = [t for t in fronts if now - t < 10] + [now]
+                if len(fronts) > 3 and now - GameTest.wanted > 10:
+                    print("[SA Map Studio] The game of the test out of sight came to the front again and again, and was closed.")
+                    game_test_over("front", test)
+                    continue
+                game.push_back()  # (nothing, when the user took it over just now)
+            elif now - moved > (GAME_STUCK if came else GAME_STUCK * 3):
+                stuck = True
+                game.kill()
+            game.hear()
+            turn += 1
+            if turn % 4 == 0:
+                game_window.files_watched(GAME_FILES)
+            if came and turn % 4 == 0:
+                state = game.see() or state
+                full = full + 1 if GameTest.full == "wait" and game_window.full_screen() else 0
+                if GameTest.away != (full > 2):
+                    GameTest.away = full > 2
+                    game.slow(GameTest.away)
+            fault = game.fault() or fault
+            if not came and game.playing():
+                came = now
+                GameTest.phase = "playing"
+            if came and now - came > 3:  # (what is around the player loads faster without the pause)
+                came = float("inf")
+                game.rest()
+        except (game_window.GameError, OSError, struct.error):  # (it closed in the middle of this)
+            continue
+    GameTest.away = False
+    if game.behind:
+        if stuck or not game.asked:
+            game_test_fell(game, "stuck" if stuck else "", fault, state, time.monotonic() - born < 10)
+        game_test_closed(game)
+
+
+def game_test_others(game, test):
+    """Sees the user opening the GTA during the test. It opens once in a computer: the second one closes in a moment, and at most brings the window of the first
+    one to the front, so the new programs are looked at many times a second (some 0.1 ms each time)."""
+    names, known = game_names(), game_window.programs()
+    while game.alive() and game.behind:
+        time.sleep(0.05)
+        now = game_window.programs()
+        if any(p != game.proc.pid and game_window.program_of(p) in names for p in now - known):
+            game_test_wanted(test)
+        known = now
+
+
+def game_test_wanted(test):
+    """The user opened the GTA, and it did not open because the one of the AI is there: what they want, as they chose in the panel of the AI."""
+    with GameTest.lock:
+        GameTest.wanted = time.monotonic()
+        if GameTest.asking or test != GameTest.id:
+            return
+        GameTest.asking = True
+        play, texts = GameTest.play, dict(GameTest.texts)
+
+    def ask():
+        try:
+            if play == "end":
+                game_test_over("play", test)
+                game_window.ask_box(texts.get("title", ""), texts.get("ended", ""), answers=False)
+                return
+            yes = game_window.ask_box(texts.get("title", ""), texts.get("ask", ""))
+            if yes and test == GameTest.id:
+                game_test_take()
+            elif yes is False:
+                game_test_over("play", test)
+        finally:
+            GameTest.asking = False
+    threading.Thread(target=ask, daemon=True).start()
+
+
+GAME_LOG_BAD = re.compile(r"error|exception|crash|fail|invalid|unable|could ?n.t|could not|cannot|not found|missing|unknown|corrupt|assert", re.I)
+
+
+def game_test_logs(game):
+    """What the logs of the game folder (CLEO, Modloader and others) say of problems since this game opened: [[file, lines]]."""
+    out, told = [], set()
+    for path, text in game.written():
+        for folder, name in ((game.folder, "GTA"), (os.path.expanduser("~"), "~")):  # (no name of the user goes to the AI)
+            text = text.replace(folder, name)
+        bad = []
+        for line in text.splitlines():
+            what = re.sub(r"\[[^\]]*\d:\d[^\]]*\]|\d+:\d\d(:\d\d)?([.,]\d+)?", "", line).strip()                # (the same line at another time, or in another log of the same mod)
+            if GAME_LOG_BAD.search(line) and what not in told:
+                told.add(what)
+                bad.append(line.strip()[:300])
+        if bad:
+            out.append([os.path.basename(path), bad[-12:]])
+    return out
+
+
+def game_test_fell(game, how, fault, state, early=False):
+    """A game that nobody asked to close did: what is known of why, before its logs go back to what they were."""
+    code = game.proc.returncode or 0
+    # (it did not even begin: the map, which in the Multiplayer comes only later, has nothing to do with it. It does not count, unless that goes on. In the
+    # Singleplayer a crash may be of a mod that could not begin, as the Modloader without its log: only the second one is of the map)
+    if not how and not state and early and (GameTest.kind == "mp" or game_window.game_there() or not fault and not code or not GameTest.early):
+        how = "early"
+        if GameTest.early < 2:
+            GameTest.early, GameTest.left = GameTest.early + 1, GameTest.left + 1
+    GameTest.last = {"how": how or ("crash" if fault or code & 0xC0000000 == 0xC0000000 else "closed"), "code": "0x%08X" % (fault[0] if fault else code & 0xFFFFFFFF),
+                     "at": "0x%08X" % fault[1] if fault else "", "on": "0x%08X" % fault[2] if fault else "", "said": game.words, "logs": game_test_logs(game), "seen": state}
+
+
+def game_test_closed(game):
+    """A game out of sight closed: what it wrote in the files of the user is undone."""
+    for _ in range(20):
+        if not sp_game_running("gta_sa.exe"):
+            break
+        time.sleep(0.25)
+    with GameTest.lock:
+        if GameTest.game is game:
+            GameTest.game, GameTest.phase = None, ""
+            game_window.files_watched(GAME_FILES)
+            if not game_window.give_back(GAME_FILES):
+                print("[SA Map Studio] Some settings of the game could not go back yet: the editor tries again when it opens.")
+
+
+def game_test_clock(test, mine):
+    """Ends the test when its time is over. The time does not count while the computer sleeps, nor while the test waits for another game."""
+    last = time.monotonic()
+    while True:
+        with GameTest.lock:
+            if GameTest.id != test or GameTest.clock is not mine:
+                return
+            now = time.monotonic()
+            slept, last, gap = now - last > GAME_SLEPT, now, now - last
+            if slept or GameTest.away:
+                GameTest.until += gap
+            GameTest.slept += slept
+            rest = GameTest.until - now
+        if rest <= 0:
+            game_test_over("time", test)
+            return
+        time.sleep(min(rest, 1.0))
+
+
+def game_test_ways(way):
+    GameTest.play, GameTest.full = "end" if way.get("play") == "end" else "ask", "go" if way.get("full") == "go" else "wait"
+
+
+def game_test_allow(minutes, way):
+    """The user said yes: the test begins, and its time counts. way: what they chose in the panel of the AI, and the texts of the boxes."""
+    for _ in range(40):  # (the game of the last test is still closing)
+        if GameTest.id or not game_test_behind():
+            break
+        time.sleep(0.25)
+    with GameTest.lock:
+        if GameTest.id or game_test_behind():
+            raise ValueError("Já há um teste da IA no jogo.")
+        if game_open():
+            raise ValueError("O jogo já está em execução. Feche-o antes de testar.")
+        game_test_begin(secrets.token_hex(8), GAME_OPENINGS, minutes, way)
+
+
+def game_test_begin(test, left, minutes, way):
+    minutes = max(GAME_MINUTES[0], min(GAME_MINUTES[1], int(minutes)))
+    GameTest.id, GameTest.until, GameTest.left, GameTest.why, GameTest.last, GameTest.lent = test, time.monotonic() + minutes * 60, left, "", None, None
+    game_test_ways(way)
+    GameTest.texts = {k: str(v)[:600] for k, v in way["texts"].items()} if isinstance(way.get("texts"), dict) else {}
+    GameTest.slept, GameTest.away, GameTest.early, GameTest.clock = 0, False, 0, object()
+    threading.Thread(target=game_test_clock, args=(test, GameTest.clock), daemon=True).start()
+
+
+def game_test_lent():
+    """The game of the AI that the user took over, while it is open."""
+    if GameTest.lent and not GameTest.lent["game"].alive():
+        GameTest.lent = None
+    return GameTest.lent
+
+
+def game_test_back(minutes, way):
+    """The user gives back the game they took over: the same test goes on in it, from where it is, with a new time and the openings it still had."""
+    if GameTest.watch and not GameTest.id:
+        GameTest.watch.join(3)  # (they took it over just now)
+    with GameTest.lock:
+        lent = game_test_lent()
+        if GameTest.id or not lent:
+            raise ValueError("O jogo do teste já fechou.")
+        game = lent["game"]
+        game_window.keep_files(GAME_FILES, game_window.user_files(game.folder))
+        try:
+            if not game.put_away():
+                raise ValueError("O jogo do teste já fechou.")
+        except BaseException:
+            game_window.leave_files(GAME_FILES)
+            raise
+        game_test_begin(lent["id"], lent["left"], minutes, way)
+        GameTest.game, GameTest.hands, GameTest.kind, GameTest.samp, GameTest.phase = game, lent["hands"], lent["kind"], lent["samp"], "opening"
+        if lent["kind"] == "mp" and not GameTest.joined and "[join]" in tail_log(5000):  # (the user started the server again, and nobody was looking)
+            GameTest.joined = time.monotonic()
+        GameTest.server = lent["server"] if lent["server"] is State.test_proc else None  # (one the user started meanwhile is theirs, and goes on after the test)
+        game_test_look(game)
+
+
+def game_test_over(why, test="", server=True):
+    """Ends the test (test: only this one), with the game and, in the Multiplayer, its server."""
+    with GameTest.lock:
+        if not GameTest.id or (test and test != GameTest.id):
+            return
+        game, its = GameTest.game, GameTest.server
+        GameTest.id, GameTest.why, GameTest.kind = "", why, ""
+    if game is not None:
+        game.close()
+        game_test_closed(game)
+    if server:
+        with _TEST_LOCK:  # (only its own server: the user, or the next test of the AI, may have started another one meanwhile)
+            if its is not None and its is State.test_proc:
+                stop_test()
+            if GameTest.server is its:
+                GameTest.server = None
+
+
+def game_test_take():
+    """The user takes the game over: from here on it is as one they opened, and the test of the AI is over."""
+    with GameTest.lock:
+        game = GameTest.game
+        if game is None or not GameTest.id:  # (the test is over, and it is closing)
+            return False
+        GameTest.hands.rest()
+        if not game.take_over():
+            return False
+        State.test_game = game_with(game.folder, GameTest.samp) if GameTest.kind == "mp" else State.test_game
+        GameTest.lent = {"id": GameTest.id, "game": game, "hands": GameTest.hands, "kind": GameTest.kind, "samp": GameTest.samp, "server": GameTest.server, "left": GameTest.left}
+        GameTest.id, GameTest.why, GameTest.kind, GameTest.game, GameTest.phase, GameTest.server = "", "taken", "", None, "", None
+        game_window.leave_files(GAME_FILES)  # (what the user changes in it from now on is to stay)
+        return True
+
+
+def game_test_phase():
+    """'opening', 'joining' (Multiplayer: in the game, but not yet in the server, or back in it after it started again) or 'playing'."""
+    if GameTest.kind != "mp" or GameTest.phase != "playing":
+        return GameTest.phase
+    if not GameTest.joined and "[join]" in tail_log(60):
+        GameTest.joined = time.monotonic()
+    return "playing" if GameTest.joined and time.monotonic() - GameTest.joined > GAME_SPAWN else "joining"
+
+
+def game_test_state():
+    with GameTest.lock:
+        return {"ok": True, "id": GameTest.id, "open": game_test_behind(), "phase": game_test_phase(), "why": GameTest.why, "openings": GameTest.left,
+                "fell": GameTest.last["how"] if GameTest.last else "", "away": GameTest.away, "slept": GameTest.slept,
+                "left": max(0, int(GameTest.until - time.monotonic())) if GameTest.id else 0, "lent": (game_test_lent() or {}).get("id", "")}
+
+
+def game_test_leave():
+    """At the end of the editor, and at its start when the last one ended by force: nothing of a test out of sight stays."""
+    game_test_over("user", server=False)
+    shutil.rmtree(SP_TEST_BUILD, ignore_errors=True)  # (of a game that did not open)
+    if os.path.isdir(GAME_FILES) and not sp_game_running("gta_sa.exe"):
+        game_window.give_back(GAME_FILES)
+
+
+def game_test_picture(body):
+    """A picture of the game of the AI: what the player sees, or a place (view: { eye, at, stand, interior }), with the camera it was taken from."""
+    game, view, width = GameTest.game, body.get("view"), int(body.get("width") or 800)
+    if not game_test_behind() or not game.see():
+        raise ValueError("The game is not on the map.")
+    if view:
+        eye, at, stand = (tuple(float(v) for v in view[k]) if view.get(k) else None for k in ("eye", "at", "stand"))
+        if any(len(p) != 3 or not all(math.isfinite(v) for v in p) for p in (eye, at, stand) if p is not None) or not eye or not at:
+            raise ValueError("JSON inválido")
+        got = game.view(width, eye, at, stand, int(view.get("interior") or 0), GameTest.kind == "mp")
+        if not got:
+            raise ValueError("The game could not show that place." + (" The player is in a vehicle." if game.see().get("how") == "vehicle" else ""))
+        image, lens, done = got
+    else:
+        for _ in range(12):  # (the player has just arrived, and the screen is still black)
+            image, lens, done = game.picture(width), game.lens(), True
+            if not image or image.count(0) < len(image) * 0.999:
+                break
+            time.sleep(0.25)
+    if not image:
+        raise ValueError("The game gave no picture." + ("" if game.alive() else " It is closed: test_map \"status\" tells how it ended."))
+    return {"ok": True, "image": base64.b64encode(image).decode(), "lens": lens, "done": done, "seen": game.see()}
+
+
+def game_test_play(body):
+    """One step of the player of the game of the AI (js/ai/playGame.js): { step: { do, ... }, seconds }."""
+    if not game_test_behind():
+        return {"ok": True, "how": "gone"}
+    try:
+        return {"ok": True, **GameTest.hands.play(dict(body["step"]), float(body["seconds"]))}
+    except (KeyError, TypeError, AttributeError) as err:
+        raise ValueError("JSON inválido") from err
+
+
+def game_test_things(body):
+    """What of the map is in the game near some places (js/ai/gameChecks.js): { list: [{ at, r, of, models, most }] }."""
+    if not game_test_behind() or not GameTest.game.see():
+        return {"ok": True, "found": None}
+    asked = [{"at": tuple(float(v) for v in a["at"][:3]), "r": min(float(a["r"]), 60), "of": [k for k in a["of"] if k in game_hands.POOLS],
+              "models": set(a.get("models") or ()), "most": max(1, min(int(a.get("most") or 12), 400))} for a in body["list"][:400]]
+    if any(not all(math.isfinite(v) for v in a["at"] + (a["r"],)) for a in asked):
+        raise ValueError("JSON inválido")
+    return {"ok": True, "found": GameTest.hands.things(asked)}
+
+
+def game_test_sight(body):
+    """What is in the way of some lines, in the game: { list: [[from, to, ref]] } (game_hands.py)."""
+    if not game_test_behind() or not GameTest.game.see():
+        return {"ok": True, "found": None}
+    asked = [(tuple(float(v) for v in a[0]), tuple(float(v) for v in a[1]), int(a[2] or 0)) for a in body["list"][:game_window.RAYS]]
+    if any(len(p) != 3 or not all(math.isfinite(v) for v in p) for a in asked for p in a[:2]):
+        raise ValueError("JSON inválido")
+    return {"ok": True, "found": GameTest.hands.sight(asked)}
+
+
+def game_test_request(action, body):
+    """The calls of the page (ui/gameTest.js)."""
+    if action == "check":  # before the user is asked
+        ram = resource_use()["ram"]
+        folder = State.gta_path if body.get("mode") == "sp" else (chosen_test_client() or {}).get("folder")
+        exe = resolve_ci(folder, "gta_sa.exe") if folder else None
+        return {**game_test_state(), "game": game_open(), "exe": bool(exe and game_window.exe_entry(exe)), "low": ram[1] if ram and ram[1] < GAME_LOW_RAM else 0}
+    if action == "allow":
+        game_test_allow(body.get("minutes") or 15, body)
+    elif action == "take":
+        if not game_test_take():
+            raise ValueError("O jogo do teste já fechou.")
+    elif action == "back":
+        try:
+            game_test_back(body.get("minutes") or 15, body)
+        except game_window.GameError as err:
+            raise ValueError(str(err)) from err
+    elif action == "end":
+        game_test_over(body.get("by") if body.get("by") in ("ai", "quiet", "project", "play") else "user", str(body.get("test") or ""))
+    elif action == "ways":  # the user chose another way in the panel, or goes on with the AI whatever has the screen
+        game_test_ways(body)
+    elif action == "see":  # how the game goes, or how the last one ended
+        game = GameTest.game if game_test_behind() else None
+        return {**game_test_state(), "seen": game.see() if game else {}, "dialog": GameTest.hands.dialog() if game else None, "said": game.words if game else [], "logs": game_test_logs(game) if game else [], "last": GameTest.last}
+    elif action == "picture":
+        return game_test_picture(body)
+    elif action == "play":
+        return game_test_play(body)
+    elif action == "things":
+        return game_test_things(body)
+    elif action == "sight":
+        return game_test_sight(body)
+    elif action == "let":  # what it is doing ends now
+        if GameTest.hands:
+            GameTest.hands.stop()
+    elif action == "shut":  # only the game: it opens again after this
+        game = GameTest.game
+        if game_test_behind():
+            game.close()
+            game_test_closed(game)
+    return game_test_state()
+
+
 def start_test(body):
     with _TEST_LOCK:
-        return _start_test(body)
+        try:
+            return _start_test(body)
+        except ValueError as err:
+            return {"ok": False, "error": str(err)}
 
 
 def _start_test(body):
+    way = game_way(body)
+    if not way or not way["behind"]:
+        game_test_over("user", server=False)  # (the user opens a test of their own: the one of the AI gives way)
     info = test_info()
     exe = server_exe_in(info["serverPath"])
     if not exe:
         return {"ok": False, "error": "Escolha a pasta de um servidor (onde fica o executável do servidor)."}
+    # The game of the AI opens with the SA-MP this map needs, and the choice of the user, for their own tests, stays as it is
+    fitting = samp_for_project(body.get("models"), server_kind(exe), info["sampVersions"], str(body.get("samp") or "")) if way and way["behind"] else ""
+    if fitting and game_test_behind() and GameTest.samp != fitting and GameTest.left < 1:
+        raise ValueError("O jogo já abriu 6 vezes neste teste, que é o limite.")
     gamemode = test_gamemode(exe)
     amx, amx_error, amx_log = ensure_samapstudio_amx(gamemode)
     if amx_error:
@@ -5706,6 +6256,7 @@ def _start_test(body):
     except OSError as err:
         return {"ok": False, "error": "Não consegui iniciar o servidor: %s" % err}
     remember_test_server(State.test_proc)
+    GameTest.joined, GameTest.server = 0.0, State.test_proc if way and way["behind"] else None
     # Waits for the server to come up (the log says so) before opening the game
     started = False
     for _ in range(40):
@@ -5720,16 +6271,30 @@ def _start_test(body):
     chosen = chosen_test_client()
     warn = {"npcWarning": npc_warning} if npc_warning else {}  # the test opened without the NPCs (street nodes missing)
     launched = False
-    if body.get("launch", True) and chosen and IS_WINDOWS and not wait_game_closed():
-        # the game that is open connects again by itself (the server restarted); a second one would close at once
-        return {"ok": True, "started": started, **warn, "launched": False, "address": "127.0.0.1:%d" % TEST_PORT, "log": tail_log(),
-                "launchError": "O jogo já está em execução. Feche-o antes de testar."}
+    if fitting and game_test_behind() and GameTest.samp != fitting:  # (the map got its first model of its own, or lost the last one)
+        game = GameTest.game
+        game.close()
+        game_test_closed(game)
     versions = samp_versions()
     version = chosen_samp_version(chosen, versions) if chosen else ""
-    if body.get("launch", True) and chosen and version and IS_WINDOWS:
+    if fitting and chosen:
+        version = fitting if fitting != chosen.get("version") else ""
+    asked = game_with(chosen["folder"], version or samp_dll_version(chosen["folder"])) if chosen else None
+    if body.get("launch", True) and chosen and IS_WINDOWS and ((game_test_behind() and way) or not wait_game_closed()):
+        # The game that is open connects again by itself (the server restarted); a second one would close at once
+        again = game_of_test() and (game_test_behind() or State.test_game in (None, asked))
+        return {"ok": True, "started": started, **warn, "launched": False, "again": again, "version": GameTest.samp if fitting else "", "address": "127.0.0.1:%d" % TEST_PORT, "log": tail_log(),
+                **({} if again else {"launchError": "O jogo já está em execução. Feche-o antes de testar."})}
+    if body.get("launch", True) and chosen:
+        State.test_game = asked
+    if body.get("launch", True) and chosen and (version or way) and IS_WINDOWS:
         # Another SA-MP version than the folder's own: the game of the folder opens with the samp.dll of that version loaded
-        # from where it is kept, as the open.mp launcher does (the folder's samp.dll stays as it is)
-        error = open_game_with_samp(chosen["folder"], samp_version_file(version, versions), TEST_PORT)
+        # from where it is kept, as the open.mp launcher does (the folder's samp.dll stays as it is). In a window, the game always opens like this
+        dll = samp_version_file(version, versions) if version else resolve_ci(chosen["folder"], "samp.dll")
+        error = open_game_with_samp(chosen["folder"], dll, TEST_PORT, way)
+        version = version or samp_dll_version(chosen["folder"])
+        if way and way["behind"]:
+            GameTest.samp = version
         res = {"ok": True, "started": started, **warn, "launched": not error, "version": version, "address": "127.0.0.1:%d" % TEST_PORT,
                "log": tail_log()}
         if error:
@@ -6673,10 +7238,13 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_json_text(json.dumps(obj, ensure_ascii=False).encode("utf-8"), status)
 
     def send_json_text(self, data, status=200):
+        self.send_body(data, "application/json; charset=utf-8", status)
+
+    def send_body(self, data, kind, status=200):
         self.close_connection = True
         try:
             self.send_response(status)
-            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Type", kind)
             self.send_header("Content-Length", str(len(data)))
             self.send_header("Connection", "close")
             self.send_header("Cache-Control", "no-store")
@@ -6768,6 +7336,9 @@ class Handler(SimpleHTTPRequestHandler):
     def do_GET(self):
         url = urlparse(self.path)
         path = unquote(url.path)
+        if path == "/api/game/peek":  # the small live picture of the game of the AI (ui/gamePeek.js)
+            image = GameTest.game.picture(int(parse_qs(url.query).get("w", ["480"])[0])) if game_test_behind() else None
+            return self.send_body(image or b"", "image/bmp", 200 if image else 204)  # (204: it is still opening, or has just closed)
         if path.startswith("/api/sound/"):
             sid_str = path[len("/api/sound/"):].strip()
             try:
@@ -7488,6 +8059,11 @@ class Handler(SimpleHTTPRequestHandler):
                 if not getattr(self, "client_gone", False):
                     print("Models: %s: %s: %s" % (action, type(e).__name__, e))  # (the cause in the log, not just "-> 500")
                 return self.send_json({"ok": False, "error": str(e)}, 500)
+        if path.startswith("/api/game/"):
+            try:
+                return self.send_json(game_test_request(path[len("/api/game/"):], self.read_json() or {}))
+            except Exception as e:  # (the game may close in the middle of any of them)
+                return self.send_json({**game_test_state(), "ok": False, "error": str(e)}, 400)
         if path.startswith("/api/sp/"):
             body = self.read_json()
             if body is None:
@@ -7518,7 +8094,7 @@ class Handler(SimpleHTTPRequestHandler):
                     files = dict(body.pop("files", None) or {})
                     files["README.txt"] = base64.b64encode(sp_readme(name, body.get("info")).encode("utf-8")).decode("ascii")
                     meta = body.get("meta") or {}
-                    n = sp_write_files(sp_build_dir(name), files, {"name": name, "hash": meta.get("hash"), "id": meta.get("id"), "npcs": meta.get("npcs"), "guards": meta.get("guards"), "enemies": meta.get("enemies"), "races": meta.get("races")})
+                    n = sp_write_files(SP_TEST_BUILD if body.get("test") else sp_build_dir(name), files, {"name": name, "hash": meta.get("hash"), "id": meta.get("id"), "npcs": meta.get("npcs"), "guards": meta.get("guards"), "enemies": meta.get("enemies"), "races": meta.get("races")})
                     return self.send_json({**sp_status(name, "", meta.get("id")), "files": n})
                 if action == "install":
                     missing = sp_missing()
@@ -7535,7 +8111,13 @@ class Handler(SimpleHTTPRequestHandler):
                         return self.send_json({"ok": False, "error": "Executável do jogo não encontrado"}, 400)
                     if sp_game_running(exe):
                         return self.send_json({"ok": False, "running": True, "error": "O jogo já está em execução. Feche-o antes de testar."}, 400)
-                    subprocess.Popen([exe], cwd=os.path.dirname(exe), env=_invoker_env(exe))
+                    way = game_way(body)
+                    if way and way["behind"]:
+                        return self.send_json({"ok": False, "error": "O teste da IA no jogo precisa do CLEO na pasta do jogo."}, 400)
+                    if way:
+                        open_game([exe], way, "sp")
+                    else:
+                        subprocess.Popen([exe], cwd=os.path.dirname(exe), env=_invoker_env(exe))
                     return self.send_json({"ok": True})
                 if action == "zip":
                     out = sp_zip(name)
@@ -8464,6 +9046,8 @@ def main():
     args = ap.parse_args()
 
     close_orphan_test_server()
+    if os.path.isdir(GAME_FILES):
+        threading.Thread(target=game_test_leave, daemon=True).start()
     if "--no-browser" not in sys.argv:
         AI.forget()                           # (the link of an editor that did not close as it should)
     try:
@@ -8525,6 +9109,7 @@ def main():
         AI.stop(ai_link.CLOSED)
         if not AI.stay:
             ai_programs.hush_all()
+        game_test_leave()
         stop_test()
         sp_live_leave()
         httpd.server_close()

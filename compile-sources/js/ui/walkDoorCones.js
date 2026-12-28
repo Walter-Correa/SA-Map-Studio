@@ -36,11 +36,11 @@ export class DoorCones {
     if (!this.geo) return;
     const { group } = this, cam = app.vp.camera.position, me = this.hooks.at(), list = this.hooks.sides();
     while (group.children.length > list.length) group.remove(group.children[group.children.length - 1]);
-    list.forEach(({ d, p }, i) => {
+    list.forEach(({ d, s, p }, i) => {
       let m = group.children[i];
       if (!m) { m = new THREE.Mesh(this.geo, this.mat); m.raycast = () => { }; m.userData.noPick = true; group.add(m); }
       const far = Math.hypot(p.x - cam.x, p.y - cam.y, p.z + HIGH - cam.z);
-      m.visible = far < FAR && far > NEAR && this.hooks.open(d);
+      m.visible = far < FAR && far > NEAR && this.hooks.open(d, s);
       if (!m.visible) return;
       const near = Math.max(5, Math.min(25, Math.hypot(p.x - me.x, p.y - me.y)));
       m.position.set(p.x, p.y, p.z + HIGH + Math.sin(this.t * TURN * Math.PI / 180) * WAVE);

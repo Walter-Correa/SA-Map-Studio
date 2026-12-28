@@ -52,6 +52,20 @@ export const skyWhy = (why) => ({
 export const skyComparing = () => compare;
 export function setSkyCompare(on) { compare = !!on; applySky(); }
 
+// For a picture (ai/picture.js): the sky of another map, as a draft of the AI, until what this gives is called
+export function lendSky(p) {
+  const vp = app.vp, b = skyBaseNow(), d = p?.mode === 'sp' ? p.timecyc || {} : {};
+  if (!vp || !b?.file?.table || (!compare && JSON.stringify(d) === JSON.stringify(projectDiffs()))) return () => {};
+  const was = [vp.skyTable, vp.gameLight?.override, vp.water?.override], put = ([sky, light, water]) => {
+    vp.skyTable = sky;
+    if (vp.gameLight) { vp.gameLight.override = light; vp.gameLight.key = ''; }
+    if (vp.water) vp.water.override = water;
+  };
+  const table = skyCount(d) ? skyTable(b.file.table, d) : null;
+  put([table, table, table ? waterOf(table) : null]);
+  return () => put(was);
+}
+
 // Puts on the map the table it has to show: the light, the sky and the water
 export function applySky(force = false) {
   const vp = app.vp;

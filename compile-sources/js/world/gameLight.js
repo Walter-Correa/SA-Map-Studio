@@ -17,12 +17,12 @@ import { readTimecyc, readTimecycBoxes, readRoomLights, ROOMS_FROM, colorsAt, wi
 // Plain objects (not three.js vectors) on purpose: the materials share them instead of keeping a copy each
 const light = { x: 0, y: 0, z: 0, w: 0 };       // ambient light; w: how much of the night colors
 const gain = { x: 1, y: 1, z: 1, w: 1 };        // the filter; w: scale of the painted light
-const flat = { x: 1, y: 1, z: 1 };              // the light of a face whose painted light was taken away by a new texture (defines SA_FLAT)
+const loose = { x: 1, y: 1, z: 1 };             // the light of a face whose painted light was taken away by a color of SA-MP (defines SA_LOOSE): the one of the loose objects
 
 function neutral() {
   light.x = light.y = light.z = 56 / 255; light.w = 0;
   gain.x = gain.y = gain.z = 1; gain.w = 1.05;
-  flat.x = flat.y = flat.z = 1;
+  loose.x = loose.y = loose.z = 1;
 }
 neutral();
 // (for a material of its own that is drawn as a model of the game: the preview of the terrain, ui/terrainBuilder.js)
@@ -31,11 +31,11 @@ export const lightUniforms = { saLight: { value: light }, saGain: { value: gain 
 // Only the models of the game have vertex colors with four numbers (USE_COLOR_ALPHA): nothing else of the editor is touched
 const basic = THREE.ShaderLib.basic;
 Object.assign(basic.uniforms, lightUniforms);
-basic.uniforms.saFlat = { value: flat };
+basic.uniforms.saLoose = { value: loose };
 basic.vertexShader = '#ifdef USE_COLOR_ALPHA\nattribute vec4 saNight;\nuniform vec4 saLight;\nuniform vec4 saGain;\n#endif\n' + basic.vertexShader.replace('#include <color_vertex>',
   '#include <color_vertex>\n#ifdef USE_COLOR_ALPHA\nvColor.rgb = min( vec3( 1.0 ), mix( vColor.rgb, saNight.rgb, saLight.w ) * saGain.w + saLight.rgb );\n#endif');
-basic.fragmentShader = '#if defined( USE_COLOR_ALPHA ) || defined( SA_FLAT )\nuniform vec4 saGain;\nuniform vec3 saFlat;\n#endif\n' + basic.fragmentShader.replace('#include <opaque_fragment>',
-  '#include <opaque_fragment>\n#ifdef SA_FLAT\ngl_FragColor.rgb *= saFlat;\n#endif\n#if defined( USE_COLOR_ALPHA ) || defined( SA_FLAT )\ngl_FragColor.rgb = min( gl_FragColor.rgb, vec3( 1.0 ) ) * saGain.rgb;\n#endif');
+basic.fragmentShader = '#if defined( USE_COLOR_ALPHA ) || defined( SA_LOOSE )\nuniform vec4 saGain;\nuniform vec3 saLoose;\n#endif\n' + basic.fragmentShader.replace('#include <opaque_fragment>',
+  '#include <opaque_fragment>\n#ifdef SA_LOOSE\ngl_FragColor.rgb *= saLoose;\n#endif\n#if defined( USE_COLOR_ALPHA ) || defined( SA_LOOSE )\ngl_FragColor.rgb = min( gl_FragColor.rgb, vec3( 1.0 ) ) * saGain.rgb;\n#endif');
 
 // ---------------------------------------------------------------------------  the sky
 // A small picture of noise that repeats, for the clouds (the game has a few pictures of clouds over the sky, in the same colors)
@@ -113,6 +113,8 @@ const SKY = 0.94;                   // the sky of the captures is a little darke
 const CLEAR_FAR = [650, 800];       // m: from a far clip of the game this far on, the weather has no fog of its own and the view distance of the editor decides
 // How much light the ground gives to what stands on it (the game reads it from the collision under each one): by day and by night
 const GROUND = [0.45, 0.2];
+// The same, for an object with a color of SA-MP: it does not follow the ground (measured in the game, at noon and at midnight)
+const OBJECT = [0.345, 0.225];
 // "Brighten the night": light added to the buildings and the light of the ground there
 const READABLE = 0.11, READABLE_GROUND = 0.28;
 
@@ -135,7 +137,7 @@ export class GameLight {
     this.sky = skyMesh();
     viewport.scene.add(this.sky);
     this.sky.userData.inGame = true;   // (the game draws it too: a photo without the marks of the editor keeps it, ui/media.js)
-    this.now = { light: { ...light }, gain: { ...gain }, flat: { ...flat } };
+    this.now = { light: { ...light }, gain: { ...gain }, loose: { ...loose } };
     this.key = '';
   }
 
@@ -168,12 +170,12 @@ export class GameLight {
     Object.assign(n.light, { x: c.amb[0] / 255 + add, y: c.amb[1] / 255 + add, z: c.amb[2] / 255 + add, w: night });
     const lit = c.before ? LIT : 1;
     Object.assign(n.gain, { x: g[0] * lit, y: g[1] * lit, z: g[2] * lit, w: 1 });
-    const even = 0.52 - 0.32 * night + add;             // about the painted light of a wall by day and by night
-    Object.assign(n.flat, { x: even, y: even, z: even });
 
     const from = c.before || c.amb;                      // (a lightning lights the map more than who stands on it)
     const ground = this.stand === null ? GROUND[0] + (GROUND[1] - GROUND[0]) * night : ((from[0] + from[1] + from[2]) / 765 + this.stand) * 0.95 + 0.05;
     const m = ground + Math.max(0, READABLE_GROUND - ground) * keep;
+    const o = OBJECT[0] + (OBJECT[1] - OBJECT[0]) * night, l = o + Math.max(0, READABLE_GROUND - o) * keep;
+    Object.assign(n.loose, { x: c.ambObj[0] / 255 * l, y: c.ambObj[1] / 255 * l, z: c.ambObj[2] / 255 * l });
     const { vp } = this, unit = Math.PI;                 // (a light of intensity pi lights a surface turned to it with its own color)
     vp.hemiLight.intensity = 0;
     vp.ambientLight.color.setRGB(c.ambObj[0] / 255 * g[0], c.ambObj[1] / 255 * g[1], c.ambObj[2] / 255 * g[2]);
@@ -206,7 +208,7 @@ export class GameLight {
   }
 
   // Around the drawing of the map
-  begin() { Object.assign(light, this.now.light); Object.assign(gain, this.now.gain); Object.assign(flat, this.now.flat); }
+  begin() { Object.assign(light, this.now.light); Object.assign(gain, this.now.gain); Object.assign(loose, this.now.loose); }
   end() { neutral(); }
 }
 

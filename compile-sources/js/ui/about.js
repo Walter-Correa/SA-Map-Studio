@@ -10,6 +10,16 @@ const REPO_URL = 'https://github.com/Walter-Correa/SA-Map-Studio';
 // Update History: everything in this dialog is English and never translated (no keys in the language files)
 const CHANGELOG = [
   {
+    version: '4.9.0', date: '28/12/2026', items: [
+      'Background test by the AI: ask the AI to test the map in the GTA, and the game opens out of your sight, with no sound, without taking your mouse or keyboard. The AI plays it: rooms, gates, entrances, races, sequences, areas, NPCs and vehicles. You allow it once per test. In Multiplayer, it opens with the SA-MP version that shows your whole map.',
+      'Report of the test: what passed, what failed and was corrected, with pictures from before and after, and what still fails, each with its place on the map. The AI corrects its proposal, tries again in the game, and compares the game with the same view of the editor. Save report makes a file of it.',
+      'Bar of the test: Peek shows that game live over the map, Take over brings it to you, Give back to the AI goes on with the test, and Stop closes it. If you open the GTA or another full-screen game, or change the map, in the middle of a test, it does what you chose under What to do when, in the AI panel. Your GTA settings come back as they were.',
+      'Test in game: Open in a window opens the GTA in a window instead of full screen, in both modes. In Multiplayer, starting the test again no longer asks to close the game.',
+      'Update History: Star on GitHub, at the top of the window, opens the page of the project, where one click on Star supports the editor.',
+      'Fixes: several entrances to one room take each player back to the one they came in by. In Singleplayer, objects leaning less than 6 degrees keep their tilt (needs CLEO). Objects with another texture or color, and the walls of SA-MP, look as light or dark as in the game. The notice of an answer of the AI no longer comes back after you read it.',
+    ],
+  },
+  {
     version: '4.8.0', date: '26/12/2026', items: [
       'Control by AI: an AI program of your computer, such as Claude Code or Codex, does what you ask for in a chat inside the editor, with all of its tools: whole places, rooms, terrain, missions, weather, camera and settings. It also plays Test in editor for you. One click connects it. You watch it build, and accept what stays in the project.',
       'Demolish: removes many buildings and objects of the original map at once, by brush, box or loop, by category, model or IPL file (Singleplayer), showing in red what will go. It keeps the terrain and, in Singleplayer, can take its vegetation too. In Multiplayer, one line with a radius removes all the equal models, and never one that stays.',
@@ -716,8 +726,14 @@ export function setupAbout() {
     render();
     dlg.showModal();
   };
-  dlg.addEventListener('click', (e) => { if (e.target.closest('[data-act="self-update"]')) { dlg.close(); openUpdateDialog(); } });
+  dlg.addEventListener('click', (e) => {
+    const act = e.target.closest('[data-act]')?.dataset.act;
+    if (act === 'self-update') { dlg.close(); openUpdateDialog(); }
+    else if (act === 'star') openRepo();
+  });
 }
+// The repository opens in the user's browser (the program window must not navigate away from the editor)
+const openRepo = () => postJSON('/api/open_url', { url: REPO_URL }).catch(() => window.open(REPO_URL, '_blank', 'noopener'));
 
 const verNum = (v) => String(v || '0').split('.').map(n => parseInt(n, 10) || 0);
 const newerThan = (a, b) => { const x = verNum(a), y = verNum(b); for (let i = 0; i < Math.max(x.length, y.length); i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); } return false; };
@@ -747,6 +763,7 @@ function render(since = '', unknown = false) {
       <svg class="brand-mark big" viewBox="0 0 120 120" aria-hidden="true"><use href="#i-brand-logo"/></svg>
       <div><div class="about-title">SA Map Studio <span class="tag">version ${esc(cfg.version || CHANGELOG[0].version)}</span></div>
         <div class="about-sub">${when}</div></div>
+      <button type="button" class="btn about-star" data-act="star" title="Opens the project on GitHub: sign in there and click Star, at the top of the page"><svg aria-hidden="true"><use href="#i-star"/></svg>Star on GitHub</button>
     </div>
     ${updateBanner(cfg.version || CHANGELOG[0].version)}
     ${since ? `<div class="news-banner"><b>${unknown ? `Updated to ${esc(cfg.version || CHANGELOG[0].version)}` : `Updated from ${esc(since)} to ${esc(cfg.version || CHANGELOG[0].version)}`}</b><span>What changed is marked below.</span></div>` : ''}
@@ -754,11 +771,10 @@ function render(since = '', unknown = false) {
       ${CHANGELOG.map(v => `<div class="cl-version${since && newerThan(v.version, since) ? ' cl-new' : ''}"><div class="cl-head"><b>${esc(v.version)}</b><span>${esc(v.date)}</span></div>
         <ul>${v.items.map(i => `<li>${esc(i)}</li>`).join('')}</ul></div>`).join('')}
     </section>`;
-  // The footer opens the repository in the user's browser (the program window must not navigate away from the editor)
   $('#aboutFoot').innerHTML = `<a href="${REPO_URL}" target="_blank" rel="noopener" title="${REPO_URL}">© ${year} ${esc(AUTHORS)} · Mozilla Public License 2.0</a>`;
   $('#aboutFoot a').addEventListener('click', (e) => {
     e.preventDefault();
-    postJSON('/api/open_url', { url: REPO_URL }).catch(() => window.open(REPO_URL, '_blank', 'noopener'));
+    openRepo();
   });
 }
 

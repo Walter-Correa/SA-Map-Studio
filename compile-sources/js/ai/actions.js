@@ -7,7 +7,7 @@ import { walking } from '../ui/walkTest.js';
 import { mediaBusy } from '../ui/media.js';
 import { AiError } from './link.js';
 import { TESTING, askAfterTest, askUser } from './ask.js';
-import { ACTIONS } from './list.js';
+import { ACTIONS, COMMANDS } from './list.js';
 import { checkArgs } from './commands.js';
 
 // name: { about, args: { name: [type, about] }, only: 'sp' | 'mp', look: may an AI that only looks use it? (or look(args)), screen: does it change what the user
@@ -23,7 +23,7 @@ export const mayChange = () => mayAct();
 
 export async function editorAction(a, job) {
   const def = ACTIONS[a.name];
-  if (!actionHere(a.name)) throw new AiError(Object.hasOwn(ACTIONS, a.name) ? `${a.name}: it does not exist in this mode of the game.` : `${a.name}: there is no such action.${(await import('./guide.js')).nearText(a.name)} They are: ${Object.keys(ACTIONS).filter(actionHere).join(', ')}.`);
+  if (!actionHere(a.name)) throw new AiError(Object.hasOwn(ACTIONS, a.name) ? `${a.name}: it does not exist in this mode of the game.` : Object.hasOwn(COMMANDS, a.name) ? `${a.name} is a command, not an action: run_commands { "commands": [{ "name": ${JSON.stringify(a.name)}, "args": { ... } }] }.` : `${a.name}: there is no such action.${(await import('./guide.js')).nearText(a.name)} They are: ${Object.keys(ACTIONS).filter(actionHere).join(', ')}.`);
   const args = a.args || {}, look = typeof def.look === 'function' ? def.look(args) : def.look;
   if (!look) mayAct();
   if (walking() && (def.screen || !look) && !def.test) { askAfterTest(job.session); throw new AiError(`${a.name}: ${TESTING}`); }

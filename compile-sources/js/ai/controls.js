@@ -78,6 +78,7 @@ function optionOf(root, k, every) {
   return null;
 }
 export const hasOption = (root, k) => !!optionOf(root, k);
+export const optionId = (root, k) => optionOf(root, k)?.el?.id || '';
 // Changes one field as the user does. c: { key, el, label, type, options, lo, hi }
 export function setControl(c, v, where) {
   const k = c.key;
@@ -89,6 +90,11 @@ export function setControl(c, v, where) {
   if (el.type === 'time') v = hourOf(v, `${where}: ${k}`);
   if (el.type === 'radio') el.checked = true; else if (el.type === 'checkbox') el.checked = v; else el.value = String(v);
   for (const ev of ['input', 'change']) el.dispatchEvent(new Event(ev, { bubbles: true }));
+}
+// The fields as they are now: a function that puts them back so
+export function keepControls(root) {
+  const was = $$('input, select, textarea', root).map(el => [el, el.checked, el.value]);
+  return () => { for (const [el, on, v] of was) if (el.checked !== on || el.value !== v) { el.checked = on; el.value = v; if (on || el.type !== 'radio') for (const ev of ['input', 'change']) el.dispatchEvent(new Event(ev, { bubbles: true })); } };
 }
 // Changes fields as the user does: { key: value }
 export function setControls(root, values, where, all = false) {

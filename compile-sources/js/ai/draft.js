@@ -15,12 +15,22 @@ let draft = null;
 const told = new Set();
 // fn(): the draft changed, began or ended
 export function onDraft(fn) { told.add(fn); return () => told.delete(fn); }
+// fn(project, title, items, was): the user took these items (snapshots) of the draft into the project; was: the version it had
+const takers = new Set();
+export const onTaken = (fn) => takers.add(fn);
 export const draftChanged = () => { for (const fn of told) fn(); };
 export const draftNow = () => draft;
 
 // What is not an item (entrances, streets, sky, cameras...) is in the rows too, one row for each setting: its uid is '@' and its name
 export const isSetting = (uid) => uid[0] === '@';
 const settingsNow = (p) => Object.fromEntries(SETTINGS.map(k => [k, settingOf(p, k)]));
+// All that a project has, as a number to compare two of them
+export function signOf(p) {
+  const s = JSON.stringify([LISTS.map(k => p[k]), settingsNow(p)]);
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 0x01000193);
+  return `${s.length}:${h}`;
+}
 export const snapOf = (p, uid) => (isSetting(uid) ? { uid, kind: uid, data: { v: settingOf(p, uid.slice(1)) } } : p.snapshot(uid));
 // Takes these items and settings of a project to how they were, as one step of undo
 export function putStep(p, label, items) {
@@ -44,7 +54,7 @@ function stillOf(was, now) {
 }
 
 // A project with items and settings of its own, and the rest shared with this one (which the commands never change)
-function twin(p) {
+export function twin(p) {
   const c = Object.assign(Object.create(Project.prototype), p);
   for (const k of LISTS) c[k] = p[k].map(copyData);
   c.listeners = new Set();
@@ -300,7 +310,9 @@ export function acceptDraft(uids = null, label = '') {
   // (the TextDraws have a place in the order they are drawn in)
   for (const i of items) if (i.kind === 'textDraws' && i.data) i.at = screen.indexOf(i.uid);
   const left = [...d.lost.keys()];
-  if (items.length) putStep(d.live, label || t('IA: {0}', d.steps[d.steps.length - 1].title), items);
+  const title = label || t('IA: {0}', d.steps[d.steps.length - 1].title);
+  const was = d.live.version;
+  if (items.length) { putStep(d.live, title, items); for (const fn of takers) fn(d.live, title, items, was); }
   closeDraft();
   return { done: items.filter(i => i.data).map(i => i.uid), gone: items.filter(i => !i.data).map(i => i.uid), left };
 }

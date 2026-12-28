@@ -21,8 +21,11 @@ import './track.js';
 import './trafficFile.js';
 import './playback.js';
 import './playTest.js';
+import './playGame.js';
+import './gameReport.js';
 import './windows.js';
 import { takeLook } from './picture.js';
+import { changeNews } from './gameTest.js';
 import { CANCELLED, chat, chatTool, leaveChat, news, quitChat, unheard, wakeChat } from './chat.js';
 import { cameBack, forgetSession, knows, mayGo, projectNews, takeNews, tellAi, wakes } from './around.js';
 import { ANSWER, testOver } from './ask.js';
@@ -110,7 +113,7 @@ export function setupTools({ allow, show, used, hidden, left }) {
   });
   app.on('walk', (on) => { if (!on) for (const s of testOver()) if (link.programs.has(s)) tellAi(s, 'The test in the editor ended: the user can be asked again.', true); });
   const status = async (a, job) => { const text = [await editorStatus(), ...(app.project ? [...whereText(), ...sinceText(job.session)] : [])].join('\n'), who = link.programs.get(job.session) || job.client; if (met.has(who)) return text; met.add(who); return text + '\n\n' + HOW; };
-  const list = { editor_status: status, find_commands: findCommands, find_models: findModels, find_textures: findTextures, query_map: queryMap, look: takeLook, run_commands: runCommands, editor_action: editorAction, proposal: proposalTool(show), undo: undoDraft, chat: chatTool(answerNews, waits, { wakes, take: takeNews }, momentText, unfinished) };
+  const list = { editor_status: status, find_commands: findCommands, find_models: findModels, find_textures: findTextures, query_map: queryMap, look: takeLook, run_commands: async (a, job) => [await runCommands(a, job), await changeNews(job)].filter(Boolean).join('\n'), editor_action: editorAction, proposal: proposalTool(show), undo: undoDraft, chat: chatTool(answerNews, waits, { wakes, take: takeNews }, momentText, unfinished) };
   const watched = (name, fn) => {
     const run = async (args, job) => {
       const at = performance.now(), who = job.session;

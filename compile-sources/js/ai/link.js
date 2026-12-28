@@ -11,6 +11,7 @@ export const link = {
   jobs: new Map(),                                // id -> Job: what is being done now
   boot: '',                                       // which run of the server this is
   game: () => false,                              // does somebody want to know if the game is open?
+  used: new Map(),                                // session -> performance.now() of the end of its last use of a tool
 };
 let turn = 0, tools = {}, gate = null;
 const told = new Set();
@@ -77,7 +78,7 @@ async function listen(mine) {
 
 function take(m) {
   if (m.type === 'hello') { link.programs.set(m.session, m.client); if (m.again) tell('again', m.session); tell('state'); gate?.(m.client, null)?.catch(() => {}); }
-  else if (m.type === 'bye') { const who = link.programs.get(m.session); link.programs.delete(m.session); tell('bye', m.session, who); for (const j of link.jobs.values()) if (j.session === m.session) j.stop('The program closed.'); tell('state'); }
+  else if (m.type === 'bye') { const who = link.programs.get(m.session); link.programs.delete(m.session); link.used.delete(m.session); tell('bye', m.session, who); for (const j of link.jobs.values()) if (j.session === m.session) j.stop('The program closed.'); tell('state'); }
   else if (m.type === 'late') link.jobs.get(m.id)?.late?.();                              // (the time this use of a tool had to wait for the user is over)
   else if (m.type === 'cancel') { const j = link.jobs.get(m.id); j?.stop('Cancelled.'); if (j && m.quit) tell('quit', j.session, j.tool); }
   else if (m.type === 'call') work(new Job(m));
@@ -108,6 +109,7 @@ async function work(job) {
     out = { content: [{ type: 'text', text: err instanceof AiError ? err.message : 'The editor failed: ' + (err?.message || err) }], isError: true };
   }
   link.jobs.delete(job.id);
+  link.used.set(job.session, performance.now());
   tell('job');
   if (link.on) await postJSON('/api/ai/answer', { id: job.id, result: out }).catch(() => { /* the server is closing */ });
 }
